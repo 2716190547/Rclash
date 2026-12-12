@@ -1,0 +1,70 @@
+[workspace]
+members = [
+    "crates/rclash_core",
+    "crates/rclash_backend",
+    "crates/rclash_app",
+    "crates/rclash_script_runner",
+    "crates/rclash_service",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 4
+opt-level = "s"
+
+[workspace.dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.16", default-features = false, features = ["font-kit", "wayland", "x11", "windows-manifest"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", default-features = false, features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
+gpui-component = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "tree-sitter-yaml", "tree-sitter-javascript", "tree-sitter-diff"] }
+gpui-base = { version = "=0.13.0", default-features = false, features = ["gpui-pre"] }
+gpui-kit-assets = { version = "=0.13.0", default-features = false, features = ["gpui-pre"] }
+
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+thiserror = "2.0"
+dirs = "6.0"
+tempfile = "3.17"
+percent-encoding = "2.3"
+futures = "0.3"
+async-channel = "2.5"
+
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "io-util", "sync", "macros", "process"] }
+hyper = { version = "1.13", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake", "stream"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2.2"
+rustls-pki-types = "1"
+webpki-roots = "1.0"
+
+tray-icon = { version = "=0.28.0", default-features = false }
+muda = { version = "=0.22.2", default-features = false }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+usvg = "0.49"
+serde_yaml_ng = "0.10"
+similar = "2.7"
+boa_engine = "0.22"
+boa_runtime = { version = "0.22", default-features = false }
+ring = "0.17"
+hex = "0.4"
+libc = "0.2"
+flate2 = "1.1"

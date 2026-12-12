@@ -1,0 +1,15 @@
+[package]
+name = "rclash_core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+toml.workspace = true
+thiserror.workspace = true
+dirs.workspace = true
+tempfile.workspace = true
+percent-encoding.workspace = true
+futures.workspace = true

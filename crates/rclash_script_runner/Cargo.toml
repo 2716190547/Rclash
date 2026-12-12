@@ -1,0 +1,13 @@
+[package]
+name = "rclash_script_runner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+boa_engine.workspace = true
+boa_gc = "0.22"
+boa_runtime.workspace = true
+serde.workspace = true
+serde_json.workspace = true

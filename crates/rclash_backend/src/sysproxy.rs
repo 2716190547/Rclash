@@ -1,0 +1,968 @@
+use rclash_core::config::{ensure_secure_dir, write_atomic_secure, AppPaths};
+use rclash_core::traits::PlatformAdapter;
+use rclash_core::CoreError;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::sync::Arc;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NicProxySnapshot {
+    pub interface_name: String,
+    pub http_enabled: bool,
+    pub http_server: String,
+    pub http_port: u16,
+    pub https_enabled: bool,
+    pub https_server: String,
+    pub https_port: u16,
+    pub socks_enabled: bool,
+    pub socks_server: String,
+    pub socks_port: u16,
+    pub bypass_domains: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SystemProxyBackup {
+    pub schema_version: u32,
+    pub captured_at_secs: u64,
+    pub interfaces: Vec<NicProxySnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirtyLockRecord {
+    pub pid: u32,
+    pub host: String,
+    pub port: u16,
+    pub created_at_secs: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecoveryOutcome {
+    Clean,
+    RestoredFromCrash { interfaces_restored: usize },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinuxDesktopProxyKind {
+    Gnome,
+    Kde,
+    TilingWmFallback,
+}
+
+/// Abstract OS-level proxy manipulation driver (mockable in tests).
+pub trait SystemProxyDriver: Send + Sync {
+    fn capture_snapshot(&self) -> Result<Vec<NicProxySnapshot>, CoreError>;
+    fn apply_proxy(&self, host: &str, port: u16, bypass: &[String]) -> Result<(), CoreError>;
+    fn restore_snapshot(&self, snapshot: &[NicProxySnapshot]) -> Result<(), CoreError>;
+    fn is_enabled(&self) -> Result<bool, CoreError>;
+    fn needs_shell_export_fallback(&self) -> bool {
+        false
+    }
+}
+
+/// Generates `export HTTP_PROXY=...` snippet for Linux tiling WMs without a proxy daemon.
+pub fn shell_proxy_export_snippet(host: &str, port: u16, bypass: &[String]) -> String {
+    let proxy_url = format!("http://{host}:{port}");
+    let socks_url = format!("socks5://{host}:{port}");
+    let no_proxy = if bypass.is_empty() {
+        "localhost,127.0.0.1,::1".to_string()
+    } else {
+        bypass.join(",")
+    };
+    format!(
+        "export HTTP_PROXY=\"{proxy_url}\" HTTPS_PROXY=\"{proxy_url}\" ALL_PROXY=\"{socks_url}\" NO_PROXY=\"{no_proxy}\""
+    )
+}
+
+const PROXY_ENV_KEYS: [&str; 6] = [
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProxyEnvSource {
+    ProcessEnv,
+    MacosLaunchctl,
+}
+
+impl ProxyEnvSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ProcessEnv => "env",
+            Self::MacosLaunchctl => "launchctl",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProxyEnvConflict {
+    pub var_name: String,
+    pub value: String,
+    pub source: ProxyEnvSource,
+    pub target_port: u16,
+}
+
+fn parse_loopback_proxy_port(raw: &str) -> Option<u16> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let without_scheme = trimmed
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(trimmed);
+    let authority = without_scheme.split('/').next().unwrap_or("");
+    let host_port = authority
+        .rsplit_once('@')
+        .map(|(_, hp)| hp)
+        .unwrap_or(authority)
+        .trim();
+
+    let (host, port_str) = if let Some(rest) = host_port.strip_prefix('[') {
+        let (h, p) = rest.split_once("]:")?;
+        (h, p)
+    } else {
+        host_port.rsplit_once(':')?
+    };
+
+    let is_loopback = host == "127.0.0.1"
+        || host.eq_ignore_ascii_case("localhost")
+        || host == "::1";
+    if !is_loopback {
+        return None;
+    }
+    let port = port_str.trim().parse::<u16>().ok()?;
+    (port > 0).then_some(port)
+}
+
+/// Filters `(var_name, value, source)` entries for loopback proxy vars that conflict with
+/// `active_mixed_port` or TUN routing.
+pub fn collect_proxy_env_conflicts<I>(
+    entries: I,
+    active_mixed_port: u16,
+    tun_enabled: bool,
+) -> Vec<ProxyEnvConflict>
+where
+    I: IntoIterator<Item = (String, String, ProxyEnvSource)>,
+{
+    if active_mixed_port == 0 && !tun_enabled {
+        return Vec::new();
+    }
+
+    let mut conflicts = Vec::new();
+    for (var_name, value, source) in entries {
+        let Some(target_port) = parse_loopback_proxy_port(&value) else {
+            continue;
+        };
+        let is_mismatch = if active_mixed_port > 0 {
+            target_port != active_mixed_port
+        } else {
+            tun_enabled
+        };
+        if is_mismatch {
+            conflicts.push(ProxyEnvConflict {
+                var_name,
+                value: value.trim().to_string(),
+                source,
+                target_port,
+            });
+        }
+    }
+    conflicts
+}
+
+/// Inspects process environment variables and (on macOS) `launchctl getenv` for stale or
+/// mismatched loopback proxy variables that can cause CLI tools to bypass TUN / System Proxy.
+pub fn detect_proxy_env_conflicts(
+    active_mixed_port: u16,
+    tun_enabled: bool,
+) -> Vec<ProxyEnvConflict> {
+    if active_mixed_port == 0 && !tun_enabled {
+        return Vec::new();
+    }
+
+    let mut entries = Vec::new();
+    for key in PROXY_ENV_KEYS {
+        if let Ok(val) = std::env::var(key) {
+            if !val.trim().is_empty() {
+                entries.push((key.to_string(), val, ProxyEnvSource::ProcessEnv));
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        for key in PROXY_ENV_KEYS {
+            if let Ok(out) = std::process::Command::new("/bin/launchctl")
+                .args(["getenv", key])
+                .output()
+            {
+                if out.status.success() {
+                    let val = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if !val.is_empty() {
+                        entries.push((key.to_string(), val, ProxyEnvSource::MacosLaunchctl));
+                    }
+                }
+            }
+        }
+    }
+
+    collect_proxy_env_conflicts(entries, active_mixed_port, tun_enabled)
+}
+
+/// Formats a concise one-line diagnostic summary for proxy environment conflicts.
+pub fn format_proxy_env_conflict_summary(
+    conflicts: &[ProxyEnvConflict],
+    active_mixed_port: u16,
+    tun_enabled: bool,
+) -> Option<String> {
+    if conflicts.is_empty() {
+        return None;
+    }
+
+    const MAX_ITEMS: usize = 3;
+    let items: Vec<String> = conflicts
+        .iter()
+        .take(MAX_ITEMS)
+        .map(|c| format!("{}={} ({})", c.var_name, c.value, c.source.as_str()))
+        .collect();
+    let extra = conflicts.len().saturating_sub(MAX_ITEMS);
+    let suffix = if extra > 0 {
+        format!(" (+{extra} more)")
+    } else {
+        String::new()
+    };
+
+    if active_mixed_port > 0 {
+        Some(format!(
+            "CLI proxy env mismatch (active port {active_mixed_port}): {}{suffix}; CLI tools may bypass TUN/sysproxy until unset or aligned.",
+            items.join(", ")
+        ))
+    } else if tun_enabled {
+        Some(format!(
+            "CLI proxy env active alongside TUN: {}{suffix}; unset proxy env vars so CLI traffic enters TUN.",
+            items.join(", ")
+        ))
+    } else {
+        None
+    }
+}
+
+/// Crash-safe System Proxy wrapper persisting `sysproxy_backup.json` + `sysproxy_dirty.lock`.
+pub struct CrashSafeSystemProxy<D: SystemProxyDriver> {
+    paths: AppPaths,
+    driver: Arc<D>,
+}
+
+impl<D: SystemProxyDriver> CrashSafeSystemProxy<D> {
+    pub fn new(paths: AppPaths, driver: Arc<D>) -> Self {
+        Self { paths, driver }
+    }
+
+    pub fn driver(&self) -> &Arc<D> {
+        &self.driver
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.paths.sysproxy_dirty_lock_file().exists()
+    }
+
+    pub fn current_backup_json(&self) -> Option<String> {
+        fs::read_to_string(self.paths.sysproxy_backup_file()).ok()
+    }
+
+    /// Checks for `sysproxy_dirty.lock` on startup and restores `sysproxy_backup.json` if found.
+    pub fn recover_if_dirty(&self) -> Result<RecoveryOutcome, CoreError> {
+        let lock_path = self.paths.sysproxy_dirty_lock_file();
+        if !lock_path.exists() {
+            return Ok(RecoveryOutcome::Clean);
+        }
+
+        let backup_path = self.paths.sysproxy_backup_file();
+        let interfaces_restored = if let Ok(raw) = fs::read_to_string(&backup_path) {
+            let backup: SystemProxyBackup = serde_json::from_str(&raw)
+                .map_err(|e| CoreError::Serialization(format!("invalid sysproxy backup: {e}")))?;
+            self.driver.restore_snapshot(&backup.interfaces)?;
+            backup.interfaces.len()
+        } else {
+            self.driver.restore_snapshot(&[])?;
+            0
+        };
+
+        let _ = fs::remove_file(&lock_path);
+        let _ = fs::remove_file(&backup_path);
+        Ok(RecoveryOutcome::RestoredFromCrash {
+            interfaces_restored,
+        })
+    }
+
+    fn now_secs() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    }
+}
+
+impl<D: SystemProxyDriver> PlatformAdapter for CrashSafeSystemProxy<D> {
+    fn set_system_proxy(&self, host: &str, port: u16, bypass: &[String]) -> Result<(), CoreError> {
+        ensure_secure_dir(&self.paths.runtime_dir())?;
+        let lock_path = self.paths.sysproxy_dirty_lock_file();
+        let backup_path = self.paths.sysproxy_backup_file();
+
+        // Capture original NIC state only when transitioning from clean -> dirty.
+        let created_dirty_lock = !lock_path.exists();
+        if created_dirty_lock {
+            let interfaces = self.driver.capture_snapshot()?;
+            let backup = SystemProxyBackup {
+                schema_version: 1,
+                captured_at_secs: Self::now_secs(),
+                interfaces,
+            };
+            let backup_bytes = serde_json::to_vec_pretty(&backup)
+                .map_err(|e| CoreError::Serialization(e.to_string()))?;
+            write_atomic_secure(&backup_path, &backup_bytes)?;
+        }
+
+        let lock = DirtyLockRecord {
+            pid: std::process::id(),
+            host: host.to_string(),
+            port,
+            created_at_secs: Self::now_secs(),
+        };
+        let lock_bytes = serde_json::to_vec_pretty(&lock)
+            .map_err(|e| CoreError::Serialization(e.to_string()))?;
+        write_atomic_secure(&lock_path, &lock_bytes)?;
+
+        if let Err(err) = self.driver.apply_proxy(host, port, bypass) {
+            if created_dirty_lock {
+                if let Ok(raw) = fs::read_to_string(&backup_path) {
+                    if let Ok(backup) = serde_json::from_str::<SystemProxyBackup>(&raw) {
+                        let _ = self.driver.restore_snapshot(&backup.interfaces);
+                    }
+                }
+                let _ = fs::remove_file(&lock_path);
+                let _ = fs::remove_file(&backup_path);
+            }
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    fn clear_system_proxy(&self) -> Result<(), CoreError> {
+        let lock_path = self.paths.sysproxy_dirty_lock_file();
+        let backup_path = self.paths.sysproxy_backup_file();
+
+        if let Ok(raw) = fs::read_to_string(&backup_path) {
+            let backup: SystemProxyBackup = serde_json::from_str(&raw)
+                .map_err(|e| CoreError::Serialization(format!("invalid sysproxy backup: {e}")))?;
+            self.driver.restore_snapshot(&backup.interfaces)?;
+        } else {
+            self.driver.restore_snapshot(&[])?;
+        }
+
+        let _ = fs::remove_file(&lock_path);
+        let _ = fs::remove_file(&backup_path);
+        Ok(())
+    }
+
+    fn is_system_proxy_enabled(&self) -> Result<bool, CoreError> {
+        self.driver.is_enabled()
+    }
+}
+
+/// Real OS-backed system proxy driver (macOS `networksetup`, Windows Registry, Linux gsettings/KDE).
+#[derive(Debug, Clone, Default)]
+pub struct OsSystemProxyDriver;
+
+impl OsSystemProxyDriver {
+    pub fn detect_linux_desktop() -> LinuxDesktopProxyKind {
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if desktop.contains("kde") || desktop.contains("plasma") {
+            LinuxDesktopProxyKind::Kde
+        } else if desktop.contains("gnome")
+            || desktop.contains("ubuntu")
+            || desktop.contains("cinnamon")
+            || desktop.contains("mate")
+        {
+            LinuxDesktopProxyKind::Gnome
+        } else {
+            LinuxDesktopProxyKind::TilingWmFallback
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod os_impl {
+    use super::*;
+    use std::process::Command;
+
+    const NETWORKSETUP: &str = "/usr/sbin/networksetup";
+
+    fn run_ns(args: &[&str]) -> Result<String, CoreError> {
+        let out = Command::new(NETWORKSETUP).args(args).output()?;
+        if !out.status.success() {
+            return Err(CoreError::Transport(format!(
+                "networksetup {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    }
+
+    fn list_active_services() -> Result<Vec<String>, CoreError> {
+        let out = run_ns(&["-listallnetworkservices"])?;
+        Ok(out
+            .lines()
+            .skip(1)
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('*'))
+            .map(ToOwned::to_owned)
+            .collect())
+    }
+
+    fn parse_kv_proxy(raw: &str) -> (bool, String, u16) {
+        let mut enabled = false;
+        let mut server = String::new();
+        let mut port = 0u16;
+        for line in raw.lines() {
+            if let Some((k, v)) = line.split_once(':') {
+                let key = k.trim().to_ascii_lowercase();
+                let val = v.trim();
+                match key.as_str() {
+                    "enabled" => enabled = val.eq_ignore_ascii_case("yes"),
+                    "server" => server = val.to_string(),
+                    "port" => port = val.parse::<u16>().unwrap_or(0),
+                    _ => {}
+                }
+            }
+        }
+        (enabled, server, port)
+    }
+
+    impl SystemProxyDriver for OsSystemProxyDriver {
+        fn capture_snapshot(&self) -> Result<Vec<NicProxySnapshot>, CoreError> {
+            let services = list_active_services()?;
+            let mut snapshots = Vec::new();
+            for svc in services {
+                let (http_enabled, http_server, http_port) = run_ns(&["-getwebproxy", &svc])
+                    .map(|s| parse_kv_proxy(&s))
+                    .unwrap_or((false, String::new(), 0));
+                let (https_enabled, https_server, https_port) =
+                    run_ns(&["-getsecurewebproxy", &svc])
+                        .map(|s| parse_kv_proxy(&s))
+                        .unwrap_or((false, String::new(), 0));
+                let (socks_enabled, socks_server, socks_port) =
+                    run_ns(&["-getsocksfirewallproxy", &svc])
+                        .map(|s| parse_kv_proxy(&s))
+                        .unwrap_or((false, String::new(), 0));
+                let bypass_domains = run_ns(&["-getproxybypassdomains", &svc])
+                    .map(|s| {
+                        s.lines()
+                            .map(str::trim)
+                            .filter(|l| !l.is_empty() && !l.contains("There aren't any"))
+                            .map(ToOwned::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                snapshots.push(NicProxySnapshot {
+                    interface_name: svc,
+                    http_enabled,
+                    http_server,
+                    http_port,
+                    https_enabled,
+                    https_server,
+                    https_port,
+                    socks_enabled,
+                    socks_server,
+                    socks_port,
+                    bypass_domains,
+                });
+            }
+            Ok(snapshots)
+        }
+
+        fn apply_proxy(&self, host: &str, port: u16, bypass: &[String]) -> Result<(), CoreError> {
+            let services = list_active_services()?;
+            if services.is_empty() {
+                return Err(CoreError::Transport(
+                    "no active macOS network services found".into(),
+                ));
+            }
+            let port_str = port.to_string();
+            let mut succeeded = 0usize;
+            let mut failures = Vec::new();
+            for svc in &services {
+                let res = (|| -> Result<(), CoreError> {
+                    run_ns(&["-setwebproxy", svc, host, &port_str])?;
+                    run_ns(&["-setsecurewebproxy", svc, host, &port_str])?;
+                    run_ns(&["-setsocksfirewallproxy", svc, host, &port_str])?;
+                    run_ns(&["-setwebproxystate", svc, "on"])?;
+                    run_ns(&["-setsecurewebproxystate", svc, "on"])?;
+                    run_ns(&["-setsocksfirewallproxystate", svc, "on"])?;
+                    if bypass.is_empty() {
+                        let _ = run_ns(&["-setproxybypassdomains", svc, "Empty"]);
+                    } else {
+                        let mut args = vec!["-setproxybypassdomains", svc.as_str()];
+                        for b in bypass {
+                            args.push(b.as_str());
+                        }
+                        let _ = run_ns(&args);
+                    }
+                    Ok(())
+                })();
+                match res {
+                    Ok(()) => succeeded += 1,
+                    Err(e) => failures.push(format!("{svc}: {e}")),
+                }
+            }
+            if succeeded == 0 {
+                return Err(CoreError::Transport(format!(
+                    "failed to apply macOS system proxy on all interfaces: {}",
+                    failures.join("; ")
+                )));
+            }
+            Ok(())
+        }
+
+        fn restore_snapshot(&self, snapshot: &[NicProxySnapshot]) -> Result<(), CoreError> {
+            if snapshot.is_empty() {
+                let services = list_active_services()?;
+                if services.is_empty() {
+                    return Ok(());
+                }
+                let mut succeeded = 0usize;
+                for svc in &services {
+                    let r1 = run_ns(&["-setwebproxystate", svc, "off"]);
+                    let r2 = run_ns(&["-setsecurewebproxystate", svc, "off"]);
+                    let r3 = run_ns(&["-setsocksfirewallproxystate", svc, "off"]);
+                    if r1.is_ok() || r2.is_ok() || r3.is_ok() {
+                        succeeded += 1;
+                    }
+                }
+                if succeeded == 0 {
+                    return Err(CoreError::Transport(
+                        "failed to clear macOS system proxy on any network service".into(),
+                    ));
+                }
+                return Ok(());
+            }
+
+            let mut succeeded = 0usize;
+            for nic in snapshot {
+                let svc = &nic.interface_name;
+                let mut any_ok = false;
+                if nic.http_enabled && !nic.http_server.is_empty() && nic.http_port > 0 {
+                    let p = nic.http_port.to_string();
+                    if run_ns(&["-setwebproxy", svc, &nic.http_server, &p]).is_ok()
+                        && run_ns(&["-setwebproxystate", svc, "on"]).is_ok()
+                    {
+                        any_ok = true;
+                    }
+                } else if run_ns(&["-setwebproxystate", svc, "off"]).is_ok() {
+                    any_ok = true;
+                }
+                if nic.https_enabled && !nic.https_server.is_empty() && nic.https_port > 0 {
+                    let p = nic.https_port.to_string();
+                    if run_ns(&["-setsecurewebproxy", svc, &nic.https_server, &p]).is_ok()
+                        && run_ns(&["-setsecurewebproxystate", svc, "on"]).is_ok()
+                    {
+                        any_ok = true;
+                    }
+                } else if run_ns(&["-setsecurewebproxystate", svc, "off"]).is_ok() {
+                    any_ok = true;
+                }
+                if nic.socks_enabled && !nic.socks_server.is_empty() && nic.socks_port > 0 {
+                    let p = nic.socks_port.to_string();
+                    if run_ns(&["-setsocksfirewallproxy", svc, &nic.socks_server, &p]).is_ok()
+                        && run_ns(&["-setsocksfirewallproxystate", svc, "on"]).is_ok()
+                    {
+                        any_ok = true;
+                    }
+                } else if run_ns(&["-setsocksfirewallproxystate", svc, "off"]).is_ok() {
+                    any_ok = true;
+                }
+                if nic.bypass_domains.is_empty() {
+                    let _ = run_ns(&["-setproxybypassdomains", svc, "Empty"]);
+                } else {
+                    let mut args = vec!["-setproxybypassdomains", svc.as_str()];
+                    for b in &nic.bypass_domains {
+                        args.push(b.as_str());
+                    }
+                    let _ = run_ns(&args);
+                }
+                if any_ok {
+                    succeeded += 1;
+                }
+            }
+            if succeeded == 0 {
+                return Err(CoreError::Transport(
+                    "failed to restore macOS system proxy on all interfaces".into(),
+                ));
+            }
+            Ok(())
+        }
+
+        fn is_enabled(&self) -> Result<bool, CoreError> {
+            for svc in list_active_services()? {
+                if let Ok(raw) = run_ns(&["-getwebproxy", &svc]) {
+                    let (en, _, _) = parse_kv_proxy(&raw);
+                    if en {
+                        return Ok(true);
+                    }
+                }
+            }
+            Ok(false)
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod os_impl {
+    use super::*;
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+        KEY_READ, KEY_WRITE, REG_DWORD, REG_SZ,
+    };
+
+    const SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(Some(0)).collect()
+    }
+
+    fn read_dword(hkey: HKEY, name: &str) -> u32 {
+        let wname = to_wide(name);
+        let mut val = 0u32;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let mut kind = 0u32;
+        let rc = unsafe {
+            RegQueryValueExW(
+                hkey,
+                wname.as_ptr(),
+                std::ptr::null_mut(),
+                &mut kind,
+                (&mut val as *mut u32).cast(),
+                &mut size,
+            )
+        };
+        if rc == ERROR_SUCCESS as i32 && kind == REG_DWORD {
+            val
+        } else {
+            0
+        }
+    }
+
+    fn read_sz(hkey: HKEY, name: &str) -> String {
+        let wname = to_wide(name);
+        let mut buf = vec![0u16; 1024];
+        let mut size = (buf.len() * 2) as u32;
+        let mut kind = 0u32;
+        let rc = unsafe {
+            RegQueryValueExW(
+                hkey,
+                wname.as_ptr(),
+                std::ptr::null_mut(),
+                &mut kind,
+                buf.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        if rc == ERROR_SUCCESS as i32 && kind == REG_SZ {
+            let len = (size as usize / 2).saturating_sub(1);
+            String::from_utf16_lossy(&buf[..len])
+        } else {
+            String::new()
+        }
+    }
+
+    fn write_dword(hkey: HKEY, name: &str, val: u32) -> Result<(), CoreError> {
+        let wname = to_wide(name);
+        let rc = unsafe {
+            RegSetValueExW(
+                hkey,
+                wname.as_ptr(),
+                0,
+                REG_DWORD,
+                (&val as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            )
+        };
+        if rc != ERROR_SUCCESS as i32 {
+            return Err(CoreError::Transport(format!(
+                "RegSetValueExW({name}) failed with {rc}"
+            )));
+        }
+        Ok(())
+    }
+
+    fn write_sz(hkey: HKEY, name: &str, val: &str) -> Result<(), CoreError> {
+        let wname = to_wide(name);
+        let wval = to_wide(val);
+        let rc = unsafe {
+            RegSetValueExW(
+                hkey,
+                wname.as_ptr(),
+                0,
+                REG_SZ,
+                wval.as_ptr().cast(),
+                (wval.len() * 2) as u32,
+            )
+        };
+        if rc != ERROR_SUCCESS as i32 {
+            return Err(CoreError::Transport(format!(
+                "RegSetValueExW({name}) failed with {rc}"
+            )));
+        }
+        Ok(())
+    }
+
+    impl SystemProxyDriver for OsSystemProxyDriver {
+        fn capture_snapshot(&self) -> Result<Vec<NicProxySnapshot>, CoreError> {
+            let wsub = to_wide(SUBKEY);
+            let mut hkey: HKEY = std::ptr::null_mut();
+            let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wsub.as_ptr(), 0, KEY_READ, &mut hkey) };
+            if rc != ERROR_SUCCESS as i32 {
+                return Ok(Vec::new());
+            }
+            let enabled = read_dword(hkey, "ProxyEnable") != 0;
+            let server = read_sz(hkey, "ProxyServer");
+            let bypass_raw = read_sz(hkey, "ProxyOverride");
+            unsafe { RegCloseKey(hkey) };
+
+            let (host, port) = server
+                .rsplit_once(':')
+                .map(|(h, p)| (h.to_string(), p.parse::<u16>().unwrap_or(0)))
+                .unwrap_or((server, 0));
+            let bypass_domains = bypass_raw
+                .split(';')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .collect();
+
+            Ok(vec![NicProxySnapshot {
+                interface_name: "HKCU-InternetSettings".into(),
+                http_enabled: enabled,
+                http_server: host,
+                http_port: port,
+                https_enabled: false,
+                https_server: String::new(),
+                https_port: 0,
+                socks_enabled: false,
+                socks_server: String::new(),
+                socks_port: 0,
+                bypass_domains,
+            }])
+        }
+
+        fn apply_proxy(&self, host: &str, port: u16, bypass: &[String]) -> Result<(), CoreError> {
+            let wsub = to_wide(SUBKEY);
+            let mut hkey: HKEY = std::ptr::null_mut();
+            let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wsub.as_ptr(), 0, KEY_WRITE, &mut hkey) };
+            if rc != ERROR_SUCCESS as i32 {
+                return Err(CoreError::Transport(format!("RegOpenKeyExW failed: {rc}")));
+            }
+            let server = format!("{host}:{port}");
+            let override_str = bypass.join(";");
+            let res = (|| {
+                write_dword(hkey, "ProxyEnable", 1)?;
+                write_sz(hkey, "ProxyServer", &server)?;
+                write_sz(hkey, "ProxyOverride", &override_str)?;
+                Ok(())
+            })();
+            unsafe { RegCloseKey(hkey) };
+            res
+        }
+
+        fn restore_snapshot(&self, snapshot: &[NicProxySnapshot]) -> Result<(), CoreError> {
+            let wsub = to_wide(SUBKEY);
+            let mut hkey: HKEY = std::ptr::null_mut();
+            let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wsub.as_ptr(), 0, KEY_WRITE, &mut hkey) };
+            if rc != ERROR_SUCCESS as i32 {
+                return Err(CoreError::Transport(format!("RegOpenKeyExW failed: {rc}")));
+            }
+            let res = if let Some(nic) = snapshot.first() {
+                write_dword(hkey, "ProxyEnable", u32::from(nic.http_enabled))?;
+                let server = if !nic.http_server.is_empty() && nic.http_port > 0 {
+                    format!("{}:{}", nic.http_server, nic.http_port)
+                } else {
+                    String::new()
+                };
+                write_sz(hkey, "ProxyServer", &server)?;
+                write_sz(hkey, "ProxyOverride", &nic.bypass_domains.join(";"))
+            } else {
+                write_dword(hkey, "ProxyEnable", 0)
+            };
+            unsafe { RegCloseKey(hkey) };
+            res
+        }
+
+        fn is_enabled(&self) -> Result<bool, CoreError> {
+            let snap = self.capture_snapshot()?;
+            Ok(snap.first().is_some_and(|n| n.http_enabled))
+        }
+    }
+}
+
+#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+mod os_impl {
+    use super::*;
+    use std::process::Command;
+
+    impl SystemProxyDriver for OsSystemProxyDriver {
+        fn needs_shell_export_fallback(&self) -> bool {
+            matches!(
+                OsSystemProxyDriver::detect_linux_desktop(),
+                LinuxDesktopProxyKind::TilingWmFallback
+            )
+        }
+
+        fn capture_snapshot(&self) -> Result<Vec<NicProxySnapshot>, CoreError> {
+            match OsSystemProxyDriver::detect_linux_desktop() {
+                LinuxDesktopProxyKind::Gnome => {
+                    let mode = Command::new("gsettings")
+                        .args(["get", "org.gnome.system.proxy", "mode"])
+                        .output()
+                        .ok()
+                        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                        .unwrap_or_default();
+                    let enabled = mode.contains("manual");
+                    Ok(vec![NicProxySnapshot {
+                        interface_name: "gnome-proxy".into(),
+                        http_enabled: enabled,
+                        http_server: String::new(),
+                        http_port: 0,
+                        https_enabled: enabled,
+                        https_server: String::new(),
+                        https_port: 0,
+                        socks_enabled: enabled,
+                        socks_server: String::new(),
+                        socks_port: 0,
+                        bypass_domains: Vec::new(),
+                    }])
+                }
+                LinuxDesktopProxyKind::Kde => Ok(vec![NicProxySnapshot {
+                    interface_name: "kde-kioslaverc".into(),
+                    http_enabled: false,
+                    http_server: String::new(),
+                    http_port: 0,
+                    https_enabled: false,
+                    https_server: String::new(),
+                    https_port: 0,
+                    socks_enabled: false,
+                    socks_server: String::new(),
+                    socks_port: 0,
+                    bypass_domains: Vec::new(),
+                }]),
+                LinuxDesktopProxyKind::TilingWmFallback => Ok(Vec::new()),
+            }
+        }
+
+        fn apply_proxy(&self, host: &str, port: u16, bypass: &[String]) -> Result<(), CoreError> {
+            match OsSystemProxyDriver::detect_linux_desktop() {
+                LinuxDesktopProxyKind::Gnome => {
+                    let port_str = port.to_string();
+                    let _ = Command::new("gsettings")
+                        .args(["set", "org.gnome.system.proxy", "mode", "manual"])
+                        .status();
+                    let _ = Command::new("gsettings")
+                        .args(["set", "org.gnome.system.proxy.http", "host", host])
+                        .status();
+                    let _ = Command::new("gsettings")
+                        .args(["set", "org.gnome.system.proxy.http", "port", &port_str])
+                        .status();
+                    let _ = Command::new("gsettings")
+                        .args(["set", "org.gnome.system.proxy.https", "host", host])
+                        .status();
+                    let _ = Command::new("gsettings")
+                        .args(["set", "org.gnome.system.proxy.https", "port", &port_str])
+                        .status();
+                    let _ = Command::new("gsettings")
+                        .args(["set", "org.gnome.system.proxy.socks", "host", host])
+                        .status();
+                    let _ = Command::new("gsettings")
+                        .args(["set", "org.gnome.system.proxy.socks", "port", &port_str])
+                        .status();
+                    if !bypass.is_empty() {
+                        let list = format!(
+                            "[{}]",
+                            bypass
+                                .iter()
+                                .map(|b| format!("'{b}'"))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        );
+                        let _ = Command::new("gsettings")
+                            .args(["set", "org.gnome.system.proxy", "ignore-hosts", &list])
+                            .status();
+                    }
+                    Ok(())
+                }
+                LinuxDesktopProxyKind::Kde => {
+                    let tool = if Command::new("kwriteconfig6").arg("--version").output().is_ok() {
+                        "kwriteconfig6"
+                    } else {
+                        "kwriteconfig5"
+                    };
+                    let url = format!("http://{host}:{port}");
+                    let _ = Command::new(tool)
+                        .args(["--file", "kioslaverc", "--group", "Proxy Settings", "--key", "ProxyType", "1"])
+                        .status();
+                    let _ = Command::new(tool)
+                        .args(["--file", "kioslaverc", "--group", "Proxy Settings", "--key", "httpProxy", &url])
+                        .status();
+                    let _ = Command::new(tool)
+                        .args(["--file", "kioslaverc", "--group", "Proxy Settings", "--key", "httpsProxy", &url])
+                        .status();
+                    Ok(())
+                }
+                LinuxDesktopProxyKind::TilingWmFallback => Ok(()),
+            }
+        }
+
+        fn restore_snapshot(&self, snapshot: &[NicProxySnapshot]) -> Result<(), CoreError> {
+            match OsSystemProxyDriver::detect_linux_desktop() {
+                LinuxDesktopProxyKind::Gnome => {
+                    let mode = if snapshot.first().is_some_and(|n| n.http_enabled) {
+                        "manual"
+                    } else {
+                        "none"
+                    };
+                    let _ = Command::new("gsettings")
+                        .args(["set", "org.gnome.system.proxy", "mode", mode])
+                        .status();
+                    Ok(())
+                }
+                LinuxDesktopProxyKind::Kde => {
+                    let tool = if Command::new("kwriteconfig6").arg("--version").output().is_ok() {
+                        "kwriteconfig6"
+                    } else {
+                        "kwriteconfig5"
+                    };
+                    let _ = Command::new(tool)
+                        .args(["--file", "kioslaverc", "--group", "Proxy Settings", "--key", "ProxyType", "0"])
+                        .status();
+                    Ok(())
+                }
+                LinuxDesktopProxyKind::TilingWmFallback => Ok(()),
+            }
+        }
+
+        fn is_enabled(&self) -> Result<bool, CoreError> {
+            Ok(self
+                .capture_snapshot()?
+                .first()
+                .is_some_and(|n| n.http_enabled))
+        }
+    }
+}

@@ -1,0 +1,80 @@
+use gpui::{actions, App, KeyBinding};
+
+actions!(
+    rclash,
+    [
+        ToggleCommandPalette,
+        ToggleSidebar,
+        NavigateHome,
+        NavigateProxies,
+        NavigateProfiles,
+        NavigateConnections,
+        NavigateRules,
+        NavigateLogs,
+        NavigateSettings,
+        OpenMainWindow,
+        OpenSettings,
+        ToggleProxyPower,
+        SetModeRule,
+        SetModeGlobal,
+        SetModeDirect,
+        ToggleSystemProxy,
+        ToggleTun,
+        RefreshProxies,
+        CopyShellProxy,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
+        HideApp,
+        HideOthers,
+        ShowAll,
+        MinimizeWindow,
+        ZoomWindow,
+        OpenConfigDir,
+        OpenDataDir,
+        QuitApp,
+        CloseWindow,
+    ]
+);
+
+pub fn bind_default_keys(cx: &mut App) {
+    macro_rules! shortcut {
+        ($key:literal) => {
+            if cfg!(target_os = "macos") {
+                concat!("cmd-", $key)
+            } else {
+                concat!("secondary-", $key)
+            }
+        };
+    }
+
+    let mut bindings = vec![
+        KeyBinding::new(shortcut!("k"), ToggleCommandPalette, None),
+        KeyBinding::new(shortcut!("b"), ToggleSidebar, None),
+        KeyBinding::new(shortcut!("1"), NavigateHome, None),
+        KeyBinding::new(shortcut!("2"), NavigateProxies, None),
+        KeyBinding::new(shortcut!("3"), NavigateProfiles, None),
+        KeyBinding::new(shortcut!("4"), NavigateConnections, None),
+        KeyBinding::new(shortcut!("5"), NavigateRules, None),
+        KeyBinding::new(shortcut!("6"), NavigateLogs, None),
+        KeyBinding::new(shortcut!("7"), NavigateSettings, None),
+        KeyBinding::new(shortcut!(","), OpenSettings, None),
+        KeyBinding::new(shortcut!("r"), RefreshProxies, None),
+        KeyBinding::new(shortcut!("shift-p"), ToggleProxyPower, None),
+        KeyBinding::new(shortcut!("="), ZoomIn, None),
+        KeyBinding::new(shortcut!("-"), ZoomOut, None),
+        KeyBinding::new(shortcut!("0"), ZoomReset, None),
+        KeyBinding::new(shortcut!("q"), QuitApp, None),
+        KeyBinding::new(shortcut!("w"), CloseWindow, None),
+    ];
+
+    if cfg!(target_os = "macos") {
+        bindings.extend([
+            KeyBinding::new("cmd-h", HideApp, None),
+            KeyBinding::new("cmd-alt-h", HideOthers, None),
+            KeyBinding::new("cmd-m", MinimizeWindow, None),
+        ]);
+    }
+
+    cx.bind_keys(bindings);
+}

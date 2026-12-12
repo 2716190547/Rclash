@@ -1,0 +1,486 @@
+use gpui::{point, px, Decorations, TitlebarOptions, Window, WindowDecorations};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub const DEFAULT_UI_FONT: &str = ".SystemUIFont";
+
+pub const DEFAULT_MONO_FONT: &str = if cfg!(target_os = "macos") {
+    ".AppleSystemUIFontMonospaced"
+} else if cfg!(target_os = "windows") {
+    "Consolas"
+} else {
+    "DejaVu Sans Mono"
+};
+
+pub const SHORTCUT_MODIFIER: &str = if cfg!(target_os = "macos") {
+    "cmd"
+} else {
+    "secondary"
+};
+
+pub const MODIFIER_SYMBOL: &str = if cfg!(target_os = "macos") {
+    "⌘"
+} else {
+    "Ctrl+"
+};
+
+pub fn shortcut_hint(key: &str) -> String {
+    format!("{MODIFIER_SYMBOL}{key}")
+}
+
+pub fn titlebar_options(title: &str, traffic_light_y: f32) -> Option<TitlebarOptions> {
+    if cfg!(target_os = "macos") {
+        Some(TitlebarOptions {
+            title: Some(title.to_string().into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(14.), px(traffic_light_y))),
+        })
+    } else if cfg!(target_os = "windows") {
+        Some(TitlebarOptions {
+            title: Some(title.to_string().into()),
+            appears_transparent: true,
+            traffic_light_position: None,
+        })
+    } else {
+        None
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn compact_traffic_lights(window: &Window) {
+    use objc2_app_kit::{NSView, NSWindowButton};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    if window.is_fullscreen() {
+        return;
+    }
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return;
+    };
+    // SAFETY: GPUI lends the live NSView on the main thread for this callback.
+    let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+    let Some(native) = view.window() else {
+        return;
+    };
+    let [Some(close), Some(minimize), Some(zoom)] = [
+        NSWindowButton::CloseButton,
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ]
+    .map(|kind| native.standardWindowButton(kind)) else {
+        return;
+    };
+
+    // GPUI preserves the spacing between the live buttons on subsequent layouts.
+    let frame = close.frame();
+    let step = frame.size.width + f64::from(crate::tokens::MACOS_TRAFFIC_LIGHT_GAP);
+    let mut origin = frame.origin;
+    for button in [minimize, zoom] {
+        origin.x += step;
+        if button.frame().origin != origin {
+            button.setFrameOrigin(origin);
+        }
+    }
+}
+
+pub fn window_decorations() -> Option<WindowDecorations> {
+    if cfg!(any(target_os = "macos", target_os = "windows")) {
+        None
+    } else {
+        Some(WindowDecorations::Server)
+    }
+}
+
+pub fn should_render_client_window_controls(
+    is_macos: bool,
+    is_windows: bool,
+    decorations: Decorations,
+    is_fullscreen: bool,
+) -> bool {
+    if is_fullscreen || is_macos {
+        return false;
+    }
+    is_windows || matches!(decorations, Decorations::Client { .. })
+}
+
+pub fn window_uses_client_controls(window: &Window) -> bool {
+    should_render_client_window_controls(
+        cfg!(target_os = "macos"),
+        cfg!(target_os = "windows"),
+        window.window_decorations(),
+        window.is_fullscreen(),
+    )
+}
+
+static SCREEN_ASLEEP: AtomicBool = AtomicBool::new(false);
+
+pub fn is_screen_asleep() -> bool {
+    SCREEN_ASLEEP.load(Ordering::Relaxed)
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unexpected_cfgs)]
+pub fn set_dock_policy(hide_dock: bool) {
+    use cocoa::appkit::{NSApplication, NSApplicationActivationPolicy};
+    use cocoa::base::{nil, YES};
+    unsafe {
+        let app = NSApplication::sharedApplication(nil);
+        let policy = if hide_dock {
+            NSApplicationActivationPolicy::NSApplicationActivationPolicyAccessory
+        } else {
+            NSApplicationActivationPolicy::NSApplicationActivationPolicyRegular
+        };
+        app.setActivationPolicy_(policy);
+        if !hide_dock {
+            app.activateIgnoringOtherApps_(YES);
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn set_dock_policy(_hide_dock: bool) {}
+
+/// Hints the OS allocator to release unused resident pages back to the kernel when entering lightweight mode.
+#[cfg(target_os = "macos")]
+pub fn reclaim_memory() {
+    extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+    }
+    unsafe {
+        let _ = malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn reclaim_memory() {}
+
+#[cfg(target_os = "macos")]
+#[allow(unexpected_cfgs)]
+pub fn install_screen_sleep_observer() {
+    use cocoa::base::{id, nil};
+    use cocoa::foundation::NSString;
+    use objc::declare::ClassDecl;
+    use objc::runtime::{Object, Sel};
+    use objc::{class, msg_send, sel, sel_impl};
+    use std::sync::Once;
+
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| unsafe {
+        let superclass = class!(NSObject);
+        if let Some(mut decl) = ClassDecl::new("RclashScreenObserver", superclass) {
+            extern "C" fn on_sleep(_this: &Object, _sel: Sel, _notif: id) {
+                SCREEN_ASLEEP.store(true, Ordering::Relaxed);
+            }
+            extern "C" fn on_wake(_this: &Object, _sel: Sel, _notif: id) {
+                SCREEN_ASLEEP.store(false, Ordering::Relaxed);
+            }
+            decl.add_method(
+                sel!(onScreenSleep:),
+                on_sleep as extern "C" fn(&Object, Sel, id),
+            );
+            decl.add_method(
+                sel!(onScreenWake:),
+                on_wake as extern "C" fn(&Object, Sel, id),
+            );
+            let cls = decl.register();
+            let observer: id = msg_send![cls, new];
+            let ws: id = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let nc: id = msg_send![ws, notificationCenter];
+            let sleep_name = NSString::alloc(nil).init_str("NSWorkspaceScreensDidSleepNotification");
+            let wake_name = NSString::alloc(nil).init_str("NSWorkspaceScreensDidWakeNotification");
+            let _: () = msg_send![
+                nc,
+                addObserver: observer
+                selector: sel!(onScreenSleep:)
+                name: sleep_name
+                object: nil
+            ];
+            let _: () = msg_send![
+                nc,
+                addObserver: observer
+                selector: sel!(onScreenWake:)
+                name: wake_name
+                object: nil
+            ];
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn install_screen_sleep_observer() {}
+
+/// Opens a directory or file in the OS file manager, creating the directory if needed.
+pub fn open_path_in_file_manager(path: &std::path::Path) {
+    let _ = std::fs::create_dir_all(path);
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(path).spawn();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer").arg(path).spawn();
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+    }
+}
+
+/// Detects the primary outbound LAN IPv4/IPv6 address without transmitting any packets.
+pub fn detect_lan_ip() -> Option<String> {
+    let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("8.8.8.8:80").ok()?;
+    let ip = sock.local_addr().ok()?.ip();
+    if ip.is_loopback() || ip.is_unspecified() {
+        return None;
+    }
+    Some(ip.to_string())
+}
+
+/// Returns the current process resident set size (RSS) in bytes.
+pub fn current_process_rss_bytes() -> u64 {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        #[repr(C)]
+        struct MachTaskBasicInfo {
+            virtual_size: u64,
+            resident_size: u64,
+            resident_size_max: u64,
+            user_time: [u32; 2],
+            system_time: [u32; 2],
+            policy: i32,
+            suspend_count: i32,
+        }
+        extern "C" {
+            static mach_task_self_: u32;
+            fn task_info(
+                target_task: u32,
+                flavor: u32,
+                task_info_out: *mut MachTaskBasicInfo,
+                task_info_outCnt: *mut u32,
+            ) -> i32;
+        }
+        const MACH_TASK_BASIC_INFO: u32 = 20;
+        let mut info = std::mem::zeroed::<MachTaskBasicInfo>();
+        let mut count = (std::mem::size_of::<MachTaskBasicInfo>() / std::mem::size_of::<u32>()) as u32;
+        let kr = task_info(
+            mach_task_self_,
+            MACH_TASK_BASIC_INFO,
+            &mut info,
+            &mut count,
+        );
+        if kr == 0 {
+            info.resident_size
+        } else {
+            0
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(statm) = std::fs::read_to_string("/proc/self/statm") {
+            if let Some(pages) = statm
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.parse::<u64>().ok())
+            {
+                return pages.saturating_mul(4096);
+            }
+        }
+        0
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        0
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_launch_agent_path() -> Option<std::path::PathBuf> {
+    dirs::home_dir().map(|home| {
+        home.join("Library")
+            .join("LaunchAgents")
+            .join("io.rclash.desktop.plist")
+    })
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn xml_escape(input: &str) -> String {
+    input
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn build_macos_launch_agent_plist(exe_path: &std::path::Path) -> String {
+    let escaped = xml_escape(&exe_path.display().to_string());
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>io.rclash.desktop</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{escaped}</string>
+        <string>--autostart</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <false/>
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+</dict>
+</plist>
+"#
+    )
+}
+
+#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+fn linux_autostart_desktop_path() -> Option<std::path::PathBuf> {
+    dirs::config_dir().map(|dir| dir.join("autostart").join("rclash.desktop"))
+}
+
+pub fn is_launch_at_login_enabled() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        macos_launch_agent_path().is_some_and(|p| p.exists())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                "Rclash",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .is_ok_and(|out| out.status.success())
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        linux_autostart_desktop_path().is_some_and(|p| p.exists())
+    }
+}
+
+pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let path = macos_launch_agent_path()
+            .ok_or_else(|| "Unable to resolve user LaunchAgents directory".to_string())?;
+        if enabled {
+            let exe = std::env::current_exe()
+                .map_err(|e| format!("Failed to resolve executable path: {e}"))?;
+            let plist = build_macos_launch_agent_plist(&exe);
+            rclash_core::config::write_atomic_secure(&path, plist.as_bytes())
+                .map_err(|e| format!("Failed to write LaunchAgent plist: {e}"))?;
+        } else if path.exists() {
+            std::fs::remove_file(&path)
+                .map_err(|e| format!("Failed to remove LaunchAgent plist: {e}"))?;
+        }
+        Ok(())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if enabled {
+            let exe = std::env::current_exe()
+                .map_err(|e| format!("Failed to resolve executable path: {e}"))?;
+            let cmd_val = format!("\"{}\" --autostart", exe.display());
+            let out = std::process::Command::new("reg")
+                .args([
+                    "add",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "Rclash",
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &cmd_val,
+                    "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("Failed to run reg.exe: {e}"))?;
+            if !out.status.success() {
+                return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+            }
+        } else {
+            let out = std::process::Command::new("reg")
+                .args([
+                    "delete",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "Rclash",
+                    "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("Failed to run reg.exe: {e}"))?;
+            if !out.status.success() && is_launch_at_login_enabled() {
+                return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+            }
+        }
+        Ok(())
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        let path = linux_autostart_desktop_path()
+            .ok_or_else(|| "Unable to resolve XDG autostart directory".to_string())?;
+        if enabled {
+            let exe = std::env::current_exe()
+                .map_err(|e| format!("Failed to resolve executable path: {e}"))?;
+            let desktop = format!(
+                "[Desktop Entry]\nType=Application\nName=Rclash\nExec=\"{}\" --autostart\nX-GNOME-Autostart-enabled=true\n",
+                exe.display()
+            );
+            rclash_core::config::write_atomic_secure(&path, desktop.as_bytes())
+                .map_err(|e| format!("Failed to write autostart desktop entry: {e}"))?;
+        } else if path.exists() {
+            std::fs::remove_file(&path)
+                .map_err(|e| format!("Failed to remove autostart desktop entry: {e}"))?;
+        }
+        Ok(())
+    }
+}
+
+/// Refreshes the OS autostart entry on launch if Launch at Login is enabled,
+/// keeping the target binary path accurate across app upgrades/moves.
+pub fn sync_launch_at_login_if_enabled(enabled: bool) {
+    if enabled {
+        let _ = set_launch_at_login(true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{build_macos_launch_agent_plist, current_process_rss_bytes};
+    use std::path::Path;
+
+    #[test]
+    fn rss_bytes_nonzero_on_unix() {
+        if cfg!(any(target_os = "macos", target_os = "linux")) {
+            assert!(current_process_rss_bytes() > 0);
+        }
+    }
+
+    #[test]
+    fn macos_launch_agent_plist_escapes_path_and_sets_autostart_arg() {
+        let plist = build_macos_launch_agent_plist(Path::new(
+            "/Applications/R&D/Rclash.app/Contents/MacOS/rclash_app",
+        ));
+        assert!(plist.contains("io.rclash.desktop"));
+        assert!(plist.contains("/Applications/R&amp;D/Rclash.app/Contents/MacOS/rclash_app"));
+        assert!(plist.contains("<string>--autostart</string>"));
+        assert!(plist.contains("<key>RunAtLoad</key>"));
+    }
+}

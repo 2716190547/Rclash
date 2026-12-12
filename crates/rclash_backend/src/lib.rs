@@ -1,0 +1,71 @@
+pub mod client;
+pub mod core_supervisor;
+pub mod diff;
+pub mod discovery;
+pub mod external_backend;
+pub mod geodb;
+pub mod importer;
+pub mod override_pipeline;
+pub mod retry;
+pub mod script_engine;
+pub mod storage;
+pub mod streams;
+pub mod subscription;
+pub mod sysproxy;
+pub mod transport;
+pub mod tun_service;
+
+pub use client::MihomoClient;
+pub use core_supervisor::{
+    current_target_os_arch, detect_active_tun_collision, detect_active_verge_controller,
+    detect_collisions, install_core_binary, install_core_binary_for_engine,
+    managed_controller_endpoint, parse_macos_tun_collision_from_netstat, resolve_core_binary,
+    resolve_core_binary_for_engine, resolve_core_binary_with_context,
+    resolve_core_binary_with_context_for_engine, rust_target_triple_for_os_arch,
+    select_release_asset, select_release_asset_for_engine, sha256_file, verify_and_extract_archive,
+    verify_and_extract_archive_for_engine, verify_sha256_file, CollisionKind, CollisionReport,
+    CoreBinarySource, CoreReleaseAsset, CoreReleaseManager, CoreSupervisor, ManagedCoreBackend,
+    ManagedCoreConfig, ManagedRuntimeHandle, ResolvedCoreBinary,
+};
+#[cfg(unix)]
+pub use core_supervisor::verge_controller_socket_candidates;
+pub use diff::{
+    compute_yaml_diff, compute_yaml_diff_async, DiffPreview, MAX_PREVIEW_HUNKS,
+    MAX_SYNC_DIFF_BYTES, MAX_SYNC_DIFF_LINES,
+};
+pub use discovery::{default_discovery_candidates, discover_local_endpoints, probe_endpoint};
+pub use external_backend::{ExternalCoreBackend, StreamPlan, StreamViewMode};
+pub use geodb::{GeoDbAssetSpec, GeoDbFileStatus, GeoDbManager, GEODB_ASSETS};
+pub use importer::{
+    default_clash_verge_dirs, ClashVergeImporter, ImportReport, ImportedCoreSettings,
+    SkippedImportItem,
+};
+pub use override_pipeline::{
+    apply_yaml_merge, ConcordCliValidator, ConfigValidator, MihomoCliValidator, OverridePipeline,
+    PipelineOutcome, RuntimeInjection, YamlSyntaxValidator,
+};
+pub use script_engine::{discover_runner_binary, SubprocessScriptEngine};
+pub use storage::ProfileStore;
+pub use streams::{
+    batch_logs_stream, filter_rules_indices, throttle_connections_stream, ConnectionsTracker,
+    CONNECTIONS_THROTTLE_MS, LOGS_THROTTLE_MS, SEARCH_DEBOUNCE_MS,
+};
+pub use subscription::{
+    fetch_url, probe_url_via_proxy, FetchRoute, HttpFetchResponse, ProxyProbeOutcome,
+    SubscriptionFetchResult, SubscriptionFetcher,
+};
+pub use sysproxy::{
+    collect_proxy_env_conflicts, detect_proxy_env_conflicts, format_proxy_env_conflict_summary,
+    shell_proxy_export_snippet, CrashSafeSystemProxy, DirtyLockRecord, LinuxDesktopProxyKind,
+    NicProxySnapshot, OsSystemProxyDriver, ProxyEnvConflict, ProxyEnvSource, RecoveryOutcome,
+    SystemProxyBackup, SystemProxyDriver,
+};
+pub use transport::MihomoTransport;
+pub use tun_service::{
+    applescript_escape, is_path_on_nosuid_mount, linux_setcap_command, service_install_command,
+    service_install_command_for_engine, service_sync_core_command, service_sync_mihomo_command,
+    service_uninstall_command, sh_single_quote, trusted_service_bin_dir,
+    trusted_service_core_path, trusted_service_mihomo_path, DualTrackTunManager,
+    ServiceClientRequest, ServiceClientResponse, ServiceIpcClient, ServiceStartedSession,
+    TunTrackStatus, DEFAULT_SERVICE_UNIX_SOCKET, DEFAULT_SERVICE_WINDOWS_PIPE, LINUX_MIHOMO_CAPS,
+};

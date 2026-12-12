@@ -1,0 +1,847 @@
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
+
+/// Deserializes JSON `null` as `T::default()` for resilient Mihomo API parsing.
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoreEndpoint {
+    pub id: String,
+    pub name: String,
+    pub transport: EndpointTransport,
+    pub secret: Option<String>,
+    #[serde(default)]
+    pub is_auto_discovered: bool,
+    #[serde(default)]
+    pub is_verge_managed: bool,
+    #[serde(default)]
+    pub allow_runtime_config_patch: Option<bool>,
+}
+
+impl CoreEndpoint {
+    pub fn short_label(&self) -> String {
+        if !self.name.trim().is_empty() {
+            return self.name.clone();
+        }
+        match &self.transport {
+            EndpointTransport::Http { base_url, .. } => base_url.clone(),
+            EndpointTransport::UnixSocket { path } => path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("unix.sock")
+                .to_string(),
+            EndpointTransport::NamedPipe { path } => path.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EndpointTransport {
+    Http {
+        base_url: String,
+        #[serde(default)]
+        tls_mode: TlsMode,
+    },
+    UnixSocket {
+        path: PathBuf,
+    },
+    NamedPipe {
+        path: String,
+    },
+}
+
+impl EndpointTransport {
+    /// Returns true iff the endpoint is an HTTP/HTTPS controller on a non-loopback host.
+    pub fn is_remote(&self) -> bool {
+        match self {
+            EndpointTransport::UnixSocket { .. } | EndpointTransport::NamedPipe { .. } => false,
+            EndpointTransport::Http { base_url, .. } => {
+                let without_scheme = base_url
+                    .split_once("://")
+                    .map(|(_, rest)| rest)
+                    .unwrap_or(base_url);
+                let host_port = without_scheme.split('/').next().unwrap_or(without_scheme);
+                let host = if let Some(rest) = host_port.strip_prefix('[') {
+                    rest.split(']').next().unwrap_or(rest)
+                } else {
+                    host_port.split(':').next().unwrap_or(host_port)
+                };
+                !matches!(
+                    host.to_ascii_lowercase().as_str(),
+                    "127.0.0.1" | "localhost" | "::1" | ""
+                )
+            }
+        }
+    }
+
+    pub fn transport_badge(&self) -> &'static str {
+        match self {
+            EndpointTransport::Http { base_url, .. } => {
+                if base_url.to_ascii_lowercase().starts_with("https://") {
+                    "HTTPS"
+                } else {
+                    "HTTP"
+                }
+            }
+            EndpointTransport::UnixSocket { .. } => "UDS",
+            EndpointTransport::NamedPipe { .. } => "Pipe",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum TlsMode {
+    #[default]
+    SystemRoots,
+    CustomCaPem {
+        pem_path: PathBuf,
+    },
+    InsecureLan,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EndpointDiscoveryState {
+    Ready { version: CoreVersion },
+    RequiresSecret,
+    Unreachable { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveredEndpoint {
+    pub endpoint: CoreEndpoint,
+    pub state: EndpointDiscoveryState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum EndpointHealth {
+    Connected,
+    Reconnecting,
+    RequiresSecret,
+    #[default]
+    Disconnected,
+    Error(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum RoutingMode {
+    #[default]
+    Rule,
+    Global,
+    Direct,
+}
+
+impl RoutingMode {
+    pub const ALL: [RoutingMode; 3] = [RoutingMode::Rule, RoutingMode::Global, RoutingMode::Direct];
+
+    /// Wire representation expected by Mihomo `PATCH /configs`.
+    pub fn as_mihomo_str(self) -> &'static str {
+        match self {
+            RoutingMode::Rule => "rule",
+            RoutingMode::Global => "global",
+            RoutingMode::Direct => "direct",
+        }
+    }
+}
+
+impl Serialize for RoutingMode {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_mihomo_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for RoutingMode {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        match s.trim().to_ascii_lowercase().as_str() {
+            "rule" => Ok(RoutingMode::Rule),
+            "global" => Ok(RoutingMode::Global),
+            "direct" => Ok(RoutingMode::Direct),
+            other => Err(serde::de::Error::unknown_variant(
+                other,
+                &["rule", "global", "direct"],
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LogLevel {
+    Silent,
+    Error,
+    Warning,
+    #[default]
+    Info,
+    Debug,
+}
+
+impl LogLevel {
+    pub const ALL: [LogLevel; 5] = [
+        LogLevel::Silent,
+        LogLevel::Error,
+        LogLevel::Warning,
+        LogLevel::Info,
+        LogLevel::Debug,
+    ];
+
+    pub fn as_mihomo_str(self) -> &'static str {
+        match self {
+            LogLevel::Silent => "silent",
+            LogLevel::Error => "error",
+            LogLevel::Warning => "warning",
+            LogLevel::Info => "info",
+            LogLevel::Debug => "debug",
+        }
+    }
+}
+
+impl Serialize for LogLevel {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_mihomo_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for LogLevel {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        match s.trim().to_ascii_lowercase().as_str() {
+            "silent" => Ok(LogLevel::Silent),
+            "error" => Ok(LogLevel::Error),
+            "warning" | "warn" => Ok(LogLevel::Warning),
+            "info" => Ok(LogLevel::Info),
+            "debug" | "trace" => Ok(LogLevel::Debug),
+            other => Err(serde::de::Error::unknown_variant(
+                other,
+                &["silent", "error", "warning", "info", "debug"],
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TrafficTakeover {
+    pub system_proxy: bool,
+    pub tun: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CoreVersion {
+    pub meta: bool,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct TunConfig {
+    pub enable: bool,
+    pub device: String,
+    pub stack: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", default)]
+pub struct CoreConfig {
+    pub mixed_port: u16,
+    pub port: u16,
+    pub socks_port: u16,
+    pub allow_lan: bool,
+    pub ipv6: bool,
+    pub mode: RoutingMode,
+    pub log_level: LogLevel,
+    pub tun: Option<TunConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct CoreConfigPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<RoutingMode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_lan: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ipv6: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_level: Option<LogLevel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mixed_port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tun: Option<TunConfigPatch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct TunConfigPatch {
+    pub enable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DelayHistoryEntry {
+    pub time: String,
+    pub delay: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProxyItem {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub proxy_type: String,
+    pub now: Option<String>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub all: Vec<String>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub history: Vec<DelayHistoryEntry>,
+    pub alive: bool,
+    pub udp: bool,
+    pub hidden: bool,
+    pub icon: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProxyGroup {
+    pub name: String,
+    pub group_type: String,
+    pub now: String,
+    pub all: Vec<String>,
+    pub hidden: bool,
+    pub icon: String,
+    pub delay: Option<u32>,
+}
+
+impl ProxyGroup {
+    pub fn is_selector(&self) -> bool {
+        self.group_type.eq_ignore_ascii_case("Selector")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProxyNode {
+    pub name: String,
+    pub node_type: String,
+    pub alive: bool,
+    pub udp: bool,
+    pub delay: Option<u32>,
+    pub history: Vec<DelayHistoryEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProxiesSnapshot {
+    pub groups: Vec<ProxyGroup>,
+    pub nodes: BTreeMap<String, ProxyNode>,
+}
+
+impl ProxiesSnapshot {
+    /// Parses Mihomo `/proxies` JSON map into ordered `ProxyGroup`s and `ProxyNode`s.
+    ///
+    /// Preserves the group ordering defined in `GLOBAL.all` when present, placing `GLOBAL` last.
+    pub fn from_mihomo_map(proxies: BTreeMap<String, ProxyItem>) -> Self {
+        let latest_delay = |history: &[DelayHistoryEntry]| -> Option<u32> {
+            history.last().and_then(|e| if e.delay > 0 { Some(e.delay) } else { None })
+        };
+
+        let mut nodes = BTreeMap::new();
+        let mut group_items = BTreeMap::new();
+
+        for (key, mut item) in proxies {
+            if item.name.is_empty() {
+                item.name = key.clone();
+            }
+            let delay = latest_delay(&item.history);
+            nodes.insert(
+                key.clone(),
+                ProxyNode {
+                    name: item.name.clone(),
+                    node_type: item.proxy_type.clone(),
+                    alive: item.alive,
+                    udp: item.udp,
+                    delay,
+                    history: item.history.clone(),
+                },
+            );
+            if !item.all.is_empty() || item.now.is_some() {
+                group_items.insert(key, item);
+            }
+        }
+
+        let mut ordered_names: Vec<String> = Vec::new();
+        if let Some(global) = group_items.get("GLOBAL") {
+            for candidate in &global.all {
+                if group_items.contains_key(candidate) && candidate != "GLOBAL" {
+                    ordered_names.push(candidate.clone());
+                }
+            }
+        }
+        for name in group_items.keys() {
+            if name != "GLOBAL" && !ordered_names.contains(name) {
+                ordered_names.push(name.clone());
+            }
+        }
+        if group_items.contains_key("GLOBAL") {
+            ordered_names.push("GLOBAL".to_string());
+        }
+
+        let groups = ordered_names
+            .into_iter()
+            .filter_map(|name| {
+                let item = group_items.remove(&name)?;
+                let now = item.now.unwrap_or_default();
+                let delay = nodes
+                    .get(&now)
+                    .and_then(|n| n.delay)
+                    .or_else(|| latest_delay(&item.history));
+                Some(ProxyGroup {
+                    name: item.name,
+                    group_type: item.proxy_type,
+                    now,
+                    all: item.all,
+                    hidden: item.hidden,
+                    icon: item.icon,
+                    delay,
+                })
+            })
+            .collect();
+
+        let mut snapshot = Self { groups, nodes };
+        snapshot.recompute_group_delays();
+        snapshot
+    }
+
+    /// Follows nested group selections (`now`) up to 8 hops with cycle protection.
+    pub fn resolve_group_chain(&self, group_name: &str) -> Vec<String> {
+        let mut chain = vec![group_name.to_string()];
+        let mut visited = HashSet::new();
+        visited.insert(group_name);
+        let mut current = group_name;
+
+        for _ in 0..8 {
+            let Some(group) = self.groups.iter().find(|g| g.name == current) else {
+                break;
+            };
+            let next = group.now.trim();
+            if next.is_empty() || !visited.insert(next) {
+                break;
+            }
+            chain.push(next.to_string());
+            current = next;
+        }
+
+        chain
+    }
+
+    /// Resolves effective latency for a node or nested group, propagating leaf node delays upward.
+    pub fn resolve_node_delay(&self, name: &str) -> Option<u32> {
+        let mut visited = HashSet::new();
+        self.resolve_node_delay_inner(name, &mut visited, 0)
+    }
+
+    fn resolve_node_delay_inner<'a>(
+        &'a self,
+        name: &'a str,
+        visited: &mut HashSet<&'a str>,
+        depth: usize,
+    ) -> Option<u32> {
+        if depth >= 8 || !visited.insert(name) {
+            return None;
+        }
+
+        if let Some(group) = self.groups.iter().find(|g| g.name == name) {
+            let next = group.now.trim();
+            if !next.is_empty() {
+                if let Some(d) = self.resolve_node_delay_inner(next, visited, depth + 1) {
+                    return Some(d);
+                }
+            }
+            return self
+                .nodes
+                .get(name)
+                .and_then(|n| n.delay)
+                .or(group.delay);
+        }
+
+        self.nodes.get(name).and_then(|n| n.delay)
+    }
+
+    /// Recomputes every group's `delay` (and matching node entry) from its resolved leaf node.
+    pub fn recompute_group_delays(&mut self) {
+        let updates: Vec<(String, Option<u32>)> = self
+            .groups
+            .iter()
+            .map(|g| (g.name.clone(), self.resolve_node_delay(&g.name)))
+            .collect();
+
+        for (name, delay) in updates {
+            if let Some(g) = self.groups.iter_mut().find(|g| g.name == name) {
+                g.delay = delay;
+            }
+            if let Some(d) = delay {
+                if let Some(node) = self.nodes.get_mut(&name) {
+                    node.delay = Some(d);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SubscriptionUserinfo {
+    pub upload: u64,
+    pub download: u64,
+    pub total: u64,
+    pub expire: Option<i64>,
+}
+
+impl SubscriptionUserinfo {
+    /// Parses HTTP `Subscription-Userinfo` header (e.g. `upload=123; download=456; total=789; expire=1700000000`).
+    pub fn parse_header(header: &str) -> Option<Self> {
+        let mut info = Self::default();
+        let mut found_any = false;
+        for part in header.split(';') {
+            let trimmed = part.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some((k, v)) = trimmed.split_once('=') {
+                let key = k.trim().to_ascii_lowercase();
+                let val_str = v.trim();
+                match key.as_str() {
+                    "upload" => {
+                        if let Ok(n) = val_str.parse::<u64>() {
+                            info.upload = n;
+                            found_any = true;
+                        }
+                    }
+                    "download" => {
+                        if let Ok(n) = val_str.parse::<u64>() {
+                            info.download = n;
+                            found_any = true;
+                        }
+                    }
+                    "total" => {
+                        if let Ok(n) = val_str.parse::<u64>() {
+                            info.total = n;
+                            found_any = true;
+                        }
+                    }
+                    "expire" => {
+                        if let Ok(n) = val_str.parse::<i64>() {
+                            info.expire = Some(n);
+                            found_any = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        found_any.then_some(info)
+    }
+
+    pub fn used_bytes(&self) -> u64 {
+        self.upload.saturating_add(self.download)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProxyProvider {
+    pub name: String,
+    pub vehicle_type: String,
+    pub updated_at: Option<String>,
+    #[serde(deserialize_with = "null_as_default")]
+    pub proxies: Vec<ProxyItem>,
+    pub subscription_info: Option<SubscriptionUserinfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RuleProvider {
+    pub name: String,
+    pub vehicle_type: String,
+    pub behavior: String,
+    pub updated_at: Option<String>,
+    pub rule_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ConnectionMetadata {
+    pub network: String,
+    #[serde(rename = "type")]
+    pub conn_type: String,
+    #[serde(rename = "sourceIP")]
+    pub source_ip: String,
+    #[serde(rename = "destinationIP")]
+    pub destination_ip: String,
+    pub source_port: String,
+    pub destination_port: String,
+    pub host: String,
+    pub process: String,
+    pub process_path: String,
+    pub remote_destination: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectionRecord {
+    pub id: String,
+    pub metadata: ConnectionMetadata,
+    pub upload: u64,
+    pub download: u64,
+    pub start: String,
+    #[serde(deserialize_with = "null_as_default")]
+    pub chains: Vec<String>,
+    pub rule: String,
+    #[serde(rename = "rulePayload")]
+    pub rule_payload: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ConnectionStatusFilter {
+    #[default]
+    Active,
+    Closed,
+    All,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConnectionSortColumn {
+    Host,
+    Network,
+    Chain,
+    Rule,
+    Upload,
+    Download,
+    Speed,
+    Start,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortDirection {
+    Ascending,
+    Descending,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ConnectionRow {
+    pub record: ConnectionRecord,
+    pub active: bool,
+    pub upload_speed: u64,
+    pub download_speed: u64,
+    pub closed_at_secs: Option<u64>,
+}
+
+impl ConnectionRow {
+    pub fn display_host(&self) -> &str {
+        if !self.record.metadata.host.is_empty() {
+            &self.record.metadata.host
+        } else if !self.record.metadata.destination_ip.is_empty() {
+            &self.record.metadata.destination_ip
+        } else {
+            &self.record.metadata.remote_destination
+        }
+    }
+
+    pub fn total_speed(&self) -> u64 {
+        self.upload_speed.saturating_add(self.download_speed)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ConnectionSnapshot {
+    pub download_total: u64,
+    pub upload_total: u64,
+    #[serde(deserialize_with = "null_as_default")]
+    pub connections: Vec<ConnectionRecord>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ConnectionSummary {
+    pub download_total: u64,
+    pub upload_total: u64,
+    pub active_count: usize,
+}
+
+impl From<&ConnectionSnapshot> for ConnectionSummary {
+    fn from(snap: &ConnectionSnapshot) -> Self {
+        Self {
+            download_total: snap.download_total,
+            upload_total: snap.upload_total,
+            active_count: snap.connections.len(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RuleEntry {
+    #[serde(rename = "type")]
+    pub rule_type: String,
+    pub payload: String,
+    pub proxy: String,
+    pub size: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TrafficSample {
+    pub up: u64,
+    pub down: u64,
+    #[serde(skip_deserializing)]
+    pub timestamp_secs: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MemorySample {
+    pub inuse: u64,
+    pub oslimit: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LogEntry {
+    #[serde(rename = "type")]
+    pub level: LogLevel,
+    pub payload: String,
+    #[serde(skip_deserializing)]
+    pub timestamp_secs: u64,
+}
+
+// Phase 2 forward-compatible metadata models
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ProfileKind {
+    Subscription {
+        url: String,
+        #[serde(default)]
+        update_interval_mins: Option<u64>,
+        #[serde(default)]
+        user_agent: Option<String>,
+        #[serde(default)]
+        userinfo: Option<SubscriptionUserinfo>,
+    },
+    Local {
+        file_name: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    pub kind: ProfileKind,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+    #[serde(default)]
+    pub overrides: Vec<Override>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OverrideKind {
+    YamlMerge,
+    JsScript,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Override {
+    pub id: String,
+    pub name: String,
+    pub kind: OverrideKind,
+    pub file_name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeConfig {
+    pub path: PathBuf,
+    pub profile_id: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_item(name: &str, proxy_type: &str, now: Option<&str>, all: Vec<&str>, delay: Option<u32>) -> ProxyItem {
+        ProxyItem {
+            name: name.to_string(),
+            proxy_type: proxy_type.to_string(),
+            now: now.map(str::to_string),
+            all: all.into_iter().map(str::to_string).collect(),
+            history: delay
+                .map(|d| vec![DelayHistoryEntry { time: String::new(), delay: d }])
+                .unwrap_or_default(),
+            alive: true,
+            udp: true,
+            hidden: false,
+            icon: String::new(),
+        }
+    }
+
+    #[test]
+    fn resolves_nested_group_chain_and_propagates_leaf_delay() {
+        let mut map = BTreeMap::new();
+        map.insert(
+            "Sanmao".to_string(),
+            make_item("Sanmao", "Selector", Some("Auto"), vec!["Auto", "LeafA"], None),
+        );
+        map.insert(
+            "Auto".to_string(),
+            make_item("Auto", "URLTest", Some("LeafA"), vec!["LeafA", "LeafB"], None),
+        );
+        map.insert(
+            "LeafA".to_string(),
+            make_item("LeafA", "Shadowsocks", None, vec![], Some(142)),
+        );
+        map.insert(
+            "LeafB".to_string(),
+            make_item("LeafB", "Shadowsocks", None, vec![], Some(260)),
+        );
+
+        let snapshot = ProxiesSnapshot::from_mihomo_map(map);
+        assert_eq!(
+            snapshot.resolve_group_chain("Sanmao"),
+            vec!["Sanmao", "Auto", "LeafA"]
+        );
+        assert_eq!(snapshot.resolve_node_delay("Sanmao"), Some(142));
+        assert_eq!(snapshot.resolve_node_delay("Auto"), Some(142));
+        let sanmao = snapshot.groups.iter().find(|g| g.name == "Sanmao").unwrap();
+        assert_eq!(sanmao.delay, Some(142));
+    }
+
+    #[test]
+    fn nested_group_resolution_guards_against_cycles() {
+        let mut map = BTreeMap::new();
+        map.insert(
+            "GroupA".to_string(),
+            make_item("GroupA", "Selector", Some("GroupB"), vec!["GroupB"], None),
+        );
+        map.insert(
+            "GroupB".to_string(),
+            make_item("GroupB", "Selector", Some("GroupA"), vec!["GroupA"], None),
+        );
+
+        let snapshot = ProxiesSnapshot::from_mihomo_map(map);
+        assert_eq!(
+            snapshot.resolve_group_chain("GroupA"),
+            vec!["GroupA", "GroupB"]
+        );
+        assert_eq!(snapshot.resolve_node_delay("GroupA"), None);
+    }
+}

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Rclash
+Comment=Cross-platform native Mihomo proxy client
+Exec=rclash_app
+Icon=rclash
+Terminal=false
+Categories=Network;Utility;
+StartupWMClass=rclash_app

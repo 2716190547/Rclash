@@ -1,0 +1,333 @@
+use futures::future::BoxFuture;
+use futures::stream::{self, BoxStream};
+use gpui::{px, size, AppContext as _, TestAppContext};
+use rclash_backend::{
+    compute_yaml_diff, ImportReport, ImportedCoreSettings, PipelineOutcome, ProfileStore,
+    SkippedImportItem,
+};
+use rclash_app::state::{AppStore, EditorTarget, NavPage, ProfilesTab};
+use rclash_app::theme::{self, ThemeColors};
+use rclash_app::views::shell::ShellView;
+use rclash_core::config::{AppPaths, Preferences, CUSTOM_PALETTE_ID};
+use rclash_core::models::{
+    ConnectionMetadata, ConnectionRecord, ConnectionSnapshot, CoreConfig, CoreConfigPatch,
+    CoreEndpoint, CoreVersion, EndpointTransport, LogEntry, LogLevel, MemorySample,
+    ProxiesSnapshot, ProxyProvider, RoutingMode, RuleEntry, RuleProvider, SubscriptionUserinfo,
+    TrafficSample,
+};
+use rclash_core::traits::CoreBackend;
+use rclash_core::{BackendCapabilities, CoreError};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+struct Stage34FakeBackend {
+    endpoint: CoreEndpoint,
+}
+
+impl Stage34FakeBackend {
+    fn new() -> Self {
+        Self {
+            endpoint: CoreEndpoint {
+                id: "fake-s34".into(),
+                name: "Fake Mihomo S34".into(),
+                transport: EndpointTransport::UnixSocket {
+                    path: PathBuf::from("/tmp/fake-s34.sock"),
+                },
+                secret: None,
+                is_auto_discovered: true,
+                is_verge_managed: false,
+                allow_runtime_config_patch: Some(true),
+            },
+        }
+    }
+}
+
+impl CoreBackend for Stage34FakeBackend {
+    fn capabilities(&self) -> BackendCapabilities {
+        BackendCapabilities::default()
+    }
+    fn endpoint(&self) -> Option<&CoreEndpoint> {
+        Some(&self.endpoint)
+    }
+    fn get_version(&self) -> BoxFuture<'_, Result<CoreVersion, CoreError>> {
+        Box::pin(async {
+            Ok(CoreVersion {
+                meta: true,
+                version: "v1.19.34".into(),
+            })
+        })
+    }
+    fn get_configs(&self) -> BoxFuture<'_, Result<CoreConfig, CoreError>> {
+        Box::pin(async { Ok(CoreConfig::default()) })
+    }
+    fn patch_configs(&self, _patch: CoreConfigPatch) -> BoxFuture<'_, Result<(), CoreError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn get_proxies(&self) -> BoxFuture<'_, Result<ProxiesSnapshot, CoreError>> {
+        Box::pin(async { Ok(ProxiesSnapshot::default()) })
+    }
+    fn select_proxy(&self, _g: String, _n: String) -> BoxFuture<'_, Result<(), CoreError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn test_group_delay(
+        &self,
+        _g: String,
+        _u: String,
+        _t: u32,
+    ) -> BoxFuture<'_, Result<BTreeMap<String, u32>, CoreError>> {
+        Box::pin(async { Ok(BTreeMap::new()) })
+    }
+    fn test_proxy_delay(
+        &self,
+        _n: String,
+        _u: String,
+        _t: u32,
+    ) -> BoxFuture<'_, Result<u32, CoreError>> {
+        Box::pin(async { Ok(25) })
+    }
+    fn get_proxy_providers(&self) -> BoxFuture<'_, Result<Vec<ProxyProvider>, CoreError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn refresh_proxy_provider(&self, _n: String) -> BoxFuture<'_, Result<(), CoreError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn get_connections(&self) -> BoxFuture<'_, Result<ConnectionSnapshot, CoreError>> {
+        Box::pin(async { Ok(ConnectionSnapshot::default()) })
+    }
+    fn close_connection(&self, _id: String) -> BoxFuture<'_, Result<(), CoreError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn close_all_connections(&self) -> BoxFuture<'_, Result<(), CoreError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn get_rules(&self) -> BoxFuture<'_, Result<Vec<RuleEntry>, CoreError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn get_rule_providers(&self) -> BoxFuture<'_, Result<Vec<RuleProvider>, CoreError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn refresh_rule_provider(&self, _n: String) -> BoxFuture<'_, Result<(), CoreError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn subscribe_traffic(&self) -> BoxStream<'static, Result<TrafficSample, CoreError>> {
+        Box::pin(stream::empty())
+    }
+    fn subscribe_memory(&self) -> BoxStream<'static, Result<MemorySample, CoreError>> {
+        Box::pin(stream::empty())
+    }
+    fn subscribe_connections(&self) -> BoxStream<'static, Result<ConnectionSnapshot, CoreError>> {
+        Box::pin(stream::empty())
+    }
+    fn subscribe_logs(&self, _level: LogLevel) -> BoxStream<'static, Result<LogEntry, CoreError>> {
+        Box::pin(stream::empty())
+    }
+}
+
+#[gpui::test]
+fn stage3_high_load_connections_rules_logs_and_custom_theme(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths {
+        config_dir: dir.path().join("cfg"),
+        data_dir: dir.path().join("data"),
+    };
+    let backend: Arc<dyn CoreBackend> = Arc::new(Stage34FakeBackend::new());
+
+    let store_entity = cx.update(|cx| {
+        theme::init_components(cx);
+        cx.new(|_| {
+            let mut store = AppStore::new_with_backend(Preferences::default(), paths, backend);
+            store.core_config.mode = RoutingMode::Rule;
+            store
+        })
+    });
+
+    let (_view, window) =
+        cx.add_window_view(|window, cx| ShellView::new(store_entity.clone(), window, cx));
+    window.update(|window, _| {
+        window.resize(size(px(1200.0), px(800.0)));
+    });
+    window.run_until_parked();
+
+    // Populate 1,000 connections, 20,000 rules, and 5,000 logs
+    let conns = ConnectionSnapshot {
+        download_total: 1024 * 1024 * 50,
+        upload_total: 1024 * 1024 * 5,
+        connections: (0..1_000)
+            .map(|i| ConnectionRecord {
+                id: format!("c-{i}"),
+                metadata: ConnectionMetadata {
+                    network: "tcp".into(),
+                    conn_type: "HTTPS".into(),
+                    source_ip: "127.0.0.1".into(),
+                    destination_ip: "93.184.216.34".into(),
+                    source_port: format!("{}", 30000 + i),
+                    destination_port: "443".into(),
+                    host: format!("svc-{i}.example.org"),
+                    process: "curl".into(),
+                    process_path: "/usr/bin/curl".into(),
+                    remote_destination: String::new(),
+                },
+                upload: 1024,
+                download: 4096,
+                start: "2026-12-10T10:15:00Z".into(),
+                chains: vec!["Tokyo-01".into(), "Proxy".into()],
+                rule: "DOMAIN-SUFFIX".into(),
+                rule_payload: "example.org".into(),
+            })
+            .collect(),
+    };
+    let rules: Vec<RuleEntry> = (0..20_000)
+        .map(|i| RuleEntry {
+            rule_type: "DOMAIN-SUFFIX".into(),
+            payload: format!("rule-{i}.example.com"),
+            proxy: if i % 2 == 0 { "DIRECT" } else { "Proxy" }.into(),
+            size: Some(1),
+        })
+        .collect();
+    let logs: Vec<LogEntry> = (0..5_000)
+        .map(|i| LogEntry {
+            level: if i % 10 == 0 {
+                LogLevel::Warning
+            } else {
+                LogLevel::Info
+            },
+            payload: format!("req {i} Authorization: Bearer secret_tok_{i}"),
+            timestamp_secs: i as u64,
+        })
+        .collect();
+
+    window.update(|_, cx| {
+        store_entity.update(cx, |store, cx| {
+            store.ingest_connections_snapshot(conns);
+            store.select_connection(Some("c-0".into()), cx);
+            store.set_rules(rules, cx);
+            store.ingest_log_batch(logs);
+            store.set_custom_theme_field(false, "accent", "#3b82f6", cx);
+        });
+    });
+    window.run_until_parked();
+
+    // Measure render timings across Connections, Rules, Logs, Settings
+    let mut frame_ms = Vec::new();
+    for page in [
+        NavPage::Connections,
+        NavPage::Rules,
+        NavPage::Logs,
+        NavPage::Settings,
+    ] {
+        let t0 = Instant::now();
+        window.update(|_, cx| {
+            store_entity.update(cx, |store, cx| {
+                store.set_nav_page(page, cx);
+            });
+        });
+        window.run_until_parked();
+        frame_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+    }
+
+    cx.update(|cx| {
+        let store = store_entity.read(cx);
+        assert_eq!(store.connections_active_count, 1_000);
+        assert_eq!(store.filtered_rule_indices.len(), 20_000);
+        assert_eq!(store.log_buffer.len(), 5_000);
+        let redacted = store.redacted_visible_logs();
+        assert!(!redacted.contains("secret_tok_"));
+        assert!(redacted.contains("[REDACTED]"));
+        assert_eq!(store.preferences.palette, CUSTOM_PALETTE_ID);
+        let resolved = ThemeColors::from_preferences(&store.preferences, false);
+        assert_eq!(resolved.id, CUSTOM_PALETTE_ID);
+    });
+
+    // Verify no single page render stalled excessively in headless test
+    assert!(
+        frame_ms.iter().all(|&ms| ms < 250.0),
+        "unexpectedly slow render: {frame_ms:?}"
+    );
+}
+
+#[gpui::test]
+fn stage4_profiles_view_renders_editor_diff_quota_console_and_import_report(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths {
+        config_dir: dir.path().join("cfg"),
+        data_dir: dir.path().join("data"),
+    };
+    let prof_store = ProfileStore::new(paths.clone());
+    let mut index = prof_store.load_index();
+    let prof = prof_store
+        .create_subscription_profile(
+            &mut index,
+            "Airport Sub",
+            "https://sub.example.com",
+            "mixed-port: 7890\nmode: rule\nrules:\n  - MATCH,DIRECT\n",
+            Some(SubscriptionUserinfo {
+                upload: 1_000_000,
+                download: 4_000_000,
+                total: 10_000_000,
+                expire: None,
+            }),
+            Some(60),
+            None,
+        )
+        .unwrap();
+
+    let store_entity = cx.update(|cx| {
+        theme::init_components(cx);
+        cx.new(|_| {
+            let mut store = AppStore::new(Preferences::default(), paths);
+            store.nav_page = NavPage::Profiles;
+            store.profiles_tab = ProfilesTab::Managed;
+            store.last_import_report = Some(ImportReport {
+                source_dir: PathBuf::from("/tmp/verge"),
+                imported_profiles: vec!["Airport Sub".into()],
+                imported_overrides: vec!["Global Merge".into()],
+                imported_geodb: vec!["Country.mmdb".into()],
+                active_profile_id: Some(prof.id.clone()),
+                imported_settings: ImportedCoreSettings::default(),
+                skipped_items: vec![SkippedImportItem {
+                    feature: "WebDAV Sync".into(),
+                    reason: "out of scope".into(),
+                }],
+                warnings: Vec::new(),
+            });
+            let base = "mixed-port: 7890\nmode: rule\n";
+            let rt = "mixed-port: 17890\nmode: rule\n";
+            store.last_diff_preview = Some(compute_yaml_diff(base, rt));
+            store.diff_revision = 1;
+            store.show_diff_preview = true;
+            store.last_pipeline_outcome = Some(PipelineOutcome {
+                success: true,
+                rolled_back_to_last_good: false,
+                error: None,
+                console_logs: vec!["[info] script applied".into()],
+                base_yaml: base.into(),
+                runtime_yaml: Some(rt.into()),
+            });
+            store
+        })
+    });
+
+    let (_view, window) =
+        cx.add_window_view(|window, cx| ShellView::new(store_entity.clone(), window, cx));
+    window.update(|window, _| {
+        window.resize(size(px(1280.0), px(860.0)));
+    });
+    window.run_until_parked();
+
+    window.update(|_, cx| {
+        store_entity.update(cx, |store, cx| {
+            store.open_editor_target(EditorTarget::Profile(prof.id.clone()), cx);
+        });
+    });
+    window.run_until_parked();
+
+    cx.update(|cx| {
+        let store = store_entity.read(cx);
+        assert!(store.editing_content.contains("mixed-port: 7890"));
+        assert!(store.show_diff_preview);
+    });
+}

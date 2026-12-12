@@ -1,0 +1,624 @@
+use crate::error::CoreError;
+use crate::models::{CoreEndpoint, LogLevel, Override, Profile, RoutingMode};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+pub const CONCORD_TUN_SERVICE_PROTOCOL: u32 = 2;
+pub const CUSTOM_PALETTE_ID: &str = "custom";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SupportedLocale {
+    #[default]
+    En,
+    ZhCn,
+}
+
+impl SupportedLocale {
+    pub fn detect_system() -> Self {
+        for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+            if let Ok(val) = std::env::var(key) {
+                let lower = val.to_ascii_lowercase();
+                if lower.starts_with("zh") {
+                    return SupportedLocale::ZhCn;
+                }
+                if !lower.is_empty() && lower != "c" && lower != "posix" {
+                    return SupportedLocale::En;
+                }
+            }
+        }
+        SupportedLocale::En
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyViewMode {
+    #[default]
+    Grid,
+    List,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxySortMode {
+    #[default]
+    Default,
+    DelayAsc,
+    NameAsc,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoreEngine {
+    #[default]
+    Mihomo,
+    Meow,
+    ClashRs,
+    Concord,
+}
+
+impl CoreEngine {
+    pub const ALL: [Self; 4] = [Self::Mihomo, Self::Meow, Self::ClashRs, Self::Concord];
+
+    pub fn binary_stem(self) -> &'static str {
+        match self {
+            CoreEngine::Mihomo => "mihomo",
+            CoreEngine::Meow => "meow",
+            CoreEngine::ClashRs => "clash-rs",
+            CoreEngine::Concord => "concord",
+        }
+    }
+
+    pub fn executable_name(self) -> String {
+        let suffix = if cfg!(windows) { ".exe" } else { "" };
+        format!("{}{suffix}", self.binary_stem())
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            CoreEngine::Mihomo => "Mihomo",
+            CoreEngine::Meow => "meow-rs",
+            CoreEngine::ClashRs => "clash-rs",
+            CoreEngine::Concord => "Concord",
+        }
+    }
+
+    pub fn env_override_var(self) -> &'static str {
+        match self {
+            CoreEngine::Mihomo => "RCLASH_MIHOMO_BIN",
+            CoreEngine::Meow => "RCLASH_MEOW_BIN",
+            CoreEngine::ClashRs => "RCLASH_CLASH_RS_BIN",
+            CoreEngine::Concord => "RCLASH_CONCORD_BIN",
+        }
+    }
+
+    pub fn supports_release_download(self) -> bool {
+        self != Self::Concord
+    }
+
+    pub fn run_args<'a>(
+        self,
+        runtime_dir: &'a Path,
+        config_file: &'a Path,
+    ) -> impl Iterator<Item = &'a OsStr> {
+        (self == Self::Concord)
+            .then(|| OsStr::new("run"))
+            .into_iter()
+            .chain([
+                OsStr::new("-d"),
+                runtime_dir.as_os_str(),
+                OsStr::new("-f"),
+                config_file.as_os_str(),
+            ])
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoreChannel {
+    #[default]
+    Stable,
+    Alpha,
+    Custom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubscriptionProxyMode {
+    #[default]
+    AutoFallback,
+    Direct,
+    ViaProxy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TunPrivilegeTrack {
+    #[default]
+    Service,
+    Fallback,
+}
+
+pub fn default_sysproxy_bypass() -> Vec<String> {
+    vec![
+        "localhost".into(),
+        "127.0.0.1".into(),
+        "::1".into(),
+        "*.local".into(),
+        "10.0.0.0/8".into(),
+        "172.16.0.0/12".into(),
+        "192.168.0.0/16".into(),
+    ]
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomThemePalette {
+    pub bg: Option<String>,
+    pub surface: Option<String>,
+    pub border: Option<String>,
+    pub text_primary: Option<String>,
+    pub text_muted: Option<String>,
+    pub accent: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomThemePreferences {
+    pub light: CustomThemePalette,
+    pub dark: CustomThemePalette,
+}
+
+impl CustomThemePreferences {
+    pub fn variant(&self, is_dark: bool) -> &CustomThemePalette {
+        if is_dark {
+            &self.dark
+        } else {
+            &self.light
+        }
+    }
+}
+
+pub fn normalize_hex_rgb(input: &str) -> Option<String> {
+    let trimmed = input.trim().trim_start_matches('#');
+    if trimmed.len() != 6 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(format!("#{}", trimmed.to_ascii_lowercase()))
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    pub schema_version: u32,
+    pub theme_mode: ThemeMode,
+    pub palette: String,
+    pub custom_theme: CustomThemePreferences,
+    pub ui_zoom: f32,
+    pub reduce_motion: bool,
+    pub locale: Option<SupportedLocale>,
+    pub sidebar_collapsed: bool,
+    pub sidebar_width: f32,
+    pub active_endpoint_id: Option<String>,
+    pub endpoints: Vec<CoreEndpoint>,
+    pub pinned_proxy_groups: Vec<String>,
+    pub proxy_group_order: Vec<String>,
+    pub proxy_view_mode: ProxyViewMode,
+    pub proxy_sort_mode: ProxySortMode,
+    pub hide_unavailable_proxies: bool,
+    pub delay_test_url: String,
+    pub delay_test_timeout_ms: u32,
+    pub macos_menubar_speed: bool,
+    pub macos_hide_dock_when_closed: bool,
+    pub tray_enabled: bool,
+    pub launch_at_login: bool,
+    pub silent_start: bool,
+    pub routing_mode: RoutingMode,
+    pub selected_proxy_group: Option<String>,
+    pub selected_proxies: BTreeMap<String, String>,
+    // Stage 5 & 6: Managed Core, System Proxy, TUN, Subscriptions
+    pub managed_mode_enabled: bool,
+    pub managed_mixed_port: u16,
+    pub managed_allow_lan: bool,
+    pub managed_ipv6: bool,
+    pub managed_log_level: LogLevel,
+    pub core_engine: CoreEngine,
+    pub core_channel: CoreChannel,
+    pub custom_core_path: Option<PathBuf>,
+    pub sysproxy_enabled: bool,
+    pub sysproxy_bypass: Vec<String>,
+    pub tun_enabled: bool,
+    pub subscription_user_agent: String,
+    pub subscription_proxy_mode: SubscriptionProxyMode,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            theme_mode: ThemeMode::System,
+            palette: "default".to_string(),
+            custom_theme: CustomThemePreferences::default(),
+            ui_zoom: 1.0,
+            reduce_motion: false,
+            locale: None,
+            sidebar_collapsed: false,
+            sidebar_width: 200.0,
+            active_endpoint_id: None,
+            endpoints: Vec::new(),
+            pinned_proxy_groups: Vec::new(),
+            proxy_group_order: Vec::new(),
+            proxy_view_mode: ProxyViewMode::Grid,
+            proxy_sort_mode: ProxySortMode::Default,
+            hide_unavailable_proxies: false,
+            delay_test_url: "https://www.gstatic.com/generate_204".to_string(),
+            delay_test_timeout_ms: 5000,
+            macos_menubar_speed: false,
+            macos_hide_dock_when_closed: true,
+            tray_enabled: true,
+            launch_at_login: false,
+            silent_start: false,
+            routing_mode: RoutingMode::Rule,
+            selected_proxy_group: None,
+            selected_proxies: BTreeMap::new(),
+            managed_mode_enabled: false,
+            managed_mixed_port: 7890,
+            managed_allow_lan: false,
+            managed_ipv6: false,
+            managed_log_level: LogLevel::Info,
+            core_engine: CoreEngine::Mihomo,
+            core_channel: CoreChannel::Stable,
+            custom_core_path: None,
+            sysproxy_enabled: false,
+            sysproxy_bypass: default_sysproxy_bypass(),
+            tun_enabled: false,
+            subscription_user_agent: "clash.meta/Rclash".to_string(),
+            subscription_proxy_mode: SubscriptionProxyMode::AutoFallback,
+        }
+    }
+}
+
+impl Preferences {
+    pub fn effective_locale(&self) -> SupportedLocale {
+        self.locale.unwrap_or_else(SupportedLocale::detect_system)
+    }
+
+    pub fn clamped_zoom(&self) -> f32 {
+        self.ui_zoom.clamp(0.8, 1.5)
+    }
+
+    pub fn clamped_sidebar_width(&self) -> f32 {
+        self.sidebar_width.clamp(156.0, 300.0)
+    }
+
+    pub fn load_or_default(path: &Path) -> Self {
+        Self::load_or_default_with_migrated(path).0
+    }
+
+    pub fn load_or_default_with_migrated(path: &Path) -> (Self, bool) {
+        match fs::read_to_string(path) {
+            Ok(raw) => match migrate_preferences_toml_with_flag(&raw) {
+                Ok(res) => res,
+                Err(_) => (Self::default(), false),
+            },
+            Err(_) => (Self::default(), false),
+        }
+    }
+
+    pub fn save_atomic(&self, path: &Path) -> Result<(), CoreError> {
+        let content =
+            toml::to_string_pretty(self).map_err(|e| CoreError::Serialization(e.to_string()))?;
+        write_atomic_secure(path, content.as_bytes())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProfileIndex {
+    pub schema_version: u32,
+    pub active_profile_id: Option<String>,
+    pub profiles: Vec<Profile>,
+    pub global_overrides: Vec<Override>,
+}
+
+impl Default for ProfileIndex {
+    fn default() -> Self {
+        Self {
+            schema_version: CURRENT_SCHEMA_VERSION,
+            active_profile_id: None,
+            profiles: Vec::new(),
+            global_overrides: Vec::new(),
+        }
+    }
+}
+
+impl ProfileIndex {
+    pub fn load_or_default(path: &Path) -> Self {
+        match fs::read_to_string(path) {
+            Ok(raw) => migrate_profiles_toml(&raw).unwrap_or_default(),
+            Err(_) => Self::default(),
+        }
+    }
+
+    pub fn save_atomic(&self, path: &Path) -> Result<(), CoreError> {
+        let content =
+            toml::to_string_pretty(self).map_err(|e| CoreError::Serialization(e.to_string()))?;
+        write_atomic_secure(path, content.as_bytes())
+    }
+}
+
+pub fn migrate_preferences_toml(raw: &str) -> Result<Preferences, CoreError> {
+    migrate_preferences_toml_with_flag(raw).map(|(prefs, _)| prefs)
+}
+
+fn migrate_preferences_toml_with_flag(raw: &str) -> Result<(Preferences, bool), CoreError> {
+    let mut prefs: Preferences =
+        toml::from_str(raw).map_err(|e| CoreError::Serialization(e.to_string()))?;
+    let mut migrated = false;
+    if prefs.schema_version < 2 {
+        prefs.macos_hide_dock_when_closed = true;
+        prefs.schema_version = CURRENT_SCHEMA_VERSION;
+        migrated = true;
+    }
+    prefs.ui_zoom = prefs.ui_zoom.clamp(0.8, 1.5);
+    Ok((prefs, migrated))
+}
+
+pub fn migrate_profiles_toml(raw: &str) -> Result<ProfileIndex, CoreError> {
+    let mut index: ProfileIndex =
+        toml::from_str(raw).map_err(|e| CoreError::Serialization(e.to_string()))?;
+    if index.schema_version < CURRENT_SCHEMA_VERSION {
+        index.schema_version = CURRENT_SCHEMA_VERSION;
+    }
+    Ok(index)
+}
+
+/// Independent OS-standard Rclash directories (never shared with Clash Verge Rev).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppPaths {
+    pub config_dir: PathBuf,
+    pub data_dir: PathBuf,
+}
+
+impl AppPaths {
+    pub fn resolve() -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            let base = dirs::data_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("Rclash");
+            Self {
+                config_dir: base.clone(),
+                data_dir: base,
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let base = dirs::config_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("Rclash");
+            Self {
+                config_dir: base.clone(),
+                data_dir: base,
+            }
+        }
+        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+        {
+            let config_dir = dirs::config_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("rclash");
+            let data_dir = dirs::data_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("rclash");
+            Self {
+                config_dir,
+                data_dir,
+            }
+        }
+    }
+
+    pub fn preferences_file(&self) -> PathBuf {
+        self.config_dir.join("preferences.toml")
+    }
+
+    pub fn profiles_file(&self) -> PathBuf {
+        self.config_dir.join("profiles.toml")
+    }
+
+    pub fn profiles_dir(&self) -> PathBuf {
+        self.data_dir.join("profiles")
+    }
+
+    pub fn overrides_dir(&self) -> PathBuf {
+        self.data_dir.join("overrides")
+    }
+
+    pub fn runtime_dir(&self) -> PathBuf {
+        self.data_dir.join("runtime")
+    }
+
+    pub fn geodb_dir(&self) -> PathBuf {
+        self.data_dir.join("geodb")
+    }
+
+    pub fn runtime_config_file(&self) -> PathBuf {
+        self.runtime_dir().join("runtime_config.yaml")
+    }
+
+    pub fn last_good_config_file(&self) -> PathBuf {
+        self.runtime_dir().join("runtime_config.last_good.yaml")
+    }
+
+    pub fn cores_dir(&self) -> PathBuf {
+        self.data_dir.join("cores")
+    }
+
+    pub fn sysproxy_backup_file(&self) -> PathBuf {
+        self.runtime_dir().join("sysproxy_backup.json")
+    }
+
+    pub fn sysproxy_dirty_lock_file(&self) -> PathBuf {
+        self.runtime_dir().join("sysproxy_dirty.lock")
+    }
+
+    pub fn managed_controller_socket(&self) -> PathBuf {
+        self.runtime_dir().join("rclash-mihomo.sock")
+    }
+
+    pub fn managed_controller_pipe(&self) -> String {
+        r"\\.\pipe\rclash-mihomo".to_string()
+    }
+}
+
+/// Ensures `path` exists with `0700` owner-only permissions on Unix.
+pub fn ensure_secure_dir(path: &Path) -> Result<(), CoreError> {
+    fs::create_dir_all(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// Atomically writes `bytes` to `path` with `0600` permissions on Unix.
+pub fn write_atomic_secure(path: &Path, bytes: &[u8]) -> Result<(), CoreError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o600))?;
+    }
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path).map_err(|e| CoreError::Io(e.error))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{EndpointTransport, TlsMode};
+
+    #[test]
+    fn preferences_roundtrip_and_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("preferences.toml");
+        let mut prefs = Preferences::default();
+        prefs.palette = "tokyo-night".into();
+        prefs.ui_zoom = 1.25;
+        prefs.launch_at_login = true;
+        prefs.silent_start = true;
+        prefs.routing_mode = RoutingMode::Global;
+        prefs.selected_proxy_group = Some("Proxy".into());
+        prefs.selected_proxies.insert("Proxy".into(), "HK-01".into());
+        prefs.endpoints.push(CoreEndpoint {
+            id: "local".into(),
+            name: "Local".into(),
+            transport: EndpointTransport::Http {
+                base_url: "http://127.0.0.1:9090".into(),
+                tls_mode: TlsMode::SystemRoots,
+            },
+            secret: Some("super-secret".into()),
+            is_auto_discovered: false,
+            is_verge_managed: false,
+            allow_runtime_config_patch: Some(true),
+        });
+
+        prefs.save_atomic(&file).unwrap();
+        let loaded = Preferences::load_or_default(&file);
+        assert_eq!(loaded.schema_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(loaded.palette, "tokyo-night");
+        assert_eq!(loaded.ui_zoom, 1.25);
+        assert!(loaded.launch_at_login);
+        assert!(loaded.silent_start);
+        assert_eq!(loaded.routing_mode, RoutingMode::Global);
+        assert_eq!(loaded.selected_proxy_group.as_deref(), Some("Proxy"));
+        assert_eq!(
+            loaded.selected_proxies.get("Proxy").map(String::as_str),
+            Some("HK-01")
+        );
+        assert_eq!(loaded.endpoints.len(), 1);
+        assert_eq!(loaded.endpoints[0].secret.as_deref(), Some("super-secret"));
+        assert_eq!(loaded.core_engine, CoreEngine::Mihomo);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+    }
+
+    #[test]
+    fn migration_handles_missing_and_extra_fields() {
+        let raw = r#"
+schema_version = 0
+palette = "nord"
+future_unknown_field = true
+"#;
+        let prefs = migrate_preferences_toml(raw).unwrap();
+        assert_eq!(prefs.schema_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(prefs.palette, "nord");
+        assert!(prefs.macos_hide_dock_when_closed);
+
+        // v1 -> v2 migration enables lightweight Dock-hide mode once, while v2 preserves explicit false.
+        let v1_raw = r#"
+schema_version = 1
+macos_hide_dock_when_closed = false
+"#;
+        let v1_migrated = migrate_preferences_toml(v1_raw).unwrap();
+        assert_eq!(v1_migrated.schema_version, 2);
+        assert!(v1_migrated.macos_hide_dock_when_closed);
+
+        let v2_raw = r#"
+schema_version = 2
+macos_hide_dock_when_closed = false
+"#;
+        let v2_kept = migrate_preferences_toml(v2_raw).unwrap();
+        assert_eq!(v2_kept.schema_version, 2);
+        assert!(!v2_kept.macos_hide_dock_when_closed);
+        assert_eq!(v2_kept.core_engine, CoreEngine::Mihomo);
+
+        let meow_raw = r#"
+schema_version = 2
+core_engine = "meow"
+"#;
+        let meow_prefs = migrate_preferences_toml(meow_raw).unwrap();
+        assert_eq!(meow_prefs.core_engine, CoreEngine::Meow);
+
+        let clash_rs_raw = r#"
+schema_version = 2
+core_engine = "clash_rs"
+"#;
+        let clash_rs_prefs = migrate_preferences_toml(clash_rs_raw).unwrap();
+        assert_eq!(clash_rs_prefs.core_engine, CoreEngine::ClashRs);
+
+        let profiles_raw = r#"
+schema_version = 1
+active_profile_id = "p1"
+"#;
+        let profiles = migrate_profiles_toml(profiles_raw).unwrap();
+        assert_eq!(profiles.schema_version, CURRENT_SCHEMA_VERSION);
+        assert_eq!(profiles.active_profile_id.as_deref(), Some("p1"));
+    }
+}

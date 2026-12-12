@@ -1,0 +1,617 @@
+use crate::recovery::{CrashRecoveryHandler, PeerIdentity};
+use crate::security::{
+    prepare_isolated_runtime_dir, sanitize_runtime_config, spawn_verified_core, BinaryPolicy,
+    ServiceControllerOverride,
+};
+use rclash_core::config::{write_atomic_secure, CoreEngine, CONCORD_TUN_SERVICE_PROTOCOL};
+use rclash_core::CoreError;
+use ring::rand::{SecureRandom, SystemRandom};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::process::Child;
+use tokio::sync::Mutex;
+
+pub const IPC_PROTOCOL_VERSION: u32 = CONCORD_TUN_SERVICE_PROTOCOL;
+pub const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
+pub const DEFAULT_UNIX_SOCKET: &str = "/var/run/rclash-service.sock";
+pub const DEFAULT_WINDOWS_PIPE: &str = r"\\.\pipe\rclash-service";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServiceRequest {
+    Ping,
+    Status,
+    StartCore {
+        binary_path: PathBuf,
+        expected_sha256: Option<String>,
+        config_yaml: String,
+        #[serde(default)]
+        geodb_sources: Vec<(String, PathBuf)>,
+        #[serde(default)]
+        sysproxy_backup_json: Option<String>,
+        #[serde(default)]
+        controller_addr: Option<String>,
+    },
+    ReloadConfig {
+        config_yaml: String,
+    },
+    StopCore,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServiceResponse {
+    Pong {
+        version: String,
+        protocol_version: u32,
+    },
+    Started {
+        pid: u32,
+        isolated_runtime_dir: PathBuf,
+        #[serde(default)]
+        controller_addr: Option<String>,
+        #[serde(default)]
+        controller_secret: Option<String>,
+    },
+    Reloaded,
+    Stopped,
+    Status {
+        running: bool,
+        pid: Option<u32>,
+        owner_key: Option<String>,
+        isolated_runtime_dir: Option<PathBuf>,
+    },
+    Error {
+        code: String,
+        message: String,
+    },
+}
+
+pub async fn write_frame<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    bytes: &[u8],
+) -> Result<(), CoreError> {
+    if bytes.len() > MAX_FRAME_BYTES {
+        return Err(CoreError::Transport(format!(
+            "IPC frame exceeds max size ({} > {MAX_FRAME_BYTES})",
+            bytes.len()
+        )));
+    }
+    let len = bytes.len() as u32;
+    writer.write_all(&len.to_le_bytes()).await?;
+    writer.write_all(bytes).await?;
+    writer.flush().await?;
+    Ok(())
+}
+
+pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Option<Vec<u8>>, CoreError> {
+    let mut len_buf = [0u8; 4];
+    match reader.read_exact(&mut len_buf).await {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(CoreError::Io(e)),
+    }
+    let len = u32::from_le_bytes(len_buf) as usize;
+    if len == 0 || len > MAX_FRAME_BYTES {
+        return Err(CoreError::Transport(format!(
+            "invalid IPC frame length: {len}"
+        )));
+    }
+    let mut buf = vec![0u8; len];
+    reader.read_exact(&mut buf).await?;
+    Ok(Some(buf))
+}
+
+struct ActiveSession {
+    session_id: u64,
+    owner: PeerIdentity,
+    child: Child,
+    engine: CoreEngine,
+    isolated_runtime_dir: PathBuf,
+    config_file: PathBuf,
+    controller_addr: String,
+    controller_secret: String,
+    sysproxy_backup_json: Option<String>,
+}
+
+impl ActiveSession {
+    async fn stop(&mut self) {
+        #[cfg(unix)]
+        if self.engine == CoreEngine::Concord {
+            if let Some(pid) = self.child.id() {
+                // Let Concord remove its TUN routes before terminating the process.
+                let signaled = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) == 0 };
+                if signaled
+                    && matches!(
+                        tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await,
+                        Ok(Ok(_))
+                    )
+                {
+                    return;
+                }
+            }
+        }
+        let _ = self.child.kill().await;
+        let _ = self.child.wait().await;
+    }
+}
+
+fn allocate_loopback_controller_addr() -> Result<String, CoreError> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    Ok(addr.to_string())
+}
+
+fn generate_controller_secret() -> Result<String, CoreError> {
+    let rng = SystemRandom::new();
+    let mut bytes = [0u8; 32];
+    rng.fill(&mut bytes)
+        .map_err(|_| CoreError::Privilege("failed to generate random controller secret".into()))?;
+    Ok(hex::encode(bytes))
+}
+
+async fn send_controller_reload(
+    addr: &str,
+    secret: &str,
+    config_file: &Path,
+) -> Result<(), CoreError> {
+    let body = serde_json::to_string(&serde_json::json!({
+        "path": config_file.display().to_string(),
+    }))
+    .map_err(|e| CoreError::Serialization(e.to_string()))?;
+
+    let req = format!(
+        "PUT /configs?force=true HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {secret}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut stream = tokio::net::TcpStream::connect(addr)
+            .await
+            .map_err(|e| CoreError::Transport(format!("controller connect failed ({addr}): {e}")))?;
+        stream.write_all(req.as_bytes()).await?;
+        stream.flush().await?;
+
+        let mut reader = BufReader::new(stream);
+        let mut status_line = String::new();
+        reader.read_line(&mut status_line).await?;
+        let code = status_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(0);
+        if !(200..300).contains(&code) {
+            return Err(CoreError::Transport(format!(
+                "controller reload returned HTTP {code}: {}",
+                status_line.trim()
+            )));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| CoreError::Transport("timed out waiting for controller reload".into()))?
+}
+
+/// Cross-platform privileged service daemon supervising `mihomo` for authenticated peers.
+pub struct ServiceDaemon {
+    policy: BinaryPolicy,
+    runtime_root: PathBuf,
+    recovery_handler: Arc<dyn CrashRecoveryHandler>,
+    active: Arc<Mutex<Option<ActiveSession>>>,
+    next_session_id: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl ServiceDaemon {
+    pub fn new(
+        policy: BinaryPolicy,
+        runtime_root: PathBuf,
+        recovery_handler: Arc<dyn CrashRecoveryHandler>,
+    ) -> Self {
+        Self {
+            policy,
+            runtime_root,
+            recovery_handler,
+            active: Arc::new(Mutex::new(None)),
+            next_session_id: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+        }
+    }
+
+    pub async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin>(
+        &self,
+        mut stream: S,
+        peer: PeerIdentity,
+    ) {
+        let mut owned_session_id: Option<u64> = None;
+
+        while let Ok(Some(frame)) = read_frame(&mut stream).await {
+            let resp = match serde_json::from_slice::<ServiceRequest>(&frame) {
+                Ok(req) => {
+                    self.dispatch_request(req, &peer, &mut owned_session_id)
+                        .await
+                }
+                Err(e) => ServiceResponse::Error {
+                    code: "BAD_REQUEST".into(),
+                    message: format!("invalid JSON request: {e}"),
+                },
+            };
+
+            let Ok(bytes) = serde_json::to_vec(&resp) else {
+                break;
+            };
+            if write_frame(&mut stream, &bytes).await.is_err() {
+                break;
+            }
+        }
+
+        // Persistent IPC EOF: if this connection owned the active core session,
+        // immediately terminate the core and invoke OS-exact crash proxy recovery.
+        if let Some(sid) = owned_session_id {
+            self.cleanup_on_eof(sid).await;
+        }
+    }
+
+    async fn dispatch_request(
+        &self,
+        req: ServiceRequest,
+        peer: &PeerIdentity,
+        owned_session_id: &mut Option<u64>,
+    ) -> ServiceResponse {
+        match req {
+            ServiceRequest::Ping => ServiceResponse::Pong {
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                protocol_version: IPC_PROTOCOL_VERSION,
+            },
+            ServiceRequest::Status => {
+                let mut guard = self.active.lock().await;
+                if let Some(sess) = guard.as_mut() {
+                    if let Ok(Some(_)) = sess.child.try_wait() {
+                        *guard = None;
+                        return ServiceResponse::Status {
+                            running: false,
+                            pid: None,
+                            owner_key: None,
+                            isolated_runtime_dir: None,
+                        };
+                    }
+                    return ServiceResponse::Status {
+                        running: true,
+                        pid: sess.child.id(),
+                        owner_key: Some(sess.owner.owner_key()),
+                        isolated_runtime_dir: Some(sess.isolated_runtime_dir.clone()),
+                    };
+                }
+                ServiceResponse::Status {
+                    running: false,
+                    pid: None,
+                    owner_key: None,
+                    isolated_runtime_dir: None,
+                }
+            }
+            ServiceRequest::StartCore {
+                binary_path,
+                expected_sha256,
+                config_yaml,
+                geodb_sources,
+                sysproxy_backup_json,
+                controller_addr,
+            } => {
+                let mut guard = self.active.lock().await;
+                if let Some(existing) = guard.as_mut() {
+                    if !existing.owner.matches_owner(peer) {
+                        return ServiceResponse::Error {
+                            code: "FORBIDDEN".into(),
+                            message: "core session is owned by another user".into(),
+                        };
+                    }
+                    if matches!(existing.child.try_wait(), Ok(None)) {
+                        existing.stop().await;
+                    }
+                    *guard = None;
+                }
+
+                let verified = match self
+                    .policy
+                    .verify_core_binary(&binary_path, expected_sha256.as_deref())
+                {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return ServiceResponse::Error {
+                            code: "SECURITY_REJECTED".into(),
+                            message: e.to_string(),
+                        };
+                    }
+                };
+
+                let resolved_addr = match controller_addr
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                {
+                    Some(addr) => addr,
+                    None => match allocate_loopback_controller_addr() {
+                        Ok(addr) => addr,
+                        Err(e) => {
+                            return ServiceResponse::Error {
+                                code: "CONTROLLER_ALLOC_FAILED".into(),
+                                message: e.to_string(),
+                            };
+                        }
+                    },
+                };
+                let resolved_secret = match generate_controller_secret() {
+                    Ok(s) => s,
+                    Err(e) => {
+                        return ServiceResponse::Error {
+                            code: "SECRET_GEN_FAILED".into(),
+                            message: e.to_string(),
+                        };
+                    }
+                };
+
+                let ctrl_ov = ServiceControllerOverride {
+                    external_controller: Some(resolved_addr.clone()),
+                    external_controller_unix: None,
+                    external_controller_pipe: None,
+                    secret: Some(resolved_secret.clone()),
+                };
+                let sanitized_yaml = match sanitize_runtime_config(&config_yaml, Some(&ctrl_ov)) {
+                    Ok(y) => y,
+                    Err(e) => {
+                        return ServiceResponse::Error {
+                            code: "YAML_REJECTED".into(),
+                            message: e.to_string(),
+                        };
+                    }
+                };
+
+                let (isolated_dir, config_file) = match prepare_isolated_runtime_dir(
+                    &self.runtime_root,
+                    &peer.owner_key(),
+                    &sanitized_yaml,
+                    &geodb_sources,
+                ) {
+                    Ok(paths) => paths,
+                    Err(e) => {
+                        return ServiceResponse::Error {
+                            code: "RUNTIME_DIR_ERROR".into(),
+                            message: e.to_string(),
+                        };
+                    }
+                };
+
+                let mut child = match spawn_verified_core(&verified, &isolated_dir, &config_file) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        return ServiceResponse::Error {
+                            code: "SPAWN_FAILED".into(),
+                            message: e.to_string(),
+                        };
+                    }
+                };
+
+                if let Some(mut stderr) = child.stderr.take() {
+                    tokio::spawn(async move {
+                        let mut buf = [0u8; 2048];
+                        while let Ok(n) = stderr.read(&mut buf).await {
+                            if n == 0 {
+                                break;
+                            }
+                            let text = String::from_utf8_lossy(&buf[..n]);
+                            for line in text.lines() {
+                                if !line.trim().is_empty() {
+                                    eprintln!("[rclash_service core] {line}");
+                                }
+                            }
+                        }
+                    });
+                }
+
+                let pid = child.id().unwrap_or(0);
+                let sid = self
+                    .next_session_id
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                *owned_session_id = Some(sid);
+                *guard = Some(ActiveSession {
+                    session_id: sid,
+                    owner: peer.clone(),
+                    child,
+                    engine: verified.engine(),
+                    isolated_runtime_dir: isolated_dir.clone(),
+                    config_file,
+                    controller_addr: resolved_addr.clone(),
+                    controller_secret: resolved_secret.clone(),
+                    sysproxy_backup_json,
+                });
+
+                ServiceResponse::Started {
+                    pid,
+                    isolated_runtime_dir: isolated_dir,
+                    controller_addr: Some(resolved_addr),
+                    controller_secret: Some(resolved_secret),
+                }
+            }
+            ServiceRequest::ReloadConfig { config_yaml } => {
+                let (ctrl_addr, ctrl_secret, config_file) = {
+                    let mut guard = self.active.lock().await;
+                    let Some(sess) = guard.as_mut() else {
+                        return ServiceResponse::Error {
+                            code: "NOT_RUNNING".into(),
+                            message: "no active core session".into(),
+                        };
+                    };
+                    if !sess.owner.matches_owner(peer) {
+                        return ServiceResponse::Error {
+                            code: "FORBIDDEN".into(),
+                            message: "cannot reload another user's core session".into(),
+                        };
+                    }
+                    let ctrl_ov = ServiceControllerOverride {
+                        external_controller: Some(sess.controller_addr.clone()),
+                        external_controller_unix: None,
+                        external_controller_pipe: None,
+                        secret: Some(sess.controller_secret.clone()),
+                    };
+                    let sanitized = match sanitize_runtime_config(&config_yaml, Some(&ctrl_ov)) {
+                        Ok(y) => y,
+                        Err(e) => {
+                            return ServiceResponse::Error {
+                                code: "YAML_REJECTED".into(),
+                                message: e.to_string(),
+                            };
+                        }
+                    };
+                    if let Err(e) = write_atomic_secure(&sess.config_file, sanitized.as_bytes()) {
+                        return ServiceResponse::Error {
+                            code: "IO_ERROR".into(),
+                            message: e.to_string(),
+                        };
+                    }
+                    (
+                        sess.controller_addr.clone(),
+                        sess.controller_secret.clone(),
+                        sess.config_file.clone(),
+                    )
+                };
+
+                if let Err(e) = send_controller_reload(&ctrl_addr, &ctrl_secret, &config_file).await {
+                    return ServiceResponse::Error {
+                        code: "RELOAD_FAILED".into(),
+                        message: e.to_string(),
+                    };
+                }
+                ServiceResponse::Reloaded
+            }
+            ServiceRequest::StopCore => {
+                let mut guard = self.active.lock().await;
+                let Some(sess) = guard.as_ref() else {
+                    return ServiceResponse::Stopped;
+                };
+                if !sess.owner.matches_owner(peer) {
+                    return ServiceResponse::Error {
+                        code: "FORBIDDEN".into(),
+                        message: "cannot stop another user's core session".into(),
+                    };
+                }
+                if let Some(mut owned) = guard.take() {
+                    owned.stop().await;
+                    *owned_session_id = None;
+                }
+                ServiceResponse::Stopped
+            }
+        }
+    }
+
+    async fn cleanup_on_eof(&self, session_id: u64) {
+        let maybe_session = {
+            let mut guard = self.active.lock().await;
+            if guard.as_ref().is_some_and(|s| s.session_id == session_id) {
+                guard.take()
+            } else {
+                None
+            }
+        };
+
+        if let Some(mut sess) = maybe_session {
+            sess.stop().await;
+            let _ = self
+                .recovery_handler
+                .restore_sysproxy_on_eof(&sess.owner, sess.sysproxy_backup_json.as_deref());
+        }
+    }
+
+    /// Runs the Unix Domain Socket listener loop until cancelled.
+    #[cfg(unix)]
+    pub async fn serve_unix(self: Arc<Self>, socket_path: &Path) -> Result<(), CoreError> {
+        if let Some(parent) = socket_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        if socket_path.exists() {
+            let _ = std::fs::remove_file(socket_path);
+        }
+        let listener = tokio::net::UnixListener::bind(socket_path)?;
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o666));
+        }
+
+        loop {
+            let (stream, _) = listener.accept().await?;
+            let peer = extract_unix_peer_identity(&stream).unwrap_or_default();
+            let daemon = self.clone();
+            tokio::spawn(async move {
+                daemon.handle_connection(stream, peer).await;
+            });
+        }
+    }
+}
+
+#[cfg(unix)]
+pub fn extract_unix_peer_identity(stream: &tokio::net::UnixStream) -> Result<PeerIdentity, CoreError> {
+    use std::os::unix::io::AsRawFd;
+    let fd = stream.as_raw_fd();
+
+    #[cfg(target_os = "linux")]
+    {
+        let mut cred = libc::ucred {
+            pid: 0,
+            uid: 0,
+            gid: 0,
+        };
+        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        let rc = unsafe {
+            libc::getsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&mut cred as *mut libc::ucred).cast(),
+                &mut len,
+            )
+        };
+        if rc != 0 {
+            return Err(CoreError::Io(std::io::Error::last_os_error()));
+        }
+        Ok(PeerIdentity {
+            uid: Some(cred.uid),
+            gid: Some(cred.gid),
+            pid: Some(cred.pid as u32),
+            windows_sid: None,
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut uid: libc::uid_t = 0;
+        let mut gid: libc::gid_t = 0;
+        let rc = unsafe { libc::getpeereid(fd, &mut uid, &mut gid) };
+        if rc != 0 {
+            return Err(CoreError::Io(std::io::Error::last_os_error()));
+        }
+        let mut pid: libc::pid_t = 0;
+        let mut pid_len = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
+        const SOL_LOCAL: libc::c_int = 0;
+        const LOCAL_PEERPID: libc::c_int = 0x002;
+        let pid_rc = unsafe {
+            libc::getsockopt(
+                fd,
+                SOL_LOCAL,
+                LOCAL_PEERPID,
+                (&mut pid as *mut libc::pid_t).cast(),
+                &mut pid_len,
+            )
+        };
+        Ok(PeerIdentity {
+            uid: Some(uid),
+            gid: Some(gid),
+            pid: (pid_rc == 0 && pid > 0).then_some(pid as u32),
+            windows_sid: None,
+        })
+    }
+
+    #[cfg(all(not(target_os = "linux"), not(target_os = "macos")))]
+    {
+        let _ = fd;
+        Ok(PeerIdentity::default())
+    }
+}

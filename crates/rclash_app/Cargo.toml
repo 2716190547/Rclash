@@ -1,0 +1,49 @@
+[package]
+name = "rclash_app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rclash_core = { path = "../rclash_core" }
+rclash_backend = { path = "../rclash_backend" }
+gpui.workspace = true
+gpui_platform.workspace = true
+gpui-component.workspace = true
+gpui-base.workspace = true
+gpui-kit-assets.workspace = true
+tokio.workspace = true
+async-channel.workspace = true
+futures.workspace = true
+image.workspace = true
+usvg.workspace = true
+percent-encoding.workspace = true
+dirs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tray-icon.workspace = true
+muda.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+raw-window-handle = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSWindow", "NSView", "NSButton", "NSControl", "NSResponder"] }
+cocoa = "0.26"
+objc = "0.2.7"
+core-foundation = "0.10"
+core-graphics = "0.24"
+foreign-types = "0.5"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tray-icon = { version = "=0.28.0", default-features = false, features = ["ksni"] }
+muda = { version = "=0.22.2", default-features = false, features = ["snapshot"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_System_LibraryLoader"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+rclash_service = { path = "../rclash_service" }
+gpui = { package = "gpui-pre", version = "=0.3.16", default-features = false, features = ["font-kit", "test-support"] }
+gpui-component = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "test-support"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", default-features = false, features = ["font-kit", "wayland", "x11", "runtime_shaders", "test-support"] }
