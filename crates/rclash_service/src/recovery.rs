@@ -204,7 +204,7 @@ fn restore_windows(peer: &PeerIdentity, backup_json: Option<&str>) -> Result<(),
     let wsub: Vec<u16> = OsStr::new(&subkey).encode_wide().chain(Some(0)).collect();
     let mut hkey: HKEY = std::ptr::null_mut();
     let rc = unsafe { RegOpenKeyExW(HKEY_USERS, wsub.as_ptr(), 0, KEY_WRITE, &mut hkey) };
-    if rc != ERROR_SUCCESS as i32 {
+    if rc != ERROR_SUCCESS {
         return Err(CoreError::Privilege(format!(
             "RegOpenKeyExW(HKEY_USERS\\{subkey}) failed with {rc}"
         )));

@@ -40,6 +40,8 @@ jobs:
           sudo apt-get install -y libgtk-3-dev libayatana-appindicator3-dev libssl-dev libfontconfig1-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev libvulkan-dev libdbus-1-dev
       - run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - run: python3 scripts/release-core.py
       - if: runner.os == 'macOS'
         run: ./packaging/build-macos.sh --skip-core-fetch
@@ -74,4 +76,4 @@ jobs:
         run: |
           test "$(find . -type f | wc -l)" -eq 3
           sha256sum Rclash-* > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "Rclash $GITHUB_REF_NAME" --notes "预发布。macOS 为 ad-hoc 签名。内含 Mihomo v1.19.34，源码与许可见 https://github.com/MetaCubeX/mihomo/tree/v1.19.34 。未附 GeoDB，其他内核需自行配置。" Rclash-* SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "Rclash $GITHUB_REF_NAME" --notes "预发布。macOS 为 ad-hoc 签名。内含 Mihomo v1.19.34，源码与许可见 https://github.com/MetaCubeX/mihomo/tree/v1.19.34 。未附 GeoDB，其他内核需自行配置。Windows 服务宿主尚未接入，不能依赖提权服务模式。" Rclash-* SHA256SUMS

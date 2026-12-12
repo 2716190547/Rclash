@@ -655,7 +655,7 @@ mod os_impl {
                 &mut size,
             )
         };
-        if rc == ERROR_SUCCESS as i32 && kind == REG_DWORD {
+        if rc == ERROR_SUCCESS && kind == REG_DWORD {
             val
         } else {
             0
@@ -677,7 +677,7 @@ mod os_impl {
                 &mut size,
             )
         };
-        if rc == ERROR_SUCCESS as i32 && kind == REG_SZ {
+        if rc == ERROR_SUCCESS && kind == REG_SZ {
             let len = (size as usize / 2).saturating_sub(1);
             String::from_utf16_lossy(&buf[..len])
         } else {
@@ -697,7 +697,7 @@ mod os_impl {
                 std::mem::size_of::<u32>() as u32,
             )
         };
-        if rc != ERROR_SUCCESS as i32 {
+        if rc != ERROR_SUCCESS {
             return Err(CoreError::Transport(format!(
                 "RegSetValueExW({name}) failed with {rc}"
             )));
@@ -718,7 +718,7 @@ mod os_impl {
                 (wval.len() * 2) as u32,
             )
         };
-        if rc != ERROR_SUCCESS as i32 {
+        if rc != ERROR_SUCCESS {
             return Err(CoreError::Transport(format!(
                 "RegSetValueExW({name}) failed with {rc}"
             )));
@@ -731,7 +731,7 @@ mod os_impl {
             let wsub = to_wide(SUBKEY);
             let mut hkey: HKEY = std::ptr::null_mut();
             let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wsub.as_ptr(), 0, KEY_READ, &mut hkey) };
-            if rc != ERROR_SUCCESS as i32 {
+            if rc != ERROR_SUCCESS {
                 return Ok(Vec::new());
             }
             let enabled = read_dword(hkey, "ProxyEnable") != 0;
@@ -769,7 +769,7 @@ mod os_impl {
             let wsub = to_wide(SUBKEY);
             let mut hkey: HKEY = std::ptr::null_mut();
             let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wsub.as_ptr(), 0, KEY_WRITE, &mut hkey) };
-            if rc != ERROR_SUCCESS as i32 {
+            if rc != ERROR_SUCCESS {
                 return Err(CoreError::Transport(format!("RegOpenKeyExW failed: {rc}")));
             }
             let server = format!("{host}:{port}");
@@ -788,7 +788,7 @@ mod os_impl {
             let wsub = to_wide(SUBKEY);
             let mut hkey: HKEY = std::ptr::null_mut();
             let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wsub.as_ptr(), 0, KEY_WRITE, &mut hkey) };
-            if rc != ERROR_SUCCESS as i32 {
+            if rc != ERROR_SUCCESS {
                 return Err(CoreError::Transport(format!("RegOpenKeyExW failed: {rc}")));
             }
             let res = if let Some(nic) = snapshot.first() {
