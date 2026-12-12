@@ -24,12 +24,9 @@ if (-not $DryRun) {
     Copy-Item (Join-Path $RootDir "target\release\rclash_service.exe") (Join-Path $StageDir "rclash_service.exe")
 }
 
-if ($env:RCLASH_SIDECAR_MIHOMO -and (Test-Path $env:RCLASH_SIDECAR_MIHOMO)) {
-    Copy-Item $env:RCLASH_SIDECAR_MIHOMO (Join-Path $StageDir "sidecar\mihomo.exe")
-}
-
-if ($env:RCLASH_SIDECAR_CLASH_RS -and (Test-Path $env:RCLASH_SIDECAR_CLASH_RS)) {
-    Copy-Item $env:RCLASH_SIDECAR_CLASH_RS (Join-Path $StageDir "sidecar\clash-rs.exe")
+if (-not $DryRun) {
+    python (Join-Path $RootDir "scripts/release-core.py") (Join-Path $StageDir "sidecar")
+    if ($LASTEXITCODE -ne 0) { throw "Concord build failed" }
 }
 
 if ($env:RCLASH_GEODB_DIR -and (Test-Path $env:RCLASH_GEODB_DIR)) {

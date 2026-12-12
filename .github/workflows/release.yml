@@ -42,9 +42,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - run: python3 scripts/release-core.py
+      - run: python3 scripts/release-core.py --prepare
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.3'
+          cache-dependency-path: .cache/concord-*/crates/tsnet/go/go.sum
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install nasm --no-progress -y
+          'C:\Program Files\NASM' >> $env:GITHUB_PATH
+          'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> $env:GITHUB_ENV
       - if: runner.os == 'macOS'
-        run: ./packaging/build-macos.sh --skip-core-fetch
+        run: ./packaging/build-macos.sh
       - if: runner.os == 'Linux'
         run: ./packaging/build-linux.sh
       - if: runner.os == 'Windows'
@@ -76,4 +86,4 @@ jobs:
         run: |
           test "$(find . -type f | wc -l)" -eq 3
           sha256sum Rclash-* > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "Rclash $GITHUB_REF_NAME" --notes "预发布。macOS 为 ad-hoc 签名。内含 Mihomo v1.19.34，源码与许可见 https://github.com/MetaCubeX/mihomo/tree/v1.19.34 。未附 GeoDB，其他内核需自行配置。Windows 服务宿主尚未接入，不能依赖提权服务模式。" Rclash-* SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "Rclash $GITHUB_REF_NAME" --notes "预发布。macOS 为 ad-hoc 签名。仅内置 Concord，源码与许可见 https://github.com/concord-net/concord/tree/b7828ab388e230a3cb85219d937a35a52be93cb7 。未附 GeoDB，其他内核可在设置中下载。Windows 服务宿主尚未接入，不能依赖提权服务模式。" Rclash-* SHA256SUMS

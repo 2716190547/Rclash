@@ -281,7 +281,7 @@ impl Default for Preferences {
             managed_allow_lan: false,
             managed_ipv6: false,
             managed_log_level: LogLevel::Info,
-            core_engine: CoreEngine::Mihomo,
+            core_engine: CoreEngine::Concord,
             core_channel: CoreChannel::Stable,
             custom_core_path: None,
             sysproxy_enabled: false,
@@ -559,7 +559,7 @@ mod tests {
         );
         assert_eq!(loaded.endpoints.len(), 1);
         assert_eq!(loaded.endpoints[0].secret.as_deref(), Some("super-secret"));
-        assert_eq!(loaded.core_engine, CoreEngine::Mihomo);
+        assert_eq!(loaded.core_engine, CoreEngine::Concord);
 
         #[cfg(unix)]
         {
@@ -597,7 +597,10 @@ macos_hide_dock_when_closed = false
         let v2_kept = migrate_preferences_toml(v2_raw).unwrap();
         assert_eq!(v2_kept.schema_version, 2);
         assert!(!v2_kept.macos_hide_dock_when_closed);
-        assert_eq!(v2_kept.core_engine, CoreEngine::Mihomo);
+        assert_eq!(v2_kept.core_engine, CoreEngine::Concord);
+
+        let explicit = migrate_preferences_toml(r#"core_engine = "mihomo""#).unwrap();
+        assert_eq!(explicit.core_engine, CoreEngine::Mihomo);
 
         let meow_raw = r#"
 schema_version = 2

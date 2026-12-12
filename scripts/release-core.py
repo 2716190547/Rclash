@@ -1,33 +1,63 @@
-"""Fetch the release-only Mihomo sidecar and verify the upstream archive."""
-import gzip
+"""Build only the pinned Concord desktop engine for the native host."""
 import hashlib
-import io
 import os
 from pathlib import Path
-import platform
+import shutil
 import subprocess
-import zipfile
+import sys
+import tempfile
 
-VERSION = "v1.19.34"
-ASSETS = {
-    ("Darwin", "arm64"): ("darwin-arm64", "1a7a20eca63fbbaec90137717465bfde488d0db2a3a79b8fadebf9b2545b6e4c"),
-    ("Linux", "x86_64"): ("linux-amd64-compatible", "2763f5b414527f7baf6dc57e3f82f3ab561eedf34bfd7c2f2cde1f7e592efe06"),
-    ("Windows", "amd64"): ("windows-amd64-compatible", "cd6738d4648cc1a5f48049a1343b697ab510889d648f045c5c780fc1ab443a79"),
-}
-target, digest = ASSETS[platform.system(), platform.machine().lower()]
-windows = platform.system() == "Windows"
-name = f"mihomo-{target}-{VERSION}." + ("zip" if windows else "gz")
-url = f"https://github.com/MetaCubeX/mihomo/releases/download/{VERSION}/{name}"
-archive = subprocess.check_output(["curl", "-fsSL", "--retry", "3", url])
-if hashlib.sha256(archive).hexdigest() != digest:
-    raise SystemExit("Mihomo archive checksum mismatch")
-out = Path(os.environ["RUNNER_TEMP"]) / ("mihomo.exe" if windows else "mihomo")
-if windows:
-    with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
-        exe, = [entry for entry in bundle.namelist() if entry.endswith(".exe")]
-        out.write_bytes(bundle.read(exe))
-else:
-    out.write_bytes(gzip.decompress(archive))
-    out.chmod(0o755)
-with open(os.environ["GITHUB_ENV"], "a", encoding="utf8") as env:
-    print(f"RCLASH_SIDECAR_MIHOMO={out}", file=env)
+REV = "b7828ab388e230a3cb85219d937a35a52be93cb7"
+SHA256 = "d8db79f9a0d8ec8e1cd31661c5e7cef900cd53baa024958f119ecd332c5dc5cc"
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / ".cache" / f"concord-{REV}"
+EXE = "concord.exe" if os.name == "nt" else "concord"
+
+
+def prepare_source():
+    if (SOURCE / "Cargo.lock").is_file():
+        return
+    SOURCE.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=SOURCE.parent) as tmp:
+        src = Path(tmp) / "src"
+        src.mkdir()
+        archive = Path(tmp) / "source.tar.gz"
+        subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", str(archive),
+                        f"https://codeload.github.com/concord-net/concord/tar.gz/{REV}"], check=True)
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != SHA256:
+            raise SystemExit("Concord archive checksum mismatch")
+        subprocess.run(["tar", "-xzf", "../source.tar.gz", "--strip-components=1"], cwd=src, check=True)
+        src.rename(SOURCE)
+
+
+def prepare():
+    prepare_source()
+    # Same trust bundle as Concord's release build.
+    ca = SOURCE / "assets/ca-certificates.crt"
+    digest = "a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505"
+    if hashlib.sha256(ca.read_bytes()).hexdigest() != digest:
+        pem = subprocess.check_output(["curl", "-fsSL", "--retry", "3",
+                                       "https://curl.se/ca/cacert-2026-09-25.pem"])
+        if hashlib.sha256(pem).hexdigest() != digest:
+            raise SystemExit("Concord CA bundle checksum mismatch")
+        ca.write_bytes(pem)
+
+
+def stage(dest):
+    prepare()
+    target = SOURCE / "target"
+    subprocess.run(["cargo", "+1.100.0", "build", "--locked", "--release", "-p", "concord-desktop"],
+                   cwd=SOURCE, env=dict(os.environ, CARGO_TARGET_DIR=str(target)), check=True)
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(target / "release" / EXE, dest / EXE)
+    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        shutil.copyfile(SOURCE / name, dest.parent / ("Concord-" + name))
+    if [p.name for p in dest.iterdir()] != [EXE]:
+        raise SystemExit("Expected exactly one Concord engine")
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "--prepare":
+        prepare()
+    else:
+        stage(Path(sys.argv[1]))

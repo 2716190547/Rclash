@@ -44,14 +44,8 @@ if [[ "$DRY_RUN" == "false" ]]; then
   "${APP_DIR}/usr/bin/rclash_service" --print-install-unit > "${APP_DIR}/usr/lib/rclash/rclash-service.service"
 fi
 
-if [[ -n "${RCLASH_SIDECAR_MIHOMO:-}" && -f "${RCLASH_SIDECAR_MIHOMO}" ]]; then
-  cp "${RCLASH_SIDECAR_MIHOMO}" "${APP_DIR}/usr/bin/sidecar/mihomo"
-  chmod +x "${APP_DIR}/usr/bin/sidecar/mihomo"
-fi
-
-if [[ -n "${RCLASH_SIDECAR_CLASH_RS:-}" && -f "${RCLASH_SIDECAR_CLASH_RS}" ]]; then
-  cp "${RCLASH_SIDECAR_CLASH_RS}" "${APP_DIR}/usr/bin/sidecar/clash-rs"
-  chmod +x "${APP_DIR}/usr/bin/sidecar/clash-rs"
+if [[ "$DRY_RUN" == "false" ]]; then
+  python3 "${ROOT_DIR}/scripts/release-core.py" "${APP_DIR}/usr/bin/sidecar"
 fi
 
 if [[ -n "${RCLASH_GEODB_DIR:-}" && -d "${RCLASH_GEODB_DIR}" ]]; then
