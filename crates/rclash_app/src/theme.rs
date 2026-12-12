@@ -13,13 +13,7 @@ fn hsla_to_rgb(c: Hsla) -> RgbColor {
     RgbColor::new(byte(rgb.r), byte(rgb.g), byte(rgb.b))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TooltipColors {
-    pub bg: Hsla,
-    pub border: Hsla,
-    pub text: Hsla,
-    pub subtitle: Hsla,
-}
+pub use mark_ui::tooltip::TooltipColors;
 
 #[derive(Debug, Clone)]
 pub struct ThemeColors {
@@ -103,7 +97,11 @@ impl ThemeColors {
 
     /// Use the final opaque backgrounds, including hover and selection tints.
     pub fn readable_on<const N: usize>(fg: Hsla, backgrounds: [Hsla; N]) -> Hsla {
-        to_hsla(readable(hsla_to_rgb(fg), &backgrounds.map(hsla_to_rgb), 4.5))
+        to_hsla(readable(
+            hsla_to_rgb(fg),
+            &backgrounds.map(hsla_to_rgb),
+            4.5,
+        ))
     }
 
     pub fn sidebar_bg(&self) -> Hsla {
@@ -168,7 +166,8 @@ impl ThemeColors {
         };
         let bg_rgb = hsla_to_rgb(base_bg);
         let text = to_hsla(readable(hsla_to_rgb(self.text_muted), &[bg_rgb], 4.5));
-        let subtitle = to_hsla(readable(hsla_to_rgb(self.text_muted), &[bg_rgb], 3.5)).opacity(0.82);
+        let subtitle =
+            to_hsla(readable(hsla_to_rgb(self.text_muted), &[bg_rgb], 3.5)).opacity(0.82);
         TooltipColors {
             bg: base_bg.opacity(0.96),
             border: self.border,
@@ -315,10 +314,7 @@ impl ThemeColors {
 pub fn init_components(cx: &mut App) {
     if !cx.has_global::<gpui_component::Theme>() {
         gpui_component::init(cx);
-        gpui_component::Theme::set_scrollbar_mode(
-            gpui_component::scroll::ScrollbarMode::Hover,
-            cx,
-        );
+        gpui_component::Theme::set_scrollbar_mode(gpui_component::scroll::ScrollbarMode::Hover, cx);
     }
 }
 
@@ -364,4 +360,61 @@ pub fn sync_component_theme(theme: &ThemeColors, zoom: f32, window: &mut Window,
         });
     }
     window.set_rem_size(rem_size);
+}
+
+impl mark_ui::Theme for ThemeColors {
+    fn hover_bg(&self) -> Hsla {
+        self.hover_bg()
+    }
+    fn accent(&self) -> gpui::Hsla {
+        self.accent
+    }
+    fn card_bg(&self) -> gpui::Hsla {
+        self.card_bg()
+    }
+    fn card_border(&self) -> gpui::Hsla {
+        self.card_border()
+    }
+    fn card_shadow(&self) -> Vec<gpui::BoxShadow> {
+        self.card_shadow()
+    }
+    fn control_bg(&self) -> gpui::Hsla {
+        self.control_bg()
+    }
+    fn control_hover_bg(&self) -> gpui::Hsla {
+        self.control_hover_bg()
+    }
+    fn danger(&self) -> gpui::Hsla {
+        self.route_reject
+    }
+    fn destructive_text(&self) -> gpui::Hsla {
+        self.destructive_text()
+    }
+    fn hairline(&self) -> gpui::Hsla {
+        self.hairline()
+    }
+    fn on_accent_text(&self) -> gpui::Hsla {
+        self.on_accent_text()
+    }
+    fn segmented_inactive_text(&self) -> gpui::Hsla {
+        self.segmented_inactive_text()
+    }
+    fn segmented_thumb_bg(&self) -> gpui::Hsla {
+        self.segmented_thumb_bg()
+    }
+    fn segmented_thumb_text(&self) -> gpui::Hsla {
+        self.segmented_thumb_text()
+    }
+    fn text_muted(&self) -> gpui::Hsla {
+        self.text_muted
+    }
+    fn text_primary(&self) -> gpui::Hsla {
+        self.text_primary
+    }
+    fn thumb_border(&self) -> gpui::Hsla {
+        self.thumb_border()
+    }
+    fn thumb_shadow(&self) -> Vec<gpui::BoxShadow> {
+        self.thumb_shadow()
+    }
 }

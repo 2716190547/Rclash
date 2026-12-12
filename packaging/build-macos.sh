@@ -22,7 +22,7 @@ done
 
 echo "[Rclash macOS] Root: ${ROOT_DIR}"
 if [[ "$DRY_RUN" == "false" ]]; then
-  cargo build --release --manifest-path "${ROOT_DIR}/Cargo.toml" \
+  cargo build --locked --release --manifest-path "${ROOT_DIR}/Cargo.toml" \
     -p rclash_app -p rclash_script_runner -p rclash_service
 fi
 
@@ -32,6 +32,11 @@ mkdir -p "${APP_BUNDLE}/Contents/MacOS" \
          "${APP_BUNDLE}/Contents/Resources/geodb"
 
 cp "${ROOT_DIR}/packaging/macos/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
+
+VERSION="$("${ROOT_DIR}/scripts/version.sh")"
+for key in CFBundleShortVersionString CFBundleVersion; do
+  plutil -replace "$key" -string "$VERSION" "${APP_BUNDLE}/Contents/Info.plist"
+done
 
 ICON_SRC="${ROOT_DIR}/packaging/macos/AppIcon.icon"
 FALLBACK_ICNS="${ROOT_DIR}/packaging/macos/AppIcon.icns"

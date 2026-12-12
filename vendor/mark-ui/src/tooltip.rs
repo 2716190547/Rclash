@@ -1,8 +1,15 @@
 use gpui::prelude::*;
 use gpui::*;
 
-use crate::theme::TooltipColors;
-use crate::views::ui_rem;
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TooltipColors {
+    pub bg: Hsla,
+    pub border: Hsla,
+    pub text: Hsla,
+    pub subtitle: Hsla,
+}
+
+use crate::ui_rem;
 
 /// Shared, soft theme-adaptive hover tooltip card ported from ZMark.
 #[derive(Clone)]
@@ -58,7 +65,7 @@ impl Render for TooltipView {
             .bg(self.colors.bg)
             .border_1()
             .border_color(self.colors.border)
-            .font_family(crate::platform::DEFAULT_UI_FONT)
+            .font_family(".SystemUIFont")
             .shadow_sm()
             .flex()
             .flex_col()

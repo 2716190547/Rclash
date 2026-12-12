@@ -1,0 +1,77 @@
+name: Desktop release
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      number: ${{ steps.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then scripts/version.sh "$GITHUB_REF_NAME"; fi
+          echo "number=$(scripts/version.sh)" >> "$GITHUB_OUTPUT"
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            file: macos/Rclash-macos.dmg
+            suffix: macos-arm64.dmg
+          - os: ubuntu-24.04
+            file: linux/Rclash-linux-x86_64.tar.gz
+            suffix: linux-x86_64.tar.gz
+          - os: windows-latest
+            file: windows/Rclash-windows-x86_64.zip
+            suffix: windows-x86_64.zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libayatana-appindicator3-dev libssl-dev libfontconfig1-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev libvulkan-dev libdbus-1-dev
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - run: python3 scripts/release-core.py
+      - if: runner.os == 'macOS'
+        run: ./packaging/build-macos.sh --skip-core-fetch
+      - if: runner.os == 'Linux'
+        run: ./packaging/build-linux.sh
+      - if: runner.os == 'Windows'
+        run: ./packaging/build-windows.ps1
+      - shell: bash
+        run: |
+          mkdir output
+          mv "dist/${{ matrix.file }}" "output/Rclash-v${{ needs.version.outputs.number }}-${{ matrix.suffix }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ runner.os }}
+          path: output/*
+          if-no-files-found: error
+  publish:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: output
+      - working-directory: output
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(find . -type f | wc -l)" -eq 3
+          sha256sum Rclash-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "Rclash $GITHUB_REF_NAME" --notes "预发布。macOS 为 ad-hoc 签名。内含 Mihomo v1.19.34，源码与许可见 https://github.com/MetaCubeX/mihomo/tree/v1.19.34 。未附 GeoDB，其他内核需自行配置。" Rclash-* SHA256SUMS

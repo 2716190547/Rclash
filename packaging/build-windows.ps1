@@ -9,7 +9,8 @@ $StageDir = Join-Path $DistDir "Rclash"
 
 Write-Host "[Rclash Windows] Root: $RootDir"
 if (-not $DryRun) {
-    cargo build --release --manifest-path (Join-Path $RootDir "Cargo.toml") -p rclash_app -p rclash_script_runner -p rclash_service
+    cargo build --locked --release --manifest-path (Join-Path $RootDir "Cargo.toml") -p rclash_app -p rclash_script_runner -p rclash_service
+    if ($LASTEXITCODE -ne 0) { throw "Cargo build failed" }
 }
 
 if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }

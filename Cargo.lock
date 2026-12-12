@@ -4297,6 +4297,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mark-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-base",
+ "gpui-pre",
+]
+
+[[package]]
 name = "markdown"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6066,6 +6074,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "image",
+ "mark-ui",
  "muda",
  "objc",
  "objc2-app-kit 0.3.2",

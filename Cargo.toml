@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "vendor/mark-ui",
     "crates/rclash_core",
     "crates/rclash_backend",
     "crates/rclash_app",

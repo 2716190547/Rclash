@@ -159,7 +159,7 @@ impl Element for SlideThumb {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let child = self.child.take()?;
-        let scale = f32::from(crate::views::ui_px(1., window));
+        let scale = f32::from(crate::ui_px(1., window));
         let layout = match self.layout {
             SlotLayout::Equal { .. } => self.layout,
             SlotLayout::Row { width } => SlotLayout::Row {
@@ -223,7 +223,11 @@ impl Element for SlideThumb {
             window,
             cx,
         );
-        element.prepaint_at(bounds.origin + point(px(offset.0), px(offset.1)), window, cx);
+        element.prepaint_at(
+            bounds.origin + point(px(offset.0), px(offset.1)),
+            window,
+            cx,
+        );
         Some(element)
     }
 
@@ -283,8 +287,13 @@ mod tests {
                 let parent = size(px(inner_w), px(total_h));
 
                 for idx in 0..7 {
-                    let ((x, y), (w, h)) =
-                        SlideThumb::slot(SlotLayout::Column { height: item_h }, 0.0, gap, idx, parent);
+                    let ((x, y), (w, h)) = SlideThumb::slot(
+                        SlotLayout::Column { height: item_h },
+                        0.0,
+                        gap,
+                        idx,
+                        parent,
+                    );
                     assert_eq!(x, 0.0);
                     assert!((w - inner_w).abs() < 1e-3);
                     assert!((h - item_h).abs() < 1e-3);

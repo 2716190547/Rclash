@@ -9,7 +9,7 @@ use gpui::{
     Pixels, Position, SharedString, Style, Styled, Transformation, Window,
 };
 
-use crate::views::{ui_px, ui_rem};
+use crate::{ui_px, ui_rem};
 
 /// Advances the pulse generation only on a clean -> dirty transition.
 pub fn advance_dirty_generation(was_dirty: bool, is_dirty: bool, generation: u64) -> (u64, bool) {
@@ -326,7 +326,12 @@ impl FolderReveal {
             progress,
             width_hint,
             max_animated_height,
-            child: div().w_full().flex().flex_col().child(child).into_any_element(),
+            child: div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(child)
+                .into_any_element(),
         }
     }
 }
@@ -479,7 +484,12 @@ pub fn smooth_height(
         container_w,
         inset_1x,
         reduce_motion,
-        child: div().w_full().flex().flex_col().child(child).into_any_element(),
+        child: div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(child)
+            .into_any_element(),
     }
 }
 
@@ -648,7 +658,14 @@ pub fn collapsible(
         gap_top_1x: 0.0,
         gap_bottom_1x: 0.0,
         reduce_motion,
-        child: child.map(|el| div().w_full().flex().flex_col().child(el).into_any_element()),
+        child: child.map(|el| {
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(el)
+                .into_any_element()
+        }),
     }
 }
 
@@ -822,7 +839,11 @@ impl Element for CollapsibleSection {
         if req.clip {
             let y_offset = px(-6.0 * (1.0 - req.progress.clamp(0.0, 1.0)));
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                child.prepaint_at(point(bounds.origin.x, bounds.origin.y + y_offset), window, cx);
+                child.prepaint_at(
+                    point(bounds.origin.x, bounds.origin.y + y_offset),
+                    window,
+                    cx,
+                );
             });
         } else {
             child.prepaint_at(bounds.origin, window, cx);
@@ -972,7 +993,13 @@ impl Element for SmoothWidth {
         if !settled_open {
             if let Some(child) = self.child.take() {
                 let alpha = folder_content_opacity(progress, open);
-                self.child = Some(div().size_full().opacity(alpha).child(child).into_any_element());
+                self.child = Some(
+                    div()
+                        .size_full()
+                        .opacity(alpha)
+                        .child(child)
+                        .into_any_element(),
+                );
             }
         }
 
@@ -1013,7 +1040,11 @@ impl Element for SmoothWidth {
         if req.clip {
             let x_offset = px(10.0 * (1.0 - req.progress.clamp(0.0, 1.0)));
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                child.prepaint_at(point(bounds.origin.x + x_offset, bounds.origin.y), window, cx);
+                child.prepaint_at(
+                    point(bounds.origin.x + x_offset, bounds.origin.y),
+                    window,
+                    cx,
+                );
             });
         } else {
             child.prepaint_at(bounds.origin, window, cx);

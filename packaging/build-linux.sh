@@ -14,13 +14,13 @@ done
 
 echo "[Rclash Linux] Root: ${ROOT_DIR}"
 if [[ "$DRY_RUN" == "false" ]]; then
-  cargo build --release --manifest-path "${ROOT_DIR}/Cargo.toml" \
+  cargo build --locked --release --manifest-path "${ROOT_DIR}/Cargo.toml" \
     -p rclash_app -p rclash_script_runner -p rclash_service
 fi
 
 rm -rf "${APP_DIR}"
-mkdir -p "${APP_DIR}/usr/bin" \
-         "${APP_DIR}/usr/lib/rclash/sidecar" \
+mkdir -p "${APP_DIR}/usr/lib/rclash" \
+         "${APP_DIR}/usr/bin/sidecar" \
          "${APP_DIR}/usr/share/rclash/geodb" \
          "${APP_DIR}/usr/share/applications" \
          "${APP_DIR}/usr/share/icons/hicolor/512x512/apps" \
@@ -45,13 +45,13 @@ if [[ "$DRY_RUN" == "false" ]]; then
 fi
 
 if [[ -n "${RCLASH_SIDECAR_MIHOMO:-}" && -f "${RCLASH_SIDECAR_MIHOMO}" ]]; then
-  cp "${RCLASH_SIDECAR_MIHOMO}" "${APP_DIR}/usr/lib/rclash/sidecar/mihomo"
-  chmod +x "${APP_DIR}/usr/lib/rclash/sidecar/mihomo"
+  cp "${RCLASH_SIDECAR_MIHOMO}" "${APP_DIR}/usr/bin/sidecar/mihomo"
+  chmod +x "${APP_DIR}/usr/bin/sidecar/mihomo"
 fi
 
 if [[ -n "${RCLASH_SIDECAR_CLASH_RS:-}" && -f "${RCLASH_SIDECAR_CLASH_RS}" ]]; then
-  cp "${RCLASH_SIDECAR_CLASH_RS}" "${APP_DIR}/usr/lib/rclash/sidecar/clash-rs"
-  chmod +x "${APP_DIR}/usr/lib/rclash/sidecar/clash-rs"
+  cp "${RCLASH_SIDECAR_CLASH_RS}" "${APP_DIR}/usr/bin/sidecar/clash-rs"
+  chmod +x "${APP_DIR}/usr/bin/sidecar/clash-rs"
 fi
 
 if [[ -n "${RCLASH_GEODB_DIR:-}" && -d "${RCLASH_GEODB_DIR}" ]]; then
