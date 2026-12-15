@@ -665,23 +665,6 @@ pub struct ConnectionSnapshot {
     pub connections: Vec<ConnectionRecord>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct ConnectionSummary {
-    pub download_total: u64,
-    pub upload_total: u64,
-    pub active_count: usize,
-}
-
-impl From<&ConnectionSnapshot> for ConnectionSummary {
-    fn from(snap: &ConnectionSnapshot) -> Self {
-        Self {
-            download_total: snap.download_total,
-            upload_total: snap.upload_total,
-            active_count: snap.connections.len(),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RuleEntry {

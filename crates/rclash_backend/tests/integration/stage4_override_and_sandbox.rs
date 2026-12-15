@@ -254,3 +254,11 @@ fn large_yaml_diff_truncates_at_500_hunks() {
     assert_eq!(preview.shown_hunks, MAX_PREVIEW_HUNKS);
     assert!(preview.total_hunks > MAX_PREVIEW_HUNKS);
 }
+
+#[test]
+fn diff_limits_single_large_hunks_and_long_utf8_lines() {
+    let text = "界".repeat(rclash_backend::MAX_SYNC_DIFF_BYTES / 3 + 1);
+    let preview = compute_yaml_diff("abc", &text);
+    assert!(preview.truncated);
+    assert!(preview.unified_patch.len() <= rclash_backend::MAX_SYNC_DIFF_BYTES);
+}

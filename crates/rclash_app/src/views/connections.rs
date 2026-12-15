@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::*;
 use gpui_component::input::{Input, InputState};
@@ -19,7 +20,8 @@ use crate::views::components::{
 use crate::views::{card, motion, pill, svg_icon, ui_rem, with_tooltip};
 
 pub struct ConnectionsTableDelegate {
-    pub rows: Vec<ConnectionRow>,
+    pub rows: Arc<Vec<ConnectionRow>>,
+    locale: &'static I18nStrings,
     pub columns: Vec<Column>,
     pub theme: ThemeColors,
     pub store: Entity<AppStore>,
@@ -28,7 +30,8 @@ pub struct ConnectionsTableDelegate {
 impl ConnectionsTableDelegate {
     pub fn new(store: Entity<AppStore>, theme: ThemeColors, i18n: &'static I18nStrings) -> Self {
         Self {
-            rows: Vec::new(),
+            rows: Arc::default(),
+            locale: i18n,
             columns: Self::build_columns(i18n),
             theme,
             store,
@@ -71,6 +74,10 @@ impl ConnectionsTableDelegate {
     pub fn sync_from_store(&mut self, store: &AppStore, theme: ThemeColors, i18n: &'static I18nStrings) {
         self.rows = store.connections_rows.clone();
         self.theme = theme;
+        if std::ptr::eq(self.locale, i18n) {
+            return;
+        }
+        self.locale = i18n;
         let updated = Self::build_columns(i18n);
         for (col, next) in self.columns.iter_mut().zip(updated.into_iter()) {
             col.name = next.name;
@@ -175,17 +182,31 @@ impl TableDelegate for ConnectionsTableDelegate {
                     .h_full()
                     .flex()
                     .items_center()
-                    .gap(ui_rem(6.0))
+                    .gap(ui_rem(tk::TITLE_GAP))
                     .overflow_hidden()
-                    .child(
+                    .child(with_tooltip(
                         div()
+                            .id(("connection-host", row_ix))
+                            .min_w_0()
                             .text_size(ui_rem(tk::TEXT_BODY))
                             .text_color(theme.text_primary)
                             .truncate()
-                            .child(host),
-                    )
+                            .child(host.clone()),
+                        host,
+                        None,
+                        theme.tooltip_colors(),
+                    ))
                     .when(!proc_name.is_empty(), |el| {
-                        el.child(pill(theme.control_bg(), theme.text_muted, proc_name))
+                        el.child(with_tooltip(
+                            pill(theme.control_bg(), theme.text_muted, proc_name.clone())
+                                .id(("connection-process", row_ix))
+                                .flex_shrink_0()
+                                .max_w(relative(0.40))
+                                .truncate(),
+                            proc_name,
+                            None,
+                            theme.tooltip_colors(),
+                        ))
                     })
                     .into_any_element()
             }
@@ -313,10 +334,10 @@ pub fn render_connections(
     } else {
         (content_w - 64.0).clamp(240.0, 320.0)
     };
-    let active_count = store.connections_active_count;
-    let closed_count = store.connections_closed_count;
-    let total_up = store.connections_total_up;
-    let total_down = store.connections_total_down;
+    let active_count = store.connections_tracker.active_count();
+    let closed_count = store.connections_tracker.closed_count();
+    let total_up = store.connections_tracker.upload_total;
+    let total_down = store.connections_tracker.download_total;
     let selected_row = store.selected_connection_id.as_ref().and_then(|id| {
         store
             .connections_rows
@@ -345,7 +366,7 @@ pub fn render_connections(
         .p(ui_rem(tk::CONTENT_PAD))
         .flex()
         .flex_col()
-        .gap(ui_rem(12.0))
+        .gap(ui_rem(tk::GAP_TOOLBAR))
         .child(render_page_header(i18n.nav_connections, None, theme))
         // Top Toolbar
         .child(
@@ -354,7 +375,7 @@ pub fn render_connections(
                 .flex_wrap()
                 .items_center()
                 .justify_between()
-                .gap(ui_rem(10.0))
+                .gap(ui_rem(tk::GAP_COMPACT))
                 .child(
                     div()
                         .flex_1()
@@ -362,7 +383,7 @@ pub fn render_connections(
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap(ui_rem(10.0))
+                        .gap(ui_rem(tk::GAP_COMPACT))
                         // Segmented status filter
                         .child(
                             render_segmented(
@@ -419,7 +440,7 @@ pub fn render_connections(
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap(ui_rem(10.0))
+                        .gap(ui_rem(tk::GAP_COMPACT))
                         .child(
                             div()
                                 .font_family(platform::DEFAULT_MONO_FONT)

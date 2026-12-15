@@ -1,29 +1,84 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/rclash-app-icon-dark-1024.png">
+  <img src="assets/brand/rclash-app-icon-light-1024.png" alt="Rclash Logo" width="112" height="112">
+</picture>
+
 # Rclash
 
-使用 Rust + GPUI 的桌面代理客户端，提供配置管理、节点切换、连接与流量查看。应用、后端、核心模型、脚本运行器与系统服务位于 crates/。
+**用 Rust 和 GPUI 构建的轻量桌面代理客户端**
 
-## 开发与打包
+[![Release](https://img.shields.io/github/v/release/2716190547/Rclash?label=Release&color=3D6599&style=flat-square)](https://github.com/2716190547/Rclash/releases/latest)
+[![Rust](https://img.shields.io/badge/Rust-1.100.0-AD583B?logo=rust&logoColor=white&style=flat-square)](rust-toolchain.toml)
+[![GPUI](https://img.shields.io/badge/UI-GPUI-3D6599?style=flat-square)](https://www.gpui.rs/)
+[![Platforms](https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-485260?style=flat-square)](https://github.com/2716190547/Rclash/releases/latest)
+[![License](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-537566?style=flat-square)](LICENSE-MIT)
 
-工具链由 rust-toolchain.toml 固定。运行 `cargo check --locked --workspace --all-targets` 与 `cargo test --locked --workspace`。界面遵循 [设计规范](docs/design/design-system.md)。
+**简体中文** · [English](README.en.md) · [下载正式版](https://github.com/2716190547/Rclash/releases/latest) · [快速上手](#快速上手) · [更新记录](CHANGELOG.md)
 
-| 平台 | 打包命令 | 产物 |
+</div>
+
+在概览页看出口、测延迟、换节点。想知道某个请求为什么走了这条线路？在「连接」里搜索域名，就能查看命中的规则和实际代理链路。关闭主窗口后，Rclash 继续在托盘运行。
+
+| 浅色 · 展开侧栏 | 深色 · 折叠侧栏 |
+| :---: | :---: |
+| [![浅色 · 展开侧栏](docs/plans/dashboard-visual-refresh/final1120.png)](docs/plans/dashboard-visual-refresh/final1120.png) | [![深色 · 折叠侧栏](docs/plans/dashboard-visual-refresh/dark-folded.png)](docs/plans/dashboard-visual-refresh/dark-folded.png) |
+
+<p align="center"><sub>使用示例数据的 macOS 界面图，点击可查看原图。当前版本的概览布局已有调整。</sub></p>
+
+## 下载与安装
+
+从 [GitHub Releases](https://github.com/2716190547/Rclash/releases/latest) 下载对应平台的文件，用同页的 `SHA256SUMS` 核对校验值。
+
+| 平台 | 安装包 | 使用方法 |
 | --- | --- | --- |
-| macOS arm64 | `./packaging/build-macos.sh` | DMG |
-| Linux x86_64 | `./packaging/build-linux.sh` | tar.gz，解压后运行 Rclash.AppDir/usr/bin/rclash_app |
-| Windows x86_64 | `./packaging/build-windows.ps1` | ZIP，解压后运行 rclash_app.exe |
+| macOS · Apple Silicon | `macos-arm64.dmg` | 打开 DMG，把 Rclash 拖入「应用程序」。应用使用 ad-hoc 签名，尚未公证。 |
+| Windows · x86_64 | `windows-x86_64.zip` | 完整解压后运行 `rclash_app.exe`。程序未签名，暂不支持 Windows 服务宿主。 |
+| Linux · x86_64 | `linux-x86_64.tar.gz` | 解压后运行 `Rclash.AppDir/usr/bin/rclash_app`。 |
 
-本机 macOS 更新使用 `./packaging/build-macos.sh --install --no-dmg`。所有平台仅打包 [Concord b7828ab](https://github.com/concord-net/concord/tree/b7828ab388e230a3cb85219d937a35a52be93cb7)。首次构建由 scripts/release-core.py 校验源码 SHA-256 并锁定依赖。新安装默认选择 Concord，已保存的引擎选择保持不变。需要 Mihomo、meow-rs 或 clash-rs 时，在设置中选中相应内核和非自定义渠道，点击「下载 / 更新内核」。自定义渠道可指定已有二进制文件。CI 包不附 GeoDB。Windows 尚未接入服务宿主。macOS 未公证，Windows 未签名。
+App 默认跟随系统语言，支持 12 种界面语言，也可以在「设置 → 界面语言」中单独选择。外观可跟随系统或固定为浅色、深色。
 
-## 版本与发布
+## 快速上手
 
-以根 Cargo.toml 的 workspace.package.version 为准。修复递增 PATCH，新增功能递增 MINOR，稳定版不兼容变更递增 MAJOR。同步 Cargo.lock 与 CHANGELOG.md 后提交。手动运行 Desktop release 仅生成三平台测试包。确认后执行下列命令，标签与清单不符将中止，全部成功才生成 GitHub 预发布和 SHA256SUMS。已发布标签不重用。
+请自备订阅链接或 Clash YAML 配置。Rclash 不提供节点。
 
-```sh
-tag="v$(scripts/version.sh)"
-git tag -a "$tag" -m "Rclash $tag"
-git push origin "$tag"
-```
+1. 打开「配置与端点 → 配置与覆写」，添加订阅或导入本地配置，确认目标配置标有「当前启用」。
+2. 点击「立即启动托管内核」。如果概览已显示「已连接」，直接进入「代理」页测速并选择节点。
+3. 在「概览」选择「规则」模式，开启「系统代理」。用遵循系统代理的浏览器访问网页，再到「连接」搜索域名，确认请求的去向。
 
-## Mark UI
+**已有自己的内核？** 在「配置与端点」中添加 HTTP/HTTPS 控制端点即可。安装包仅附带 [Concord b7828ab](https://github.com/concord-net/concord/tree/b7828ab388e230a3cb85219d937a35a52be93cb7)，也可在设置中下载 Mihomo、meow-rs、clash-rs 或指定本地可执行文件。发布包不含 GeoDB，使用地理分流规则时请按配置补齐数据文件。
 
-[mark-ui](https://github.com/2716190547/mark-ui) 以独立版本维护。vendor/mark-ui 保存 v0.1.0 的 Cargo.toml、src 和许可证，保证私有 CI 的单仓构建。升级时从对应标签同步这些文件，调整 rclash_app 的精确版本并更新锁文件。应用的 ThemeColors 负责语义色映射，代理业务留在应用层。
+## 日常使用
+
+- **管理配置**　从 Clash Verge Rev 导入配置，叠加全局或单个配置的 YAML 合并和 JavaScript 脚本，应用前预览差异。
+- **切换线路**　置顶常用策略组，单独或整组测速。切换后可在概览查看出口和常用服务的连通状态。
+- **排查连接**　按域名查找请求，对照规则、代理链路和实时速率。需要更多上下文时，可暂停日志并筛选记录。
+
+## 如何降低常驻占用
+
+Rust 和 GPUI 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chromium。Tokio 在后台处理内核通信和订阅更新，界面根据当前页面决定要接收哪些数据。
+
+| 使用场景 | 客户端做了什么 |
+| --- | --- |
+| 查看概览 | 每隔约 3 秒获取一次连接快照，进入「连接」页才订阅实时连接流。 |
+| 查看日志 | 仅在日志页订阅内核日志，按批处理。默认保留最近 5,000 条，流量图保留 60 个采样点，避免历史数据无限增长。 |
+| 关闭主窗口 | 停止连接、日志和内存采集，释放连接列表、规则和差异预览等缓存。开启 macOS 菜单栏网速时，仅保留流量订阅。 |
+
+在「概览」中可以分别查看应用和内核的内存占用。实际数值随规则库、连接数和所选内核变化。实现细节见[数据订阅策略](crates/rclash_backend/src/external_backend.rs)、[定长缓冲区](crates/rclash_core/src/buffers.rs)和[窗口缓存管理](crates/rclash_app/src/state.rs)。
+
+## 开发与发布
+
+[工具链](rust-toolchain.toml)固定为 Rust 1.100.0。界面复用 [Mark UI](vendor/mark-ui) 控件，配色与尺寸见[设计规范](docs/design/design-system.md)。首次打包会通过 [release-core.py](scripts/release-core.py) 下载并校验固定版本的 Concord 源码。各平台构建依赖见[发布工作流](.github/workflows/release.yml)。
+
+| macOS | Windows (PowerShell) | Linux |
+| --- | --- | --- |
+| `./packaging/build-macos.sh` | `./packaging/build-windows.ps1` | `./packaging/build-linux.sh` |
+
+本机 macOS 更新使用 `./packaging/build-macos.sh --install --no-dmg`。发布前同步 `Cargo.toml` 的工作区版本、`Cargo.lock` 和 [CHANGELOG.md](CHANGELOG.md)。手动运行 Desktop release 只构建安装包。推送与清单匹配的新 `vX.Y.Z` 标签后，三平台构建全部成功才会发布正式版及 SHA-256 校验值。已发布标签不重用。
+
+## 许可与友链
+
+Rclash 源码可选用 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 许可。随包分发的 Concord 使用独立的 [GPL-3.0 许可](https://github.com/concord-net/concord/blob/b7828ab388e230a3cb85219d937a35a52be93cb7/LICENSE)。
+
+友情链接　[LINUX DO](https://linux.do/) · 技术交流社区

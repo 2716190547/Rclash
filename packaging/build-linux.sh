@@ -5,16 +5,20 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${ROOT_DIR}/dist/linux"
 APP_DIR="${DIST_DIR}/Rclash.AppDir"
 DRY_RUN=false
+CARGO_PROFILE="release"
+REBUILD_CONCORD=false
 
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=true ;;
+    --fast) CARGO_PROFILE="release-local" ;;
+    --rebuild-concord) REBUILD_CONCORD=true ;;
   esac
 done
 
-echo "[Rclash Linux] Root: ${ROOT_DIR}"
+echo "[Rclash Linux] Root: ${ROOT_DIR} (profile: ${CARGO_PROFILE})"
 if [[ "$DRY_RUN" == "false" ]]; then
-  cargo build --locked --release --manifest-path "${ROOT_DIR}/Cargo.toml" \
+  cargo build --locked --profile "${CARGO_PROFILE}" --manifest-path "${ROOT_DIR}/Cargo.toml" \
     -p rclash_app -p rclash_script_runner -p rclash_service
 fi
 
@@ -26,6 +30,7 @@ mkdir -p "${APP_DIR}/usr/lib/rclash" \
          "${APP_DIR}/usr/share/icons/hicolor/512x512/apps" \
          "${APP_DIR}/usr/share/icons/hicolor/scalable/apps"
 
+cp "${ROOT_DIR}/assets/brand/Anton-OFL.txt" "${APP_DIR}/usr/bin/"
 cp "${ROOT_DIR}/packaging/linux/rclash.desktop" "${APP_DIR}/usr/share/applications/rclash.desktop"
 if [[ -f "${ROOT_DIR}/assets/brand/rclash-icon-512.png" ]]; then
   cp "${ROOT_DIR}/assets/brand/rclash-icon-512.png" "${APP_DIR}/usr/share/icons/hicolor/512x512/apps/rclash.png"
@@ -35,9 +40,9 @@ if [[ -f "${ROOT_DIR}/assets/brand/rclash-app-icon-dark.svg" ]]; then
 fi
 
 if [[ "$DRY_RUN" == "false" ]]; then
-  cp "${ROOT_DIR}/target/release/rclash_app" "${APP_DIR}/usr/bin/rclash_app"
-  cp "${ROOT_DIR}/target/release/rclash_script_runner" "${APP_DIR}/usr/bin/rclash_script_runner"
-  cp "${ROOT_DIR}/target/release/rclash_service" "${APP_DIR}/usr/bin/rclash_service"
+  cp "${ROOT_DIR}/target/${CARGO_PROFILE}/rclash_app" "${APP_DIR}/usr/bin/rclash_app"
+  cp "${ROOT_DIR}/target/${CARGO_PROFILE}/rclash_script_runner" "${APP_DIR}/usr/bin/rclash_script_runner"
+  cp "${ROOT_DIR}/target/${CARGO_PROFILE}/rclash_service" "${APP_DIR}/usr/bin/rclash_service"
   chmod +x "${APP_DIR}/usr/bin/rclash_app" \
            "${APP_DIR}/usr/bin/rclash_script_runner" \
            "${APP_DIR}/usr/bin/rclash_service"
@@ -45,7 +50,11 @@ if [[ "$DRY_RUN" == "false" ]]; then
 fi
 
 if [[ "$DRY_RUN" == "false" ]]; then
-  python3 "${ROOT_DIR}/scripts/release-core.py" "${APP_DIR}/usr/bin/sidecar"
+  if [[ "$REBUILD_CONCORD" == "true" ]]; then
+    python3 "${ROOT_DIR}/scripts/release-core.py" --rebuild "${APP_DIR}/usr/bin/sidecar"
+  else
+    python3 "${ROOT_DIR}/scripts/release-core.py" "${APP_DIR}/usr/bin/sidecar"
+  fi
 fi
 
 if [[ -n "${RCLASH_GEODB_DIR:-}" && -d "${RCLASH_GEODB_DIR}" ]]; then

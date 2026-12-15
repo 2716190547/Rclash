@@ -1,0 +1,586 @@
+use super::*;
+
+impl AppStore {
+    pub fn set_proxy_view_mode(&mut self, mode: ProxyViewMode, cx: &mut Context<Self>) {
+        self.preferences.proxy_view_mode = mode;
+        self.save_preferences();
+        cx.notify();
+    }
+
+    pub fn set_proxy_sort_mode(&mut self, mode: ProxySortMode, cx: &mut Context<Self>) {
+        self.preferences.proxy_sort_mode = mode;
+        self.save_preferences();
+        cx.notify();
+    }
+
+    pub fn toggle_hide_unavailable(&mut self, cx: &mut Context<Self>) {
+        self.preferences.hide_unavailable_proxies = !self.preferences.hide_unavailable_proxies;
+        self.save_preferences();
+        cx.notify();
+    }
+
+    pub fn toggle_pin_group(&mut self, group: String, cx: &mut Context<Self>) {
+        if let Some(pos) = self
+            .preferences
+            .pinned_proxy_groups
+            .iter()
+            .position(|g| g == &group)
+        {
+            self.preferences.pinned_proxy_groups.remove(pos);
+        } else {
+            if self.preferences.pinned_proxy_groups.len() >= 2 {
+                self.preferences.pinned_proxy_groups.remove(0);
+            }
+            self.preferences.pinned_proxy_groups.push(group);
+        }
+        self.save_preferences();
+        cx.notify();
+    }
+
+    pub fn ordered_proxy_groups(&self) -> Vec<&ProxyGroup> {
+        let mut groups: Vec<_> = self.proxies.groups.iter().filter(|g| !g.hidden).collect();
+        let positions: HashMap<_, _> = self
+            .preferences
+            .proxy_group_order
+            .iter()
+            .enumerate()
+            .map(|(index, name)| (name.as_str(), index))
+            .collect();
+        groups.sort_by_key(|group| {
+            (
+                group.name == "GLOBAL",
+                positions
+                    .get(group.name.as_str())
+                    .copied()
+                    .unwrap_or(usize::MAX),
+            )
+        });
+        groups
+    }
+
+    pub fn reorder_proxy_group(
+        &mut self,
+        source: &str,
+        target: &str,
+        selectors_only: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let mut order: Vec<_> = self
+            .ordered_proxy_groups()
+            .into_iter()
+            .filter(|group| group.name != "GLOBAL")
+            .collect();
+        let (Some(from), Some(to)) = (
+            order.iter().position(|group| group.name == source),
+            order.iter().position(|group| group.name == target),
+        ) else {
+            return;
+        };
+        if from == to {
+            return;
+        }
+
+        let group = order.remove(from);
+        order.insert(to, group);
+        if selectors_only {
+            // The dashboard's first selector is also the default on the Proxies page.
+            if let Some(first_selector) = order.iter().position(|group| group.is_selector()) {
+                order[..=first_selector].rotate_right(1);
+            }
+        }
+        let mut order: Vec<_> = order.into_iter().map(|group| group.name.clone()).collect();
+        self.selected_proxy_group = order.first().cloned();
+        // Retain choices for groups absent from the current snapshot.
+        self.preferences
+            .proxy_group_order
+            .retain(|name| !order.contains(name));
+        order.append(&mut self.preferences.proxy_group_order);
+        self.preferences.proxy_group_order = order;
+        self.save_preferences();
+        cx.notify();
+    }
+
+    pub fn select_proxy(&mut self, group: String, node: String, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        if let Some(g) = self.proxies.groups.iter_mut().find(|g| g.name == group) {
+            g.now = node.clone();
+            g.delay = self.proxies.nodes.get(&node).and_then(|n| n.delay);
+        }
+        self.preferences
+            .selected_proxies
+            .insert(group.clone(), node.clone());
+        self.save_preferences();
+        self.proxies.recompute_group_delays();
+        self.notify_tray(cx);
+        cx.notify();
+
+        let g_c = group.clone();
+        let n_c = node.clone();
+        if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
+            let (tx, rx) = async_channel::bounded(1);
+            bridge.spawn(async move {
+                let _ = tx.send(backend.select_proxy(g_c, n_c).await).await;
+            });
+            cx.spawn(async move |this, cx| {
+                if let Ok(Err(err)) = rx.recv().await {
+                    let _ = this.update(cx, |store, cx| {
+                        store.last_error = Some(err.to_string());
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+        } else {
+            cx.spawn(async move |this, cx| {
+                if let Err(err) = backend.select_proxy(g_c, n_c).await {
+                    let _ = this.update(cx, |store, cx| {
+                        store.last_error = Some(err.to_string());
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+        }
+    }
+
+    pub fn is_proxy_delay_testable(name: &str) -> bool {
+        let trimmed = name.trim();
+        !trimmed.is_empty()
+            && !trimmed.eq_ignore_ascii_case("REJECT")
+            && !trimmed.eq_ignore_ascii_case("REJECT-DROP")
+            && !rclash_core::formatting::is_info_pseudo_node(trimmed)
+    }
+
+    pub fn is_node_testing(&self, group_name: &str, node_name: &str) -> bool {
+        self.testing_nodes.contains(node_name)
+            || (self.testing_groups.contains(group_name)
+                && !self.streaming_testing_groups.contains(group_name))
+    }
+
+    pub fn is_group_delay_testing(&self, group_name: &str) -> bool {
+        self.proxies
+            .resolve_group_chain(group_name)
+            .iter()
+            .any(|n| self.testing_nodes.contains(n))
+            || (self.testing_groups.contains(group_name)
+                && !self.streaming_testing_groups.contains(group_name))
+    }
+
+    pub fn group_delay_generation(&self, group_name: &str) -> u64 {
+        let mut gen = self.group_delay_gen.get(group_name).copied().unwrap_or(0);
+        for name in self.proxies.resolve_group_chain(group_name) {
+            if let Some(&n_gen) = self.node_delay_gen.get(&name) {
+                gen = gen.max(n_gen);
+            }
+        }
+        gen
+    }
+
+    pub(super) fn apply_single_node_delay(
+        &mut self,
+        node_name: &str,
+        delay: Option<u32>,
+        batch_members: Option<&HashSet<String>>,
+    ) {
+        if let Some(node) = self.proxies.nodes.get_mut(node_name) {
+            node.delay = delay;
+            node.alive = delay.is_some();
+        }
+        let mut updated_leaf: Option<String> = None;
+        if let Some(grp) = self.proxies.groups.iter_mut().find(|g| g.name == node_name) {
+            grp.delay = delay;
+            let chain = self.proxies.resolve_group_chain(node_name);
+            if let Some(leaf) = chain.last() {
+                if leaf != node_name
+                    && batch_members.map_or(true, |m| !m.contains(leaf))
+                    && !self.testing_nodes.contains(leaf)
+                {
+                    if let Some(leaf_node) = self.proxies.nodes.get_mut(leaf) {
+                        leaf_node.delay = delay;
+                        leaf_node.alive = delay.is_some();
+                        updated_leaf = Some(leaf.clone());
+                    }
+                }
+            }
+        }
+        if let Some(leaf) = updated_leaf {
+            let gen = self.node_delay_gen.entry(leaf).or_insert(0);
+            *gen = gen.wrapping_add(1);
+        }
+        let gen = self
+            .node_delay_gen
+            .entry(node_name.to_string())
+            .or_insert(0);
+        *gen = gen.wrapping_add(1);
+    }
+
+    pub fn test_group_delay(&mut self, group: String, cx: &mut Context<Self>) {
+        const GROUP_DELAY_TEST_CONCURRENCY: usize = 24;
+
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
+            return;
+        };
+        if !self.testing_groups.insert(group.clone()) {
+            return;
+        }
+
+        let url = self.preferences.delay_test_url.clone();
+        let timeout_ms = self.preferences.delay_test_timeout_ms;
+        let epoch = self.telemetry_epoch;
+
+        let members: Option<Vec<String>> = self
+            .proxies
+            .groups
+            .iter()
+            .find(|g| g.name == group)
+            .map(|g| g.all.clone())
+            .filter(|all| !all.is_empty());
+
+        if let Some(all_members) = members {
+            let mut batch_members = HashSet::with_capacity(all_members.len());
+            let mut nodes_to_test = Vec::with_capacity(all_members.len());
+            for member in all_members {
+                batch_members.insert(member.clone());
+                if self.testing_nodes.insert(member.clone()) {
+                    nodes_to_test.push(member);
+                }
+            }
+            if nodes_to_test.is_empty() {
+                self.testing_groups.remove(&group);
+                return;
+            }
+            self.streaming_testing_groups.insert(group.clone());
+            cx.notify();
+
+            let (tx, rx) = async_channel::bounded::<(String, Result<u32, CoreError>)>(GROUP_DELAY_TEST_CONCURRENCY * 2);
+            bridge.spawn(async move {
+                futures::stream::iter(nodes_to_test)
+                    .for_each_concurrent(Some(GROUP_DELAY_TEST_CONCURRENCY), |node_name| {
+                        let backend = backend.clone();
+                        let url = url.clone();
+                        let tx = tx.clone();
+                        async move {
+                            if tx.is_closed() {
+                                return;
+                            }
+                            let res = backend
+                                .test_proxy_delay(node_name.clone(), url, timeout_ms)
+                                .await;
+                            let _ = tx.send((node_name, res)).await;
+                        }
+                    })
+                    .await;
+            });
+
+            cx.spawn(async move |this, cx| {
+                let mut any_succeeded = false;
+                let mut first_fatal_err: Option<String> = None;
+
+                while let Ok(first) = rx.recv().await {
+                    let mut batch = vec![first];
+                    while let Ok(next) = rx.try_recv() {
+                        batch.push(next);
+                    }
+
+                    let keep_going = this
+                        .update(cx, |store, cx| {
+                            if store.telemetry_epoch != epoch {
+                                return false;
+                            }
+                            for (name, node_res) in batch {
+                                store.testing_nodes.remove(&name);
+                                match node_res {
+                                    Ok(ms) => {
+                                        any_succeeded = true;
+                                        let delay = if ms > 0 { Some(ms) } else { None };
+                                        store.apply_single_node_delay(
+                                            &name,
+                                            delay,
+                                            Some(&batch_members),
+                                        );
+                                    }
+                                    Err(err) => {
+                                        if matches!(
+                                            err,
+                                            CoreError::Unauthorized | CoreError::Transport(_)
+                                        ) && first_fatal_err.is_none()
+                                        {
+                                            first_fatal_err = Some(err.to_string());
+                                        }
+                                        store.apply_single_node_delay(
+                                            &name,
+                                            None,
+                                            Some(&batch_members),
+                                        );
+                                    }
+                                }
+                            }
+                            store.proxies.recompute_group_delays();
+                            cx.notify();
+                            true
+                        })
+                        .unwrap_or(false);
+
+                    if !keep_going {
+                        return;
+                    }
+                }
+
+                let _ = this.update(cx, |store, cx| {
+                    if store.telemetry_epoch != epoch {
+                        return;
+                    }
+                    store.testing_groups.remove(&group);
+                    store.streaming_testing_groups.remove(&group);
+                    if !any_succeeded {
+                        if let Some(err) = first_fatal_err {
+                            store.last_error = Some(err);
+                        }
+                    }
+                    let gen = store.group_delay_gen.entry(group.clone()).or_insert(0);
+                    *gen = gen.wrapping_add(1);
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
+
+        cx.notify();
+        let clash_rs =
+            self.capabilities.is_managed && self.preferences.core_engine == CoreEngine::ClashRs;
+        let group_name = group.clone();
+        let (tx, rx) = async_channel::bounded(1);
+
+        bridge.spawn(async move {
+            let res = backend
+                .test_group_delay(group_name.clone(), url, timeout_ms)
+                .await;
+            // ClashRS records every member's result in /proxies, but returns only
+            // the group's latency or its selected node's timeout from /group/{name}/delay.
+            let read_history = match &res {
+                Ok(delays) => delays.len() == 1 && delays.contains_key(&group_name),
+                Err(CoreError::HttpStatus { status: 400, body }) if clash_rs => {
+                    let message = body.trim();
+                    matches!(
+                        message,
+                        "URL test timeout"
+                            | "deadline has elapsed"
+                            | "HTTP handshake timed out"
+                            | "HTTPS handshake timed out"
+                    ) || message.starts_with("timeout for ")
+                }
+                Err(_) => false,
+            };
+            let res = if read_history {
+                backend
+                    .get_proxies()
+                    .await
+                    .map(|snapshot| (Default::default(), Some(snapshot)))
+            } else {
+                res.map(|delays| (delays, None))
+            };
+            let _ = tx.send(res).await;
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok(res) = rx.recv().await {
+                let _ = this.update(cx, |store, cx| {
+                    if store.telemetry_epoch != epoch {
+                        return;
+                    }
+                    store.testing_groups.remove(&group);
+                    match res {
+                        Ok((_, Some(snapshot))) => store.proxies = snapshot,
+                        Ok((delays, None)) => {
+                            for (name, delay) in delays {
+                                if let Some(node) = store.proxies.nodes.get_mut(&name) {
+                                    node.delay = if delay > 0 { Some(delay) } else { None };
+                                }
+                                let gen = store.node_delay_gen.entry(name).or_insert(0);
+                                *gen = gen.wrapping_add(1);
+                            }
+                            store.proxies.recompute_group_delays();
+                        }
+                        Err(err) => {
+                            store.last_error = Some(err.to_string());
+                        }
+                    }
+                    let gen = store.group_delay_gen.entry(group.clone()).or_insert(0);
+                    *gen = gen.wrapping_add(1);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn test_single_proxy_delay(&mut self, node_name: String, cx: &mut Context<Self>) {
+        if !Self::is_proxy_delay_testable(&node_name) {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
+            return;
+        };
+        if !self.testing_nodes.insert(node_name.clone()) {
+            return;
+        }
+        cx.notify();
+
+        let is_group = self.proxies.groups.iter().any(|g| g.name == node_name);
+        let leaf_fallback = if is_group {
+            self.proxies
+                .resolve_group_chain(&node_name)
+                .into_iter()
+                .last()
+                .filter(|l| l != &node_name && Self::is_proxy_delay_testable(l))
+        } else {
+            None
+        };
+
+        let url = self.preferences.delay_test_url.clone();
+        let timeout_ms = self.preferences.delay_test_timeout_ms;
+        let epoch = self.telemetry_epoch;
+        let node_c = node_name.clone();
+        let (tx, rx) = async_channel::bounded(1);
+
+        bridge.spawn(async move {
+            let mut res = backend
+                .test_proxy_delay(node_c, url.clone(), timeout_ms)
+                .await;
+            if let (Err(CoreError::HttpStatus { status, .. }), Some(leaf)) = (&res, leaf_fallback) {
+                if matches!(*status, 400 | 404 | 501) {
+                    res = backend.test_proxy_delay(leaf, url, timeout_ms).await;
+                }
+            }
+            let _ = tx.send(res).await;
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok(res) = rx.recv().await {
+                let _ = this.update(cx, |store, cx| {
+                    if store.telemetry_epoch != epoch {
+                        return;
+                    }
+                    store.testing_nodes.remove(&node_name);
+                    let delay = match res {
+                        Ok(ms) if ms > 0 => Some(ms),
+                        Ok(_) => None,
+                        Err(err) => {
+                            if matches!(err, CoreError::Unauthorized | CoreError::Transport(_)) {
+                                store.last_error = Some(err.to_string());
+                            }
+                            None
+                        }
+                    };
+                    store.apply_single_node_delay(&node_name, delay, None);
+                    store.proxies.recompute_group_delays();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn primary_outbound_group_name(&self) -> Option<String> {
+        match self.core_config.mode {
+            RoutingMode::Direct => None,
+            RoutingMode::Global => self
+                .proxies
+                .groups
+                .iter()
+                .find(|g| g.name == "GLOBAL")
+                .or_else(|| self.proxies.groups.iter().find(|g| !g.hidden))
+                .map(|g| g.name.clone()),
+            RoutingMode::Rule => {
+                if let Some(match_target) = self
+                    .rules
+                    .iter()
+                    .find(|r| {
+                        r.rule_type.eq_ignore_ascii_case("Match")
+                            || r.rule_type.eq_ignore_ascii_case("Final")
+                    })
+                    .map(|r| r.proxy.as_str())
+                    .filter(|proxy| self.proxies.groups.iter().any(|g| g.name == *proxy))
+                {
+                    return Some(match_target.to_string());
+                }
+                if let Some(pinned) = self
+                    .preferences
+                    .pinned_proxy_groups
+                    .iter()
+                    .find(|pin| self.proxies.groups.iter().any(|g| &g.name == *pin))
+                {
+                    return Some(pinned.clone());
+                }
+                self.proxies
+                    .groups
+                    .iter()
+                    .find(|g| !g.hidden && g.is_selector() && g.name != "GLOBAL")
+                    .or_else(|| self.proxies.groups.iter().find(|g| !g.hidden))
+                    .map(|g| g.name.clone())
+            }
+        }
+    }
+
+    pub fn active_outbound_chain(&self) -> (Option<String>, Vec<String>, Option<u32>) {
+        let Some(group) = self.primary_outbound_group_name() else {
+            return (None, Vec::new(), None);
+        };
+        let chain = self.proxies.resolve_group_chain(&group);
+        let delay = self.proxies.resolve_node_delay(&group);
+        (Some(group), chain, delay)
+    }
+
+    pub fn select_proxy_group(&mut self, group_name: String, cx: &mut Context<Self>) {
+        self.selected_proxy_group = Some(group_name.clone());
+        self.preferences.selected_proxy_group = Some(group_name);
+        self.save_preferences();
+        cx.notify();
+    }
+
+    pub fn open_proxy_group(&mut self, group_name: String, cx: &mut Context<Self>) {
+        self.selected_proxy_group = Some(group_name.clone());
+        self.preferences.selected_proxy_group = Some(group_name);
+        self.nav_page = NavPage::Proxies;
+        self.save_preferences();
+        cx.notify();
+    }
+
+    pub fn refresh_proxy_provider(&mut self, name: String, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
+            return;
+        };
+        self.refreshing_proxy_providers.insert(name.clone());
+        cx.notify();
+        let n_c = name.clone();
+        let (tx, rx) = async_channel::bounded(1);
+        bridge.spawn(async move {
+            let res = backend.refresh_proxy_provider(n_c).await;
+            let _ = tx.send(res).await;
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(res) = rx.recv().await {
+                let _ = this.update(cx, |store, cx| {
+                    store.refreshing_proxy_providers.remove(&name);
+                    if res.is_ok() {
+                        store.refresh_all_snapshot(cx);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+}

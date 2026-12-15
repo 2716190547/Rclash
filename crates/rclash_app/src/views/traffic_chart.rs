@@ -7,13 +7,15 @@ use gpui_component::plot::{
     tooltip::{CrossLine, Dot, Tooltip, TooltipState},
     Plot, PlotElement,
 };
+use rclash_core::buffers::{TrafficHistory, TRAFFIC_HISTORY_CAP};
 use rclash_core::formatting::format_speed;
+use rclash_core::i18n::I18nStrings;
 
 use crate::{platform, tokens as tk};
 
 #[derive(Clone, Debug)]
 pub struct TrafficSamplePoint {
-    pub label: SharedString,
+    pub age_secs: u64,
     pub down_bps: u64,
     pub up_bps: u64,
 }
@@ -27,8 +29,7 @@ pub struct TrafficChart {
     baseline_color: Hsla,
     label_color: Hsla,
     surface_color: Hsla,
-    download_label: SharedString,
-    upload_label: SharedString,
+    i18n: &'static I18nStrings,
     is_dark: bool,
     zoom: f32,
 }
@@ -37,18 +38,34 @@ impl TrafficChart {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         id: impl Into<ElementId>,
-        points: Vec<TrafficSamplePoint>,
+        history: &TrafficHistory,
         download_color: Hsla,
         upload_color: Hsla,
         grid_color: Hsla,
         baseline_color: Hsla,
         label_color: Hsla,
         surface_color: Hsla,
-        download_label: impl Into<SharedString>,
-        upload_label: impl Into<SharedString>,
+        i18n: &'static I18nStrings,
         is_dark: bool,
         zoom: f32,
     ) -> Self {
+        let latest = history.latest().unwrap_or_default().timestamp_secs;
+        let mut points: Vec<TrafficSamplePoint> = Vec::with_capacity(history.len());
+        for sample in history.samples() {
+            let age_secs = latest.saturating_sub(sample.timestamp_secs);
+            if age_secs > TRAFFIC_HISTORY_CAP as u64 {
+                continue;
+            }
+            // Use the last reading for each second, including after a clock adjustment.
+            while points.last().is_some_and(|p| p.age_secs <= age_secs) {
+                points.pop();
+            }
+            points.push(TrafficSamplePoint {
+                age_secs,
+                up_bps: sample.up,
+                down_bps: sample.down,
+            });
+        }
         Self {
             id: id.into(),
             points,
@@ -58,10 +75,20 @@ impl TrafficChart {
             baseline_color,
             label_color,
             surface_color,
-            download_label: download_label.into(),
-            upload_label: upload_label.into(),
+            i18n,
             is_dark,
             zoom,
+        }
+    }
+
+    fn time_label(&self, age: u64) -> SharedString {
+        if age == 0 {
+            self.i18n.home_now.into()
+        } else {
+            self.i18n
+                .home_seconds_ago
+                .replace("{}", &age.to_string())
+                .into()
         }
     }
 
@@ -79,7 +106,8 @@ impl TrafficChart {
         let left = bounds.left().as_f32() + 2.0;
         let right = (bounds.right().as_f32() - tk::TRAFFIC_AXIS_W * self.zoom).max(left + 1.0);
         let top = bounds.top().as_f32() + tk::ROW_PY * self.zoom;
-        let bottom = (bounds.bottom().as_f32() - tk::TITLE_GAP * self.zoom).max(top + 1.0);
+        let bottom =
+            (bounds.bottom().as_f32() - tk::TRAFFIC_TIME_AXIS_H * self.zoom).max(top + 1.0);
         (left, top, right, bottom)
     }
 
@@ -91,11 +119,11 @@ impl TrafficChart {
         if n == 0 {
             return (Vec::new(), Vec::new());
         }
-        let denom = (n.saturating_sub(1)).max(1) as f32;
+
         let mut down_pts = Vec::with_capacity(n);
         let mut up_pts = Vec::with_capacity(n);
-        for (i, pt) in self.points.iter().enumerate() {
-            let x = left + width * (i as f32 / denom);
+        for pt in &self.points {
+            let x = right - width * pt.age_secs as f32 / TRAFFIC_HISTORY_CAP as f32;
             let down_ratio = (pt.down_bps as f64 / y_max).clamp(0.0, 1.0) as f32;
             let up_ratio = (pt.up_bps as f64 / y_max).clamp(0.0, 1.0) as f32;
             down_pts.push(point(x, bottom - down_ratio * height));
@@ -140,33 +168,55 @@ impl Plot for TrafficChart {
 
         // Labels sit outside the shared paint and hit-test rectangle.
         let font_size = px(tk::TEXT_SMALL * self.zoom);
-        paint_right_label(
-            format_axis_speed(y_max),
-            bounds.right().as_f32(),
-            top - font_size.as_f32() * 0.5,
-            font_size,
-            self.label_color,
-            window,
-            cx,
-        );
-        paint_right_label(
-            format_axis_speed(y_max * 0.5),
-            bounds.right().as_f32(),
-            mid_y - font_size.as_f32() * 0.5,
-            font_size,
-            self.label_color,
-            window,
-            cx,
-        );
-
-        let (down_pts, up_pts) = self.map_points(bounds, y_max);
-        if down_pts.len() < 2 {
-            return;
+        for (y, text) in [
+            (top, format_axis_speed(y_max)),
+            (mid_y, format_axis_speed(y_max * 0.5)),
+            (bottom, "0".into()),
+        ] {
+            paint_axis_label(
+                text,
+                point(bounds.right().as_f32(), y - font_size.as_f32() * 0.5),
+                1.,
+                font_size,
+                self.label_color,
+                window,
+                cx,
+            );
         }
+        let width = right - left;
+        let tick_w = tk::TRAFFIC_TIME_TICK_W * self.zoom;
+        let steps = if width >= tick_w * 4. {
+            4
+        } else if width >= tick_w * 2. {
+            2
+        } else {
+            1
+        };
+        for i in 0..=steps {
+            let age = TRAFFIC_HISTORY_CAP * (steps - i) / steps;
+            let x = left + width * i as f32 / steps as f32;
+            let alignment = if i == 0 {
+                0.
+            } else if i == steps {
+                1.
+            } else {
+                0.5
+            };
+            paint_axis_label(
+                self.time_label(age as u64),
+                point(x, bottom + tk::GAP_TOOLBAR * self.zoom),
+                alignment,
+                font_size,
+                self.label_color,
+                window,
+                cx,
+            );
+        }
+        let (down_pts, up_pts) = self.map_points(bounds, y_max);
 
         // 1. Download vertical gradient area fill
         let max_down_bps = self.points.iter().map(|p| p.down_bps).max().unwrap_or(0);
-        if max_down_bps > 0 {
+        if down_pts.len() >= 2 && max_down_bps > 0 {
             let down_controls = monotone_cubic_controls(&down_pts);
             let mut area = PathBuilder::fill();
             area.move_to(point(px(down_pts[0].x), px(down_pts[0].y)));
@@ -251,18 +301,21 @@ impl Plot for TrafficChart {
         bounds: Bounds<Pixels>,
         _cx: &App,
     ) -> Option<TooltipState> {
-        if self.points.len() < 2 {
+        if self.points.is_empty() {
             return None;
         }
         let local_bounds = Bounds::new(point(px(0.0), px(0.0)), bounds.size);
-        let (left, _, right, _) = self.plot_rect(local_bounds);
-        if position.x.as_f32() > right + tk::TITLE_GAP * self.zoom {
+        let (left, _, right, bottom) = self.plot_rect(local_bounds);
+        if position.x.as_f32() > right + tk::TITLE_GAP * self.zoom
+            || position.y.as_f32() > bottom + tk::TITLE_GAP * self.zoom
+        {
             return None;
         }
         let width = (right - left).max(1.0);
-        let ratio = ((position.x.as_f32() - left) / width).clamp(0.0, 1.0);
-        let idx = (ratio * (self.points.len() - 1) as f32).round() as usize;
-        let idx = idx.min(self.points.len() - 1);
+        let age = ((right - position.x.as_f32()) / width * TRAFFIC_HISTORY_CAP as f32)
+            .round()
+            .max(0.) as u64;
+        let idx = self.points.iter().position(|point| point.age_secs == age)?;
 
         let y_max = self.y_ceiling();
         let (down_pts, up_pts) = self.map_points(local_bounds, y_max);
@@ -295,17 +348,17 @@ impl Plot for TrafficChart {
         });
         let tooltip = Tooltip::new(cursor, bounds.size)
             .gap(px(8.0))
-            .title(pt.label.clone())
+            .title(self.time_label(pt.age_secs))
             .cross_line(CrossLine::new(state.cross_line).height(bounds.size.height.as_f32()))
             .dots(dots)
             .row(
                 self.download_color,
-                self.download_label.clone(),
+                self.i18n.home_download,
                 format_speed(pt.down_bps),
             )
             .row(
                 self.upload_color,
-                self.upload_label.clone(),
+                self.i18n.home_upload,
                 format_speed(pt.up_bps),
             );
         Some(tooltip.into_any_element())
@@ -341,10 +394,10 @@ fn paint_dashed_hline(
     }
 }
 
-fn paint_right_label(
+fn paint_axis_label(
     text: SharedString,
-    right_x: f32,
-    top_y: f32,
+    anchor: Point<f32>,
+    alignment: f32,
     font_size: Pixels,
     color: Hsla,
     window: &mut Window,
@@ -369,7 +422,7 @@ fn paint_right_label(
     let shaped = window
         .text_system()
         .shape_line(text, font_size, &[run], None);
-    let origin = point(px(right_x) - shaped.width(), px(top_y));
+    let origin = point(px(anchor.x) - shaped.width() * alignment, px(anchor.y));
     let _ = shaped.paint(origin, font_size, TextAlign::Right, None, window, cx);
 }
 
@@ -538,28 +591,28 @@ mod tests {
     fn endpoint_dot_visibility_hides_dots_when_idle_or_zero() {
         assert_eq!(endpoint_dot_visibility(None), (false, false));
         let idle = TrafficSamplePoint {
-            label: "0s".into(),
+            age_secs: 0,
             down_bps: 0,
             up_bps: 0,
         };
         assert_eq!(endpoint_dot_visibility(Some(&idle)), (false, false));
 
         let down_only = TrafficSamplePoint {
-            label: "1s".into(),
+            age_secs: 1,
             down_bps: 1024,
             up_bps: 0,
         };
         assert_eq!(endpoint_dot_visibility(Some(&down_only)), (true, false));
 
         let up_only = TrafficSamplePoint {
-            label: "2s".into(),
+            age_secs: 2,
             down_bps: 0,
             up_bps: 512,
         };
         assert_eq!(endpoint_dot_visibility(Some(&up_only)), (false, true));
 
         let both = TrafficSamplePoint {
-            label: "3s".into(),
+            age_secs: 3,
             down_bps: 1024,
             up_bps: 512,
         };

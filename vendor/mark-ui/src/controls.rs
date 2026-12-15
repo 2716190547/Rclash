@@ -162,6 +162,160 @@ where
         .child(label.into())
 }
 
+// Rotate only the plate. The glyph, hit target and keyboard focus stay upright.
+fn turning_plate(progress: f32, color: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let half = tk::HERO_ACTION_SIZE / 2.;
+            let radius = tk::HERO_ACTION_RADIUS + (half - tk::HERO_ACTION_RADIUS) * progress;
+            let edge = half - radius;
+            let tangent = edge + 0.552_284_8 * radius;
+            let mut path = PathBuilder::fill();
+            path.move_to(point(px(-edge), px(-half)));
+            for (x, y) in [(1., 0.), (0., 1.), (-1., 0.), (0., -1.)] {
+                let p = |a: f32, b: f32| point(px(a * x - b * y), px(a * y + b * x));
+                path.line_to(p(edge, -half));
+                path.cubic_bezier_to(p(half, -edge), p(tangent, -half), p(half, -tangent));
+            }
+            path.close();
+            // Let the corners soften just before the turn picks up speed.
+            let turn = progress * progress * (2. - progress);
+            path.rotate(turn * 90.);
+            // Compensate for the wider diagonal partway through the turn.
+            let angle = progress * std::f32::consts::PI;
+            let pulse = 1. - 0.095 * angle.sin() - 0.022 * (2. * angle).sin();
+            path.scale(f32::from(bounds.size.width) / tk::HERO_ACTION_SIZE * pulse);
+            path.translate(bounds.center());
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+}
+
+fn play_pause_glyph(pause: f32, color: Hsla) -> impl IntoElement {
+    // Let the plate lead and settle last in either direction.
+    let t = motion::smoothstep(0.10, 0.90, pause);
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            // Split the 28 × 28 play outline at x = 14. Each half opens into
+            // one pause bar. Only the upper anchors are needed by symmetry.
+            let unit = bounds.size.width / 28.;
+            let center = bounds.center();
+            let mix = |a: f32, b: f32| unit * (a + (b - a) * t - 14.);
+            let p = |x, y, u, v| point(mix(x, u), mix(y, v));
+            let join = 3.5 + (14. - 9.4) * (12. - 3.5) / (24.5 - 9.4);
+            let left = [
+                p(6., 5.4, 4., 5.),
+                p(6., 1.6, 4., 3.),
+                p(9.4, 3.5, 6., 3.),
+                p(14., join, 9., 3.),
+                p(14., join, 11., 3.),
+                p(14., join, 11., 5.),
+            ];
+            let right = [
+                p(14., join, 17., 5.),
+                p(14., join, 17., 3.),
+                p(14., join, 19., 3.),
+                p(24.5, 12., 22., 3.),
+                p(26., 13., 24., 3.),
+                p(26., 14., 24., 5.),
+            ];
+            // Fill both contours together so the shared edge leaves no seam.
+            let mut path = PathBuilder::fill();
+            let mirror = |p: Point<Pixels>| point(p.x, -p.y);
+            for [a, ab, b, c, cd, d] in [left, right] {
+                path.move_to(a);
+                path.curve_to(b, ab);
+                path.line_to(c);
+                path.curve_to(d, cd);
+                path.line_to(mirror(d));
+                path.curve_to(mirror(c), mirror(cd));
+                path.line_to(mirror(b));
+                path.curve_to(mirror(a), mirror(ab));
+                path.close();
+            }
+            path.translate(center);
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .size(ui_rem(tk::HERO_ACTION_ICON))
+}
+
+/// The plate starts moving on request, the glyph on connection. Only the
+/// pending interval between them shows the outer arc.
+pub fn render_play_pause_button<F>(
+    id: impl Into<SharedString>,
+    roundness: f32,
+    pause: f32,
+    disabled: bool,
+    reduce_motion: bool,
+    theme: &impl Theme,
+    handler: F,
+) -> Stateful<Div>
+where
+    F: Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+{
+    const ARC: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+        <path d="M54 32 A22 22 0 1 1 32 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </svg>"#;
+    let id = id.into();
+    let color = theme.on_accent_text();
+    let loading = (roundness - pause).max(0.);
+    let radius =
+        tk::HERO_ACTION_RADIUS + (tk::HERO_ACTION_SIZE / 2. - tk::HERO_ACTION_RADIUS) * roundness;
+    div()
+        .id(ElementId::Name(id))
+        .size(ui_rem(tk::HERO_ACTION_SIZE))
+        .flex_shrink_0()
+        .relative()
+        .rounded(ui_rem(radius))
+        .shadow(theme.card_shadow())
+        .when(roundness <= 0. || roundness >= 1., |el| {
+            el.bg(theme.accent())
+        })
+        .when(roundness > 0. && roundness < 1., |el| {
+            el.child(turning_plate(roundness, theme.accent()))
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(disabled, |el| el.cursor_default())
+        .when(!disabled, |el| {
+            el.focusable()
+                .tab_stop(true)
+                .focus_visible(|s| s.border_2().border_color(color))
+                .cursor_pointer()
+                .hover(|s| s.opacity(0.95))
+                .active(|s| s.opacity(0.89))
+                .on_click(handler)
+        })
+        .child(play_pause_glyph(pause, color))
+        .when(loading > 0., |el| {
+            el.child(
+                svg()
+                    .data(ARC)
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .text_color(color.opacity(loading))
+                    .when(!reduce_motion, |arc| {
+                        arc.with_timed_transformation(TimedTransformation::rotation(
+                            std::time::Duration::from_millis(1050),
+                            Transformation::default(),
+                        ))
+                    }),
+            )
+        })
+}
+
 /// Restrained paper-surface outline button with optional leading icon.
 pub fn render_outline_button<F>(
     id: impl Into<SharedString>,

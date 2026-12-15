@@ -17,6 +17,7 @@ pub const MAX_LOG_BATCH_ITEMS: usize = 256;
 /// Tracks active and recently closed connections with per-connection speed calculation.
 #[derive(Debug, Default)]
 pub struct ConnectionsTracker {
+    last_sample: Option<Instant>,
     active: HashMap<String, ConnectionRow>,
     closed: VecDeque<ConnectionRow>,
     pub upload_total: u64,
@@ -37,6 +38,7 @@ impl ConnectionsTracker {
     }
 
     pub fn clear(&mut self) {
+        self.last_sample = None;
         self.active.clear();
         self.closed.clear();
         self.upload_total = 0;
@@ -45,6 +47,7 @@ impl ConnectionsTracker {
 
     /// Releases transient active/closed connection buffers while preserving cumulative totals.
     pub fn clear_and_shrink(&mut self) {
+        self.last_sample = None;
         self.active.clear();
         self.active.shrink_to_fit();
         self.closed.clear();
@@ -52,6 +55,16 @@ impl ConnectionsTracker {
     }
 
     pub fn ingest(&mut self, snap: ConnectionSnapshot, now_secs: u64) {
+        self.ingest_at(snap, now_secs, Instant::now());
+    }
+
+    fn ingest_at(&mut self, snap: ConnectionSnapshot, now_secs: u64, now: Instant) {
+        let elapsed = self.last_sample.replace(now)
+            .map(|prev| now.saturating_duration_since(prev).as_secs_f64())
+            .unwrap_or_default();
+        let rate = |bytes: u64| {
+            if elapsed > 0.0 { (bytes as f64 / elapsed).round() as u64 } else { 0 }
+        };
         self.upload_total = snap.upload_total;
         self.download_total = snap.download_total;
 
@@ -59,8 +72,8 @@ impl ConnectionsTracker {
         for record in snap.connections {
             let (up_speed, down_speed) = if let Some(prev) = self.active.get(&record.id) {
                 (
-                    record.upload.saturating_sub(prev.record.upload),
-                    record.download.saturating_sub(prev.record.download),
+                    rate(record.upload.saturating_sub(prev.record.upload)),
+                    rate(record.download.saturating_sub(prev.record.download)),
                 )
             } else {
                 (0, 0)
@@ -146,29 +159,6 @@ impl ConnectionsTracker {
         rows
     }
 
-    /// Returns up to `limit` most recently closed connections (newest first).
-    pub fn recent_closed(&self, limit: usize) -> Vec<ConnectionRow> {
-        self.closed.iter().rev().take(limit).cloned().collect()
-    }
-
-    /// Counts and returns up to `limit` DNS-related connections (port 53, DNS type, or DNS rule).
-    pub fn dns_rows(&self, limit: usize) -> (usize, Vec<ConnectionRow>) {
-        let is_dns = |row: &ConnectionRow| -> bool {
-            row.record.metadata.destination_port == "53"
-                || row.record.metadata.conn_type.eq_ignore_ascii_case("dns")
-                || row.record.rule.eq_ignore_ascii_case("dns")
-        };
-        let mut all: Vec<ConnectionRow> = self
-            .active
-            .values()
-            .filter(|r| is_dns(r))
-            .chain(self.closed.iter().rev().filter(|r| is_dns(r)))
-            .cloned()
-            .collect();
-        let total = all.len();
-        all.truncate(limit);
-        (total, all)
-    }
 }
 
 fn compare_connection_rows(
@@ -226,6 +216,7 @@ pub fn throttle_connections_stream(
 
         loop {
             tokio::select! {
+                _ = tx.closed() => break,
                 item = upstream.next() => {
                     match item {
                         Some(Ok(snap)) => {
@@ -285,6 +276,7 @@ pub fn batch_logs_stream(
 
         loop {
             tokio::select! {
+                _ = tx.closed() => break,
                 item = upstream.next() => {
                     match item {
                         Some(Ok(entry)) => {
@@ -346,4 +338,37 @@ pub fn filter_rules_indices(rules: &[RuleEntry], query: &str) -> Vec<usize> {
         })
         .map(|(idx, _)| idx)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rclash_core::models::ConnectionRecord;
+
+    #[test]
+    fn connection_rates_follow_elapsed_time() {
+        let mut tracker = ConnectionsTracker::new();
+        let start = Instant::now();
+        for (ms, bytes, expected) in [(0, 0, 0), (500, 1000, 2000), (3500, 4000, 1000), (4000, 0, 0)] {
+            let snap = ConnectionSnapshot {
+                connections: vec![ConnectionRecord { download: bytes, ..Default::default() }],
+                ..Default::default()
+            };
+            tracker.ingest_at(snap, ms / 1000, start + Duration::from_millis(ms));
+            assert_eq!(tracker.active[""].download_speed, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn dropping_idle_streams_releases_upstream() {
+        let (logs, log_rx) = futures::channel::mpsc::channel(1);
+        let (connections, conn_rx) = futures::channel::mpsc::channel(1);
+        drop(batch_logs_stream(log_rx.boxed()));
+        drop(throttle_connections_stream(conn_rx.boxed()));
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !logs.is_closed() || !connections.is_closed() {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+    }
 }

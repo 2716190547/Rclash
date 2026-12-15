@@ -1,0 +1,397 @@
+use super::*;
+
+impl AppStore {
+    pub fn set_profiles_tab(&mut self, tab: ProfilesTab, cx: &mut Context<Self>) {
+        if self.profiles_tab != tab {
+            self.profiles_tab = tab;
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_diff_preview(&mut self, cx: &mut Context<Self>) {
+        self.show_diff_preview = !self.show_diff_preview;
+        cx.notify();
+    }
+
+    pub fn select_profile(&mut self, id: String, cx: &mut Context<Self>) {
+        self.selected_profile_id = Some(id.clone());
+        self.open_editor_target(EditorTarget::Profile(id), cx);
+    }
+
+    fn save_profile_index(&mut self, index: ProfileIndex, cx: &mut Context<Self>) -> bool {
+        if let Err(err) = ProfileStore::new(self.paths.clone()).save_index(&index) {
+            self.last_error = Some(err.to_string());
+            cx.notify();
+            return false;
+        }
+        self.profile_index = index;
+        true
+    }
+
+    pub fn set_active_profile(&mut self, id: String, cx: &mut Context<Self>) {
+        let mut index = self.profile_index.clone();
+        index.active_profile_id = Some(id.clone());
+        if !self.save_profile_index(index, cx) {
+            return;
+        }
+        self.selected_profile_id = Some(id.clone());
+        self.open_editor_target(EditorTarget::Profile(id), cx);
+        if self.capabilities.is_managed && self.managed_backend.is_some() {
+            self.reload_managed_core_config(cx);
+        }
+    }
+
+    pub fn create_local_profile(&mut self, name: String, cx: &mut Context<Self>) {
+        let store = ProfileStore::new(self.paths.clone());
+        let default_yaml = "mixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n";
+        match store.create_local_profile(&mut self.profile_index, name, default_yaml) {
+            Ok(prof) => {
+                self.profiles_tab = ProfilesTab::Managed;
+                self.selected_profile_id = Some(prof.id.clone());
+                self.open_editor_target(EditorTarget::Profile(prof.id), cx);
+            }
+            Err(err) => {
+                self.last_error = Some(err.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn add_override(
+        &mut self,
+        global: bool,
+        name: String,
+        kind: OverrideKind,
+        cx: &mut Context<Self>,
+    ) {
+        let store = ProfileStore::new(self.paths.clone());
+        let template = match kind {
+            OverrideKind::YamlMerge => "prepend-rules:\n  - DOMAIN-SUFFIX,example.com,DIRECT\n",
+            OverrideKind::JsScript => "function main(config, profileName) {\n  console.log('override', profileName);\n  return config;\n}\n",
+        };
+        let res = if global {
+            store
+                .add_global_override(&mut self.profile_index, name, kind, template)
+                .map(|ov| EditorTarget::GlobalOverride(ov.id))
+        } else if let Some(pid) = self.selected_profile_id.clone() {
+            store
+                .add_profile_override(&mut self.profile_index, &pid, name, kind, template)
+                .map(|ov| EditorTarget::ProfileOverride {
+                    profile_id: pid,
+                    override_id: ov.id,
+                })
+        } else {
+            return;
+        };
+        match res {
+            Ok(target) => self.open_editor_target(target, cx),
+            Err(err) => {
+                self.last_error = Some(err.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn toggle_override(
+        &mut self,
+        global: bool,
+        override_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let mut index = self.profile_index.clone();
+        let overrides = if global {
+            &mut index.global_overrides
+        } else {
+            let Some(profile) = index.profiles.iter_mut()
+                .find(|p| Some(&p.id) == self.selected_profile_id.as_ref()) else { return };
+            &mut profile.overrides
+        };
+        let Some(ov) = overrides.iter_mut().find(|o| o.id == override_id) else { return };
+        ov.enabled = !ov.enabled;
+        if !self.save_profile_index(index, cx) {
+            return;
+        }
+        cx.notify();
+        let affects_active = global
+            || self.selected_profile_id.as_deref()
+                == self.profile_index.active_profile_id.as_deref();
+        if affects_active && self.capabilities.is_managed && self.managed_backend.is_some() {
+            self.reload_managed_core_config(cx);
+        }
+    }
+
+    pub fn open_editor_target(&mut self, target: EditorTarget, cx: &mut Context<Self>) {
+        let store = ProfileStore::new(self.paths.clone());
+        let loaded = match &target {
+            EditorTarget::Profile(pid) => self
+                .profile_index
+                .profiles
+                .iter()
+                .find(|p| &p.id == pid)
+                .and_then(|p| store.read_profile_yaml(p).ok())
+                .map(|text| ("yaml", text)),
+            EditorTarget::GlobalOverride(oid) => self
+                .profile_index
+                .global_overrides
+                .iter()
+                .find(|o| &o.id == oid)
+                .and_then(|o| {
+                    let lang = match o.kind {
+                        OverrideKind::YamlMerge => "yaml",
+                        OverrideKind::JsScript => "javascript",
+                    };
+                    store.read_override_source(o).ok().map(|t| (lang, t))
+                }),
+            EditorTarget::ProfileOverride {
+                profile_id,
+                override_id,
+            } => self
+                .profile_index
+                .profiles
+                .iter()
+                .find(|p| &p.id == profile_id)
+                .and_then(|p| p.overrides.iter().find(|o| &o.id == override_id))
+                .and_then(|o| {
+                    let lang = match o.kind {
+                        OverrideKind::YamlMerge => "yaml",
+                        OverrideKind::JsScript => "javascript",
+                    };
+                    store.read_override_source(o).ok().map(|t| (lang, t))
+                }),
+        };
+
+        if let Some((lang, text)) = loaded {
+            self.editing_target = Some(target);
+            self.editing_language = lang;
+            self.editing_content = text;
+            self.editing_revision = self.editing_revision.wrapping_add(1);
+            cx.notify();
+        }
+    }
+
+    pub fn save_editing_content(&mut self, new_content: String, cx: &mut Context<Self>) {
+        let Some(target) = self.editing_target.clone() else {
+            return;
+        };
+        let store = ProfileStore::new(self.paths.clone());
+        let res = match &target {
+            EditorTarget::Profile(pid) => self
+                .profile_index
+                .profiles
+                .iter()
+                .find(|p| &p.id == pid)
+                .ok_or_else(|| CoreError::NotFound(pid.clone()))
+                .and_then(|p| store.write_profile_yaml(p, &new_content)),
+            EditorTarget::GlobalOverride(oid) => self
+                .profile_index
+                .global_overrides
+                .iter()
+                .find(|o| &o.id == oid)
+                .ok_or_else(|| CoreError::NotFound(oid.clone()))
+                .and_then(|o| store.write_override_source(o, &new_content)),
+            EditorTarget::ProfileOverride {
+                profile_id,
+                override_id,
+            } => self
+                .profile_index
+                .profiles
+                .iter()
+                .find(|p| &p.id == profile_id)
+                .and_then(|p| p.overrides.iter().find(|o| &o.id == override_id))
+                .ok_or_else(|| CoreError::NotFound(override_id.clone()))
+                .and_then(|o| store.write_override_source(o, &new_content)),
+        };
+        if let Err(err) = res {
+            self.last_error = Some(err.to_string());
+        } else {
+            self.editing_content = new_content;
+            let affects_active = match &target {
+                EditorTarget::GlobalOverride(_) => true,
+                EditorTarget::Profile(pid) | EditorTarget::ProfileOverride { profile_id: pid, .. } => {
+                    self.profile_index.active_profile_id.as_deref() == Some(pid.as_str())
+                }
+            };
+            if affects_active && self.capabilities.is_managed && self.managed_backend.is_some() {
+                self.reload_managed_core_config(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn run_override_pipeline(&mut self, cx: &mut Context<Self>) {
+        if self.managed_core_status.as_deref() == Some("Starting...") {
+            return;
+        }
+        let Some(prof) = self
+            .selected_profile_id
+            .as_deref()
+            .and_then(|id| self.profile_index.profiles.iter().find(|p| p.id == id))
+            .or_else(|| {
+                self.profile_index
+                    .active_profile_id
+                    .as_deref()
+                    .and_then(|id| self.profile_index.profiles.iter().find(|p| p.id == id))
+            })
+            .cloned()
+        else {
+            return;
+        };
+        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
+            return;
+        };
+
+        let store = ProfileStore::new(self.paths.clone());
+        let index = self.profile_index.clone();
+        let resolved_bin = self.resolved_core_binary().map(|r| r.path);
+        let paths = self.paths.clone();
+        let injection = RuntimeInjection {
+            engine: self.preferences.core_engine,
+            mixed_port: self.proxy_port(),
+            allow_lan: self.core_config.allow_lan,
+            ipv6: self.core_config.ipv6,
+            log_level: self.core_config.log_level,
+            tun_enable: self.capabilities.is_managed.then_some(self.tun_enabled),
+            ..Default::default()
+        }
+        .with_controller(
+            self.managed_backend
+                .as_ref()
+                .filter(|m| !m.is_service_elevated())
+                .and_then(|m| m.endpoint()),
+        );
+
+        let epoch = (self.telemetry_epoch, self.window_epoch);
+        let (tx, rx) = async_channel::bounded(1);
+        let config_lock = self.config_lock.clone();
+        bridge.spawn(async move {
+            let guard = config_lock.lock().await;
+            let geodb = GeoDbManager::new(paths);
+            let _ = geodb.initialize_from_bundled(None);
+            let outcome = run_pipeline_with_best_validator(
+                store,
+                &index,
+                &prof,
+                &injection,
+                resolved_bin.as_deref(),
+            )
+            .await;
+            drop(guard);
+            let mut outcome = outcome;
+            let base = std::mem::take(&mut outcome.base_yaml);
+            let diff = if let Some(rt) = outcome.runtime_yaml.take() {
+                compute_yaml_diff_async(base, rt)
+                    .await
+                    .ok()
+            } else {
+                None
+            };
+            let _ = tx.send((outcome, diff)).await;
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok((outcome, diff)) = rx.recv().await {
+                let _ = this.update(cx, |store, cx| {
+                    if !store.window_open || epoch != (store.telemetry_epoch, store.window_epoch) {
+                        return;
+                    }
+                    store.last_pipeline_outcome = Some(outcome);
+                    store.last_diff_preview = diff;
+                    store.diff_revision = store.diff_revision.wrapping_add(1);
+                    store.show_diff_preview = true;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn open_managed_profiles(&mut self, cx: &mut Context<Self>) {
+        self.profiles_tab = ProfilesTab::Managed;
+        self.set_nav_page(NavPage::Profiles, cx);
+    }
+
+    pub fn import_clash_verge(&mut self, custom_dir: Option<String>, cx: &mut Context<Self>) {
+        let dir = custom_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(ClashVergeImporter::detect_source_dir);
+
+        let Some(source_dir) = dir else {
+            self.last_error = Some("Clash Verge directory not found".into());
+            cx.notify();
+            return;
+        };
+
+        match ClashVergeImporter::import_from_dir(&source_dir, &self.paths) {
+            Ok(report) => {
+                report.imported_settings.apply_to(
+                    &mut self.preferences,
+                    !self.profile_index.profiles.is_empty(),
+                );
+                self.save_preferences();
+                self.last_error = None;
+
+                let store = ProfileStore::new(self.paths.clone());
+                self.profile_index = store.load_index();
+                self.selected_profile_id = self
+                    .profile_index
+                    .active_profile_or_first()
+                    .map(|profile| profile.id.clone());
+                self.profiles_tab = ProfilesTab::Managed;
+                self.last_import_report = Some(report);
+                if let Some(pid) = self.selected_profile_id.clone() {
+                    self.open_editor_target(EditorTarget::Profile(pid), cx);
+                } else {
+                    cx.notify();
+                }
+            }
+            Err(err) => {
+                self.last_error = Some(err.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn open_editing_in_external_editor(&self) {
+        let store = ProfileStore::new(self.paths.clone());
+        let path = match &self.editing_target {
+            Some(EditorTarget::Profile(pid)) => self
+                .profile_index
+                .profiles
+                .iter()
+                .find(|p| &p.id == pid)
+                .map(|p| store.profile_file_path(p)),
+            Some(EditorTarget::GlobalOverride(oid)) => self
+                .profile_index
+                .global_overrides
+                .iter()
+                .find(|o| &o.id == oid)
+                .map(|o| store.override_file_path(o)),
+            Some(EditorTarget::ProfileOverride {
+                profile_id,
+                override_id,
+            }) => self
+                .profile_index
+                .profiles
+                .iter()
+                .find(|p| &p.id == profile_id)
+                .and_then(|p| p.overrides.iter().find(|o| &o.id == override_id))
+                .map(|o| store.override_file_path(o)),
+            None => None,
+        };
+        let Some(path) = path else {
+            return;
+        };
+        #[cfg(target_os = "macos")]
+        let _ = std::process::Command::new("open").arg(&path).spawn();
+        #[cfg(target_os = "windows")]
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", ""])
+            .arg(&path)
+            .spawn();
+        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+        let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
+    }
+}

@@ -13,7 +13,7 @@ use crate::views::components::{
     render_segmented, render_selection_bar, reorderable_proxy_group,
 };
 use crate::views::slide_thumb::{SlideThumb, SlotLayout};
-use crate::views::{card, motion, pill, ui_rem, with_tooltip, TooltipView};
+use crate::views::{card, motion, pill, ui_rem, with_tooltip};
 
 pub fn render_proxies(
     store_entity: &Entity<AppStore>,
@@ -61,42 +61,25 @@ pub fn render_proxies(
     let view_mode = store.preferences.proxy_view_mode;
     let is_testing = store.testing_groups.contains(&active_group.name);
     let tooltip_colors = theme.tooltip_colors();
-    let single_test_tip = i18n.proxies_test_single_tip.to_string();
     let group_test_tip = i18n.proxies_test_active_node_tip.to_string();
     let delay_cfg_sub = format!(
         "{} · {}ms",
         store.preferences.delay_test_url, store.preferences.delay_test_timeout_ms
     );
 
-    let mut candidate_nodes: Vec<(String, String, Option<u32>, bool, bool)> = active_group
-        .all
-        .iter()
-        .filter_map(|name| {
-            let node = store.proxies.nodes.get(name);
-            let node_type = node
-                .map(|n| n.node_type.clone())
-                .unwrap_or_else(|| "Proxy".into());
+    let mut candidates: Vec<_> = active_group.all.iter().enumerate()
+        .filter(|(_, name)| query.is_empty() || name.to_ascii_lowercase().contains(&query))
+        .filter_map(|(index, name)| {
             let delay = store.proxies.resolve_node_delay(name);
-            let alive = node.map(|n| n.alive).unwrap_or(true);
-            let udp = node.map(|n| n.udp).unwrap_or(false);
-            if !query.is_empty() && !name.to_ascii_lowercase().contains(&query) {
+            if hide_unavailable && delay.is_none() && store.proxies.nodes.get(name).is_some_and(|n| !n.alive) {
                 return None;
             }
-            if hide_unavailable && delay.is_none() && !alive {
-                return None;
-            }
-            Some((name.clone(), node_type, delay, name == &active_group.now, udp))
-        })
-        .collect();
-
+            Some((index, delay))
+        }).collect();
     match sort_mode {
         ProxySortMode::Default => {}
-        ProxySortMode::DelayAsc => {
-            candidate_nodes.sort_by_key(|(_, _, d, _, _)| d.unwrap_or(u32::MAX));
-        }
-        ProxySortMode::NameAsc => {
-            candidate_nodes.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
-        }
+        ProxySortMode::DelayAsc => candidates.sort_by_key(|(_, delay)| delay.unwrap_or(u32::MAX)),
+        ProxySortMode::NameAsc => candidates.sort_by_cached_key(|(index, _)| active_group.all[*index].to_lowercase()),
     }
 
     let active_group_idx = groups
@@ -107,13 +90,14 @@ pub fn render_proxies(
     let is_split = layout_w >= tk::PROXIES_SPLIT_BREAKPOINT;
     let can_reorder = groups.iter().filter(|group| group.name != "GLOBAL").count() > 1;
 
-    let providers_card: Option<AnyElement> = if !store.proxy_providers.is_empty() {
-        let providers = store.proxy_providers.clone();
-        let refreshing_provs = store.refreshing_proxy_providers.clone();
+    let mut providers_card: Option<AnyElement> = if !store.proxy_providers.is_empty() {
+        let providers = &store.proxy_providers;
+        let refreshing_provs = &store.refreshing_proxy_providers;
         let store_prov = store_entity.clone();
         let prov_count = providers.len();
         Some(
             card(theme)
+                .w_full()
                 .flex()
                 .flex_col()
                 .gap(ui_rem(8.0))
@@ -124,7 +108,7 @@ pub fn render_proxies(
                         .text_color(theme.text_muted)
                         .child(i18n.proxies_providers),
                 )
-                .children(providers.into_iter().enumerate().map(|(i, prov)| {
+                .children(providers.iter().enumerate().map(|(i, prov)| {
                     let p_name = prov.name.clone();
                     let p_hash = gpui::hash(&p_name);
                     let is_ref = refreshing_provs.contains(&p_name);
@@ -143,8 +127,10 @@ pub fn render_proxies(
                                 .min_w_0()
                                 .flex_1()
                                 .flex()
-                                .flex_col()
-                                .gap(ui_rem(3.0))
+                                .when(is_split, |el| el.flex_col().gap(ui_rem(tk::GAP_INLINE)))
+                                .when(!is_split, |el| {
+                                    el.items_center().flex_wrap().gap(ui_rem(tk::GAP_COMPACT))
+                                })
                                 .child(render_node_label(
                                     &prov.name,
                                     tk::TEXT_LABEL,
@@ -158,9 +144,10 @@ pub fn render_proxies(
                                         .text_color(theme.text_muted)
                                         .truncate()
                                         .child(format!(
-                                            "{} · {} nodes",
-                                            prov.vehicle_type,
-                                            prov.proxies.len()
+                                            "{} {} · {}",
+                                            prov.proxies.len(),
+                                            i18n.proxies_nodes,
+                                            prov.vehicle_type
                                         )),
                                 ),
                         )
@@ -203,199 +190,178 @@ pub fn render_proxies(
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .gap(ui_rem(12.0))
+            .gap(ui_rem(tk::GAP_CARD))
             .child(
-                card(theme)
-                    .w_full()
-                    .p(ui_rem(6.0))
-                    .child(
-                        div()
-                            .relative()
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .gap(ui_rem(4.0))
-                            .child(
-                                SlideThumb::new(
-                                    "proxies-group-thumb",
-                                    active_group_idx,
-                                    SlotLayout::Column { height: 52.0 },
-                                    div()
-                                        .size_full()
-                                        .rounded(ui_rem(tk::RADIUS))
-                                        .bg(theme.control_selection_bg()),
-                                )
-                                .inset(0.0)
-                                .gap(4.0)
-                                .reduce_motion(reduce_motion),
+                card(theme).w_full().p(ui_rem(6.0)).child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(ui_rem(4.0))
+                        .child(
+                            SlideThumb::new(
+                                "proxies-group-thumb",
+                                active_group_idx,
+                                SlotLayout::Column { height: 52.0 },
+                                div()
+                                    .size_full()
+                                    .rounded(ui_rem(tk::RADIUS))
+                                    .bg(theme.control_selection_bg()),
                             )
-                            .children(groups.iter().map(|group| {
-                                let selected = group.name == active_group.name;
-                                let g_name = group.name.clone();
-                                let g_test = group.name.clone();
-                                let g_hash = gpui::hash(&g_name);
-                                let s_c = store_entity.clone();
-                                let s_grp_test = store_entity.clone();
-                                let chain = store.proxies.resolve_group_chain(&g_name);
-                                let group_now_label = if chain.len() > 2 {
-                                    format!(
-                                        "{} › {}",
-                                        chain[1],
-                                        chain.last().map(String::as_str).unwrap_or("")
-                                    )
-                                } else {
-                                    group.now.clone()
-                                };
-                                let group_delay =
-                                    store.proxies.resolve_node_delay(&g_name).or(group.delay);
-                                let group_testing = store.is_group_delay_testing(&g_name);
-                                let group_gen = store.group_delay_generation(&g_name);
-                                let testable = AppStore::is_proxy_delay_testable(&group.now);
-                                let grp_tip_sub = if can_reorder && group.name != "GLOBAL" {
-                                    format!(
-                                        "{} · {} · {}",
-                                        group.group_type,
-                                        group_now_label,
-                                        i18n.proxies_group_drag_tip
-                                    )
-                                } else {
-                                    format!("{} · {}", group.group_type, group_now_label)
-                                };
-                                let g_tip = group_test_tip.clone();
-                                with_tooltip(
-                                    div()
-                                        .id(("proxy-group", g_hash))
-                                        .w_full()
-                                        .h(ui_rem(52.0))
-                                        .px(ui_rem(10.0))
-                                        .py(ui_rem(8.0))
-                                        .rounded(ui_rem(tk::RADIUS))
-                                        .cursor_pointer()
-                                        .when(can_reorder && group.name != "GLOBAL", |row| {
-                                            reorderable_proxy_group(
-                                                row,
-                                                &group.name,
-                                                store_entity,
-                                                theme,
-                                                false,
-                                            )
-                                            .child(proxy_group_grip(theme))
-                                        })
-                                        .when(!selected, |el| el.hover(|s| s.bg(theme.hover_bg())))
-                                        .on_click(move |_, _, cx| {
-                                            s_c.update(cx, |s, cx| {
-                                                s.select_proxy_group(g_name.clone(), cx);
-                                            });
-                                        })
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap(ui_rem(8.0))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_1()
-                                                .flex_col()
-                                                .min_w_0()
-                                                .child(render_node_label(
-                                                    &group.name,
-                                                    tk::TEXT_LABEL,
-                                                    if selected {
-                                                        FontWeight::SEMIBOLD
-                                                    } else {
-                                                        FontWeight::NORMAL
-                                                    },
-                                                    if selected {
-                                                        theme.selection_text()
-                                                    } else {
-                                                        theme.text_primary
-                                                    },
-                                                    if selected {
-                                                        theme.accent
-                                                    } else {
-                                                        theme.text_muted
-                                                    },
-                                                ))
-                                                .child(
-                                                    div()
-                                                        .flex()
-                                                        .items_center()
-                                                        .gap(ui_rem(6.0))
-                                                        .text_size(ui_rem(tk::TEXT_SMALL))
-                                                        .text_color(theme.text_muted)
-                                                        .child(
-                                                            div()
-                                                                .flex_shrink_0()
-                                                                .text_color(theme.text_subtle())
-                                                                .child(group.group_type.clone()),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .truncate()
-                                                                .child(group_now_label),
-                                                        ),
-                                                ),
-                                        )
-                                        .child(if testable {
-                                            with_tooltip(
-                                                div()
-                                                    .id(("proxies-grp-delay-btn", g_hash))
-                                                    .min_w(ui_rem(40.0))
-                                                    .px(ui_rem(5.0))
-                                                    .py(ui_rem(2.0))
-                                                    .rounded(ui_rem(tk::RADIUS_INNER))
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_end()
-                                                    .hover(|s| s.bg(theme.control_bg()))
-                                                    .on_mouse_down(
-                                                        MouseButton::Left,
-                                                        |_, _, cx| {
-                                                            cx.stop_propagation();
-                                                        },
-                                                    )
-                                                    .on_click(move |_, _, cx| {
-                                                        cx.stop_propagation();
-                                                        s_grp_test.update(cx, |s, cx| {
-                                                            s.test_single_proxy_delay(
-                                                                g_test.clone(),
-                                                                cx,
-                                                            );
-                                                        });
-                                                    })
-                                                    .child(render_delay_value(
-                                                        format!("proxies-grp-{g_hash}"),
-                                                        group_delay,
-                                                        group_testing,
-                                                        group_gen,
-                                                        reduce_motion,
-                                                        theme,
-                                                    )),
-                                                g_tip,
-                                                None,
-                                                tooltip_colors,
-                                            )
-                                            .into_any_element()
-                                        } else {
-                                            render_delay_value(
-                                                format!("proxies-grp-{g_hash}"),
-                                                group_delay,
-                                                group_testing,
-                                                group_gen,
-                                                reduce_motion,
-                                                theme,
-                                            )
-                                        }),
-                                    group.name.clone(),
-                                    Some(grp_tip_sub),
-                                    tooltip_colors,
+                            .inset(0.0)
+                            .gap(4.0)
+                            .reduce_motion(reduce_motion),
+                        )
+                        .children(groups.iter().map(|group| {
+                            let selected = group.name == active_group.name;
+                            let g_name = group.name.clone();
+                            let g_test = group.name.clone();
+                            let g_hash = gpui::hash(&g_name);
+                            let s_c = store_entity.clone();
+                            let s_grp_test = store_entity.clone();
+                            let chain = store.proxies.resolve_group_chain(&g_name);
+                            let group_now_label = if chain.len() > 2 {
+                                format!(
+                                    "{} › {}",
+                                    chain[1],
+                                    chain.last().map(String::as_str).unwrap_or("")
                                 )
-                            })),
-                    ),
+                            } else {
+                                group.now.clone()
+                            };
+                            let group_delay =
+                                store.proxies.resolve_node_delay(&g_name).or(group.delay);
+                            let group_testing = store.is_group_delay_testing(&g_name);
+                            let group_gen = store.group_delay_generation(&g_name);
+                            let testable = AppStore::is_proxy_delay_testable(&group.now);
+                            let grp_tip_sub = if can_reorder && group.name != "GLOBAL" {
+                                format!(
+                                    "{} · {} · {}",
+                                    group.group_type, group_now_label, i18n.proxies_group_drag_tip
+                                )
+                            } else {
+                                format!("{} · {}", group.group_type, group_now_label)
+                            };
+                            let g_tip = group_test_tip.clone();
+                            with_tooltip(
+                                div()
+                                    .id(("proxy-group", g_hash))
+                                    .w_full()
+                                    .h(ui_rem(52.0))
+                                    .px(ui_rem(10.0))
+                                    .py(ui_rem(8.0))
+                                    .rounded(ui_rem(tk::RADIUS))
+                                    .cursor_pointer()
+                                    .when(can_reorder && group.name != "GLOBAL", |row| {
+                                        reorderable_proxy_group(
+                                            row,
+                                            &group.name,
+                                            store_entity,
+                                            theme,
+                                            false,
+                                        )
+                                        .child(proxy_group_grip(theme))
+                                    })
+                                    .when(!selected, |el| el.hover(|s| s.bg(theme.hover_bg())))
+                                    .on_click(move |_, _, cx| {
+                                        s_c.update(cx, |s, cx| {
+                                            s.select_proxy_group(g_name.clone(), cx);
+                                        });
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(ui_rem(8.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_1()
+                                            .flex_col()
+                                            .min_w_0()
+                                            .child(render_node_label(
+                                                &group.name,
+                                                tk::TEXT_LABEL,
+                                                if selected {
+                                                    FontWeight::SEMIBOLD
+                                                } else {
+                                                    FontWeight::NORMAL
+                                                },
+                                                if selected {
+                                                    theme.selection_text()
+                                                } else {
+                                                    theme.text_primary
+                                                },
+                                                if selected {
+                                                    theme.accent
+                                                } else {
+                                                    theme.text_muted
+                                                },
+                                            ))
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_size(ui_rem(tk::TEXT_SMALL))
+                                                    .text_color(theme.text_muted)
+                                                    .child(group_now_label),
+                                            ),
+                                    )
+                                    .child(if testable {
+                                        with_tooltip(
+                                            div()
+                                                .id(("proxies-grp-delay-btn", g_hash))
+                                                .min_w(ui_rem(40.0))
+                                                .px(ui_rem(5.0))
+                                                .py(ui_rem(2.0))
+                                                .rounded(ui_rem(tk::RADIUS_INNER))
+                                                .flex()
+                                                .items_center()
+                                                .justify_end()
+                                                .hover(|s| s.bg(theme.control_bg()))
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                    cx.stop_propagation();
+                                                })
+                                                .on_click(move |_, _, cx| {
+                                                    cx.stop_propagation();
+                                                    s_grp_test.update(cx, |s, cx| {
+                                                        s.test_single_proxy_delay(
+                                                            g_test.clone(),
+                                                            cx,
+                                                        );
+                                                    });
+                                                })
+                                                .child(render_delay_value(
+                                                    format!("proxies-grp-{g_hash}"),
+                                                    group_delay,
+                                                    group_testing,
+                                                    group_gen,
+                                                    reduce_motion,
+                                                    theme,
+                                                )),
+                                            g_tip,
+                                            None,
+                                            tooltip_colors,
+                                        )
+                                        .into_any_element()
+                                    } else {
+                                        render_delay_value(
+                                            format!("proxies-grp-{g_hash}"),
+                                            group_delay,
+                                            group_testing,
+                                            group_gen,
+                                            reduce_motion,
+                                            theme,
+                                        )
+                                    }),
+                                group.name.clone(),
+                                Some(grp_tip_sub),
+                                tooltip_colors,
+                            )
+                        })),
+                ),
             )
-            .when_some(providers_card.filter(|_| is_split), |col, card_el| {
-                col.child(card_el)
-            })
+            .when_some(providers_card.take(), |col, card_el| col.child(card_el))
             .into_any_element()
     } else {
         div()
@@ -515,7 +481,7 @@ pub fn render_proxies(
     };
 
     let nodes_w = if is_split {
-        layout_w - tk::PROXIES_GROUP_COL_W - 14.0 - 2.0 * tk::CONTENT_PAD
+        layout_w - tk::PROXIES_GROUP_COL_W - tk::GAP_CARD - 2.0 * tk::CONTENT_PAD
     } else {
         layout_w - 2.0 * tk::CONTENT_PAD
     };
@@ -531,90 +497,94 @@ pub fn render_proxies(
 
     let active_group_name = active_group.name.clone();
     let store_nodes = store_entity.clone();
-
-    let narrow_providers = if !is_split && !store.proxy_providers.is_empty() {
-        let providers = store.proxy_providers.clone();
-        let refreshing_provs = store.refreshing_proxy_providers.clone();
-        let store_prov = store_entity.clone();
-        let prov_count = providers.len();
-        Some(
-            card(theme)
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(ui_rem(8.0))
-                .child(
-                    div()
-                        .text_size(ui_rem(tk::TEXT_BODY))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text_muted)
-                        .child(i18n.proxies_providers),
-                )
-                .children(providers.into_iter().enumerate().map(|(i, prov)| {
-                    let p_name = prov.name.clone();
-                    let p_hash = gpui::hash(&p_name);
-                    let is_ref = refreshing_provs.contains(&p_name);
-                    let s_c = store_prov.clone();
-                    div()
-                        .py(ui_rem(6.0))
-                        .when(i + 1 < prov_count, |el| {
-                            el.border_b_1().border_color(theme.hairline())
-                        })
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap(ui_rem(8.0))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap(ui_rem(8.0))
-                                .child(render_node_label(
-                                    &prov.name,
-                                    tk::TEXT_LABEL,
-                                    FontWeight::MEDIUM,
-                                    theme.text_primary,
-                                    theme.text_muted,
-                                ))
-                                .child(pill(
-                                    theme.control_bg(),
-                                    theme.text_muted,
-                                    format!("{} ({} nodes)", prov.vehicle_type, prov.proxies.len()),
-                                )),
-                        )
-                        .child(
-                            div().flex_shrink_0().child(with_tooltip(
-                                render_loading_secondary_button(
-                                    format!("prov-refresh-narrow-{p_hash}"),
-                                    "icons/refresh-cw.svg",
-                                    if is_ref {
-                                        i18n.proxies_refreshing
-                                    } else {
-                                        i18n.proxies_refresh
-                                    },
-                                    is_ref,
-                                    reduce_motion,
-                                    theme,
-                                    move |_, _, cx| {
-                                        s_c.update(cx, |s, cx| {
-                                            s.refresh_proxy_provider(p_name.clone(), cx);
-                                        });
-                                    },
-                                ),
-                                i18n.proxies_provider_refresh_tip,
-                                None,
-                                tooltip_colors,
-                            )),
-                        )
-                })),
-        )
-    } else {
-        None
-    };
+    let group_name = active_group_name.clone();
+    let grid = view_mode == ProxyViewMode::Grid;
+    let columns: usize = if grid { grid_cols } else { 1 };
+    let gap = if grid { tk::GAP_COMPACT } else { tk::GAP_INLINE };
+    let height = if grid { tk::PROXY_CARD_H } else { tk::PROXY_ROW_H };
+    let node_theme = theme.clone();
+    let rows = candidates.len().div_ceil(columns);
+    let node_list = uniform_list(
+        ("proxies-nodes-scroll", gpui::hash(&group_name)), rows,
+        move |range, _, cx| {
+            let store = store_nodes.read(cx);
+            let Some(group) = store.proxies.groups.iter().find(|g| g.name == group_name) else {
+                return Vec::new();
+            };
+            let theme = &node_theme;
+            range.map(|row| {
+                let start = row * columns;
+                let end = (start + columns).min(candidates.len());
+                div().w_full().h(ui_rem(height + gap)).pb(ui_rem(gap))
+                    .grid().grid_cols(columns as u16).gap(ui_rem(gap))
+                    .children(candidates[start..end].iter().filter_map(|&(index, delay)| {
+                        let name = group.all.get(index)?;
+                        let node = store.proxies.nodes.get(name);
+                        let kind = node.map_or("Proxy", |n| n.node_type.as_str());
+                        let udp = if node.is_some_and(|n| n.udp) { " · UDP" } else { "" };
+                        let selected = name == &group.now;
+                        let key = gpui::hash(&(&group_name, name));
+                        let selector = store_nodes.clone();
+                        let g = group_name.clone();
+                        let n = name.clone();
+                        let value = render_delay_value(
+                            format!("proxy-delay-{key}"), delay,
+                            store.is_node_testing(&group_name, name),
+                            store.node_delay_gen.get(name).copied().unwrap_or(0),
+                            reduce_motion, theme,
+                        );
+                        let value = if AppStore::is_proxy_delay_testable(name) {
+                            let tester = store_nodes.clone();
+                            let target = name.clone();
+                            with_tooltip(
+                                div().id(("proxy-delay-test", key))
+                                    .min_w(ui_rem(if grid { 42.0 } else { 56.0 }))
+                                    .px(ui_rem(6.0)).py(ui_rem(2.0)).rounded(ui_rem(tk::RADIUS_INNER))
+                                    .flex().items_center().justify_end().hover(|s| s.bg(theme.control_bg()))
+                                    .cursor_pointer()
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        tester.update(cx, |s, cx| s.test_single_proxy_delay(target.clone(), cx));
+                                    }).child(value),
+                                i18n.proxies_test_single_tip, None, tooltip_colors,
+                            ).into_any_element()
+                        } else { value };
+                        let label = render_node_label(
+                            name, tk::TEXT_LABEL,
+                            if !selected { FontWeight::NORMAL } else if grid { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM },
+                            if selected { theme.selection_text() } else { theme.text_primary },
+                            if selected { theme.accent } else { theme.text_muted },
+                        );
+                        let details = div().flex().items_center()
+                            .when(grid, |el| el.justify_between())
+                            .when(!grid, |el| el.gap(ui_rem(tk::GAP_COMPACT)))
+                            .child(pill(theme.control_bg(), theme.text_muted, kind.to_owned()))
+                            .child(value);
+                        let body = div().flex_1().min_w_0().flex().justify_between()
+                            .when(grid, |el| el.h_full().px(ui_rem(10.0)).py(ui_rem(7.0)).flex_col())
+                            .when(!grid, |el| el.px(ui_rem(tk::CONTROL_PX)).items_center().gap(ui_rem(10.0)))
+                            .child(label).child(details);
+                        Some(with_tooltip(
+                            div().id((if grid { "proxy-card" } else { "proxy-row" }, key))
+                                .min_w_0().h(ui_rem(height))
+                                .rounded(ui_rem(if grid { tk::RADIUS_CARD } else { tk::RADIUS }))
+                                .border_1()
+                                .border_color(if selected { theme.accent.opacity(0.35) } else { theme.card_border() })
+                                .bg(if selected { theme.control_selection_bg() } else { theme.card_bg() })
+                                .hover(|s| s.bg(theme.control_hover_bg())).active(|s| s.opacity(0.84))
+                                .cursor_pointer().flex().items_center().overflow_hidden()
+                                .on_click(move |_, _, cx| {
+                                    selector.update(cx, |s, cx| s.select_proxy(g.clone(), n.clone(), cx));
+                                })
+                                .when(selected, |el| el.child(render_selection_bar(if grid { 30.0 } else { 18.0 }, theme)))
+                                .child(body),
+                            name.clone(), Some(format!("{kind}{udp} · {}", i18n.proxies_click_select_tip)), tooltip_colors,
+                        ))
+                    }))
+            }).collect()
+        },
+    ).w_full().h_full();
 
     let nodes_panel = div()
         .flex_1()
@@ -623,7 +593,7 @@ pub fn render_proxies(
         .h_full()
         .flex()
         .flex_col()
-        .gap(ui_rem(10.0))
+        .gap(ui_rem(tk::GAP_TOOLBAR))
         // Toolbar
         .child(
             div()
@@ -631,7 +601,7 @@ pub fn render_proxies(
                 .flex_wrap()
                 .items_center()
                 .justify_between()
-                .gap(ui_rem(8.0))
+                .gap(ui_rem(tk::GAP_TOOLBAR))
                 .child(
                     div()
                         .flex_1()
@@ -639,7 +609,7 @@ pub fn render_proxies(
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap(ui_rem(6.0))
+                        .gap(ui_rem(tk::GAP_COMPACT))
                         .child(
                             div()
                                 .flex_1()
@@ -670,7 +640,7 @@ pub fn render_proxies(
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap(ui_rem(6.0))
+                        .gap(ui_rem(tk::GAP_COMPACT))
                         // Grid / List segmented toggle
                         .child({
                             let s_g = store_entity.clone();
@@ -796,353 +766,16 @@ pub fn render_proxies(
                         }),
                 ),
         )
-        // Scrollable Nodes grid or list
-        .child(
-            div()
-                .id("proxies-nodes-scroll")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap(ui_rem(12.0))
-                .child(motion::animated(
-                    div().w_full().child(if view_mode == ProxyViewMode::Grid {
-                        div()
-                            .w_full()
-                            .grid()
-                            .grid_cols(grid_cols)
-                            .gap(ui_rem(tk::GAP_COMPACT))
-                            .children(candidate_nodes.iter().map(|(name, kind, delay, selected, udp)| {
-                                let g = active_group_name.clone();
-                                let n = name.clone();
-                                let n_test = name.clone();
-                                let pair_hash = gpui::hash(&(g.clone(), n.clone()));
-                                let s_c = store_nodes.clone();
-                                let s_test = store_nodes.clone();
-                                let node_testing = store.is_node_testing(&active_group.name, name);
-                                let node_gen = store.node_delay_gen.get(name).copied().unwrap_or(0);
-                                let testable = AppStore::is_proxy_delay_testable(name);
-                                let tip = single_test_tip.clone();
-                                let card_sub = if *udp {
-                                    format!("{kind} · UDP · {}", i18n.proxies_click_select_tip)
-                                } else {
-                                    format!("{kind} · {}", i18n.proxies_click_select_tip)
-                                };
-                                with_tooltip(
-                                    div()
-                                        .id(("proxy-card", pair_hash))
-                                        .min_w_0()
-                                        .h(ui_rem(tk::PROXY_CARD_H))
-                                        .rounded(ui_rem(tk::RADIUS_CARD))
-                                        .border_1()
-                                        .border_color(if *selected {
-                                            theme.accent.opacity(0.35)
-                                        } else {
-                                            theme.card_border()
-                                        })
-                                        .bg(if *selected {
-                                            theme.control_selection_bg()
-                                        } else {
-                                            theme.card_bg()
-                                        })
-                                        .hover(|s| s.bg(theme.control_hover_bg()))
-                                        .active(|s| s.opacity(0.84))
-                                        .cursor_pointer()
-                                        .flex()
-                                        .items_center()
-                                        .overflow_hidden()
-                                        .on_click(move |_, _, cx| {
-                                            s_c.update(cx, |s, cx| {
-                                                s.select_proxy(g.clone(), n.clone(), cx)
-                                            });
-                                        })
-                                        .when(*selected, |c| {
-                                            c.child(render_selection_bar(30.0, theme))
-                                        })
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .h_full()
-                                                .min_w_0()
-                                                .px(ui_rem(10.0))
-                                                .py(ui_rem(7.0))
-                                                .flex()
-                                                .flex_col()
-                                                .justify_between()
-                                                .child(render_node_label(
-                                                    name,
-                                                    tk::TEXT_LABEL,
-                                                    if *selected {
-                                                        FontWeight::SEMIBOLD
-                                                    } else {
-                                                        FontWeight::NORMAL
-                                                    },
-                                                    if *selected {
-                                                        theme.selection_text()
-                                                    } else {
-                                                        theme.text_primary
-                                                    },
-                                                    if *selected {
-                                                        theme.accent
-                                                    } else {
-                                                        theme.text_muted
-                                                    },
-                                                ))
-                                                .child(
-                                                    div()
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_between()
-                                                        .child(pill(
-                                                            theme.control_bg(),
-                                                            theme.text_muted,
-                                                            kind.clone(),
-                                                        ))
-                                                        .child(if testable {
-                                                            div()
-                                                                .id((
-                                                                    "proxy-delay-test-card",
-                                                                    pair_hash,
-                                                                ))
-                                                                .min_w(ui_rem(42.0))
-                                                                .px(ui_rem(6.0))
-                                                                .py(ui_rem(2.0))
-                                                                .rounded(ui_rem(tk::RADIUS_INNER))
-                                                                .flex()
-                                                                .items_center()
-                                                                .justify_end()
-                                                                .hover(|s| s.bg(theme.control_bg()))
-                                                                .cursor_pointer()
-                                                                .tooltip(move |_w, cx| {
-                                                                    let t = tip.clone();
-                                                                    cx.new(|_| {
-                                                                        TooltipView::new(
-                                                                            t,
-                                                                            tooltip_colors,
-                                                                        )
-                                                                    })
-                                                                    .into()
-                                                                })
-                                                                .on_mouse_down(
-                                                                    MouseButton::Left,
-                                                                    |_, _, cx| {
-                                                                        cx.stop_propagation();
-                                                                    },
-                                                                )
-                                                                .on_click(move |_, _, cx| {
-                                                                    cx.stop_propagation();
-                                                                    s_test.update(cx, |s, cx| {
-                                                                        s.test_single_proxy_delay(
-                                                                            n_test.clone(),
-                                                                            cx,
-                                                                        );
-                                                                    });
-                                                                })
-                                                                .child(render_delay_value(
-                                                                    format!(
-                                                                        "proxy-card-delay-{pair_hash}"
-                                                                    ),
-                                                                    *delay,
-                                                                    node_testing,
-                                                                    node_gen,
-                                                                    reduce_motion,
-                                                                    theme,
-                                                                ))
-                                                                .into_any_element()
-                                                        } else {
-                                                            render_delay_value(
-                                                                format!(
-                                                                    "proxy-card-delay-{pair_hash}"
-                                                                ),
-                                                                *delay,
-                                                                node_testing,
-                                                                node_gen,
-                                                                reduce_motion,
-                                                                theme,
-                                                            )
-                                                        }),
-                                                ),
-                                        ),
-                                    name.clone(),
-                                    Some(card_sub),
-                                    tooltip_colors,
-                                )
-                            }))
-                            .into_any_element()
-                    } else {
-                        div()
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .gap(ui_rem(4.0))
-                            .children(candidate_nodes.iter().map(|(name, kind, delay, selected, udp)| {
-                                let g = active_group_name.clone();
-                                let n = name.clone();
-                                let n_test = name.clone();
-                                let pair_hash = gpui::hash(&(g.clone(), n.clone()));
-                                let s_c = store_nodes.clone();
-                                let s_test = store_nodes.clone();
-                                let node_testing = store.is_node_testing(&active_group.name, name);
-                                let node_gen = store.node_delay_gen.get(name).copied().unwrap_or(0);
-                                let testable = AppStore::is_proxy_delay_testable(name);
-                                let tip = single_test_tip.clone();
-                                let row_sub = if *udp {
-                                    format!("{kind} · UDP · {}", i18n.proxies_click_select_tip)
-                                } else {
-                                    format!("{kind} · {}", i18n.proxies_click_select_tip)
-                                };
-                                with_tooltip(
-                                    div()
-                                        .id(("proxy-row", pair_hash))
-                                        .h(ui_rem(tk::PROXY_ROW_H))
-                                        .rounded(ui_rem(tk::RADIUS))
-                                        .border_1()
-                                        .border_color(if *selected {
-                                            theme.accent.opacity(0.35)
-                                        } else {
-                                            theme.card_border()
-                                        })
-                                        .bg(if *selected {
-                                            theme.control_selection_bg()
-                                        } else {
-                                            theme.card_bg()
-                                        })
-                                        .hover(|s| s.bg(theme.control_hover_bg()))
-                                        .active(|s| s.opacity(0.84))
-                                        .cursor_pointer()
-                                        .flex()
-                                        .items_center()
-                                        .overflow_hidden()
-                                        .on_click(move |_, _, cx| {
-                                            s_c.update(cx, |s, cx| {
-                                                s.select_proxy(g.clone(), n.clone(), cx)
-                                            });
-                                        })
-                                        .when(*selected, |c| {
-                                            c.child(render_selection_bar(18.0, theme))
-                                        })
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .px(ui_rem(12.0))
-                                                .flex()
-                                                .items_center()
-                                                .justify_between()
-                                                .gap(ui_rem(10.0))
-                                                .child(render_node_label(
-                                                    name,
-                                                    tk::TEXT_LABEL,
-                                                    if *selected {
-                                                        FontWeight::MEDIUM
-                                                    } else {
-                                                        FontWeight::NORMAL
-                                                    },
-                                                    if *selected {
-                                                        theme.selection_text()
-                                                    } else {
-                                                        theme.text_primary
-                                                    },
-                                                    if *selected {
-                                                        theme.accent
-                                                    } else {
-                                                        theme.text_muted
-                                                    },
-                                                ))
-                                                .child(
-                                                    div()
-                                                        .flex()
-                                                        .items_center()
-                                                        .gap(ui_rem(8.0))
-                                                        .child(pill(
-                                                            theme.control_bg(),
-                                                            theme.text_muted,
-                                                            kind.clone(),
-                                                        ))
-                                                        .child(if testable {
-                                                            div()
-                                                                .id((
-                                                                    "proxy-delay-test-row",
-                                                                    pair_hash,
-                                                                ))
-                                                                .min_w(ui_rem(56.0))
-                                                                .px(ui_rem(6.0))
-                                                                .py(ui_rem(2.0))
-                                                                .rounded(ui_rem(tk::RADIUS_INNER))
-                                                                .flex()
-                                                                .justify_end()
-                                                                .hover(|s| s.bg(theme.control_bg()))
-                                                                .cursor_pointer()
-                                                                .tooltip(move |_w, cx| {
-                                                                    let t = tip.clone();
-                                                                    cx.new(|_| {
-                                                                        TooltipView::new(
-                                                                            t,
-                                                                            tooltip_colors,
-                                                                        )
-                                                                    })
-                                                                    .into()
-                                                                })
-                                                                .on_mouse_down(
-                                                                    MouseButton::Left,
-                                                                    |_, _, cx| {
-                                                                        cx.stop_propagation();
-                                                                    },
-                                                                )
-                                                                .on_click(move |_, _, cx| {
-                                                                    cx.stop_propagation();
-                                                                    s_test.update(cx, |s, cx| {
-                                                                        s.test_single_proxy_delay(
-                                                                            n_test.clone(),
-                                                                            cx,
-                                                                        );
-                                                                    });
-                                                                })
-                                                                .child(render_delay_value(
-                                                                    format!(
-                                                                        "proxy-row-delay-{pair_hash}"
-                                                                    ),
-                                                                    *delay,
-                                                                    node_testing,
-                                                                    node_gen,
-                                                                    reduce_motion,
-                                                                    theme,
-                                                                ))
-                                                                .into_any_element()
-                                                        } else {
-                                                            render_delay_value(
-                                                                format!(
-                                                                    "proxy-row-delay-{pair_hash}"
-                                                                ),
-                                                                *delay,
-                                                                node_testing,
-                                                                node_gen,
-                                                                reduce_motion,
-                                                                theme,
-                                                            )
-                                                        }),
-                                                ),
-                                        ),
-                                    name.clone(),
-                                    Some(row_sub),
-                                    tooltip_colors,
-                                )
-                            }))
-                            .into_any_element()
-                    }),
-                    reduce_motion,
-                    format!(
-                        "proxies-nodes-{}-{:?}-{:?}",
-                        gpui::hash(&active_group_name),
-                        view_mode,
-                        sort_mode
-                    ),
-                    150,
-                    |el, d| el.opacity(0.45 + 0.55 * d),
-                ))
-                .when_some(narrow_providers, |col, card_el| col.child(card_el)),
-        );
+        .child(motion::animated(
+            div().flex_1().min_h_0().w_full().child(node_list),
+            reduce_motion,
+            format!("proxies-nodes-{}-{:?}-{:?}", gpui::hash(&active_group_name), view_mode, sort_mode),
+            150,
+            |el, d| el.opacity(0.45 + 0.55 * d),
+        ))
+        .when_some(providers_card, |col, card| {
+            col.child(div().id("proxy-providers-scroll").max_h(relative(0.4)).overflow_y_scroll().child(card))
+        });
 
     div()
         .flex_1()
@@ -1151,7 +784,7 @@ pub fn render_proxies(
         .w_full()
         .flex()
         .flex_col()
-        .gap(ui_rem(12.0))
+        .gap(ui_rem(tk::GAP_TOOLBAR))
         .child(render_page_header(i18n.nav_proxies, None, theme))
         .child(
             div()
@@ -1159,8 +792,8 @@ pub fn render_proxies(
                 .min_h_0()
                 .w_full()
                 .flex()
-                .when(is_split, |el| el.flex_row().gap(ui_rem(14.0)))
-                .when(!is_split, |el| el.flex_col().gap(ui_rem(12.0)))
+                .when(is_split, |el| el.flex_row().gap(ui_rem(tk::GAP_CARD)))
+                .when(!is_split, |el| el.flex_col().gap(ui_rem(tk::GAP_TOOLBAR)))
                 .child(group_list_panel)
                 .child(nodes_panel),
         )

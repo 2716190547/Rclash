@@ -12,7 +12,7 @@ use rclash_core::models::{
 use std::cell::Cell;
 
 use crate::platform;
-use crate::state::{AppStore, EditorTarget, ProfilesTab};
+use crate::state::{AppStore, EditorTarget, ProfilesTab, SubscriptionTask};
 use crate::theme::ThemeColors;
 use crate::tokens as tk;
 use crate::views::components::{
@@ -50,8 +50,8 @@ impl ProfilesInputs {
             cx.new(|cx| InputState::new(window, cx).placeholder(i18n.profiles_portable_path));
         let sub_url =
             cx.new(|cx| InputState::new(window, cx).placeholder(i18n.profiles_sub_url_placeholder));
-        let sub_name =
-            cx.new(|cx| InputState::new(window, cx).placeholder(i18n.profiles_sub_name_placeholder));
+        let sub_name = cx
+            .new(|cx| InputState::new(window, cx).placeholder(i18n.profiles_sub_name_placeholder));
         let yaml_editor = cx.new(|cx| EditorState::new(window, cx).language("yaml"));
         let js_editor = cx.new(|cx| EditorState::new(window, cx).language("javascript"));
         let diff_state = cx.new(|cx| DiffState::new(Vec::new(), cx));
@@ -70,6 +70,25 @@ impl ProfilesInputs {
             synced_diff_rev: Cell::new(0),
         }
     }
+
+    pub fn sync_placeholders(
+        &self,
+        i18n: &'static I18nStrings,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        for (input, text) in [
+            (&self.endpoint_name, i18n.profiles_endpoint_name),
+            (&self.endpoint_url, i18n.profiles_endpoint_url),
+            (&self.endpoint_secret, i18n.profiles_endpoint_secret),
+            (&self.unlock_secret, i18n.profiles_endpoint_secret),
+            (&self.portable_verge_path, i18n.profiles_portable_path),
+            (&self.sub_url, i18n.profiles_sub_url_placeholder),
+            (&self.sub_name, i18n.profiles_sub_name_placeholder),
+        ] {
+            input.update(cx, |input, cx| input.set_placeholder(text, window, cx));
+        }
+    }
 }
 
 pub fn render_profiles(
@@ -81,44 +100,25 @@ pub fn render_profiles(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let (tab, edit_rev, edit_lang, edit_content, diff_rev, diff_patch, reduce_motion) = {
-        let store = store_entity.read(cx);
-        (
-            store.profiles_tab,
-            store.editing_revision,
-            store.editing_language,
-            store.editing_content.clone(),
-            store.diff_revision,
-            store
-                .last_diff_preview
-                .as_ref()
-                .map(|d| d.unified_patch.clone()),
-            store.preferences.reduce_motion,
-        )
-    };
-
-    if inputs.synced_edit_rev.get() != edit_rev {
-        inputs.synced_edit_rev.set(edit_rev);
-        if edit_lang == "javascript" {
-            inputs
-                .js_editor
-                .update(cx, |ed, cx| ed.set_value(edit_content, window, cx));
+    let store = store_entity.read(cx);
+    let tab = store.profiles_tab;
+    let reduce_motion = store.preferences.reduce_motion;
+    let diff_rev = store.diff_revision;
+    let edit_rev = store.editing_revision;
+    if inputs.synced_edit_rev.replace(edit_rev) != edit_rev {
+        let editor = if store.editing_language == "javascript" {
+            &inputs.js_editor
         } else {
-            inputs
-                .yaml_editor
-                .update(cx, |ed, cx| ed.set_value(edit_content, window, cx));
-        }
+            &inputs.yaml_editor
+        };
+        let content = store.editing_content.clone();
+        editor.update(cx, |ed, cx| ed.set_value(content, window, cx));
     }
-
-    if inputs.synced_diff_rev.get() != diff_rev {
-        inputs.synced_diff_rev.set(diff_rev);
-        if let Some(patch) = diff_patch {
-            if let Ok(files) = DiffFile::parse(&patch) {
-                inputs.diff_state.update(cx, |ds, cx| {
-                    ds.set_files(files, cx);
-                });
-            }
-        }
+    if inputs.synced_diff_rev.replace(diff_rev) != diff_rev {
+        let files = store_entity.read(cx).last_diff_preview.as_ref()
+            .and_then(|d| DiffFile::parse(&d.unified_patch).ok())
+            .unwrap_or_default();
+        inputs.diff_state.update(cx, |ds, cx| ds.set_files(files, cx));
     }
 
     let tab_idx = match tab {
@@ -147,10 +147,80 @@ pub fn render_profiles(
             }),
         );
 
+    let import_menu = window.use_keyed_state("profiles-import-menu", cx, |_, _| false);
+    let show_import = *import_menu.read(cx);
+    let store = store_entity.read(cx);
+    let next_idx = store.profile_index.profiles.len() + 1;
+    let actions = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_end()
+        .gap(ui_rem(tk::GAP_COMPACT))
+        .child(tab_bar)
+        .when(tab == ProfilesTab::Managed, |row| {
+            let store_new = store_entity.clone();
+            let start = store_entity.clone();
+            row.child(action_btn(
+                "new-local-profile",
+                i18n.profiles_new_local,
+                false,
+                theme,
+                move |_, _, cx| {
+                    store_new.update(cx, |s, cx| {
+                        s.create_local_profile(format!("Profile {next_idx}"), cx)
+                    });
+                },
+            ))
+            .child(
+                action_btn(
+                    "profiles-import-menu-btn",
+                    i18n.profiles_import,
+                    false,
+                    theme,
+                    move |_, _, cx| {
+                        import_menu.update(cx, |open, cx| {
+                            *open = !*open;
+                            cx.notify();
+                        });
+                    },
+                )
+                .gap(ui_rem(tk::GAP_INLINE))
+                .child(svg_icon(
+                    if show_import {
+                        "icons/chevron-up.svg"
+                    } else {
+                        "icons/chevron-down.svg"
+                    },
+                    tk::TEXT_BODY,
+                    theme.text_muted,
+                )),
+            )
+            .when(
+                !store.capabilities.is_managed && !store.profile_index.profiles.is_empty(),
+                |row| {
+                    row.child(action_btn(
+                        "managed-tab-start-core-btn",
+                        i18n.profiles_start_managed_now,
+                        true,
+                        theme,
+                        move |_, _, cx| {
+                            start.update(cx, |s, cx| s.start_managed_core(cx));
+                        },
+                    ))
+                },
+            )
+        });
     let body = match tab {
-        ProfilesTab::Managed => {
-            render_managed_tab(store_entity, inputs, content_w, theme, i18n, cx)
-        }
+        ProfilesTab::Managed => render_managed_tab(
+            store_entity,
+            inputs,
+            content_w,
+            show_import,
+            theme,
+            i18n,
+            cx,
+        ),
         ProfilesTab::Endpoints => {
             render_endpoints_tab(store_entity, inputs, content_w, theme, i18n, cx)
         }
@@ -164,7 +234,7 @@ pub fn render_profiles(
         .w_full()
         .child(render_page_header(
             i18n.nav_profiles,
-            Some(tab_bar.into_any_element()),
+            Some(actions.into_any_element()),
             theme,
         ))
         .child(motion::animated(
@@ -181,6 +251,7 @@ fn render_managed_tab(
     store_entity: &Entity<AppStore>,
     inputs: &ProfilesInputs,
     content_w: f32,
+    show_import: bool,
     theme: &ThemeColors,
     i18n: &'static I18nStrings,
     cx: &App,
@@ -197,14 +268,13 @@ fn render_managed_tab(
     let editing_target = store.editing_target.clone();
     let editing_lang = store.editing_language;
     let show_diff = store.show_diff_preview;
-    let outcome = store.last_pipeline_outcome.clone();
-    let diff_preview = store.last_diff_preview.clone();
+    let outcome = store.last_pipeline_outcome.as_ref();
+    let diff_preview = store.last_diff_preview.as_ref();
     let import_report = store.last_import_report.clone();
     let sub_proxy_mode = store.preferences.subscription_proxy_mode;
     let reduce_motion = store.preferences.reduce_motion;
-    let subscription_busy = store.subscription_busy;
-    let is_managed_active = store.capabilities.is_managed;
-    let has_profiles = !profiles.is_empty();
+    let subscription_task = store.subscription_task.as_ref();
+    let adding = matches!(subscription_task, Some(SubscriptionTask::Add(_)));
     let zoom = store.preferences.clamped_zoom();
     let layout_w = content_w / zoom;
     let split_workspace = layout_w >= 780.0;
@@ -214,14 +284,12 @@ fn render_managed_tab(
         SubscriptionProxyMode::ViaProxy => 2,
     };
 
-    let store_new = store_entity.clone();
     let store_import = store_entity.clone();
     let store_sub_add = store_entity.clone();
     let store_run = store_entity.clone();
     let store_diff_btn = store_entity.clone();
     let store_ext = store_entity.clone();
     let store_save = store_entity.clone();
-    let store_start_managed_bar = store_entity.clone();
     let portable_in = inputs.portable_verge_path.clone();
     let sub_url_in = inputs.sub_url.clone();
     let sub_name_in = inputs.sub_name.clone();
@@ -232,73 +300,45 @@ fn render_managed_tab(
     };
     let editor_for_save = active_editor.clone();
 
-    let next_idx = profiles.len() + 1;
-
+    let import_form = show_import.then(|| {
+        card(theme)
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(ui_rem(tk::GAP_COMPACT))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(ui_rem(180.0))
+                    .child(Input::new(&inputs.portable_verge_path)),
+            )
+            .child(action_btn(
+                "import-verge-btn",
+                i18n.profiles_import_verge,
+                true,
+                theme,
+                move |_, _, cx| {
+                    let custom = portable_in.read(cx).value().to_string();
+                    store_import.update(cx, |s, cx| s.import_clash_verge(Some(custom), cx));
+                },
+            ))
+            .into_any_element()
+    });
     div()
         .flex()
         .flex_col()
-        .gap(ui_rem(14.0))
         .w_full()
-        // Action Bar (profile & core actions)
         .child(
-            card(theme)
-                .w_full()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap(ui_rem(8.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(ui_rem(220.0))
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(ui_rem(8.0))
-                        .child(action_btn(
-                            "new-local-profile",
-                            i18n.profiles_new_local,
-                            false,
-                            theme,
-                            move |_, _, cx| {
-                                store_new.update(cx, |s, cx| {
-                                    s.create_local_profile(format!("Profile {next_idx}"), cx);
-                                });
-                            },
-                        ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(ui_rem(160.0))
-                                .max_w(ui_rem(320.0))
-                                .child(Input::new(&inputs.portable_verge_path)),
-                        )
-                        .child(action_btn(
-                            "import-verge-btn",
-                            i18n.profiles_import_verge,
-                            false,
-                            theme,
-                            move |_, _, cx| {
-                                let custom = portable_in.read(cx).value().to_string();
-                                store_import.update(cx, |s, cx| {
-                                    s.import_clash_verge(Some(custom), cx);
-                                });
-                            },
-                        )),
-                )
-                .when(!is_managed_active && has_profiles, |el| {
-                    el.child(action_btn(
-                        "managed-tab-start-core-btn",
-                        i18n.profiles_start_managed_now,
-                        true,
-                        theme,
-                        move |_, _, cx| {
-                            store_start_managed_bar
-                                .update(cx, |s, cx| s.start_managed_core(cx));
-                        },
-                    ))
-                }),
+            motion::collapsible(
+                "profiles-import-form",
+                show_import,
+                content_w,
+                2.0 * tk::CONTENT_PAD,
+                reduce_motion,
+                import_form,
+            )
+            .gap_bottom(tk::GAP_CARD),
         )
         // Subscription Fetch Bar
         .child(
@@ -362,7 +402,7 @@ fn render_managed_tab(
                     "add-subscription-btn",
                     "icons/plus.svg",
                     i18n.profiles_sub_add,
-                    subscription_busy,
+                    adding,
                     reduce_motion,
                     theme,
                     move |_, _, cx| {
@@ -372,12 +412,13 @@ fn render_managed_tab(
                             s.add_subscription(name, url, sub_proxy_mode, cx);
                         });
                     },
-                )),
+                ).when(subscription_task.is_some() && !adding, |el| {
+                    el.opacity(0.5).cursor_default()
+                })),
         )
         // Import Report banner (collapsible)
         .child({
             let import_card = import_report.map(|rep| {
-                let s_imp_start = store_entity.clone();
                 card(theme)
                     .flex()
                     .flex_col()
@@ -395,35 +436,16 @@ fn render_managed_tab(
                                     .text_color(theme.text_primary)
                                     .child(i18n.profiles_import_report),
                             )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(ui_rem(8.0))
-                                    .child(pill(
-                                        theme.control_selection_bg(),
-                                        theme.accent,
-                                        format!(
-                                            "{} profiles, {} overrides, {} GeoDB",
-                                            rep.imported_profiles.len(),
-                                            rep.imported_overrides.len(),
-                                            rep.imported_geodb.len()
-                                        ),
-                                    ))
-                                    .when(!is_managed_active && has_profiles, |row| {
-                                        row.child(action_btn(
-                                            "import-start-managed-btn",
-                                            i18n.profiles_start_managed_now,
-                                            true,
-                                            theme,
-                                            move |_, _, cx| {
-                                                s_imp_start.update(cx, |s, cx| {
-                                                    s.start_managed_core(cx);
-                                                });
-                                            },
-                                        ))
-                                    }),
-                            ),
+                            .child(pill(
+                                theme.control_selection_bg(),
+                                theme.accent,
+                                format!(
+                                    "{} {} · {} {} · {} GeoDB",
+                                    rep.imported_profiles.len(), i18n.profiles_count_label,
+                                    rep.imported_overrides.len(), i18n.profiles_overrides_label,
+                                    rep.imported_geodb.len()
+                                ),
+                            )),
                     )
                     .when(!rep.skipped_items.is_empty(), |el2| {
                         el2.child(
@@ -451,10 +473,12 @@ fn render_managed_tab(
                 reduce_motion,
                 import_card,
             )
+            .gap_top(tk::GAP_CARD)
         })
         // Responsive Workspace: Profiles & Overrides + Editor / Diff / Console
         .child({
             let profiles_list_card = card(theme)
+                .p(ui_rem(tk::GAP_COMPACT))
                 .w_full()
                 .flex()
                 .flex_col()
@@ -474,9 +498,64 @@ fn render_managed_tab(
                     let pid_act = prof.id.clone();
                     let pid_ref = prof.id.clone();
                     let is_sub = matches!(prof.kind, ProfileKind::Subscription { .. });
+                    let refreshing = matches!(subscription_task,
+                        Some(SubscriptionTask::Refresh(id)) if id == &prof.id);
                     let s_sel = store_entity.clone();
                     let s_act = store_entity.clone();
                     let s_ref = store_entity.clone();
+
+                    let refresh_button = || {
+                        with_tooltip(
+                            div()
+                                .id(("refresh-sub", gpui::hash(&pid_ref)))
+                                .debug_selector(|| format!("refresh-sub-{pid_ref}"))
+                                .h(ui_rem(tk::CONTROL_H))
+                                .flex_shrink_0()
+                                .px(ui_rem(tk::GAP_COMPACT))
+                                .rounded(ui_rem(tk::RADIUS))
+                                .bg(theme.surface)
+                                .border_1()
+                                .border_color(theme.hairline())
+                                .focusable()
+                                .tab_stop(true)
+                                .focus_visible(|st| st.border_color(theme.accent))
+                                .text_size(ui_rem(tk::TEXT_BODY))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.selection_text())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .gap(ui_rem(tk::TITLE_GAP))
+                                .when(subscription_task.is_none(), |el| {
+                                    el.cursor_pointer().hover(|st| st.bg(theme.control_hover_bg()))
+                                })
+                                .when(subscription_task.is_some() && !refreshing, |el| el.opacity(0.5))
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    s_ref.update(cx, |s, cx| {
+                                        s.refresh_subscription(pid_ref.clone(), cx);
+                                    });
+                                })
+                                .child(if refreshing {
+                                    motion::spinning_icon(
+                                        format!("sub-ref-spin-{}", gpui::hash(&prof.id)),
+                                        "icons/loader-circle.svg",
+                                        tk::TEXT_LABEL,
+                                        theme.accent,
+                                        reduce_motion,
+                                    )
+                                } else {
+                                    svg_icon("icons/refresh-cw.svg", tk::TEXT_LABEL, theme.accent)
+                                        .into_any_element()
+                                })
+                                .when(!split_workspace && layout_w >= 480.0, |el| {
+                                    el.child(i18n.profiles_sub_refresh)
+                                }),
+                            format!("{} · {}", i18n.profiles_sub_refresh, prof.name),
+                            Some(i18n.profiles_sub_refresh_tip.to_string()),
+                            theme.tooltip_colors(),
+                        )
+                    };
 
                     let quota_info = match &prof.kind {
                         ProfileKind::Subscription {
@@ -492,13 +571,11 @@ fn render_managed_tab(
 
                     div()
                         .id(("profile-card", gpui::hash(&prof.id)))
-                        .p(ui_rem(10.0))
+                        .debug_selector(|| format!("profile-card-{}", prof.id))
+                        .p(ui_rem(tk::GAP_COMPACT))
                         .rounded(ui_rem(tk::RADIUS))
-                        .bg(if is_sel {
-                            theme.control_selection_bg()
-                        } else {
-                            theme.control_bg()
-                        })
+                        .when(is_sel, |el| el.bg(theme.control_selection_bg()))
+                        .when(!is_sel, |el| el.hover(|st| st.bg(theme.hover_bg())))
                         .cursor_pointer()
                         .on_click(move |_, _, cx| {
                             s_sel.update(cx, |s, cx| {
@@ -520,6 +597,8 @@ fn render_managed_tab(
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.text_primary)
                                         .truncate()
+                                        .min_w_0()
+                                        .flex_1()
                                         .child(prof.name.clone()),
                                 )
                                 .child(if is_active {
@@ -547,51 +626,9 @@ fn render_managed_tab(
                                         })
                                         .child(i18n.profiles_activate)
                                         .into_any_element()
-                                }),
+                                })
+                                .when(is_sub, |el| el.child(refresh_button())),
                         )
-                        .when(is_sub, |el| {
-                            el.child(with_tooltip(
-                                div()
-                                    .id(("refresh-sub", gpui::hash(&pid_ref)))
-                                    .self_start()
-                                    .px(ui_rem(8.0))
-                                    .py(ui_rem(3.0))
-                                    .rounded(ui_rem(tk::RADIUS_INNER))
-                                    .bg(theme.surface)
-                                    .border_1()
-                                    .border_color(theme.hairline())
-                                    .hover(|s| s.bg(theme.control_hover_bg()))
-                                    .text_size(ui_rem(tk::TEXT_SMALL))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme.accent)
-                                    .flex()
-                                    .items_center()
-                                    .gap(ui_rem(4.0))
-                                    .cursor_pointer()
-                                    .on_click(move |_, _, cx| {
-                                        cx.stop_propagation();
-                                        s_ref.update(cx, |s, cx| {
-                                            s.refresh_subscription(pid_ref.clone(), cx);
-                                        });
-                                    })
-                                    .child(if subscription_busy {
-                                        motion::spinning_icon(
-                                            format!("sub-ref-spin-{}", gpui::hash(&prof.id)),
-                                            "icons/loader-circle.svg",
-                                            11.0,
-                                            theme.accent,
-                                            reduce_motion,
-                                        )
-                                    } else {
-                                        svg_icon("icons/refresh-cw.svg", 11.0, theme.accent)
-                                            .into_any_element()
-                                    })
-                                    .child(i18n.profiles_sub_refresh),
-                                i18n.profiles_sub_refresh_tip,
-                                None,
-                                theme.tooltip_colors(),
-                            ))
-                        })
                         .when_some(quota_info, |el, (used, total, pct)| {
                             el.child(
                                 div()
@@ -603,9 +640,13 @@ fn render_managed_tab(
                                             .font_family(platform::DEFAULT_MONO_FONT)
                                             .text_size(ui_rem(tk::TEXT_SMALL))
                                             .text_color(theme.text_muted)
+                                            .flex()
+                                            .gap(ui_rem(tk::TITLE_GAP))
+                                            .when(!split_workspace && layout_w >= 400., |el| {
+                                                el.child(i18n.profiles_quota_used)
+                                            })
                                             .child(format!(
-                                                "{}: {} / {}",
-                                                i18n.profiles_quota_used,
+                                                "{} / {}",
                                                 format_bytes(used),
                                                 format_bytes(total)
                                             )),
@@ -659,7 +700,7 @@ fn render_managed_tab(
                     .flex_shrink_0()
                     .flex()
                     .flex_col()
-                    .gap(ui_rem(12.0))
+                    .gap(ui_rem(tk::GAP_CARD))
                     .child(profiles_list_card)
                     .child(global_ov_card)
                     .when_some(profile_ov_card, |el, ov| el.child(ov))
@@ -668,14 +709,14 @@ fn render_managed_tab(
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap(ui_rem(12.0))
+                    .gap(ui_rem(tk::GAP_CARD))
                     .child(profiles_list_card)
                     .child(
                         div()
                             .w_full()
                             .grid()
                             .grid_cols(2)
-                            .gap(ui_rem(12.0))
+                            .gap(ui_rem(tk::GAP_CARD))
                             .child(global_ov_card)
                             .when_some(profile_ov_card, |el, ov| el.child(ov)),
                     )
@@ -684,14 +725,14 @@ fn render_managed_tab(
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap(ui_rem(12.0))
+                    .gap(ui_rem(tk::GAP_CARD))
                     .child(profiles_list_card)
                     .child(global_ov_card)
                     .when_some(profile_ov_card, |el, ov| el.child(ov))
             };
 
             let right_w = if split_workspace {
-                (content_w - (2.0 * tk::CONTENT_PAD + 272.0 + 14.0) * zoom).max(240.0)
+                (content_w - (2.0 * tk::CONTENT_PAD + 272.0 + tk::GAP_CARD) * zoom).max(240.0)
             } else {
                 (content_w - 2.0 * tk::CONTENT_PAD * zoom).max(240.0)
             };
@@ -743,7 +784,7 @@ fn render_managed_tab(
                                 ))
                             }),
                     )
-                    .when_some(out.error, |el2, err| {
+                    .when_some(out.error.clone(), |el2, err| {
                         el2.child(
                             div()
                                 .font_family(platform::DEFAULT_MONO_FONT)
@@ -752,7 +793,7 @@ fn render_managed_tab(
                                 .child(err),
                         )
                     })
-                    .children(out.console_logs.into_iter().map(|line| {
+                    .children(out.console_logs.iter().cloned().map(|line| {
                         div()
                             .font_family(platform::DEFAULT_MONO_FONT)
                             .text_size(ui_rem(tk::TEXT_SMALL))
@@ -769,7 +810,9 @@ fn render_managed_tab(
             };
             let editor_card = card(theme)
                 .w_full()
-                .h(ui_rem(if split_workspace { 400.0 } else { 340.0 }))
+                .min_h(ui_rem(340.0))
+                .when(split_workspace, |el| el.flex_grow(1.0).max_h(ui_rem(640.0)))
+                .when(!split_workspace, |el| el.h(ui_rem(340.0)))
                 .p(ui_rem(0.0))
                 .overflow_hidden()
                 .flex()
@@ -812,9 +855,8 @@ fn render_managed_tab(
                                         true,
                                         theme,
                                         move |_, _, cx| {
-                                            store_run.update(cx, |s, cx| {
-                                                s.run_override_pipeline(cx)
-                                            });
+                                            store_run
+                                                .update(cx, |s, cx| s.run_override_pipeline(cx));
                                         },
                                     ),
                                     i18n.profiles_run_pipeline_tip,
@@ -858,7 +900,11 @@ fn render_managed_tab(
                                 )),
                         ),
                 )
-                .child(div().flex_1().min_h_0().w_full().child(Editor::new(&active_editor)));
+                .child(
+                    div().flex_1().min_h_0().w_full().child(
+                        Editor::new(&active_editor).h(relative(1.0)).bordered(false),
+                    ),
+                );
 
             let right_panel = div()
                 .when(split_workspace, |el| el.flex_1().min_w_0())
@@ -875,7 +921,7 @@ fn render_managed_tab(
                         reduce_motion,
                         diff_card,
                     )
-                    .gap_top(12.0),
+                    .gap_top(tk::GAP_CARD),
                 )
                 .child(
                     motion::collapsible(
@@ -886,16 +932,15 @@ fn render_managed_tab(
                         reduce_motion,
                         outcome_card,
                     )
-                    .gap_top(12.0),
+                    .gap_top(tk::GAP_CARD),
                 );
 
             div()
                 .w_full()
+                .mt(ui_rem(tk::GAP_CARD))
                 .flex()
-                .when(split_workspace, |el| {
-                    el.flex_row().gap(ui_rem(14.0)).items_start()
-                })
-                .when(!split_workspace, |el| el.flex_col().gap(ui_rem(14.0)))
+                .gap(ui_rem(tk::GAP_CARD))
+                .when(!split_workspace, |el| el.flex_col())
                 .child(left_panel)
                 .child(right_panel)
         })
@@ -1213,125 +1258,137 @@ fn render_endpoints_tab(
                         .flex()
                         .flex_col()
                         .gap(ui_rem(6.0))
-                        .children(all_endpoints.into_iter().enumerate().map(|(i, (ep, badge))| {
-                            let is_active = active_id.as_deref() == Some(ep.id.as_str());
-                            let ep_c = ep.clone();
-                            let ep_id_rm = ep.id.clone();
-                            let is_custom = !ep.is_auto_discovered;
-                            let s_c = store_entity.clone();
-                            let s_rm = store_entity.clone();
-                            let addr_label = match &ep.transport {
-                                EndpointTransport::Http { base_url, .. } => base_url.clone(),
-                                EndpointTransport::UnixSocket { path } => {
-                                    path.display().to_string()
-                                }
-                                EndpointTransport::NamedPipe { path } => path.clone(),
-                            };
-                            div()
-                                .py(ui_rem(8.0))
-                                .when(i + 1 < ep_count, |el| {
-                                    el.border_b_1().border_color(theme.hairline())
-                                })
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .justify_between()
-                                .gap(ui_rem(8.0))
-                                .child(
+                        .children(
+                            all_endpoints
+                                .into_iter()
+                                .enumerate()
+                                .map(|(i, (ep, badge))| {
+                                    let is_active = active_id.as_deref() == Some(ep.id.as_str());
+                                    let ep_c = ep.clone();
+                                    let ep_id_rm = ep.id.clone();
+                                    let is_custom = !ep.is_auto_discovered;
+                                    let s_c = store_entity.clone();
+                                    let s_rm = store_entity.clone();
+                                    let addr_label = match &ep.transport {
+                                        EndpointTransport::Http { base_url, .. } => {
+                                            base_url.clone()
+                                        }
+                                        EndpointTransport::UnixSocket { path } => {
+                                            path.display().to_string()
+                                        }
+                                        EndpointTransport::NamedPipe { path } => path.clone(),
+                                    };
                                     div()
-                                        .flex_1()
-                                        .min_w(ui_rem(180.0))
+                                        .py(ui_rem(8.0))
+                                        .when(i + 1 < ep_count, |el| {
+                                            el.border_b_1().border_color(theme.hairline())
+                                        })
                                         .flex()
-                                        .flex_col()
-                                        .gap(ui_rem(2.0))
+                                        .flex_wrap()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(ui_rem(8.0))
                                         .child(
                                             div()
+                                                .flex_1()
+                                                .min_w(ui_rem(180.0))
                                                 .flex()
-                                                .flex_wrap()
-                                                .items_center()
-                                                .gap(ui_rem(8.0))
+                                                .flex_col()
+                                                .gap(ui_rem(2.0))
                                                 .child(
                                                     div()
-                                                        .text_size(ui_rem(tk::TEXT_LABEL))
-                                                        .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(theme.text_primary)
-                                                        .child(ep.short_label()),
+                                                        .flex()
+                                                        .flex_wrap()
+                                                        .items_center()
+                                                        .gap(ui_rem(8.0))
+                                                        .child(
+                                                            div()
+                                                                .text_size(ui_rem(tk::TEXT_LABEL))
+                                                                .font_weight(FontWeight::MEDIUM)
+                                                                .text_color(theme.text_primary)
+                                                                .child(ep.short_label()),
+                                                        )
+                                                        .child(pill(
+                                                            theme.control_bg(),
+                                                            theme.text_muted,
+                                                            ep.transport.transport_badge(),
+                                                        ))
+                                                        .child(pill(
+                                                            if is_active {
+                                                                theme.control_selection_bg()
+                                                            } else {
+                                                                theme.control_bg()
+                                                            },
+                                                            if is_active {
+                                                                theme.accent
+                                                            } else {
+                                                                theme.text_muted
+                                                            },
+                                                            badge,
+                                                        )),
                                                 )
-                                                .child(pill(
-                                                    theme.control_bg(),
-                                                    theme.text_muted,
-                                                    ep.transport.transport_badge(),
-                                                ))
-                                                .child(pill(
-                                                    if is_active {
-                                                        theme.control_selection_bg()
-                                                    } else {
-                                                        theme.control_bg()
-                                                    },
-                                                    if is_active {
-                                                        theme.accent
-                                                    } else {
-                                                        theme.text_muted
-                                                    },
-                                                    badge,
-                                                )),
+                                                .child(
+                                                    div()
+                                                        .text_size(ui_rem(tk::TEXT_SMALL))
+                                                        .text_color(theme.text_muted)
+                                                        .truncate()
+                                                        .child(addr_label),
+                                                ),
                                         )
                                         .child(
                                             div()
-                                                .text_size(ui_rem(tk::TEXT_SMALL))
-                                                .text_color(theme.text_muted)
-                                                .truncate()
-                                                .child(addr_label),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(ui_rem(6.0))
-                                        .when(is_custom, |el| {
-                                            el.child(action_btn(
-                                                ("remove-ep", gpui::hash(&ep_id_rm)),
-                                                i18n.profiles_remove,
-                                                false,
-                                                theme,
-                                                move |_, _, cx| {
-                                                    s_rm.update(cx, |s, cx| {
-                                                        s.remove_custom_endpoint(&ep_id_rm, cx);
-                                                    });
-                                                },
-                                            ))
-                                        })
-                                        .child(
-                                            div()
-                                                .id(("connect-ep", gpui::hash(&ep.id)))
-                                                .h(ui_rem(tk::CONTROL_H))
-                                                .px(ui_rem(tk::CONTROL_PX))
-                                                .rounded(ui_rem(tk::RADIUS))
-                                                .bg(if is_active {
-                                                    theme.control_selection_bg()
-                                                } else {
-                                                    theme.control_bg()
-                                                })
-                                                .hover(|s| s.bg(theme.control_hover_bg()))
-                                                .text_size(ui_rem(tk::TEXT_BODY))
-                                                .text_color(if is_active {
-                                                    theme.accent
-                                                } else {
-                                                    theme.text_primary
-                                                })
                                                 .flex()
                                                 .items_center()
-                                                .cursor_pointer()
-                                                .on_click(move |_, _, cx| {
-                                                    s_c.update(cx, |s, cx| {
-                                                        s.connect_endpoint(ep_c.clone(), cx);
-                                                    });
+                                                .gap(ui_rem(6.0))
+                                                .when(is_custom, |el| {
+                                                    el.child(action_btn(
+                                                        ("remove-ep", gpui::hash(&ep_id_rm)),
+                                                        i18n.profiles_remove,
+                                                        false,
+                                                        theme,
+                                                        move |_, _, cx| {
+                                                            s_rm.update(cx, |s, cx| {
+                                                                s.remove_custom_endpoint(
+                                                                    &ep_id_rm, cx,
+                                                                );
+                                                            });
+                                                        },
+                                                    ))
                                                 })
-                                                .child(i18n.profiles_connect),
-                                        ),
-                                )
-                        }))
+                                                .child(
+                                                    div()
+                                                        .id(("connect-ep", gpui::hash(&ep.id)))
+                                                        .h(ui_rem(tk::CONTROL_H))
+                                                        .px(ui_rem(tk::CONTROL_PX))
+                                                        .rounded(ui_rem(tk::RADIUS))
+                                                        .bg(if is_active {
+                                                            theme.control_selection_bg()
+                                                        } else {
+                                                            theme.control_bg()
+                                                        })
+                                                        .hover(|s| s.bg(theme.control_hover_bg()))
+                                                        .text_size(ui_rem(tk::TEXT_BODY))
+                                                        .text_color(if is_active {
+                                                            theme.accent
+                                                        } else {
+                                                            theme.text_primary
+                                                        })
+                                                        .flex()
+                                                        .items_center()
+                                                        .cursor_pointer()
+                                                        .on_click(move |_, _, cx| {
+                                                            s_c.update(cx, |s, cx| {
+                                                                s.connect_endpoint(
+                                                                    ep_c.clone(),
+                                                                    cx,
+                                                                );
+                                                            });
+                                                        })
+                                                        .child(i18n.profiles_connect),
+                                                ),
+                                        )
+                                }),
+                        )
                 }),
         )
         // Add custom HTTP/HTTPS endpoint
@@ -1388,11 +1445,7 @@ fn render_endpoints_tab(
                                 let sec = sec_in.read(cx).value().trim().to_string();
                                 let ep = CoreEndpoint {
                                     id: format!("custom-{}", gpui::hash(&url)),
-                                    name: if name.is_empty() {
-                                        url.clone()
-                                    } else {
-                                        name
-                                    },
+                                    name: if name.is_empty() { url.clone() } else { name },
                                     transport: EndpointTransport::Http {
                                         base_url: url,
                                         tls_mode: TlsMode::SystemRoots,

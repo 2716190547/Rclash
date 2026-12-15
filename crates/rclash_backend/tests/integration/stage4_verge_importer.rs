@@ -1,4 +1,30 @@
 use rclash_backend::{ClashVergeImporter, ProfileStore};
+
+#[test]
+fn verge_only_seeds_the_mixed_port_on_first_import() {
+    use rclash_backend::ImportedCoreSettings;
+    use rclash_core::config::Preferences;
+
+    let mut prefs = Preferences::default();
+    let mut settings = ImportedCoreSettings {
+        mixed_port: Some(7897),
+        ..Default::default()
+    };
+    settings.apply_to(&mut prefs, false);
+    assert_eq!(prefs.managed_mixed_port, 7897);
+    settings.mixed_port = Some(7898);
+    settings.allow_lan = Some(true);
+    settings.apply_to(&mut prefs, false);
+    assert_eq!(prefs.managed_mixed_port, 7897);
+    assert!(prefs.managed_allow_lan);
+    let mut existing = Preferences::default();
+    let original_port = existing.managed_mixed_port;
+    settings.apply_to(&mut existing, true);
+    assert_eq!(existing.managed_mixed_port, original_port);
+    existing.managed_mode_enabled = true;
+    settings.apply_to(&mut existing, false);
+    assert_eq!(existing.managed_mixed_port, original_port);
+}
 use rclash_core::config::AppPaths;
 use rclash_core::models::{LogLevel, OverrideKind, ProfileKind};
 use std::collections::BTreeMap;

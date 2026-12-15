@@ -26,22 +26,77 @@ pub enum SupportedLocale {
     #[default]
     En,
     ZhCn,
+    Ja,
+    Ko,
+    De,
+    Es,
+    Fr,
+    Id,
+    It,
+    Pt,
+    Ru,
+    Vi,
 }
 
 impl SupportedLocale {
-    pub fn detect_system() -> Self {
-        for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
-            if let Ok(val) = std::env::var(key) {
-                let lower = val.to_ascii_lowercase();
-                if lower.starts_with("zh") {
-                    return SupportedLocale::ZhCn;
-                }
-                if !lower.is_empty() && lower != "c" && lower != "posix" {
-                    return SupportedLocale::En;
-                }
-            }
+    pub const ALL: [Self; 12] = [
+        Self::En,
+        Self::ZhCn,
+        Self::Ja,
+        Self::Ko,
+        Self::De,
+        Self::Es,
+        Self::Fr,
+        Self::Id,
+        Self::It,
+        Self::Pt,
+        Self::Ru,
+        Self::Vi,
+    ];
+
+    pub fn native_name(self) -> &'static str {
+        match self {
+            Self::En => "English",
+            Self::ZhCn => "简体中文",
+            Self::Ja => "日本語",
+            Self::Ko => "한국어",
+            Self::De => "Deutsch",
+            Self::Es => "Español",
+            Self::Fr => "Français",
+            Self::Id => "Bahasa Indonesia",
+            Self::It => "Italiano",
+            Self::Pt => "Português",
+            Self::Ru => "Русский",
+            Self::Vi => "Tiếng Việt",
         }
-        SupportedLocale::En
+    }
+
+    fn from_tag(tag: &str) -> Option<Self> {
+        let language = tag.split(['-', '_', '.', '@']).next()?;
+        match language.to_ascii_lowercase().as_str() {
+            "en" => Some(Self::En),
+            "zh" => Some(Self::ZhCn),
+            "ja" => Some(Self::Ja),
+            "ko" => Some(Self::Ko),
+            "de" => Some(Self::De),
+            "es" => Some(Self::Es),
+            "fr" => Some(Self::Fr),
+            "id" => Some(Self::Id),
+            "it" => Some(Self::It),
+            "pt" => Some(Self::Pt),
+            "ru" => Some(Self::Ru),
+            "vi" => Some(Self::Vi),
+            _ => None,
+        }
+    }
+
+    pub fn detect_system() -> Self {
+        static SYSTEM: std::sync::OnceLock<SupportedLocale> = std::sync::OnceLock::new();
+        *SYSTEM.get_or_init(|| {
+            sys_locale::get_locales()
+                .find_map(|tag| Self::from_tag(&tag))
+                .unwrap_or_default()
+        })
     }
 }
 
@@ -247,6 +302,8 @@ pub struct Preferences {
     pub subscription_proxy_mode: SubscriptionProxyMode,
 }
 
+pub const DEFAULT_MIXED_PORT: u16 = 7890;
+
 impl Default for Preferences {
     fn default() -> Self {
         Self {
@@ -277,7 +334,7 @@ impl Default for Preferences {
             selected_proxy_group: None,
             selected_proxies: BTreeMap::new(),
             managed_mode_enabled: false,
-            managed_mixed_port: 7890,
+            managed_mixed_port: DEFAULT_MIXED_PORT,
             managed_allow_lan: false,
             managed_ipv6: false,
             managed_log_level: LogLevel::Info,
@@ -348,6 +405,13 @@ impl Default for ProfileIndex {
 }
 
 impl ProfileIndex {
+    pub fn active_profile_or_first(&self) -> Option<&Profile> {
+        self.active_profile_id
+            .as_deref()
+            .and_then(|id| self.profiles.iter().find(|profile| profile.id == id))
+            .or_else(|| self.profiles.first())
+    }
+
     pub fn load_or_default(path: &Path) -> Self {
         match fs::read_to_string(path) {
             Ok(raw) => migrate_profiles_toml(&raw).unwrap_or_default(),
@@ -376,6 +440,10 @@ fn migrate_preferences_toml_with_flag(raw: &str) -> Result<(Preferences, bool), 
         migrated = true;
     }
     prefs.ui_zoom = prefs.ui_zoom.clamp(0.8, 1.5);
+    if prefs.managed_mixed_port == 0 {
+        prefs.managed_mixed_port = DEFAULT_MIXED_PORT;
+        migrated = true;
+    }
     Ok((prefs, migrated))
 }
 
@@ -517,7 +585,64 @@ pub fn write_atomic_secure(path: &Path, bytes: &[u8]) -> Result<(), CoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{EndpointTransport, TlsMode};
+    use crate::models::{EndpointTransport, Profile, ProfileKind, TlsMode};
+
+    #[test]
+    fn profile_index_selects_active_profile_or_first() {
+        let mut index = ProfileIndex {
+            profiles: ["first", "active"]
+                .into_iter()
+                .map(|id| Profile {
+                    id: id.into(),
+                    name: id.into(),
+                    kind: ProfileKind::Local {
+                        file_name: format!("{id}.yaml"),
+                    },
+                    updated_at: None,
+                    overrides: Vec::new(),
+                })
+                .collect(),
+            ..ProfileIndex::default()
+        };
+        assert_eq!(index.active_profile_or_first().unwrap().id, "first");
+        index.active_profile_id = Some("active".into());
+        assert_eq!(index.active_profile_or_first().unwrap().id, "active");
+        index.active_profile_id = Some("missing".into());
+        assert_eq!(index.active_profile_or_first().unwrap().id, "first");
+        index.profiles.clear();
+        assert!(index.active_profile_or_first().is_none());
+    }
+
+    #[test]
+    fn locale_tags_and_saved_preferences_roundtrip() {
+        let mut names = std::collections::HashSet::new();
+        for locale in SupportedLocale::ALL {
+            assert!(names.insert(locale.native_name()));
+            let prefs = Preferences {
+                locale: Some(locale),
+                ..Preferences::default()
+            };
+            let saved = toml::to_string(&prefs).unwrap();
+            let restored = migrate_preferences_toml(&saved).unwrap();
+            assert_eq!(restored.locale, Some(locale));
+            let tag = toml::Value::try_from(locale).unwrap();
+            assert_eq!(
+                SupportedLocale::from_tag(tag.as_str().unwrap()),
+                Some(locale)
+            );
+        }
+        for (tag, locale) in [
+            ("zh_cn", SupportedLocale::ZhCn),
+            ("zh-Hans-CN", SupportedLocale::ZhCn),
+            ("pt-BR", SupportedLocale::Pt),
+            ("DE_de.UTF-8", SupportedLocale::De),
+            ("es-419", SupportedLocale::Es),
+        ] {
+            assert_eq!(SupportedLocale::from_tag(tag), Some(locale));
+        }
+        assert_eq!(SupportedLocale::from_tag("invalid"), None);
+        assert_eq!(SupportedLocale::from_tag("zhx"), None);
+    }
 
     #[test]
     fn preferences_roundtrip_and_permissions() {

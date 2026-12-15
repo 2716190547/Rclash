@@ -1,5 +1,6 @@
 use crate::models::{LogEntry, LogLevel, TrafficSample};
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 pub const TRAFFIC_HISTORY_CAP: usize = 60;
 pub const LOG_BUFFER_CAP: usize = 5_000;
@@ -70,7 +71,7 @@ impl TrafficHistory {
 #[derive(Debug, Clone)]
 pub struct LogBuffer {
     capacity: usize,
-    items: VecDeque<LogEntry>,
+    items: VecDeque<Arc<LogEntry>>,
 }
 
 impl Default for LogBuffer {
@@ -91,7 +92,7 @@ impl LogBuffer {
         if self.items.len() == self.capacity {
             self.items.pop_front();
         }
-        self.items.push_back(entry);
+        self.items.push_back(Arc::new(entry));
     }
 
     pub fn len(&self) -> usize {
@@ -111,7 +112,7 @@ impl LogBuffer {
         self.items.shrink_to_fit();
     }
 
-    pub fn filtered<'a>(&'a self, level: LogLevel, query: &'a str) -> Vec<&'a LogEntry> {
+    pub fn filtered(&self, level: LogLevel, query: &str) -> Vec<Arc<LogEntry>> {
         let q = query.trim().to_ascii_lowercase();
         let rank = |l: LogLevel| -> u8 {
             match l {
@@ -127,6 +128,7 @@ impl LogBuffer {
             .iter()
             .filter(|entry| rank(entry.level) <= max_rank)
             .filter(|entry| q.is_empty() || entry.payload.to_ascii_lowercase().contains(&q))
+            .cloned()
             .collect()
     }
 }

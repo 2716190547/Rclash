@@ -21,6 +21,10 @@ fn main() {
             eprintln!("Clash Verge directory not found");
             std::process::exit(1);
         };
+        let had_profiles = !rclash_backend::ProfileStore::new(paths.clone())
+            .load_index()
+            .profiles
+            .is_empty();
         let report = match rclash_backend::ClashVergeImporter::import_from_dir(&src, &paths) {
             Ok(r) => r,
             Err(err) => {
@@ -29,18 +33,7 @@ fn main() {
             }
         };
         let mut prefs = Preferences::load_or_default(&paths.preferences_file());
-        if let Some(port) = report.imported_settings.mixed_port.filter(|&p| p > 0) {
-            prefs.managed_mixed_port = port;
-        }
-        if let Some(lan) = report.imported_settings.allow_lan {
-            prefs.managed_allow_lan = lan;
-        }
-        if let Some(v6) = report.imported_settings.ipv6 {
-            prefs.managed_ipv6 = v6;
-        }
-        if let Some(lvl) = report.imported_settings.log_level {
-            prefs.managed_log_level = lvl;
-        }
+        report.imported_settings.apply_to(&mut prefs, had_profiles);
         prefs.managed_mode_enabled = true;
         prefs.tun_enabled = true;
         prefs.sysproxy_enabled = true;

@@ -208,6 +208,11 @@ impl ThemeColors {
             .opacity(if self.is_dark { 0.04 } else { 0.028 })
     }
 
+    pub fn sidebar_selection_bg(&self) -> Hsla {
+        let weight = if self.is_dark { 0.24 } else { 0.19 };
+        self.surface.blend(self.accent.opacity(weight))
+    }
+
     pub fn text_subtle(&self) -> Hsla {
         self.text_muted
             .opacity(if self.is_dark { 0.80 } else { 0.78 })

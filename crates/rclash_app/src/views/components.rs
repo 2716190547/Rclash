@@ -88,162 +88,6 @@ pub fn render_brand_symbol(size_px: f32, theme: &ThemeColors) -> impl IntoElemen
         )
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum HeroActionTone {
-    Primary,
-    Neutral,
-    Destructive,
-}
-
-/// Prominent hero CTA button for top-level start/stop/connect actions.
-/// Smoothly morphs fill & border via `AnimatedBg` and shows a spinning loader when `loading`.
-#[allow(clippy::too_many_arguments)]
-pub fn render_hero_action_button<F>(
-    id: impl Into<SharedString>,
-    icon_path: &'static str,
-    label: impl Into<SharedString>,
-    tone: HeroActionTone,
-    loading: bool,
-    reduce_motion: bool,
-    theme: &ThemeColors,
-    handler: F,
-) -> Stateful<Div>
-where
-    F: Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-{
-    let id_str: SharedString = id.into();
-    let (bg, border, fg, icon_fg, hover_bg, hover_border, tone_tag) = match tone {
-        HeroActionTone::Primary => {
-            let fg = ThemeColors::readable_on(theme.on_accent_text(), [theme.accent]);
-            (
-                theme.accent,
-                theme.accent,
-                fg,
-                fg,
-                theme.accent.opacity(0.90),
-                theme.accent.opacity(0.90),
-                "pri",
-            )
-        }
-        HeroActionTone::Neutral => (
-            theme.card_bg(),
-            theme.card_border(),
-            theme.text_primary,
-            theme.text_muted,
-            theme.control_bg(),
-            theme.card_border(),
-            "neu",
-        ),
-        HeroActionTone::Destructive => {
-            let fg = theme.destructive_text();
-            let bg = theme
-                .health_error
-                .opacity(if theme.is_dark { 0.18 } else { 0.11 });
-            let border = theme
-                .health_error
-                .opacity(if theme.is_dark { 0.42 } else { 0.30 });
-            let hover_bg = theme
-                .health_error
-                .opacity(if theme.is_dark { 0.28 } else { 0.18 });
-            let hover_border = theme.health_error.opacity(0.55);
-            let fg = ThemeColors::readable_on(fg, [theme.bg.blend(bg), theme.bg.blend(hover_bg)]);
-            (bg, border, fg, fg, hover_bg, hover_border, "dst")
-        }
-    };
-
-    let icon_el = if loading {
-        motion::spinning_icon(
-            format!("{id_str}-spin"),
-            "icons/loader-circle.svg",
-            15.5,
-            icon_fg,
-            reduce_motion,
-        )
-    } else {
-        svg_icon(icon_path, 15.5, icon_fg).into_any_element()
-    };
-
-    let content = motion::fade_in_value(
-        div()
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(ui_rem(8.0))
-            .text_size(ui_rem(tk::TEXT_SUBTITLE))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(fg)
-            .child(icon_el)
-            .child(label.into()),
-        format!("{id_str}-content-{tone_tag}-{loading}"),
-        reduce_motion,
-    );
-
-    div()
-        .id(ElementId::Name(id_str.clone()))
-        .relative()
-        .h(ui_rem(tk::HERO_CTA_H))
-        .min_w(ui_rem(tk::HERO_CTA_MIN_W))
-        .px(ui_rem(tk::HERO_CTA_PX))
-        .rounded(ui_rem(tk::RADIUS_CARD))
-        .overflow_hidden()
-        .shadow(theme.card_shadow())
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(loading, |el| el.opacity(0.92).cursor_default())
-        .when(!loading, |el| {
-            el.cursor_pointer()
-                .hover(move |s| s.bg(hover_bg).border_color(hover_border))
-                .active(|s| s.opacity(0.84))
-                .on_mouse_down(MouseButton::Left, handler)
-        })
-        .child(motion::animated_bg(
-            format!("{id_str}-bg"),
-            bg,
-            Some(border),
-            tk::RADIUS_CARD,
-            reduce_motion,
-        ))
-        .child(content)
-}
-
-/// Paper-elevated square icon button matching `HERO_CTA_H` for page headers.
-pub fn render_header_icon_button<F>(
-    id: impl Into<SharedString>,
-    icon_path: &'static str,
-    tooltip_text: impl Into<String>,
-    theme: &ThemeColors,
-    handler: F,
-) -> impl IntoElement
-where
-    F: Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-{
-    let tip = tooltip_text.into();
-    let tip_colors = theme.tooltip_colors();
-    let hover_bg = theme.control_bg();
-    div()
-        .id(ElementId::Name(id.into()))
-        .size(ui_rem(tk::HERO_CTA_H))
-        .rounded(ui_rem(tk::RADIUS_CARD))
-        .bg(theme.card_bg())
-        .border_1()
-        .border_color(theme.card_border())
-        .shadow(theme.card_shadow())
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg))
-        .active(|s| s.opacity(0.84))
-        .tooltip(move |_window, cx| {
-            let t = tip.clone();
-            cx.new(|_| TooltipView::new(t, tip_colors)).into()
-        })
-        .on_mouse_down(MouseButton::Left, handler)
-        .child(svg_icon(icon_path, 16.0, theme.text_muted))
-}
-
 /// Paper-elevated square refresh button with spinning feedback while loading.
 pub fn render_header_refresh_button<F>(
     id: impl Into<SharedString>,
@@ -262,12 +106,8 @@ where
     let hover_bg = theme.control_bg();
     div()
         .id(ElementId::Name(id_str.clone()))
-        .size(ui_rem(tk::HERO_CTA_H))
-        .rounded(ui_rem(tk::RADIUS_CARD))
-        .bg(theme.card_bg())
-        .border_1()
-        .border_color(theme.card_border())
-        .shadow(theme.card_shadow())
+        .size(ui_rem(tk::CONTROL_H))
+        .rounded(ui_rem(tk::RADIUS))
         .flex()
         .items_center()
         .justify_center()
@@ -440,21 +280,36 @@ pub fn render_delay_value(
     reduce_motion: bool,
     theme: &ThemeColors,
 ) -> AnyElement {
+    render_delay_label(id_prefix, delay, is_testing, generation, reduce_motion,
+        theme.delay_color(delay), tk::TEXT_SMALL, theme.accent)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_delay_label(
+    id_prefix: impl Into<SharedString>,
+    delay: Option<u32>,
+    is_testing: bool,
+    generation: u64,
+    reduce_motion: bool,
+    color: Hsla,
+    size: f32,
+    accent: Hsla,
+) -> AnyElement {
     let prefix: SharedString = id_prefix.into();
     if is_testing {
         return motion::pulsing_bar(
             format!("{prefix}-pulse"),
             32.0,
             10.0,
-            theme.accent.opacity(0.42),
+            accent.opacity(0.42),
             reduce_motion,
         );
     }
     let label = div()
         .font_family(platform::DEFAULT_MONO_FONT)
         .font_weight(FontWeight::MEDIUM)
-        .text_size(ui_rem(tk::TEXT_SMALL))
-        .text_color(theme.delay_color(delay))
+        .text_size(ui_rem(size))
+        .text_color(color)
         .flex_shrink_0()
         .child(format_delay(delay));
     if generation > 0 {
@@ -523,136 +378,6 @@ where
                 theme.text_muted
             },
         ))
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ModePreview {
-    Auto,
-    Light,
-    Dark,
-}
-
-fn render_window_sketch(colors: &ThemeColors, radius: f32) -> Div {
-    let line = |w: f32, c: Hsla| div().w(ui_rem(w)).h(ui_rem(3.0)).rounded_full().bg(c);
-    div()
-        .size_full()
-        .rounded(ui_rem(radius))
-        .bg(colors.bg)
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .h(ui_rem(12.0))
-                .px(ui_rem(6.0))
-                .rounded_t(ui_rem(radius))
-                .flex()
-                .items_center()
-                .gap(ui_rem(3.0))
-                .bg(colors.surface)
-                .child(div().size(ui_rem(4.0)).rounded_full().bg(rgb(0xff5f57)))
-                .child(div().size(ui_rem(4.0)).rounded_full().bg(rgb(0xfebc2e)))
-                .child(div().size(ui_rem(4.0)).rounded_full().bg(rgb(0x28c840))),
-        )
-        .child(
-            div()
-                .flex_1()
-                .p(ui_rem(8.0))
-                .flex()
-                .flex_col()
-                .gap(ui_rem(5.0))
-                .child(line(36.0, colors.accent))
-                .child(line(56.0, colors.text_primary.opacity(0.55)))
-                .child(line(44.0, colors.text_primary.opacity(0.35)))
-                .child(line(30.0, colors.text_primary.opacity(0.35))),
-        )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn render_mode_preview<F>(
-    id: &'static str,
-    label: &'static str,
-    mode: ModePreview,
-    palette: &str,
-    custom_theme: &CustomThemePreferences,
-    active: bool,
-    theme: &ThemeColors,
-    handler: F,
-) -> Stateful<Div>
-where
-    F: Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-{
-    let light = ThemeColors::resolve(palette, false, custom_theme);
-    let dark = ThemeColors::resolve(palette, true, custom_theme);
-    let r = tk::RADIUS_CARD - 2.0;
-    let picture = match mode {
-        ModePreview::Light => render_window_sketch(&light, r),
-        ModePreview::Dark => render_window_sketch(&dark, r),
-        ModePreview::Auto => div()
-            .size_full()
-            .relative()
-            .child(render_window_sketch(&light, r))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .right_0()
-                    .w(relative(0.5))
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .right_0()
-                            .w(ui_rem(104.0))
-                            .child(render_window_sketch(&dark, r)),
-                    ),
-            ),
-    };
-    div()
-        .id(id)
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_1p5()
-        .cursor_pointer()
-        .active(|s| s.opacity(0.84))
-        .on_mouse_down(MouseButton::Left, handler)
-        .child(
-            div()
-                .w(ui_rem(112.0))
-                .h(ui_rem(72.0))
-                .p(ui_rem(2.0))
-                .rounded(ui_rem(tk::RADIUS_CARD + 2.0))
-                .border_2()
-                .border_color(if active {
-                    theme.accent
-                } else {
-                    transparent_black()
-                })
-                .child(
-                    div().size_full().relative().child(picture).child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(ui_rem(r))
-                            .border_1()
-                            .border_color(theme.text_primary.opacity(0.14)),
-                    ),
-                ),
-        )
-        .child(
-            div()
-                .text_size(ui_rem(tk::TEXT_BODY))
-                .text_color(if active {
-                    theme.text_primary
-                } else {
-                    theme.text_muted
-                })
-                .when(active, |el| el.font_weight(FontWeight::MEDIUM))
-                .child(label),
-        )
 }
 
 pub fn render_palette_card<F>(
@@ -824,18 +549,28 @@ pub fn render_page_header(
     trailing: Option<AnyElement>,
     theme: &ThemeColors,
 ) -> impl IntoElement {
+    render_page_header_sized(title, trailing, theme, tk::TEXT_TITLE)
+}
+
+pub fn render_page_header_sized(
+    title: impl Into<SharedString>,
+    trailing: Option<AnyElement>,
+    theme: &ThemeColors,
+    title_size: f32,
+) -> impl IntoElement {
     div()
         .w_full()
-        .pb(ui_rem(4.0))
+        .pb(ui_rem(tk::GAP_INLINE))
         .flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
-        .gap(ui_rem(12.0))
+        .gap(ui_rem(tk::GAP_TOOLBAR))
         .child(
             div()
                 .flex_shrink_0()
                 .whitespace_nowrap()
-                .text_size(ui_rem(tk::TEXT_TITLE))
+                .text_size(ui_rem(title_size))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text_primary)
                 .child(title.into()),
@@ -850,11 +585,6 @@ pub fn render_page_header(
                 }),
         )
         .when_some(trailing, |el, right| el.child(right))
-}
-
-/// Paper-elevated bento card container matching `design-system.md`.
-pub fn render_bento_card(theme: &ThemeColors) -> Div {
-    card(theme)
 }
 
 /// Palette helper to build a `ThemeColors` preview for a palette ID.

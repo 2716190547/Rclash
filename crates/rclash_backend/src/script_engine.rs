@@ -1,5 +1,4 @@
-use futures::future::BoxFuture;
-use rclash_core::traits::{ScriptEngine, ScriptExecutionOutput};
+use rclash_core::traits::ScriptExecutionOutput;
 use rclash_core::CoreError;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -190,23 +189,5 @@ impl SubprocessScriptEngine {
             format!("script sandbox terminated ({status_desc}): {stderr_excerpt}")
         };
         Err((CoreError::ScriptSandbox(msg), Vec::new()))
-    }
-}
-
-impl ScriptEngine for SubprocessScriptEngine {
-    fn execute_override(
-        &self,
-        script: &str,
-        config_json: &str,
-        profile_name: &str,
-    ) -> BoxFuture<'_, Result<ScriptExecutionOutput, CoreError>> {
-        let script = script.to_string();
-        let config_json = config_json.to_string();
-        let profile_name = profile_name.to_string();
-        Box::pin(async move {
-            self.execute_with_logs(&script, &config_json, &profile_name)
-                .await
-                .map_err(|(err, _)| err)
-        })
     }
 }

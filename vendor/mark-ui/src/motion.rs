@@ -6,7 +6,8 @@ use gpui::{
     div, ease_out_quint, linear, percentage, point, pulsating_between, px, relative, size, svg,
     Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, ContentMask, Element,
     ElementId, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, ParentElement,
-    Pixels, Position, SharedString, Style, Styled, Transformation, Window,
+    Pixels, Position, SharedString, SpringConfig, SpringState, Style, Styled, Transformation,
+    Window,
 };
 
 use crate::{ui_px, ui_rem};
@@ -280,7 +281,54 @@ impl FolderSpring {
     }
 }
 
-fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+const MORPH_SPRING: SpringConfig = SpringConfig::new(144., 24., 1.);
+
+/// Critically damped morph spring that preserves velocity across reversals.
+#[derive(Default)]
+pub struct Morph {
+    last: Option<Instant>,
+    state: SpringState,
+    target: f32,
+}
+
+impl Morph {
+    fn advance(&mut self, active: bool, snap: bool, now: Instant) -> f32 {
+        let target = f32::from(active);
+        let resting = SpringState {
+            position: target,
+            velocity: 0.,
+        };
+        self.state = match self.last.replace(now) {
+            Some(last) if !snap => {
+                // Limit a single visible step after a late frame. A long pause
+                // (e.g. an occluded window) should finish the previous motion.
+                let elapsed = now.duration_since(last).as_secs_f32();
+                let dt = if elapsed < 0.75 {
+                    elapsed.min(1. / 30.)
+                } else {
+                    elapsed
+                };
+                MORPH_SPRING.step(self.state, self.target, dt)
+            }
+            _ => resting,
+        };
+        self.target = target;
+        if MORPH_SPRING.is_settled(self.state, target, 0.002) {
+            self.state = resting;
+        }
+        self.state.position.clamp(0., 1.)
+    }
+
+    pub fn sample(&mut self, active: bool, reduce: bool, now: Instant, window: &mut Window) -> f32 {
+        let value = self.advance(active, reduce || !window.is_visible(), now);
+        if self.state.position != self.target || self.state.velocity != 0. {
+            window.request_animation_frame();
+        }
+        value
+    }
+}
+
+pub(crate) fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -1288,5 +1336,32 @@ mod tests {
             }
             assert_eq!(folder_content_opacity(1.0, expanded), 1.0);
         }
+    }
+
+    #[test]
+    fn morph_eases_in_and_out_and_preserves_velocity_on_reversal() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut m = Morph::default();
+        assert_eq!(m.advance(false, false, start), 0.);
+        assert_eq!(m.advance(true, false, at(5000)), 0.);
+        let frames: Vec<_> = (1..=40)
+            .map(|frame| m.advance(true, false, at(5000 + frame * 20)))
+            .collect();
+        let peak_step = frames[4] - frames[3];
+        let tail_step = frames[20] - frames[19];
+        assert!(0. < tail_step && tail_step < frames[0] && frames[0] < peak_step);
+        assert_eq!(frames[39], 1.);
+        m.advance(false, false, at(5900));
+        // A 100 ms stall must not skip the entire leading edge of the turn.
+        let position = m.advance(false, false, at(6000));
+        assert!(position > 0.9 && position < 1.);
+        let velocity = m.state.velocity;
+        assert!(velocity < 0.);
+        assert_eq!(m.advance(true, false, at(6000)), position);
+        assert_eq!(m.state.velocity, velocity);
+        assert!(m.advance(true, false, at(6010)) < position);
+        assert_eq!(m.advance(true, true, at(6020)), 1.);
+        assert_eq!(m.state.velocity, 0.);
     }
 }

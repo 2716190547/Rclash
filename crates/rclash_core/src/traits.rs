@@ -57,16 +57,6 @@ pub trait PlatformAdapter: Send + Sync {
     fn is_system_proxy_enabled(&self) -> Result<bool, CoreError>;
 }
 
-/// Phase 2 sandboxed JavaScript override execution contract (`rclash_script_runner`).
-pub trait ScriptEngine: Send + Sync {
-    fn execute_override(
-        &self,
-        script: &str,
-        config_json: &str,
-        profile_name: &str,
-    ) -> BoxFuture<'_, Result<ScriptExecutionOutput, CoreError>>;
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScriptExecutionOutput {
     pub config_json: String,

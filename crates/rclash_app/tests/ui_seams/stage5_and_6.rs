@@ -2,7 +2,7 @@ use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream};
 use gpui::{px, size, AppContext as _, TestAppContext};
 use rclash_app::state::{
-    AppStore, ExitIpInfo, HomeActivityTab, NavPage, ProfilesTab, ServiceProbeStatus,
+    AppStore, ExitIpInfo, NavPage, ProfilesTab, ServiceProbeStatus,
 };
 use rclash_app::theme;
 use rclash_app::tray::{build_menu_spec, TrayEvent, TrayMenuSpec, TraySnapshot};
@@ -380,25 +380,16 @@ fn home_dashboard_bento_tabs_responsive_and_motion_seams(cx: &mut TestAppContext
     let (_view, window) =
         cx.add_window_view(|window, cx| ShellView::new(store_entity.clone(), window, cx));
 
-    // Wide viewport across all 3 HomeActivityTab values + reduce_motion
+    // Wide viewport with reduced motion
     window.update(|window, _| {
         window.resize(size(px(1280.0), px(860.0)));
     });
     window.run_until_parked();
 
-    for tab in [
-        HomeActivityTab::Live,
-        HomeActivityTab::Recent,
-        HomeActivityTab::Dns,
-    ] {
-        window.update(|_, cx| {
-            store_entity.update(cx, |s, cx| {
-                s.set_home_activity_tab(tab, cx);
-                s.set_reduce_motion(tab == HomeActivityTab::Dns, cx);
-            });
-        });
-        window.run_until_parked();
-    }
+    window.update(|_, cx| {
+        store_entity.update(cx, |s, cx| s.set_reduce_motion(true, cx));
+    });
+    window.run_until_parked();
 
     // Narrow viewport + sidebar collapse/expand + disconnect/stop
     window.update(|window, cx| {
@@ -415,7 +406,6 @@ fn home_dashboard_bento_tabs_responsive_and_motion_seams(cx: &mut TestAppContext
         let store = store_entity.read(cx);
         assert!(store.sidebar_collapsed);
         assert_eq!(store.health, EndpointHealth::Disconnected);
-        assert_eq!(store.home_activity_tab, HomeActivityTab::Dns);
         assert!(store.preferences.reduce_motion);
     });
 }
@@ -532,8 +522,8 @@ fn disconnect_and_stop_reset_all_runtime_telemetry_and_render_home(cx: &mut Test
         assert_eq!(store.peak_down_bps, 0);
         assert!(store.connected_since.is_none());
         assert!(store.exit_ip.is_none());
-        assert_eq!(store.connections_active_count, 0);
-        assert_eq!(store.connections_closed_count, 0);
+        assert_eq!(store.connections_tracker.active_count(), 0);
+        assert_eq!(store.connections_tracker.closed_count(), 0);
         assert!(store.connections_rows.is_empty());
         assert!(store.proxies.groups.is_empty());
         assert!(store.rules.is_empty());
@@ -860,53 +850,7 @@ async fn toggle_tun_service_reachable_transitions_and_rolls_back_on_failure() {
     fs::create_dir_all(&untrusted_dir).unwrap();
     fs::set_permissions(&trusted_dir, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let fake_script = r#"#!/usr/bin/env python3
-import http.server, os, re, socketserver, sys
-
-if "-t" in sys.argv:
-    sys.exit(0)
-
-cfg_path = sys.argv[sys.argv.index("-f") + 1]
-with open(cfg_path, "r") as f:
-    cfg = f.read()
-
-class Handler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.path == "/version":
-            body = b'{"meta":true,"version":"v1.19.34"}'
-        elif self.path == "/configs":
-            body = b'{"mixed-port":7890,"mode":"rule","log-level":"info"}'
-        else:
-            body = b'{}'
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Connection", "close")
-        self.end_headers()
-        self.wfile.write(body)
-    def log_message(self, *args):
-        pass
-
-class ThreadedTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
-    allow_reuse_address = True
-    daemon_threads = True
-
-class ThreadedUnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-    daemon_threads = True
-
-m_tcp = re.search(r"external-controller:\s*['\"]?([0-9.]+):(\d+)", cfg)
-m_unix = re.search(r"external-controller-unix:\s*['\"]?([^\s'\"]+)", cfg)
-if m_tcp:
-    host, port = m_tcp.group(1), int(m_tcp.group(2))
-    with ThreadedTCPServer((host, port), Handler) as srv:
-        srv.serve_forever()
-elif m_unix:
-    sock_path = m_unix.group(1)
-    if os.path.exists(sock_path):
-        os.unlink(sock_path)
-    with ThreadedUnixServer(sock_path, Handler) as srv:
-        srv.serve_forever()
-"#;
+    let fake_script = include_str!("fake_mihomo.py");
     let trusted_bin = trusted_dir.join("mihomo");
     let untrusted_bin = untrusted_dir.join("mihomo");
     fs::write(&trusted_bin, fake_script).unwrap();
@@ -1033,6 +977,7 @@ elif m_unix:
     let managed_elev = ManagedCoreBackend::from_service_elevated(
         elev_client,
         ipc,
+        trusted_bin.clone(),
         started.pid,
         started.isolated_runtime_dir,
     );
@@ -1719,4 +1664,181 @@ fn home_toggles_slide_while_pending_and_revert_on_failure(cx: &mut TestAppContex
     }
     assert_eq!(frame(window, false, 0), end);
     assert_eq!(frame(window, false, 250), start);
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn compact_navigation_uses_window_zoom_and_preserves_sidebar(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths {
+        config_dir: dir.path().join("cfg"),
+        data_dir: dir.path().join("data"),
+    };
+    let store = cx.update(|cx| {
+        theme::init_components(cx);
+        cx.new(|_| {
+            let prefs = Preferences {
+                reduce_motion: true,
+                sidebar_width: 180.0,
+                ..Preferences::default()
+            };
+            AppStore::new_with_backend(prefs, paths, Arc::new(ManagedFakeBackend::new()))
+        })
+    });
+    let (_, window) = cx.add_window_view(|window, cx| ShellView::new(store.clone(), window, cx));
+    for (width, zoom, bottom) in [
+        (320., 1., true),
+        (390., 1., true),
+        (720., 1.25, true),
+        (720., 1., false),
+        (904., 1., false),
+    ] {
+        window.simulate_resize(size(px(width), px(760.)));
+        window.update(|_, cx| {
+            store.update(cx, |s, cx| {
+                s.nav_page = NavPage::Home;
+                s.ingest_log_batch(vec![LogEntry {
+                    level: LogLevel::Info,
+                    payload: "wide log entry ".repeat(30),
+                    timestamp_secs: 1,
+                }]);
+                s.preferences.ui_zoom = zoom;
+                cx.notify();
+            });
+        });
+        window.run_until_parked();
+        let home = window.debug_bounds("nav-Home").unwrap();
+        let settings = window.debug_bounds("nav-Settings").unwrap();
+        let page = window.debug_bounds("main-scroll-area").unwrap();
+        if bottom {
+            let proxies = window.debug_bounds("nav-Proxies").unwrap();
+            let connections = window.debug_bounds("nav-Connections").unwrap();
+            assert_eq!(home.top(), settings.top());
+            assert!(home.right() < proxies.left());
+            assert!(proxies.right() < connections.left());
+            assert!(connections.right() < settings.left());
+            for hidden in ["nav-Profiles", "nav-Rules", "nav-Logs"] {
+                assert!(window.debug_bounds(hidden).is_none());
+            }
+            assert!(page.bottom() <= home.top());
+            assert_eq!(page.size.width, px(width));
+        } else {
+            assert_eq!(home.left(), settings.left());
+            assert!(home.bottom() < settings.top());
+            assert_eq!(page.left(), px(180.));
+        }
+        let status = window.debug_bounds("home-status-row").unwrap();
+        let mark = window.debug_bounds("home-connection-mark").unwrap();
+        assert_eq!(mark.left(), status.left());
+        assert!(mark.size.width > px(0.) && mark.size.height <= status.size.height);
+        if width <= 390. {
+            assert!(mark.size.width < px(rclash_app::tokens::HOME_MARK_W));
+        }
+        let controls = window.debug_bounds("home-controls").unwrap();
+        assert_eq!(status.left(), controls.left());
+        assert_eq!(status.right(), controls.right());
+        assert!(status.bottom() < controls.top());
+        if width == 904. {
+            assert!(controls.size.height < px(50.));
+        }
+        let logs = if bottom {
+            for (selector, target) in [
+                ("nav-Proxies", NavPage::Proxies),
+                ("subnav-Profiles", NavPage::Profiles),
+                ("nav-Connections", NavPage::Connections),
+                ("subnav-Rules", NavPage::Rules),
+            ] {
+                let tab = window.debug_bounds(selector).unwrap();
+                window.simulate_click(tab.center(), Default::default());
+                window.run_until_parked();
+                window.update(|_, cx| assert_eq!(store.read(cx).nav_page, target));
+            }
+            window.debug_bounds("subnav-Logs").unwrap()
+        } else {
+            window.debug_bounds("nav-Logs").unwrap()
+        };
+        window.simulate_click(logs.center(), Default::default());
+        window.run_until_parked();
+        let card = window.debug_bounds("log-card").unwrap();
+        let row = window.debug_bounds("log-first-row").unwrap();
+        assert!(row.top() - card.top() >= px(8.) * zoom);
+        assert!(row.left() - card.left() >= px(8.) * zoom);
+        assert!(row.right() < card.right());
+        window.update(|_, cx| {
+            let s = store.read(cx);
+            assert_eq!(s.nav_page, NavPage::Logs);
+            assert!(!s.sidebar_collapsed);
+            assert_eq!(s.preferences.sidebar_width, 180.);
+        });
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn subscription_actions_stay_aligned_across_layouts(cx: &mut TestAppContext) {
+    use rclash_app::state::SubscriptionTask;
+    use rclash_core::models::{Profile, ProfileKind, SubscriptionUserinfo};
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths {
+        config_dir: dir.path().join("cfg"),
+        data_dir: dir.path().join("data"),
+    };
+    let store = cx.update(|cx| {
+        theme::init_components(cx);
+        cx.new(|_| {
+            let mut s = AppStore::new_with_backend(
+                Preferences::default(),
+                paths,
+                Arc::new(ManagedFakeBackend::new()),
+            );
+            s.preferences.reduce_motion = true;
+            s.nav_page = NavPage::Profiles;
+            s.profiles_tab = ProfilesTab::Managed;
+            s.profile_index.active_profile_id = Some("one".into());
+            s.profile_index.profiles = ["one", "two"]
+                .into_iter()
+                .map(|id| Profile {
+                    id: id.into(),
+                    name: "Long subscription name ".repeat(4),
+                    kind: ProfileKind::Subscription {
+                        url: "https://example.invalid".into(),
+                        update_interval_mins: None,
+                        user_agent: None,
+                        userinfo: Some(SubscriptionUserinfo {
+                            total: 500 << 30,
+                            download: 25 << 30,
+                            ..Default::default()
+                        }),
+                    },
+                    updated_at: None,
+                    overrides: vec![],
+                })
+                .collect();
+            s.subscription_task = Some(SubscriptionTask::Refresh("two".into()));
+            s
+        })
+    });
+    let (_, window) = cx.add_window_view(|window, cx| ShellView::new(store.clone(), window, cx));
+    for width in [1120., 850., 390.] {
+        window.simulate_resize(size(px(width), px(850.)));
+        window.run_until_parked();
+        let first = window.debug_bounds("refresh-sub-one").unwrap();
+        let second = window.debug_bounds("refresh-sub-two").unwrap();
+        let row = window.debug_bounds("profile-card-one").unwrap();
+        assert_eq!(first.right(), second.right());
+        assert!(first.right() <= row.right() && row.right() <= px(width));
+        assert!(first.bottom() < second.top());
+        assert!(first.size.height >= px(28.));
+        window.simulate_click(first.center(), Default::default());
+        window.run_until_parked();
+        window.update(|_, cx| {
+            let s = store.read(cx);
+            assert!(s.selected_profile_id.is_none());
+            assert!(matches!(
+                &s.subscription_task,
+                Some(SubscriptionTask::Refresh(id)) if id == "two"
+            ));
+        });
+    }
 }

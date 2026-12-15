@@ -1,7 +1,10 @@
 use gpui::prelude::*;
 use gpui::*;
+use gpui_component::button::Button;
 use gpui_component::input::{Input, InputState};
-use rclash_backend::CoreBinarySource;
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::Sizable;
+use rclash_backend::{resolve_core_binary_for_engine, CoreBinarySource};
 use rclash_core::config::{
     CoreChannel, CoreEngine, Preferences, SupportedLocale, ThemeMode, CUSTOM_PALETTE_ID,
 };
@@ -16,18 +19,19 @@ use crate::theme::ThemeColors;
 use crate::tokens as tk;
 use crate::views::components::{
     palette_preview_theme, render_icon_button, render_ios_toggle, render_loading_primary_button,
-    render_loading_secondary_button, render_mode_preview, render_page_header, render_palette_card,
+    render_loading_secondary_button, render_page_header, render_palette_card,
     render_primary_button, render_secondary_button, render_section, render_section_title,
     render_segment, render_segmented, render_setting_group, render_setting_row,
-    render_zoom_stepper, ModePreview,
+    render_zoom_stepper,
 };
-use crate::views::{card, motion, ui_rem, with_tooltip};
+use crate::views::{card, motion, ui_px, ui_rem, with_tooltip};
 
 pub struct SettingsInputs {
     pub delay_url: Entity<InputState>,
     pub delay_timeout: Entity<InputState>,
     pub custom_core_path: Entity<InputState>,
     pub managed_port: Entity<InputState>,
+    saved_port: u16,
     pub sysproxy_bypass: Entity<InputState>,
     pub custom_bg: Entity<InputState>,
     pub custom_surface: Entity<InputState>,
@@ -65,6 +69,7 @@ impl SettingsInputs {
                 cx,
             ),
             managed_port: make_input(prefs.managed_mixed_port.to_string(), window, cx),
+            saved_port: prefs.managed_mixed_port,
             sysproxy_bypass: make_input(prefs.sysproxy_bypass.join(", "), window, cx),
             custom_bg: make_input(variant.bg.clone().unwrap_or_default(), window, cx),
             custom_surface: make_input(variant.surface.clone().unwrap_or_default(), window, cx),
@@ -72,6 +77,15 @@ impl SettingsInputs {
             custom_text: make_input(variant.text_primary.clone().unwrap_or_default(), window, cx),
             custom_muted: make_input(variant.text_muted.clone().unwrap_or_default(), window, cx),
             custom_accent: make_input(variant.accent.clone().unwrap_or_default(), window, cx),
+        }
+    }
+
+    pub fn sync_port(&mut self, port: u16, window: &mut Window, cx: &mut App) {
+        if self.saved_port != port {
+            self.saved_port = port;
+            self.managed_port.update(cx, |input, cx| {
+                input.set_value(port.to_string(), window, cx);
+            });
         }
     }
 }
@@ -89,6 +103,7 @@ pub fn render_settings(
     let reduce_motion = prefs.reduce_motion;
     let active_locale = prefs.effective_locale();
     let is_custom = prefs.palette == CUSTOM_PALETTE_ID;
+    let (active_core_channel, selected_path) = store.selected_core_settings();
 
     let delay_url_in = inputs.delay_url.clone();
     let delay_timeout_in = inputs.delay_timeout.clone();
@@ -128,7 +143,9 @@ pub fn render_settings(
         2
     };
     let wide_settings = layout_w >= 720.0;
-    let resolved_core = store.resolved_core_binary();
+    let resolved_core = resolve_core_binary_for_engine(
+        &store.paths, prefs.core_engine, active_core_channel, selected_path,
+    );
     let core_source_desc = match &resolved_core {
         Some(r) => {
             let tag = match r.source {
@@ -169,17 +186,20 @@ pub fn render_settings(
         .map(|e| format!("{} ({})", e.short_label(), e.transport.transport_badge()))
         .unwrap_or_else(|| i18n.status_disconnected.to_string());
 
-    let locale_idx = match active_locale {
-        SupportedLocale::En => 0,
-        SupportedLocale::ZhCn => 1,
-    };
+    let modes = [
+        (ThemeMode::System, "theme-mode-system", i18n.settings_theme_system),
+        (ThemeMode::Light, "theme-mode-light", i18n.settings_theme_light),
+        (ThemeMode::Dark, "theme-mode-dark", i18n.settings_theme_dark),
+    ];
+    let mode_idx = modes.iter().position(|(mode, ..)| *mode == prefs.theme_mode);
+    let locale_store = store_entity.clone();
     let engine_idx = match prefs.core_engine {
         CoreEngine::Mihomo => 0,
         CoreEngine::Meow => 1,
         CoreEngine::ClashRs => 2,
         CoreEngine::Concord => 3,
     };
-    let channel_idx = match prefs.core_channel {
+    let channel_idx = match active_core_channel {
         CoreChannel::Stable => 0,
         CoreChannel::Alpha => 1,
         CoreChannel::Custom => 2,
@@ -191,43 +211,23 @@ pub fn render_settings(
     });
 
     let palette_cards = PaletteSpec::ALL_IDS
-        .iter()
-        .map(|&pid| {
+        .into_iter()
+        .chain([CUSTOM_PALETTE_ID])
+        .map(|pid| {
             let colors = palette_preview_theme(pid, theme.is_dark, &prefs.custom_theme);
-            let selected = prefs.palette == pid;
-            let s_c = store_entity.clone();
+            let store = store_entity.clone();
             render_palette_card(
                 format!("palette-{pid}"),
-                colors.name,
+                i18n.palette_name(pid),
                 &colors,
-                false,
-                selected,
+                pid == CUSTOM_PALETTE_ID,
+                prefs.palette == pid,
                 theme,
                 move |_, _, cx| {
-                    s_c.update(cx, |s, cx| s.set_palette(pid.to_string(), cx));
+                    store.update(cx, |s, cx| s.set_palette(pid.to_string(), cx));
                 },
             )
-            .into_any_element()
-        })
-        .chain(std::iter::once({
-            let colors =
-                palette_preview_theme(CUSTOM_PALETTE_ID, theme.is_dark, &prefs.custom_theme);
-            let s_c = store_entity.clone();
-            render_palette_card(
-                "palette-custom",
-                "Custom",
-                &colors,
-                true,
-                is_custom,
-                theme,
-                move |_, _, cx| {
-                    s_c.update(cx, |s, cx| {
-                        s.set_palette(CUSTOM_PALETTE_ID.to_string(), cx);
-                    });
-                },
-            )
-            .into_any_element()
-        }));
+        });
 
     div()
         .p(ui_rem(tk::CONTENT_PAD))
@@ -245,64 +245,29 @@ pub fn render_settings(
                     .child(i18n.settings_linux_no_watcher_notice),
             )
         })
-        // Appearance Mode Thumbnails (ZMark-style 3-card preview)
-        .child(render_section(
-            Some(i18n.settings_appearance.into()),
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(ui_rem(14.0))
-                .child(render_mode_preview(
-                    "theme-mode-system",
-                    i18n.settings_theme_system,
-                    ModePreview::Auto,
-                    &prefs.palette,
-                    &prefs.custom_theme,
-                    prefs.theme_mode == ThemeMode::System,
-                    theme,
-                    {
-                        let s = store_entity.clone();
-                        move |_, _, cx| {
-                            s.update(cx, |st, cx| st.set_theme_mode(ThemeMode::System, cx));
-                        }
-                    },
-                ))
-                .child(render_mode_preview(
-                    "theme-mode-light",
-                    i18n.settings_theme_light,
-                    ModePreview::Light,
-                    &prefs.palette,
-                    &prefs.custom_theme,
-                    prefs.theme_mode == ThemeMode::Light,
-                    theme,
-                    {
-                        let s = store_entity.clone();
-                        move |_, _, cx| {
-                            s.update(cx, |st, cx| st.set_theme_mode(ThemeMode::Light, cx));
-                        }
-                    },
-                ))
-                .child(render_mode_preview(
-                    "theme-mode-dark",
-                    i18n.settings_theme_dark,
-                    ModePreview::Dark,
-                    &prefs.palette,
-                    &prefs.custom_theme,
-                    prefs.theme_mode == ThemeMode::Dark,
-                    theme,
-                    {
-                        let s = store_entity.clone();
-                        move |_, _, cx| {
-                            s.update(cx, |st, cx| st.set_theme_mode(ThemeMode::Dark, cx));
-                        }
-                    },
-                )),
-            theme,
-        ))
-        // Interface Scale, Reduce Motion & Language
         .child(render_setting_group(
-            None,
+            Some(i18n.settings_appearance.into()),
             vec![
+                render_setting_row(
+                    i18n.settings_theme_mode,
+                    None,
+                    render_segmented("seg-theme", mode_idx, modes.len(), reduce_motion, theme)
+                        .w(ui_rem(tk::SETTINGS_THEME_W))
+                        .children(modes.into_iter().map(|(mode, id, label)| {
+                            let store = store_entity.clone();
+                            render_segment(
+                                id,
+                                label,
+                                prefs.theme_mode == mode,
+                                theme,
+                                move |_, _, cx| {
+                                    store.update(cx, |s, cx| s.set_theme_mode(mode, cx));
+                                },
+                            )
+                        })),
+                    theme,
+                )
+                .into_any_element(),
                 render_setting_row(
                     i18n.settings_ui_zoom,
                     None,
@@ -333,160 +298,175 @@ pub fn render_settings(
                 render_setting_row(
                     i18n.settings_language,
                     None,
-                    render_segmented("seg-locale", Some(locale_idx), 2, reduce_motion, theme)
-                        .w(ui_rem(200.0))
-                        .child(render_segment(
-                            "locale-en",
-                            "English",
-                            active_locale == SupportedLocale::En,
-                            theme,
-                            {
-                                let s = store_entity.clone();
-                                move |_, _, cx| {
-                                    s.update(cx, |st, cx| st.set_locale(SupportedLocale::En, cx));
-                                }
-                            },
-                        ))
-                        .child(render_segment(
-                            "locale-zh",
-                            "简体中文",
-                            active_locale == SupportedLocale::ZhCn,
-                            theme,
-                            {
-                                let s = store_entity.clone();
-                                move |_, _, cx| {
-                                    s.update(cx, |st, cx| {
-                                        st.set_locale(SupportedLocale::ZhCn, cx);
-                                    });
-                                }
-                            },
-                        )),
+                    Button::new("settings-language")
+                        .small()
+                        .w(ui_rem(tk::SETTINGS_LANGUAGE_W))
+                        .h(ui_rem(tk::CONTROL_H))
+                        .label(active_locale.native_name())
+                        .dropdown_caret(true)
+                        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, _| {
+                            let mut menu = menu
+                                .min_w(ui_px(tk::SETTINGS_LANGUAGE_W, window))
+                                .scrollable(true);
+                            for locale in SupportedLocale::ALL {
+                                let store = locale_store.clone();
+                                menu = menu.item(PopupMenuItem::new(locale.native_name())
+                                    .checked(active_locale == locale)
+                                    .on_click(move |_, _, cx| {
+                                        store.update(cx, |s, cx| s.set_locale(locale, cx));
+                                    }));
+                            }
+                            menu
+                        }),
                     theme,
                 )
                 .into_any_element(),
             ],
             theme,
         ))
-        // 8 Built-in Palettes + Custom responsive grid
+        // Keep the conditional section's spacing inside its animation.
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap(ui_rem(tk::TITLE_GAP))
-                .child(render_section_title(i18n.settings_palette, theme))
                 .child(
                     div()
-                        .grid()
-                        .grid_cols(palette_cols)
-                        .gap(ui_rem(8.0))
-                        .children(palette_cards),
-                ),
-        )
-        // Custom theme hex overrides (animated collapsible when Custom palette is selected)
-        .child({
-            let custom_section = if is_custom {
-                Some(
-                    render_section(
-                        Some(i18n.settings_custom_theme.into()),
-                        card(theme)
-                            .flex()
-                            .flex_col()
-                            .gap(ui_rem(10.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_end()
-                                    .gap(ui_rem(8.0))
-                                    .child(render_secondary_button(
-                                        "reset-custom-theme",
-                                        i18n.settings_custom_reset,
-                                        theme,
-                                        move |_, _, cx| {
-                                            store_custom_reset.update(cx, |s, cx| {
-                                                s.reset_custom_theme(theme_dark, cx);
-                                            });
-                                        },
-                                    ))
-                                    .child(render_primary_button(
-                                        "apply-custom-theme",
-                                        i18n.settings_save,
-                                        theme,
-                                        move |_, _, cx| {
-                                            let vals = [
-                                                ("bg", c_bg.read(cx).value().to_string()),
-                                                ("surface", c_surf.read(cx).value().to_string()),
-                                                ("border", c_brd.read(cx).value().to_string()),
-                                                ("text_primary", c_txt.read(cx).value().to_string()),
-                                                ("text_muted", c_mut.read(cx).value().to_string()),
-                                                ("accent", c_acc.read(cx).value().to_string()),
-                                            ];
-                                            store_custom_save.update(cx, |s, cx| {
-                                                for (k, v) in vals {
-                                                    s.set_custom_theme_field(theme_dark, k, &v, cx);
-                                                }
-                                            });
-                                        },
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .grid()
-                                    .grid_cols(if layout_w >= 640.0 {
-                                        3
-                                    } else if layout_w >= 400.0 {
-                                        2
-                                    } else {
-                                        1
-                                    })
-                                    .gap(ui_rem(8.0))
-                                    .child(hex_field(
-                                        theme,
-                                        i18n.settings_custom_bg,
-                                        &inputs.custom_bg,
-                                    ))
-                                    .child(hex_field(
-                                        theme,
-                                        i18n.settings_custom_surface,
-                                        &inputs.custom_surface,
-                                    ))
-                                    .child(hex_field(
-                                        theme,
-                                        i18n.settings_custom_border,
-                                        &inputs.custom_border,
-                                    ))
-                                    .child(hex_field(
-                                        theme,
-                                        i18n.settings_custom_text,
-                                        &inputs.custom_text,
-                                    ))
-                                    .child(hex_field(
-                                        theme,
-                                        i18n.settings_custom_muted,
-                                        &inputs.custom_muted,
-                                    ))
-                                    .child(hex_field(
-                                        theme,
-                                        i18n.settings_custom_accent,
-                                        &inputs.custom_accent,
-                                    )),
-                            ),
-                        theme,
-                    )
-                    .into_any_element(),
+                        .flex()
+                        .flex_col()
+                        .gap(ui_rem(tk::TITLE_GAP))
+                        .child(render_section_title(i18n.settings_palette, theme))
+                        .child(
+                            div()
+                                .grid()
+                                .grid_cols(palette_cols)
+                                .gap(ui_rem(tk::GAP_COMPACT))
+                                .children(palette_cards),
+                        ),
                 )
-            } else {
-                None
-            };
-            motion::collapsible(
-                "settings-custom-theme-collapse",
-                custom_section.is_some(),
-                content_w,
-                2.0 * tk::CONTENT_PAD,
-                reduce_motion,
-                custom_section,
-            )
-        })
+                // Custom theme hex overrides (animated collapsible when Custom palette is selected)
+                .child({
+                    let custom_section = if is_custom {
+                        Some(
+                            render_section(
+                                Some(i18n.settings_custom_theme.into()),
+                                card(theme)
+                                    .flex()
+                                    .flex_col()
+                                    .gap(ui_rem(10.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_end()
+                                            .gap(ui_rem(8.0))
+                                            .child(render_secondary_button(
+                                                "reset-custom-theme",
+                                                i18n.settings_custom_reset,
+                                                theme,
+                                                move |_, _, cx| {
+                                                    store_custom_reset.update(cx, |s, cx| {
+                                                        s.reset_custom_theme(theme_dark, cx);
+                                                    });
+                                                },
+                                            ))
+                                            .child(render_primary_button(
+                                                "apply-custom-theme",
+                                                i18n.settings_save,
+                                                theme,
+                                                move |_, _, cx| {
+                                                    let vals = [
+                                                        ("bg", c_bg.read(cx).value().to_string()),
+                                                        (
+                                                            "surface",
+                                                            c_surf.read(cx).value().to_string(),
+                                                        ),
+                                                        (
+                                                            "border",
+                                                            c_brd.read(cx).value().to_string(),
+                                                        ),
+                                                        (
+                                                            "text_primary",
+                                                            c_txt.read(cx).value().to_string(),
+                                                        ),
+                                                        (
+                                                            "text_muted",
+                                                            c_mut.read(cx).value().to_string(),
+                                                        ),
+                                                        (
+                                                            "accent",
+                                                            c_acc.read(cx).value().to_string(),
+                                                        ),
+                                                    ];
+                                                    store_custom_save.update(cx, |s, cx| {
+                                                        for (k, v) in vals {
+                                                            s.set_custom_theme_field(
+                                                                theme_dark, k, &v, cx,
+                                                            );
+                                                        }
+                                                    });
+                                                },
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .grid()
+                                            .grid_cols(if layout_w >= 640.0 {
+                                                3
+                                            } else if layout_w >= 400.0 {
+                                                2
+                                            } else {
+                                                1
+                                            })
+                                            .gap(ui_rem(8.0))
+                                            .child(hex_field(
+                                                theme,
+                                                i18n.settings_custom_bg,
+                                                &inputs.custom_bg,
+                                            ))
+                                            .child(hex_field(
+                                                theme,
+                                                i18n.settings_custom_surface,
+                                                &inputs.custom_surface,
+                                            ))
+                                            .child(hex_field(
+                                                theme,
+                                                i18n.settings_custom_border,
+                                                &inputs.custom_border,
+                                            ))
+                                            .child(hex_field(
+                                                theme,
+                                                i18n.settings_custom_text,
+                                                &inputs.custom_text,
+                                            ))
+                                            .child(hex_field(
+                                                theme,
+                                                i18n.settings_custom_muted,
+                                                &inputs.custom_muted,
+                                            ))
+                                            .child(hex_field(
+                                                theme,
+                                                i18n.settings_custom_accent,
+                                                &inputs.custom_accent,
+                                            )),
+                                    ),
+                                theme,
+                            )
+                            .into_any_element(),
+                        )
+                    } else {
+                        None
+                    };
+                    motion::collapsible(
+                        "settings-custom-theme-collapse",
+                        custom_section.is_some(),
+                        content_w,
+                        2.0 * tk::CONTENT_PAD,
+                        reduce_motion,
+                        custom_section,
+                    )
+                    .gap_top(tk::SECTION_GAP)
+                }),
+        )
         // Latency Test & Endpoints section
         .child(render_setting_group(
             Some(i18n.settings_delay_test.into()),
@@ -789,7 +769,7 @@ pub fn render_settings(
                         ]
                         .into_iter()
                         .map(|(ch, label)| {
-                            let active = prefs.core_channel == ch;
+                            let active = active_core_channel == ch;
                             let s_c = store_entity.clone();
                             let c_in = custom_core_in.clone();
                             render_segment(
@@ -837,12 +817,14 @@ pub fn render_settings(
                                     .read(cx)
                                     .value()
                                     .trim()
-                                    .parse::<u16>()
-                                    .unwrap_or(7890);
+                                    .parse::<std::num::NonZeroU16>();
                                 store_channel_save.update(cx, |s, cx| {
-                                    let ch = s.preferences.core_channel;
-                                    s.set_core_channel(ch, Some(custom), cx);
-                                    s.set_managed_mixed_port(port, cx);
+                                    let Ok(port) = port else {
+                                        s.last_error = Some(i18n.settings_invalid_port.into());
+                                        cx.notify();
+                                        return;
+                                    };
+                                    s.save_managed_core_settings(custom, port.get(), cx);
                                 });
                             },
                         )),
@@ -860,7 +842,7 @@ pub fn render_settings(
                         .into(),
                     ),
                     if prefs.core_engine.supports_release_download()
-                        && prefs.core_channel != CoreChannel::Custom
+                        && active_core_channel != CoreChannel::Custom
                     {
                         with_tooltip(
                             render_loading_secondary_button(

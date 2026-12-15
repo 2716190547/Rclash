@@ -1,9 +1,8 @@
 use crate::actions::*;
 use crate::platform;
 use crate::state::{open_or_focus_main_window, AppStore, GlobalMainWindow, NavPage};
-use gpui::{App, ClipboardItem, Entity, Global, Menu, MenuItem, OsAction, SystemMenuType};
+use gpui::{App, Entity, Global, Menu, MenuItem, OsAction, SystemMenuType};
 use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
-use rclash_backend::shell_proxy_export_snippet;
 use rclash_core::config::SupportedLocale;
 use rclash_core::i18n::I18nStrings;
 use rclash_core::models::RoutingMode;
@@ -289,16 +288,7 @@ pub fn register_global_menu_actions(store: Entity<AppStore>, cx: &mut App) {
     {
         let s = store.clone();
         cx.on_action(move |_: &CopyShellProxy, cx| {
-            let snippet = {
-                let st = s.read(cx);
-                let port = if st.core_config.mixed_port > 0 {
-                    st.core_config.mixed_port
-                } else {
-                    st.preferences.managed_mixed_port.max(7890)
-                };
-                shell_proxy_export_snippet("127.0.0.1", port, &st.preferences.sysproxy_bypass)
-            };
-            cx.write_to_clipboard(ClipboardItem::new_string(snippet));
+            s.update(cx, |st, cx| st.copy_shell_proxy_export(cx));
         });
     }
 

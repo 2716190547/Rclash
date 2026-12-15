@@ -8,6 +8,8 @@ DRY_RUN=false
 INSTALL=false
 NO_DMG=false
 LAUNCH=true
+CARGO_PROFILE=""
+REBUILD_CONCORD=false
 
 for arg in "$@"; do
   case "$arg" in
@@ -15,12 +17,23 @@ for arg in "$@"; do
     --install) INSTALL=true ;;
     --no-dmg) NO_DMG=true ;;
     --no-launch) LAUNCH=false ;;
+    --fast) CARGO_PROFILE="release-local" ;;
+    --full-release) CARGO_PROFILE="release" ;;
+    --rebuild-concord) REBUILD_CONCORD=true ;;
   esac
 done
 
-echo "[Rclash macOS] Root: ${ROOT_DIR}"
+if [[ -z "${CARGO_PROFILE}" ]]; then
+  if [[ "$INSTALL" == "true" ]]; then
+    CARGO_PROFILE="release-local"
+  else
+    CARGO_PROFILE="release"
+  fi
+fi
+
+echo "[Rclash macOS] Root: ${ROOT_DIR} (profile: ${CARGO_PROFILE})"
 if [[ "$DRY_RUN" == "false" ]]; then
-  cargo build --locked --release --manifest-path "${ROOT_DIR}/Cargo.toml" \
+  cargo build --locked --profile "${CARGO_PROFILE}" --manifest-path "${ROOT_DIR}/Cargo.toml" \
     -p rclash_app -p rclash_script_runner -p rclash_service
 fi
 
@@ -31,6 +44,7 @@ mkdir -p "${APP_BUNDLE}/Contents/MacOS" \
 
 cp "${ROOT_DIR}/packaging/macos/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
 
+cp "${ROOT_DIR}/assets/brand/Anton-OFL.txt" "${APP_BUNDLE}/Contents/Resources/"
 VERSION="$("${ROOT_DIR}/scripts/version.sh")"
 for key in CFBundleShortVersionString CFBundleVersion; do
   plutil -replace "$key" -string "$VERSION" "${APP_BUNDLE}/Contents/Info.plist"
@@ -56,9 +70,9 @@ elif [[ -f "${FALLBACK_ICNS}" ]]; then
 fi
 
 if [[ "$DRY_RUN" == "false" ]]; then
-  cp "${ROOT_DIR}/target/release/rclash_app" "${APP_BUNDLE}/Contents/MacOS/rclash_app"
-  cp "${ROOT_DIR}/target/release/rclash_script_runner" "${APP_BUNDLE}/Contents/MacOS/rclash_script_runner"
-  cp "${ROOT_DIR}/target/release/rclash_service" "${APP_BUNDLE}/Contents/MacOS/rclash_service"
+  cp "${ROOT_DIR}/target/${CARGO_PROFILE}/rclash_app" "${APP_BUNDLE}/Contents/MacOS/rclash_app"
+  cp "${ROOT_DIR}/target/${CARGO_PROFILE}/rclash_script_runner" "${APP_BUNDLE}/Contents/MacOS/rclash_script_runner"
+  cp "${ROOT_DIR}/target/${CARGO_PROFILE}/rclash_service" "${APP_BUNDLE}/Contents/MacOS/rclash_service"
   chmod +x "${APP_BUNDLE}/Contents/MacOS/rclash_app" \
            "${APP_BUNDLE}/Contents/MacOS/rclash_script_runner" \
            "${APP_BUNDLE}/Contents/MacOS/rclash_service"
@@ -73,7 +87,11 @@ esac
 CACHE_DIR="${ROOT_DIR}/.cache/core-assets/${ARCH}"
 
 if [[ "$DRY_RUN" == "false" ]]; then
-  python3 "${ROOT_DIR}/scripts/release-core.py" "${APP_BUNDLE}/Contents/Resources/sidecar"
+  if [[ "$REBUILD_CONCORD" == "true" ]]; then
+    python3 "${ROOT_DIR}/scripts/release-core.py" --rebuild "${APP_BUNDLE}/Contents/Resources/sidecar"
+  else
+    python3 "${ROOT_DIR}/scripts/release-core.py" "${APP_BUNDLE}/Contents/Resources/sidecar"
+  fi
 fi
 
 GEODB_SRC="${RCLASH_GEODB_DIR:-${CACHE_DIR}/geodb}"
@@ -98,6 +116,14 @@ fi
 
 if [[ "$DRY_RUN" == "false" && "$INSTALL" == "true" ]]; then
   TARGET_APP="/Applications/Rclash.app"
+  PREFS_FILE="${HOME}/Library/Application Support/Rclash/preferences.toml"
+  ACTIVE_PORT=""
+  if [[ -r "$PREFS_FILE" ]] && pgrep -x rclash_app >/dev/null && grep -q '^managed_mode_enabled = true$' "$PREFS_FILE"; then
+    port="$(awk '$1 == "managed_mixed_port" {print $3; exit}' "$PREFS_FILE")"
+    if [[ "$port" =~ ^[0-9]+$ ]] && nc -z -w 1 127.0.0.1 "$port" 2>/dev/null; then
+      ACTIVE_PORT="$port"
+    fi
+  fi
   osascript -e 'quit app "Rclash"' 2>/dev/null || true
   for _ in $(seq 1 10); do
     pgrep -x rclash_app >/dev/null 2>&1 || break
@@ -117,8 +143,28 @@ if [[ "$DRY_RUN" == "false" && "$INSTALL" == "true" ]]; then
   touch "${TARGET_APP}"
   echo "[Rclash macOS] Installed ${TARGET_APP}"
   if [[ "$LAUNCH" == "true" ]]; then
-    open -a "${TARGET_APP}"
-    echo "[Rclash macOS] Relaunched ${TARGET_APP}"
+    # Launch Services can still reference the previous process just after replacement.
+    for attempt in 1 2 3; do
+      if open -a "${TARGET_APP}"; then
+        break
+      fi
+      sleep 0.3
+    done
+    for attempt in $(seq 1 80); do
+      if pgrep -x rclash_app >/dev/null; then
+        if [[ -z "$ACTIVE_PORT" ]] || nc -z -w 1 127.0.0.1 "$ACTIVE_PORT" 2>/dev/null; then
+          echo "[Rclash macOS] Relaunched ${TARGET_APP}${ACTIVE_PORT:+ on 127.0.0.1:$ACTIVE_PORT}"
+          break
+        fi
+      elif [[ "$attempt" == 10 ]]; then
+        open -a "${TARGET_APP}"
+      fi
+      if [[ "$attempt" == 80 ]]; then
+        echo "[Rclash macOS] Relaunch check failed${ACTIVE_PORT:+ on 127.0.0.1:$ACTIVE_PORT}" >&2
+        exit 1
+      fi
+      sleep 0.2
+    done
   fi
 fi
 

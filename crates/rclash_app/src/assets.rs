@@ -18,12 +18,8 @@ impl AssetSource for AppAssets {
         if path == BRAND_SYMBOL_BRIDGE_PATH {
             return Ok(Some(Cow::Borrowed(BRAND_SYMBOL_BRIDGE_SVG)));
         }
-        let native = gpui_kit_assets::AllAssets;
-        if native.list(path)?.iter().any(|p| p.as_ref() == path) {
-            native.load(path)
-        } else {
-            Ok(None)
-        }
+        // Cold icon loads should not enumerate the entire asset bundle.
+        Ok(gpui_kit_assets::AllAssets::get(path).map(|file| file.data))
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {

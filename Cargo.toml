@@ -10,7 +10,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.1.2"
+version = "0.2.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 publish = false
@@ -19,14 +19,51 @@ publish = false
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
-opt-level = 1
+opt-level = 0
 debug = false
+
+[profile.dev.package.ring]
+opt-level = 2
+
+[profile.dev.package.image]
+opt-level = 2
+
+[profile.dev.package.png]
+opt-level = 2
+
+[profile.dev.package.flate2]
+opt-level = 2
+
+[profile.dev.package.resvg]
+opt-level = 2
+
+[profile.dev.package.tiny-skia]
+opt-level = 2
+
+[profile.dev.package.usvg]
+opt-level = 2
+
+[profile.dev.package.taffy]
+opt-level = 2
+
+[profile.dev.package.serde_yaml_ng]
+opt-level = 1
+
+[profile.dev.package.similar]
+opt-level = 1
 
 [profile.release]
 strip = true
 lto = "thin"
 codegen-units = 4
 opt-level = "s"
+
+[profile.release-local]
+inherits = "release"
+lto = false
+codegen-units = 16
+opt-level = 2
+strip = "debuginfo"
 
 [workspace.dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.16", default-features = false, features = ["font-kit", "wayland", "x11", "windows-manifest"] }

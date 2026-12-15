@@ -5,7 +5,6 @@ use rclash_core::i18n::I18nStrings;
 use rclash_core::models::RoutingMode;
 use rclash_core::BackendCapabilities;
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -292,7 +291,6 @@ pub struct TrayController {
     last_snapshot: Option<TraySnapshot>,
     last_icon_mode: TrayIconMode,
     last_tooltip: String,
-    last_menu_rebuild: Instant,
     last_speed_title: Option<String>,
 }
 
@@ -312,7 +310,6 @@ impl TrayController {
             last_snapshot: Some(initial),
             last_icon_mode: initial_icon_mode,
             last_tooltip: initial_tooltip,
-            last_menu_rebuild: Instant::now(),
             last_speed_title: None,
         }
     }
@@ -322,6 +319,9 @@ impl TrayController {
     }
 
     pub fn update_menu_if_changed(&mut self, snapshot: TraySnapshot) {
+        if self.last_snapshot.as_ref() == Some(&snapshot) {
+            return;
+        }
         let next_icon_mode = snapshot.icon_mode();
         if next_icon_mode != self.last_icon_mode {
             self.last_icon_mode = next_icon_mode;
@@ -338,22 +338,7 @@ impl TrayController {
             }
         }
 
-        if self.last_snapshot.as_ref() == Some(&snapshot) {
-            return;
-        }
-        // Debounce menu rebuilds to at most once every 250ms unless key mode/takeover state changed.
-        let immediate_change = self.last_snapshot.as_ref().is_some_and(|prev| {
-            prev.routing_mode != snapshot.routing_mode
-                || prev.connected != snapshot.connected
-                || prev.sysproxy_enabled != snapshot.sysproxy_enabled
-                || prev.tun_enabled != snapshot.tun_enabled
-                || prev.locale != snapshot.locale
-        });
-        if !immediate_change && self.last_menu_rebuild.elapsed() < Duration::from_millis(250) {
-            return;
-        }
         self.last_snapshot = Some(snapshot.clone());
-        self.last_menu_rebuild = Instant::now();
         if let Some(inner) = self.inner.as_mut() {
             inner.update_menu(snapshot);
         }

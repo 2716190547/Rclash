@@ -32,22 +32,38 @@ jobs:
             file: windows/Rclash-windows-x86_64.zip
             suffix: windows-x86_64.zip
     runs-on: ${{ matrix.os }}
+    env:
+      RCLASH_CONCORD_FAST: '1'
     steps:
       - uses: actions/checkout@v4
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (Test-Path 'C:\Program Files\LLVM\bin\lld-link.exe') {
+            'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=C:\Program Files\LLVM\bin\lld-link.exe' >> $env:GITHUB_ENV
+          }
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libayatana-appindicator3-dev libssl-dev libfontconfig1-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev libvulkan-dev libdbus-1-dev
+          sudo apt-get install -y lld libgtk-3-dev libayatana-appindicator3-dev libssl-dev libfontconfig1-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev libvulkan-dev libdbus-1-dev
+          echo 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
       - run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - run: python3 scripts/release-core.py --prepare
-      - uses: actions/setup-go@v6
+      - id: concord-cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/concord-prebuilt
+          key: concord-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/release-core.py') }}
+      - if: steps.concord-cache.outputs.cache-hit != 'true'
+        run: python3 scripts/release-core.py --prepare
+      - if: steps.concord-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v6
         with:
           go-version: '1.27.3'
           cache-dependency-path: .cache/concord-*/crates/tsnet/go/go.sum
-      - if: runner.os == 'Windows'
+      - if: runner.os == 'Windows' && steps.concord-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           choco install nasm --no-progress -y
@@ -75,6 +91,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: desktop-*
@@ -86,4 +103,10 @@ jobs:
         run: |
           test "$(find . -type f | wc -l)" -eq 3
           sha256sum Rclash-* > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "Rclash $GITHUB_REF_NAME" --notes "预发布。macOS 为 ad-hoc 签名。仅内置 Concord，源码与许可见 https://github.com/concord-net/concord/tree/b7828ab388e230a3cb85219d937a35a52be93cb7 。未附 GeoDB，其他内核可在设置中下载。Windows 服务宿主尚未接入，不能依赖提权服务模式。" Rclash-* SHA256SUMS
+          awk -v version="${GITHUB_REF_NAME#v}" '
+            /^## / { selected = ($2 == version); next }
+            selected { print }
+          ' ../CHANGELOG.md > ../release-notes.md
+          test -s ../release-notes.md
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "Rclash $GITHUB_REF_NAME" --notes-file ../release-notes.md Rclash-* SHA256SUMS

@@ -50,6 +50,14 @@ async fn concord_managed_proxy_auth_selection_and_reload() {
     ).unwrap();
     let mixed_listener = StdTcpListener::bind("127.0.0.1:0").unwrap();
     let mixed_addr = mixed_listener.local_addr().unwrap();
+    let compat = StdTcpListener::bind("127.0.0.1:0").unwrap();
+    let compat_port = compat.local_addr().unwrap().port();
+    store.add_global_override(
+        &mut index,
+        "Legacy mixed port",
+        rclash_core::models::OverrideKind::YamlMerge,
+        &format!("append-listeners:\n  - {{name: legacy, type: mixed, listen: 127.0.0.1, port: {compat_port}, udp: true}}\n"),
+    ).unwrap();
     let endpoint = managed_controller_endpoint(&paths, CoreEngine::Concord).unwrap();
     let injection = RuntimeInjection {
         engine: CoreEngine::Concord,
@@ -68,6 +76,7 @@ async fn concord_managed_proxy_auth_selection_and_reload() {
         .await;
     assert!(outcome.success, "{:?}", outcome.error);
     drop(mixed_listener);
+    drop(compat);
 
     let runtime_config_path = paths.runtime_config_file();
     let supervisor = CoreSupervisor::spawn_and_wait(
@@ -83,6 +92,7 @@ async fn concord_managed_proxy_auth_selection_and_reload() {
     .await
     .unwrap();
     let managed = ManagedCoreBackend::from_supervisor(supervisor);
+    managed.wait_for_mixed_port(mixed_addr.port()).await.unwrap();
     let unauthenticated = MihomoClient::new(CoreEndpoint {
         secret: None,
         ..endpoint
@@ -120,6 +130,13 @@ async fn concord_managed_proxy_auth_selection_and_reload() {
         .await
         .unwrap();
     assert_eq!(managed.get_rules().await.unwrap()[0].proxy, "DIRECT");
+    managed.wait_for_mixed_port(mixed_addr.port()).await.unwrap();
+    let mut socks = tokio::net::TcpStream::connect(("127.0.0.1", compat_port)).await.unwrap();
+    socks.write_all(&[5, 1, 0]).await.unwrap();
+    let mut reply = [0; 2];
+    tokio::time::timeout(Duration::from_secs(2), socks.read_exact(&mut reply))
+        .await.unwrap().unwrap();
+    assert_eq!(reply, [5, 0]);
     let mut samples = managed.subscribe_traffic();
     assert!(tokio::time::timeout(Duration::from_secs(4), samples.next())
         .await

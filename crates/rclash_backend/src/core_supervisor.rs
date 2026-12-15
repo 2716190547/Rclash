@@ -84,7 +84,7 @@ pub fn detect_collisions(
     }
 }
 
-fn is_port_available(port: u16, allow_lan: bool, allow_cross_uid_time_wait: bool) -> bool {
+pub fn is_port_available(port: u16, allow_lan: bool, allow_cross_uid_time_wait: bool) -> bool {
     let ip = if allow_lan { [0, 0, 0, 0] } else { [127, 0, 0, 1] };
     let addr = SocketAddr::from((ip, port));
 
@@ -1352,6 +1352,7 @@ pub enum ManagedRuntimeHandle {
     Unprivileged(CoreSupervisor),
     ServiceElevated {
         ipc: ServiceIpcClient,
+        binary_path: PathBuf,
         pid: u32,
         isolated_runtime_dir: PathBuf,
     },
@@ -1395,6 +1396,7 @@ impl ManagedCoreBackend {
     pub fn from_service_elevated(
         client: Arc<MihomoClient>,
         ipc: ServiceIpcClient,
+        binary_path: PathBuf,
         pid: u32,
         isolated_runtime_dir: PathBuf,
     ) -> Self {
@@ -1404,6 +1406,7 @@ impl ManagedCoreBackend {
             runtime: Arc::new(Mutex::new(Some(
                 ManagedRuntimeHandle::ServiceElevated {
                     ipc,
+                    binary_path,
                     pid,
                     isolated_runtime_dir,
                 },
@@ -1416,6 +1419,13 @@ impl ManagedCoreBackend {
         self.elevated
     }
 
+    pub async fn running_binary_path(&self) -> Option<PathBuf> {
+        match self.runtime.lock().await.as_ref()? {
+            ManagedRuntimeHandle::Unprivileged(supervisor) => Some(supervisor.config().binary_path.clone()),
+            ManagedRuntimeHandle::ServiceElevated { binary_path, .. } => Some(binary_path.clone()),
+        }
+    }
+
     pub async fn subscribe_exit(&self) -> Option<watch::Receiver<Option<String>>> {
         let guard = self.runtime.lock().await;
         match guard.as_ref() {
@@ -1426,6 +1436,22 @@ impl ManagedCoreBackend {
 
     pub fn client(&self) -> &Arc<MihomoClient> {
         &self.client
+    }
+
+    pub async fn wait_for_mixed_port(&self, port: u16) -> Result<(), CoreError> {
+        let ready = async {
+            loop {
+                if self.get_configs().await.is_ok_and(|cfg| cfg.mixed_port == port)
+                    && tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.is_ok()
+                {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(80)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(3), ready)
+            .await
+            .map_err(|_| CoreError::Transport(format!("Mixed port 127.0.0.1:{port} is not ready")))
     }
 
     pub async fn reload_runtime_config(&self, path: &Path) -> Result<(), CoreError> {

@@ -5,7 +5,6 @@ use rclash_core::config::{write_atomic_secure, CoreEngine, ProfileIndex};
 use rclash_core::models::{
     CoreEndpoint, EndpointTransport, LogLevel, Override, OverrideKind, Profile, RoutingMode,
 };
-use rclash_core::traits::ScriptEngine;
 use rclash_core::CoreError;
 use serde_yaml_ng::{Mapping, Value};
 use std::fs;
@@ -382,24 +381,23 @@ impl OverridePipeline {
             }
         };
 
-        let candidate_path = self
-            .store
-            .paths()
-            .runtime_dir()
-            .join("runtime_config.candidate.yaml");
-        if let Err(e) = write_atomic_secure(&candidate_path, candidate_yaml.as_bytes()) {
+        // Keep the exact bytes under validation private to this invocation.
+        let runtime_dir = self.store.paths().runtime_dir();
+        let candidate = match tempfile::Builder::new().suffix(".yaml").tempfile_in(&runtime_dir) {
+            Ok(file) => file.into_temp_path(),
+            Err(e) => return self.rollback_outcome(e.to_string(), console_logs, base_yaml),
+        };
+        if let Err(e) = fs::write(&candidate, candidate_yaml.as_bytes()) {
             return self.rollback_outcome(e.to_string(), console_logs, base_yaml);
         }
 
         // Stage 7: Validate candidate and atomically commit or roll back to last_good
         if let Err(err) = validator
-            .validate(&self.store.paths().runtime_dir(), &candidate_path)
+            .validate(&runtime_dir, &candidate)
             .await
         {
-            let _ = fs::remove_file(&candidate_path);
             return self.rollback_outcome(err.to_string(), console_logs, base_yaml);
         }
-        let _ = fs::remove_file(&candidate_path);
 
         if let Err(e) = write_atomic_secure(
             &self.store.paths().runtime_config_file(),
@@ -407,102 +405,13 @@ impl OverridePipeline {
         ) {
             return self.rollback_outcome(e.to_string(), console_logs, base_yaml);
         }
-        let _ = write_atomic_secure(
+        if let Err(e) = write_atomic_secure(
             &self.store.paths().last_good_config_file(),
             candidate_yaml.as_bytes(),
-        );
+        ) {
+            console_logs.push(format!("Could not save rollback config: {e}"));
+        }
 
-        PipelineOutcome {
-            success: true,
-            rolled_back_to_last_good: false,
-            error: None,
-            console_logs,
-            base_yaml,
-            runtime_yaml: Some(candidate_yaml),
-        }
-    }
-
-    /// Variant accepting any `ScriptEngine` trait object (useful for unit testing).
-    pub async fn execute_with_trait<E: ScriptEngine + ?Sized, V: ConfigValidator + ?Sized>(
-        &self,
-        index: &ProfileIndex,
-        profile: &Profile,
-        injection: &RuntimeInjection,
-        engine: &E,
-        validator: &V,
-    ) -> PipelineOutcome {
-        let base_yaml = match self.store.read_profile_yaml(profile) {
-            Ok(raw) => raw,
-            Err(e) => return self.rollback_outcome(e.to_string(), Vec::new(), String::new()),
-        };
-        let mut doc: Value = match serde_yaml_ng::from_str(&base_yaml) {
-            Ok(v) => v,
-            Err(e) => return self.rollback_outcome(e.to_string(), Vec::new(), base_yaml),
-        };
-        if let Err(e) = doc.apply_merge() {
-            return self.rollback_outcome(e.to_string(), Vec::new(), base_yaml);
-        }
-        if let Err(e) = self.apply_yaml_overrides(&mut doc, &index.global_overrides) {
-            return self.rollback_outcome(e.to_string(), Vec::new(), base_yaml);
-        }
-        if let Err(e) = self.apply_yaml_overrides(&mut doc, &profile.overrides) {
-            return self.rollback_outcome(e.to_string(), Vec::new(), base_yaml);
-        }
-        let mut console_logs = Vec::new();
-        for ov in index
-            .global_overrides
-            .iter()
-            .chain(profile.overrides.iter())
-            .filter(|o| o.enabled && o.kind == OverrideKind::JsScript)
-        {
-            let Ok(script) = self.store.read_override_source(ov) else {
-                return self.rollback_outcome("missing script".into(), console_logs, base_yaml);
-            };
-            let Ok(json) = serde_json::to_string(&doc) else {
-                return self.rollback_outcome("json encode error".into(), console_logs, base_yaml);
-            };
-            match engine.execute_override(&script, &json, &profile.name).await {
-                Ok(out) => {
-                    console_logs.extend(out.console_logs);
-                    match serde_json::from_str::<Value>(&out.config_json) {
-                        Ok(next) => doc = next,
-                        Err(e) => {
-                            return self.rollback_outcome(e.to_string(), console_logs, base_yaml);
-                        }
-                    }
-                }
-                Err(e) => return self.rollback_outcome(e.to_string(), console_logs, base_yaml),
-            }
-        }
-        inject_runtime_params(&mut doc, injection);
-        let Ok(candidate_yaml) = serde_yaml_ng::to_string(&doc) else {
-            return self.rollback_outcome("yaml encode error".into(), console_logs, base_yaml);
-        };
-        let candidate_path = self
-            .store
-            .paths()
-            .runtime_dir()
-            .join("runtime_config.candidate.yaml");
-        let _ = self.store.ensure_layout();
-        if let Err(e) = write_atomic_secure(&candidate_path, candidate_yaml.as_bytes()) {
-            return self.rollback_outcome(e.to_string(), console_logs, base_yaml);
-        }
-        if let Err(err) = validator
-            .validate(&self.store.paths().runtime_dir(), &candidate_path)
-            .await
-        {
-            let _ = fs::remove_file(&candidate_path);
-            return self.rollback_outcome(err.to_string(), console_logs, base_yaml);
-        }
-        let _ = fs::remove_file(&candidate_path);
-        let _ = write_atomic_secure(
-            &self.store.paths().runtime_config_file(),
-            candidate_yaml.as_bytes(),
-        );
-        let _ = write_atomic_secure(
-            &self.store.paths().last_good_config_file(),
-            candidate_yaml.as_bytes(),
-        );
         PipelineOutcome {
             success: true,
             rolled_back_to_last_good: false,
@@ -537,19 +446,23 @@ impl OverridePipeline {
         base_yaml: String,
     ) -> PipelineOutcome {
         let last_good = self.store.read_last_good_config();
-        let rolled_back = if let Some(ref good) = last_good {
-            let _ = write_atomic_secure(&self.store.paths().runtime_config_file(), good.as_bytes());
-            true
-        } else {
-            false
-        };
+        let mut error = error;
+        let rolled_back = last_good.as_ref().is_some_and(|good| {
+            match write_atomic_secure(&self.store.paths().runtime_config_file(), good.as_bytes()) {
+                Ok(()) => true,
+                Err(e) => {
+                    error.push_str(&format!(". Rollback failed: {e}"));
+                    false
+                }
+            }
+        });
         PipelineOutcome {
             success: false,
             rolled_back_to_last_good: rolled_back,
             error: Some(error),
             console_logs,
             base_yaml,
-            runtime_yaml: last_good,
+            runtime_yaml: last_good.filter(|_| rolled_back),
         }
     }
 }

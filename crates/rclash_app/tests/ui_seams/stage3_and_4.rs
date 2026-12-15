@@ -204,6 +204,14 @@ fn stage3_high_load_connections_rules_logs_and_custom_theme(cx: &mut TestAppCont
             store.select_connection(Some("c-0".into()), cx);
             store.set_rules(rules, cx);
             store.ingest_log_batch(logs);
+            let logs = store.visible_logs();
+            assert!(Arc::ptr_eq(&logs, &store.visible_logs()));
+            store.toggle_log_pause(cx);
+            let paused = store.visible_logs();
+            store.push_app_log(LogLevel::Info, "paused");
+            assert!(Arc::ptr_eq(&paused, &store.visible_logs()));
+            store.toggle_log_pause(cx);
+            assert_eq!(store.visible_logs().last().unwrap().payload, "paused");
             store.set_custom_theme_field(false, "accent", "#3b82f6", cx);
         });
     });
@@ -229,7 +237,7 @@ fn stage3_high_load_connections_rules_logs_and_custom_theme(cx: &mut TestAppCont
 
     cx.update(|cx| {
         let store = store_entity.read(cx);
-        assert_eq!(store.connections_active_count, 1_000);
+        assert_eq!(store.connections_tracker.active_count(), 1_000);
         assert_eq!(store.filtered_rule_indices.len(), 20_000);
         assert_eq!(store.log_buffer.len(), 5_000);
         let redacted = store.redacted_visible_logs();

@@ -1,13 +1,22 @@
-use futures::StreamExt;
+mod managed_core;
+mod proxies;
+mod subscriptions;
+mod profiles;
+mod logs;
+mod rules;
+mod connections;
+mod telemetry;
+use futures::{future::Shared, FutureExt, StreamExt};
 use gpui::*;
+use rclash_backend::core_supervisor::is_port_available;
 use rclash_backend::{
     batch_logs_stream, compute_yaml_diff_async, detect_active_tun_collision,
     detect_active_verge_controller, detect_collisions, detect_proxy_env_conflicts,
     discover_local_endpoints, fetch_url, filter_rules_indices, format_proxy_env_conflict_summary,
     managed_controller_endpoint, probe_url_via_proxy, resolve_core_binary_for_engine,
-    service_install_command_for_engine, service_sync_core_command, service_uninstall_command,
+    service_install_command_for_engine, service_uninstall_command,
     sha256_file, shell_proxy_export_snippet, throttle_connections_stream,
-    trusted_service_core_path, ClashVergeImporter, CollisionKind, CollisionReport,
+    ClashVergeImporter, CollisionKind, CollisionReport,
     ConcordCliValidator, ConnectionsTracker, CoreReleaseManager, CoreSupervisor,
     CrashSafeSystemProxy, DiffPreview, DualTrackTunManager, ExternalCoreBackend, GeoDbFileStatus,
     GeoDbManager, ImportReport, ManagedCoreBackend, ManagedCoreConfig, MihomoCliValidator,
@@ -26,9 +35,9 @@ use rclash_core::formatting::format_speed_fixed;
 use rclash_core::i18n::I18nStrings;
 use rclash_core::models::{
     ConnectionRow, ConnectionSnapshot, ConnectionSortColumn, ConnectionStatusFilter,
-    ConnectionSummary, CoreConfig, CoreConfigPatch, CoreEndpoint, CoreVersion, DiscoveredEndpoint,
+    CoreConfig, CoreConfigPatch, CoreEndpoint, CoreVersion, DiscoveredEndpoint,
     EndpointDiscoveryState, EndpointHealth, EndpointTransport, LogEntry, LogLevel, MemorySample,
-    OverrideKind, ProxiesSnapshot, ProxyGroup, ProxyProvider, RoutingMode, RuleEntry, RuleProvider,
+    OverrideKind, ProfileKind, ProxiesSnapshot, ProxyGroup, ProxyProvider, RoutingMode, RuleEntry, RuleProvider,
     SortDirection, TrafficSample,
 };
 use rclash_core::traits::{CoreBackend, PlatformAdapter};
@@ -39,14 +48,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::tokio_bridge::{AbortOnDropHandle, TokioBridge};
 use crate::tray::{TrayController, TraySnapshot};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum HomeActivityTab {
-    #[default]
-    Live,
-    Recent,
-    Dns,
-}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExitIpInfo {
@@ -132,18 +133,10 @@ impl ServiceProbeEntry {
                 generation: 0,
             },
             Self {
-                id: "chatgpt",
-                name: "ChatGPT",
+                id: "openai",
+                name: "OpenAI",
                 badge: "AI",
-                url: "https://chatgpt.com",
-                status: ServiceProbeStatus::Idle,
-                generation: 0,
-            },
-            Self {
-                id: "apple",
-                name: "Apple",
-                badge: "AP",
-                url: "https://captive.apple.com/hotspot-detect.html",
+                url: "https://openai.com",
                 status: ServiceProbeStatus::Idle,
                 generation: 0,
             },
@@ -203,6 +196,11 @@ impl Global for GlobalMainWindow {}
 pub struct GlobalTray(pub Arc<Mutex<TrayController>>);
 impl Global for GlobalTray {}
 
+pub enum SubscriptionTask {
+    Add(String),
+    Refresh(String),
+}
+
 pub struct AppStore {
     pub backend: Option<Arc<dyn CoreBackend>>,
     pub discovered_endpoints: Vec<DiscoveredEndpoint>,
@@ -214,7 +212,6 @@ pub struct AppStore {
     pub traffic_history: TrafficHistory,
     pub latest_traffic: TrafficSample,
     pub latest_memory: MemorySample,
-    pub connection_summary: ConnectionSummary,
     pub proxies: ProxiesSnapshot,
     pub proxy_providers: Vec<ProxyProvider>,
     pub selected_proxy_group: Option<String>,
@@ -239,15 +236,11 @@ pub struct AppStore {
     pub current_stream_plan: StreamPlan,
     // Stage 3: Connections, Rules, Logs
     pub connections_tracker: ConnectionsTracker,
-    pub connections_rows: Vec<ConnectionRow>,
+    pub connections_rows: Arc<Vec<ConnectionRow>>,
     pub connections_status_filter: ConnectionStatusFilter,
     pub connections_search: String,
     pub connections_sort: Vec<(ConnectionSortColumn, SortDirection)>,
     pub selected_connection_id: Option<String>,
-    pub connections_total_up: u64,
-    pub connections_total_down: u64,
-    pub connections_active_count: usize,
-    pub connections_closed_count: usize,
     pub connections_debounce_handle: Option<AbortOnDropHandle>,
     pub rules: Arc<Vec<RuleEntry>>,
     pub filtered_rule_indices: Arc<Vec<usize>>,
@@ -261,7 +254,8 @@ pub struct AppStore {
     pub log_level: LogLevel,
     pub log_search: String,
     pub log_paused: bool,
-    pub log_paused_entries: Vec<LogEntry>,
+    log_paused_entries: Vec<Arc<LogEntry>>,
+    log_view: std::cell::OnceCell<Arc<Vec<Arc<LogEntry>>>>,
     pub logs_copied_feedback: bool,
     // Stage 4: Managed Profiles, Overrides, Pipeline, Importer
     pub profile_index: ProfileIndex,
@@ -288,15 +282,18 @@ pub struct AppStore {
     pub service_running: bool,
     pub collision_report: Option<CollisionReport>,
     collision_recheck_running: bool,
+    collision_recheck_generation: u64,
     pub geodb_statuses: Vec<GeoDbFileStatus>,
-    pub subscription_busy: bool,
+    pub subscription_task: Option<SubscriptionTask>,
     pub geodb_busy: bool,
     pub managed_core_status: Option<String>,
     pub managed_backend: Option<Arc<ManagedCoreBackend>>,
     pub managed_exit_watcher: Option<AbortOnDropHandle>,
+    managed_collision_probe: bool,
     pub core_download_busy: bool,
     pub core_download_status: Option<String>,
     pub sysproxy_busy: bool,
+    pending_proxy_operation: Option<Shared<Task<Result<(), String>>>>,
     pub tun_busy: bool,
     pub service_busy: bool,
     pub tun_guidance: Option<String>,
@@ -314,8 +311,13 @@ pub struct AppStore {
     pub exit_ip_loading: bool,
     pub exit_ip_failed: bool,
     pub service_probes: Vec<ServiceProbeEntry>,
-    pub home_activity_tab: HomeActivityTab,
     pub telemetry_epoch: u64,
+    window_epoch: u64,
+    stream_epoch: u64,
+    config_lock: Arc<tokio::sync::Mutex<()>>,
+    reload_running: bool,
+    reload_pending: bool,
+    pending_core_settings: Option<(CoreChannel, Option<std::path::PathBuf>)>,
 }
 
 impl AppStore {
@@ -326,9 +328,8 @@ impl AppStore {
         let selected_proxy_group = preferences.selected_proxy_group.clone();
         let profile_index = ProfileIndex::load_or_default(&paths.profiles_file());
         let selected_profile_id = profile_index
-            .active_profile_id
-            .clone()
-            .or_else(|| profile_index.profiles.first().map(|p| p.id.clone()));
+            .active_profile_or_first()
+            .map(|profile| profile.id.clone());
         let profiles_tab = if profile_index.profiles.is_empty() {
             ProfilesTab::Endpoints
         } else {
@@ -348,7 +349,6 @@ impl AppStore {
             traffic_history: TrafficHistory::default(),
             latest_traffic: TrafficSample::default(),
             latest_memory: MemorySample::default(),
-            connection_summary: ConnectionSummary::default(),
             proxies: ProxiesSnapshot::default(),
             proxy_providers: Vec::new(),
             selected_proxy_group,
@@ -372,15 +372,11 @@ impl AppStore {
             active_streams: Vec::new(),
             current_stream_plan: StreamPlan::default(),
             connections_tracker: ConnectionsTracker::new(),
-            connections_rows: Vec::new(),
+            connections_rows: Arc::default(),
             connections_status_filter: ConnectionStatusFilter::Active,
             connections_search: String::new(),
             connections_sort: Vec::new(),
             selected_connection_id: None,
-            connections_total_up: 0,
-            connections_total_down: 0,
-            connections_active_count: 0,
-            connections_closed_count: 0,
             connections_debounce_handle: None,
             rules: Arc::new(Vec::new()),
             filtered_rule_indices: Arc::new(Vec::new()),
@@ -395,6 +391,7 @@ impl AppStore {
             log_search: String::new(),
             log_paused: false,
             log_paused_entries: Vec::new(),
+            log_view: Default::default(),
             logs_copied_feedback: false,
             profile_index,
             selected_profile_id,
@@ -419,15 +416,18 @@ impl AppStore {
             service_running: false,
             collision_report: None,
             collision_recheck_running: false,
+            collision_recheck_generation: 0,
             geodb_statuses,
-            subscription_busy: false,
+            subscription_task: None,
             geodb_busy: false,
             managed_core_status: None,
             managed_backend: None,
             managed_exit_watcher: None,
+            managed_collision_probe: false,
             core_download_busy: false,
             core_download_status: None,
             sysproxy_busy: false,
+            pending_proxy_operation: None,
             tun_busy: false,
             service_busy: false,
             tun_guidance: None,
@@ -443,8 +443,13 @@ impl AppStore {
             exit_ip_loading: false,
             exit_ip_failed: false,
             service_probes: ServiceProbeEntry::default_probes(),
-            home_activity_tab: HomeActivityTab::Live,
             telemetry_epoch: 0,
+            window_epoch: 0,
+            stream_epoch: 0,
+            config_lock: Arc::default(),
+            reload_running: false,
+            reload_pending: false,
+            pending_core_settings: None,
         }
     }
 
@@ -546,6 +551,14 @@ impl AppStore {
         if let Some(tray) = cx.try_global::<GlobalTray>() {
             if let Ok(mut guard) = tray.0.lock() {
                 guard.update_menu_if_changed(self.tray_snapshot());
+            }
+        }
+        self.notify_speed(cx);
+    }
+
+    fn notify_speed(&self, cx: &App) {
+        if let Some(tray) = cx.try_global::<GlobalTray>() {
+            if let Ok(mut guard) = tray.0.lock() {
                 if cfg!(target_os = "macos") && self.preferences.macos_menubar_speed {
                     guard.update_speed_title(Some(format_speed_fixed(
                         self.latest_traffic.up,
@@ -586,19 +599,20 @@ impl AppStore {
     pub fn trim_caches_for_lightweight_mode(&mut self) {
         self.connections_debounce_handle = None;
         self.rules_debounce_handle = None;
+        self.refreshing_rules = false;
+        self.refreshing_rule_providers.clear();
         self.last_diff_preview = None;
         self.last_pipeline_outcome = None;
 
         self.connections_tracker.clear_and_shrink();
-        self.connections_rows.clear();
-        self.connections_rows.shrink_to_fit();
-        self.connections_active_count = 0;
-        self.connections_closed_count = 0;
+        self.connections_rows = Arc::default();
         self.selected_connection_id = None;
 
         self.rules = Arc::new(Vec::new());
         self.filtered_rule_indices = Arc::new(Vec::new());
 
+        self.log_view.take();
+        self.log_paused = false;
         self.log_buffer.clear_and_shrink();
         self.log_paused_entries.clear();
         self.log_paused_entries.shrink_to_fit();
@@ -616,6 +630,7 @@ impl AppStore {
             return;
         }
         self.window_open = open;
+        self.window_epoch = self.window_epoch.wrapping_add(1);
         if !open {
             self.command_palette_open = false;
             self.sync_streams(cx);
@@ -638,7 +653,17 @@ impl AppStore {
             return;
         }
         self.nav_page = page;
-        self.sync_streams(cx);
+        if page == NavPage::Connections {
+            self.recompute_connection_rows();
+        } else {
+            self.connections_rows = Arc::default();
+        }
+        if self.current_stream_plan != StreamPlan::for_mode(self.stream_view_mode())
+            || self.active_streams.is_empty()
+            || self.active_streams.iter().any(AbortOnDropHandle::is_finished)
+        {
+            self.sync_streams(cx);
+        }
         if page == NavPage::Rules && self.rules.is_empty() {
             self.refresh_rules_and_providers(cx);
         }
@@ -707,13 +732,6 @@ impl AppStore {
         cx.notify();
     }
 
-    pub fn set_home_activity_tab(&mut self, tab: HomeActivityTab, cx: &mut Context<Self>) {
-        if self.home_activity_tab != tab {
-            self.home_activity_tab = tab;
-            cx.notify();
-        }
-    }
-
     pub fn set_locale(&mut self, locale: SupportedLocale, cx: &mut Context<Self>) {
         self.preferences.locale = Some(locale);
         self.save_preferences();
@@ -751,105 +769,6 @@ impl AppStore {
 
     pub fn set_silent_start(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.preferences.silent_start = enabled;
-        self.save_preferences();
-        cx.notify();
-    }
-
-    pub fn set_proxy_view_mode(&mut self, mode: ProxyViewMode, cx: &mut Context<Self>) {
-        self.preferences.proxy_view_mode = mode;
-        self.save_preferences();
-        cx.notify();
-    }
-
-    pub fn set_proxy_sort_mode(&mut self, mode: ProxySortMode, cx: &mut Context<Self>) {
-        self.preferences.proxy_sort_mode = mode;
-        self.save_preferences();
-        cx.notify();
-    }
-
-    pub fn toggle_hide_unavailable(&mut self, cx: &mut Context<Self>) {
-        self.preferences.hide_unavailable_proxies = !self.preferences.hide_unavailable_proxies;
-        self.save_preferences();
-        cx.notify();
-    }
-
-    pub fn toggle_pin_group(&mut self, group: String, cx: &mut Context<Self>) {
-        if let Some(pos) = self
-            .preferences
-            .pinned_proxy_groups
-            .iter()
-            .position(|g| g == &group)
-        {
-            self.preferences.pinned_proxy_groups.remove(pos);
-        } else {
-            if self.preferences.pinned_proxy_groups.len() >= 2 {
-                self.preferences.pinned_proxy_groups.remove(0);
-            }
-            self.preferences.pinned_proxy_groups.push(group);
-        }
-        self.save_preferences();
-        cx.notify();
-    }
-
-    pub fn ordered_proxy_groups(&self) -> Vec<&ProxyGroup> {
-        let mut groups: Vec<_> = self.proxies.groups.iter().filter(|g| !g.hidden).collect();
-        let positions: HashMap<_, _> = self
-            .preferences
-            .proxy_group_order
-            .iter()
-            .enumerate()
-            .map(|(index, name)| (name.as_str(), index))
-            .collect();
-        groups.sort_by_key(|group| {
-            (
-                group.name == "GLOBAL",
-                positions
-                    .get(group.name.as_str())
-                    .copied()
-                    .unwrap_or(usize::MAX),
-            )
-        });
-        groups
-    }
-
-    pub fn reorder_proxy_group(
-        &mut self,
-        source: &str,
-        target: &str,
-        selectors_only: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let mut order: Vec<_> = self
-            .ordered_proxy_groups()
-            .into_iter()
-            .filter(|group| group.name != "GLOBAL")
-            .collect();
-        let (Some(from), Some(to)) = (
-            order.iter().position(|group| group.name == source),
-            order.iter().position(|group| group.name == target),
-        ) else {
-            return;
-        };
-        if from == to {
-            return;
-        }
-
-        let group = order.remove(from);
-        order.insert(to, group);
-        if selectors_only {
-            // The dashboard's first selector is also the default on the Proxies page.
-            if let Some(first_selector) = order.iter().position(|group| group.is_selector()) {
-                order[..=first_selector].rotate_right(1);
-            }
-        }
-        let mut order: Vec<_> = order.into_iter().map(|group| group.name.clone()).collect();
-        self.selected_proxy_group = order.first().cloned();
-        // Retain choices for groups absent from the current snapshot.
-        self.preferences
-            .proxy_group_order
-            .retain(|name| !order.contains(name));
-        order.append(&mut self.preferences.proxy_group_order);
-        self.preferences.proxy_group_order = order;
         self.save_preferences();
         cx.notify();
     }
@@ -914,6 +833,10 @@ impl AppStore {
 
     pub fn reset_runtime_telemetry(&mut self) {
         self.telemetry_epoch = self.telemetry_epoch.wrapping_add(1);
+        self.stream_epoch = self.stream_epoch.wrapping_add(1);
+        self.rules_debounce_handle = None;
+        self.reload_running = false;
+        self.reload_pending = false;
         self.version = None;
         self.core_config = CoreConfig {
             mode: self.preferences.routing_mode,
@@ -929,13 +852,8 @@ impl AppStore {
         self.exit_ip = None;
         self.exit_ip_loading = false;
         self.exit_ip_failed = false;
-        self.connection_summary = ConnectionSummary::default();
         self.connections_tracker.clear();
-        self.connections_rows.clear();
-        self.connections_active_count = 0;
-        self.connections_closed_count = 0;
-        self.connections_total_up = 0;
-        self.connections_total_down = 0;
+        self.connections_rows = Arc::default();
         self.selected_connection_id = None;
         self.proxies = ProxiesSnapshot::default();
         self.proxy_providers.clear();
@@ -958,8 +876,24 @@ impl AppStore {
     }
 
     pub fn connect_endpoint(&mut self, endpoint: CoreEndpoint, cx: &mut Context<Self>) {
+        if self.managed_core_status.as_deref() == Some("Starting...")
+            && !self.managed_collision_probe
+        {
+            self.last_error = Some("Wait for the managed core start to finish before connecting another endpoint.".into());
+            cx.notify();
+            return;
+        }
         match ExternalCoreBackend::new(endpoint.clone()) {
             Ok(backend) => {
+                self.collision_recheck_generation = self.collision_recheck_generation.wrapping_add(1);
+                self.collision_recheck_running = false;
+                self.collision_report = None;
+                if self.managed_core_status.as_deref() == Some("Starting...")
+                    && self.managed_collision_probe
+                {
+                    self.managed_collision_probe = false;
+                    self.managed_core_status = None;
+                }
                 self.reset_runtime_telemetry();
                 let backend: Arc<dyn CoreBackend> = Arc::new(backend);
                 self.capabilities = backend.capabilities();
@@ -1010,309 +944,6 @@ impl AppStore {
         self.connect_endpoint(endpoint, cx);
     }
 
-    pub fn refresh_all_snapshot(&mut self, cx: &mut Context<Self>) {
-        if self.collision_recheck_running
-            && self.collision_report.is_some()
-            && self.managed_backend.is_none()
-        {
-            self.check_managed_collisions(cx);
-        }
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
-
-        self.refreshing_snapshot = true;
-        cx.notify();
-
-        let epoch = self.telemetry_epoch;
-        let (tx, rx) = async_channel::bounded(1);
-        bridge.spawn(async move {
-            let ver = backend.get_version().await;
-            let cfg = backend.get_configs().await;
-            let proxies = backend.get_proxies().await;
-            let providers = backend.get_proxy_providers().await;
-            let conns = backend.get_connections().await;
-            let _ = tx.send((ver, cfg, proxies, providers, conns)).await;
-        });
-
-        cx.spawn(async move |this, cx| {
-            if let Ok((ver, cfg, proxies, providers, conns)) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    if store.telemetry_epoch != epoch {
-                        return;
-                    }
-                    store.refreshing_snapshot = false;
-                    match ver {
-                        Ok(v) => {
-                            store.version = Some(v);
-                            if !matches!(store.health, EndpointHealth::Connected) {
-                                store.last_error = None;
-                            }
-                            store.health = EndpointHealth::Connected;
-                        }
-                        Err(CoreError::Unauthorized) => {
-                            store.health = EndpointHealth::RequiresSecret;
-                            store.last_error = Some("401 Unauthorized".into());
-                        }
-                        Err(err) => {
-                            store.health = EndpointHealth::Error(err.to_string());
-                            store.last_error = Some(err.to_string());
-                        }
-                    }
-                    if let Ok(c) = cfg {
-                        store.core_config = c;
-                        store.check_and_log_proxy_env_conflicts(false, cx);
-                    }
-                    if let Ok(p) = proxies {
-                        store.proxies = p;
-                        if store
-                            .selected_proxy_group
-                            .as_ref()
-                            .is_none_or(|sel| {
-                                !store.proxies.groups.iter().any(|g| !g.hidden && &g.name == sel)
-                            })
-                        {
-                            store.selected_proxy_group = store
-                                .ordered_proxy_groups()
-                                .first()
-                                .map(|g| g.name.clone());
-                        }
-                    }
-                    if let Ok(prov) = providers {
-                        store.proxy_providers = prov;
-                    }
-                    if let Ok(c) = conns {
-                        store.ingest_connections_snapshot(c);
-                    }
-                    let should_probe = store.proxies.groups.iter().any(|g| !g.hidden)
-                        && store
-                            .service_probes
-                            .iter()
-                            .all(|p| p.status == ServiceProbeStatus::Idle);
-                    if should_probe {
-                        store.probe_service_statuses(cx);
-                    }
-                    if store.exit_ip.is_none() && !store.exit_ip_loading {
-                        store.refresh_exit_ip(cx);
-                    }
-                    store.notify_tray(cx);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn sync_streams(&mut self, cx: &mut Context<Self>) {
-        let plan = StreamPlan::for_mode(self.stream_view_mode());
-        self.current_stream_plan = plan;
-        self.active_streams.clear();
-
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
-
-        let epoch = self.telemetry_epoch;
-        if plan.traffic_ws {
-            let b = backend.clone();
-            let (tx, rx) = async_channel::bounded::<TrafficSample>(16);
-            let handle = bridge.spawn_cancellable(async move {
-                let mut stream = b.subscribe_traffic();
-                while let Some(item) = stream.next().await {
-                    if let Ok(sample) = item {
-                        if tx.send(sample).await.is_err() {
-                            break;
-                        }
-                    }
-                }
-            });
-            self.active_streams.push(handle);
-
-            cx.spawn(async move |this, cx| {
-                while let Ok(sample) = rx.recv().await {
-                    let mut stale = false;
-                    let ok = this.update(cx, |store, cx| {
-                        if store.telemetry_epoch != epoch {
-                            stale = true;
-                            return;
-                        }
-                        store.latest_traffic = sample;
-                        store.peak_up_bps = store.peak_up_bps.max(sample.up);
-                        store.peak_down_bps = store.peak_down_bps.max(sample.down);
-                        store.connected_since.get_or_insert_with(Instant::now);
-                        store.traffic_history.push(sample);
-                        store.health = EndpointHealth::Connected;
-                        store.notify_tray(cx);
-                        cx.notify();
-                    });
-                    if ok.is_err() || stale {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        }
-
-        if plan.memory_ws {
-            let b = backend.clone();
-            let (tx, rx) = async_channel::bounded::<MemorySample>(8);
-            let handle = bridge.spawn_cancellable(async move {
-                let mut stream = b.subscribe_memory();
-                while let Some(item) = stream.next().await {
-                    if let Ok(sample) = item {
-                        if tx.send(sample).await.is_err() {
-                            break;
-                        }
-                    }
-                }
-            });
-            self.active_streams.push(handle);
-
-            cx.spawn(async move |this, cx| {
-                while let Ok(sample) = rx.recv().await {
-                    let mut stale = false;
-                    if this
-                        .update(cx, |store, cx| {
-                            if store.telemetry_epoch != epoch {
-                                stale = true;
-                                return;
-                            }
-                            store.latest_memory = sample;
-                            store.app_memory_bytes = crate::platform::current_process_rss_bytes();
-                            cx.notify();
-                        })
-                        .is_err()
-                        || stale
-                    {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        }
-
-        if plan.home_connections_poll_3s {
-            let b = backend.clone();
-            let (tx, rx) = async_channel::bounded::<ConnectionSnapshot>(4);
-            let handle = bridge.spawn_cancellable(async move {
-                loop {
-                    if let Ok(snap) = b.get_connections().await {
-                        if tx.send(snap).await.is_err() {
-                            break;
-                        }
-                    }
-                    tokio::time::sleep(Duration::from_secs(3)).await;
-                }
-            });
-            self.active_streams.push(handle);
-
-            cx.spawn(async move |this, cx| {
-                while let Ok(snap) = rx.recv().await {
-                    let mut stale = false;
-                    if this
-                        .update(cx, |store, cx| {
-                            if store.telemetry_epoch != epoch {
-                                stale = true;
-                                return;
-                            }
-                            store.ingest_connections_snapshot(snap);
-                            cx.notify();
-                        })
-                        .is_err()
-                        || stale
-                    {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        }
-
-        if plan.connections_ws {
-            let b = backend.clone();
-            let (tx, rx) = async_channel::bounded::<ConnectionSnapshot>(4);
-            let handle = bridge.spawn_cancellable(async move {
-                if let Ok(initial) = b.get_connections().await {
-                    let _ = tx.send(initial).await;
-                }
-                let mut stream = throttle_connections_stream(b.subscribe_connections());
-                while let Some(item) = stream.next().await {
-                    if let Ok(snap) = item {
-                        if tx.send(snap).await.is_err() {
-                            break;
-                        }
-                    }
-                }
-            });
-            self.active_streams.push(handle);
-
-            cx.spawn(async move |this, cx| {
-                while let Ok(snap) = rx.recv().await {
-                    let mut stale = false;
-                    if this
-                        .update(cx, |store, cx| {
-                            if store.telemetry_epoch != epoch {
-                                stale = true;
-                                return;
-                            }
-                            store.ingest_connections_snapshot(snap);
-                            cx.notify();
-                        })
-                        .is_err()
-                        || stale
-                    {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        }
-
-        if plan.logs_ws {
-            let b = backend;
-            let level = self.log_level;
-            let (tx, rx) = async_channel::bounded::<Vec<LogEntry>>(8);
-            let handle = bridge.spawn_cancellable(async move {
-                let mut stream = batch_logs_stream(b.subscribe_logs(level));
-                while let Some(item) = stream.next().await {
-                    if let Ok(batch) = item {
-                        if tx.send(batch).await.is_err() {
-                            break;
-                        }
-                    }
-                }
-            });
-            self.active_streams.push(handle);
-
-            cx.spawn(async move |this, cx| {
-                while let Ok(batch) = rx.recv().await {
-                    let mut stale = false;
-                    if this
-                        .update(cx, |store, cx| {
-                            if store.telemetry_epoch != epoch {
-                                stale = true;
-                                return;
-                            }
-                            store.ingest_log_batch(batch);
-                            cx.notify();
-                        })
-                        .is_err()
-                        || stale
-                    {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        }
-    }
-
     pub fn set_routing_mode(&mut self, mode: RoutingMode, cx: &mut Context<Self>) {
         self.core_config.mode = mode;
         self.preferences.routing_mode = mode;
@@ -1360,459 +991,12 @@ impl AppStore {
         }
     }
 
-    pub fn select_proxy(&mut self, group: String, node: String, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
-        if let Some(g) = self.proxies.groups.iter_mut().find(|g| g.name == group) {
-            g.now = node.clone();
-            g.delay = self.proxies.nodes.get(&node).and_then(|n| n.delay);
-        }
-        self.preferences
-            .selected_proxies
-            .insert(group.clone(), node.clone());
-        self.save_preferences();
-        self.proxies.recompute_group_delays();
-        self.notify_tray(cx);
-        cx.notify();
-
-        let g_c = group.clone();
-        let n_c = node.clone();
-        if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
-            let (tx, rx) = async_channel::bounded(1);
-            bridge.spawn(async move {
-                let _ = tx.send(backend.select_proxy(g_c, n_c).await).await;
-            });
-            cx.spawn(async move |this, cx| {
-                if let Ok(Err(err)) = rx.recv().await {
-                    let _ = this.update(cx, |store, cx| {
-                        store.last_error = Some(err.to_string());
-                        cx.notify();
-                    });
-                }
-            })
-            .detach();
+    fn proxy_port(&self) -> u16 {
+        if self.core_config.mixed_port > 0 {
+            self.core_config.mixed_port
         } else {
-            cx.spawn(async move |this, cx| {
-                if let Err(err) = backend.select_proxy(g_c, n_c).await {
-                    let _ = this.update(cx, |store, cx| {
-                        store.last_error = Some(err.to_string());
-                        cx.notify();
-                    });
-                }
-            })
-            .detach();
+            self.preferences.managed_mixed_port
         }
-    }
-
-    pub fn is_proxy_delay_testable(name: &str) -> bool {
-        let trimmed = name.trim();
-        !trimmed.is_empty()
-            && !trimmed.eq_ignore_ascii_case("REJECT")
-            && !trimmed.eq_ignore_ascii_case("REJECT-DROP")
-            && !rclash_core::formatting::is_info_pseudo_node(trimmed)
-    }
-
-    pub fn is_node_testing(&self, group_name: &str, node_name: &str) -> bool {
-        self.testing_nodes.contains(node_name)
-            || (self.testing_groups.contains(group_name)
-                && !self.streaming_testing_groups.contains(group_name))
-    }
-
-    pub fn is_group_delay_testing(&self, group_name: &str) -> bool {
-        self.proxies
-            .resolve_group_chain(group_name)
-            .iter()
-            .any(|n| self.testing_nodes.contains(n))
-            || (self.testing_groups.contains(group_name)
-                && !self.streaming_testing_groups.contains(group_name))
-    }
-
-    pub fn group_delay_generation(&self, group_name: &str) -> u64 {
-        let mut gen = self.group_delay_gen.get(group_name).copied().unwrap_or(0);
-        for name in self.proxies.resolve_group_chain(group_name) {
-            if let Some(&n_gen) = self.node_delay_gen.get(&name) {
-                gen = gen.max(n_gen);
-            }
-        }
-        gen
-    }
-
-    fn apply_single_node_delay(
-        &mut self,
-        node_name: &str,
-        delay: Option<u32>,
-        batch_members: Option<&HashSet<String>>,
-    ) {
-        if let Some(node) = self.proxies.nodes.get_mut(node_name) {
-            node.delay = delay;
-            node.alive = delay.is_some();
-        }
-        let mut updated_leaf: Option<String> = None;
-        if let Some(grp) = self.proxies.groups.iter_mut().find(|g| g.name == node_name) {
-            grp.delay = delay;
-            let chain = self.proxies.resolve_group_chain(node_name);
-            if let Some(leaf) = chain.last() {
-                if leaf != node_name
-                    && batch_members.map_or(true, |m| !m.contains(leaf))
-                    && !self.testing_nodes.contains(leaf)
-                {
-                    if let Some(leaf_node) = self.proxies.nodes.get_mut(leaf) {
-                        leaf_node.delay = delay;
-                        leaf_node.alive = delay.is_some();
-                        updated_leaf = Some(leaf.clone());
-                    }
-                }
-            }
-        }
-        if let Some(leaf) = updated_leaf {
-            let gen = self.node_delay_gen.entry(leaf).or_insert(0);
-            *gen = gen.wrapping_add(1);
-        }
-        let gen = self
-            .node_delay_gen
-            .entry(node_name.to_string())
-            .or_insert(0);
-        *gen = gen.wrapping_add(1);
-    }
-
-    pub fn test_group_delay(&mut self, group: String, cx: &mut Context<Self>) {
-        const GROUP_DELAY_TEST_CONCURRENCY: usize = 24;
-
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
-        if !self.testing_groups.insert(group.clone()) {
-            return;
-        }
-
-        let url = self.preferences.delay_test_url.clone();
-        let timeout_ms = self.preferences.delay_test_timeout_ms;
-        let epoch = self.telemetry_epoch;
-
-        let members: Option<Vec<String>> = self
-            .proxies
-            .groups
-            .iter()
-            .find(|g| g.name == group)
-            .map(|g| g.all.clone())
-            .filter(|all| !all.is_empty());
-
-        if let Some(all_members) = members {
-            let mut batch_members = HashSet::with_capacity(all_members.len());
-            let mut nodes_to_test = Vec::with_capacity(all_members.len());
-            for member in all_members {
-                batch_members.insert(member.clone());
-                if self.testing_nodes.insert(member.clone()) {
-                    nodes_to_test.push(member);
-                }
-            }
-            if nodes_to_test.is_empty() {
-                self.testing_groups.remove(&group);
-                return;
-            }
-            self.streaming_testing_groups.insert(group.clone());
-            cx.notify();
-
-            let (tx, rx) = async_channel::unbounded::<(String, Result<u32, CoreError>)>();
-            bridge.spawn(async move {
-                futures::stream::iter(nodes_to_test)
-                    .for_each_concurrent(Some(GROUP_DELAY_TEST_CONCURRENCY), |node_name| {
-                        let backend = backend.clone();
-                        let url = url.clone();
-                        let tx = tx.clone();
-                        async move {
-                            if tx.is_closed() {
-                                return;
-                            }
-                            let res = backend
-                                .test_proxy_delay(node_name.clone(), url, timeout_ms)
-                                .await;
-                            let _ = tx.send((node_name, res)).await;
-                        }
-                    })
-                    .await;
-            });
-
-            cx.spawn(async move |this, cx| {
-                let mut any_succeeded = false;
-                let mut first_fatal_err: Option<String> = None;
-
-                while let Ok(first) = rx.recv().await {
-                    let mut batch = vec![first];
-                    while let Ok(next) = rx.try_recv() {
-                        batch.push(next);
-                    }
-
-                    let keep_going = this
-                        .update(cx, |store, cx| {
-                            if store.telemetry_epoch != epoch {
-                                return false;
-                            }
-                            for (name, node_res) in batch {
-                                store.testing_nodes.remove(&name);
-                                match node_res {
-                                    Ok(ms) => {
-                                        any_succeeded = true;
-                                        let delay = if ms > 0 { Some(ms) } else { None };
-                                        store.apply_single_node_delay(
-                                            &name,
-                                            delay,
-                                            Some(&batch_members),
-                                        );
-                                    }
-                                    Err(err) => {
-                                        if matches!(
-                                            err,
-                                            CoreError::Unauthorized | CoreError::Transport(_)
-                                        ) && first_fatal_err.is_none()
-                                        {
-                                            first_fatal_err = Some(err.to_string());
-                                        }
-                                        store.apply_single_node_delay(
-                                            &name,
-                                            None,
-                                            Some(&batch_members),
-                                        );
-                                    }
-                                }
-                            }
-                            store.proxies.recompute_group_delays();
-                            cx.notify();
-                            true
-                        })
-                        .unwrap_or(false);
-
-                    if !keep_going {
-                        return;
-                    }
-                }
-
-                let _ = this.update(cx, |store, cx| {
-                    if store.telemetry_epoch != epoch {
-                        return;
-                    }
-                    store.testing_groups.remove(&group);
-                    store.streaming_testing_groups.remove(&group);
-                    if !any_succeeded {
-                        if let Some(err) = first_fatal_err {
-                            store.last_error = Some(err);
-                        }
-                    }
-                    let gen = store.group_delay_gen.entry(group.clone()).or_insert(0);
-                    *gen = gen.wrapping_add(1);
-                    cx.notify();
-                });
-            })
-            .detach();
-            return;
-        }
-
-        cx.notify();
-        let clash_rs =
-            self.capabilities.is_managed && self.preferences.core_engine == CoreEngine::ClashRs;
-        let group_name = group.clone();
-        let (tx, rx) = async_channel::bounded(1);
-
-        bridge.spawn(async move {
-            let res = backend
-                .test_group_delay(group_name.clone(), url, timeout_ms)
-                .await;
-            // ClashRS records every member's result in /proxies, but returns only
-            // the group's latency or its selected node's timeout from /group/{name}/delay.
-            let read_history = match &res {
-                Ok(delays) => delays.len() == 1 && delays.contains_key(&group_name),
-                Err(CoreError::HttpStatus { status: 400, body }) if clash_rs => {
-                    let message = body.trim();
-                    matches!(
-                        message,
-                        "URL test timeout"
-                            | "deadline has elapsed"
-                            | "HTTP handshake timed out"
-                            | "HTTPS handshake timed out"
-                    ) || message.starts_with("timeout for ")
-                }
-                Err(_) => false,
-            };
-            let res = if read_history {
-                backend
-                    .get_proxies()
-                    .await
-                    .map(|snapshot| (Default::default(), Some(snapshot)))
-            } else {
-                res.map(|delays| (delays, None))
-            };
-            let _ = tx.send(res).await;
-        });
-
-        cx.spawn(async move |this, cx| {
-            if let Ok(res) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    if store.telemetry_epoch != epoch {
-                        return;
-                    }
-                    store.testing_groups.remove(&group);
-                    match res {
-                        Ok((_, Some(snapshot))) => store.proxies = snapshot,
-                        Ok((delays, None)) => {
-                            for (name, delay) in delays {
-                                if let Some(node) = store.proxies.nodes.get_mut(&name) {
-                                    node.delay = if delay > 0 { Some(delay) } else { None };
-                                }
-                                let gen = store.node_delay_gen.entry(name).or_insert(0);
-                                *gen = gen.wrapping_add(1);
-                            }
-                            store.proxies.recompute_group_delays();
-                        }
-                        Err(err) => {
-                            store.last_error = Some(err.to_string());
-                        }
-                    }
-                    let gen = store.group_delay_gen.entry(group.clone()).or_insert(0);
-                    *gen = gen.wrapping_add(1);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn test_single_proxy_delay(&mut self, node_name: String, cx: &mut Context<Self>) {
-        if !Self::is_proxy_delay_testable(&node_name) {
-            return;
-        }
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
-        if !self.testing_nodes.insert(node_name.clone()) {
-            return;
-        }
-        cx.notify();
-
-        let is_group = self.proxies.groups.iter().any(|g| g.name == node_name);
-        let leaf_fallback = if is_group {
-            self.proxies
-                .resolve_group_chain(&node_name)
-                .into_iter()
-                .last()
-                .filter(|l| l != &node_name && Self::is_proxy_delay_testable(l))
-        } else {
-            None
-        };
-
-        let url = self.preferences.delay_test_url.clone();
-        let timeout_ms = self.preferences.delay_test_timeout_ms;
-        let epoch = self.telemetry_epoch;
-        let node_c = node_name.clone();
-        let (tx, rx) = async_channel::bounded(1);
-
-        bridge.spawn(async move {
-            let mut res = backend
-                .test_proxy_delay(node_c, url.clone(), timeout_ms)
-                .await;
-            if let (Err(CoreError::HttpStatus { status, .. }), Some(leaf)) = (&res, leaf_fallback) {
-                if matches!(*status, 400 | 404 | 501) {
-                    res = backend.test_proxy_delay(leaf, url, timeout_ms).await;
-                }
-            }
-            let _ = tx.send(res).await;
-        });
-
-        cx.spawn(async move |this, cx| {
-            if let Ok(res) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    if store.telemetry_epoch != epoch {
-                        return;
-                    }
-                    store.testing_nodes.remove(&node_name);
-                    let delay = match res {
-                        Ok(ms) if ms > 0 => Some(ms),
-                        Ok(_) => None,
-                        Err(err) => {
-                            if matches!(err, CoreError::Unauthorized | CoreError::Transport(_)) {
-                                store.last_error = Some(err.to_string());
-                            }
-                            None
-                        }
-                    };
-                    store.apply_single_node_delay(&node_name, delay, None);
-                    store.proxies.recompute_group_delays();
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn primary_outbound_group_name(&self) -> Option<String> {
-        match self.core_config.mode {
-            RoutingMode::Direct => None,
-            RoutingMode::Global => self
-                .proxies
-                .groups
-                .iter()
-                .find(|g| g.name == "GLOBAL")
-                .or_else(|| self.proxies.groups.iter().find(|g| !g.hidden))
-                .map(|g| g.name.clone()),
-            RoutingMode::Rule => {
-                if let Some(match_target) = self
-                    .rules
-                    .iter()
-                    .find(|r| {
-                        r.rule_type.eq_ignore_ascii_case("Match")
-                            || r.rule_type.eq_ignore_ascii_case("Final")
-                    })
-                    .map(|r| r.proxy.as_str())
-                    .filter(|proxy| self.proxies.groups.iter().any(|g| g.name == *proxy))
-                {
-                    return Some(match_target.to_string());
-                }
-                if let Some(pinned) = self
-                    .preferences
-                    .pinned_proxy_groups
-                    .iter()
-                    .find(|pin| self.proxies.groups.iter().any(|g| &g.name == *pin))
-                {
-                    return Some(pinned.clone());
-                }
-                self.proxies
-                    .groups
-                    .iter()
-                    .find(|g| !g.hidden && g.is_selector() && g.name != "GLOBAL")
-                    .or_else(|| self.proxies.groups.iter().find(|g| !g.hidden))
-                    .map(|g| g.name.clone())
-            }
-        }
-    }
-
-    pub fn active_outbound_chain(&self) -> (Option<String>, Vec<String>, Option<u32>) {
-        let Some(group) = self.primary_outbound_group_name() else {
-            return (None, Vec::new(), None);
-        };
-        let chain = self.proxies.resolve_group_chain(&group);
-        let delay = self.proxies.resolve_node_delay(&group);
-        (Some(group), chain, delay)
-    }
-
-    pub fn select_proxy_group(&mut self, group_name: String, cx: &mut Context<Self>) {
-        self.selected_proxy_group = Some(group_name.clone());
-        self.preferences.selected_proxy_group = Some(group_name);
-        self.save_preferences();
-        cx.notify();
-    }
-
-    pub fn open_proxy_group(&mut self, group_name: String, cx: &mut Context<Self>) {
-        self.selected_proxy_group = Some(group_name.clone());
-        self.preferences.selected_proxy_group = Some(group_name);
-        self.nav_page = NavPage::Proxies;
-        self.save_preferences();
-        cx.notify();
     }
 
     fn local_proxy_addr(&self) -> Option<String> {
@@ -1836,440 +1020,6 @@ impl AppStore {
         } else {
             None
         }
-    }
-
-    pub fn refresh_proxy_provider(&mut self, name: String, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
-        self.refreshing_proxy_providers.insert(name.clone());
-        cx.notify();
-        let n_c = name.clone();
-        let (tx, rx) = async_channel::bounded(1);
-        bridge.spawn(async move {
-            let res = backend.refresh_proxy_provider(n_c).await;
-            let _ = tx.send(res).await;
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(res) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    store.refreshing_proxy_providers.remove(&name);
-                    if res.is_ok() {
-                        store.refresh_all_snapshot(cx);
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn ingest_connections_snapshot(&mut self, snap: ConnectionSnapshot) {
-        self.connection_summary = ConnectionSummary::from(&snap);
-        let now_secs = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        self.connections_tracker.ingest(snap, now_secs);
-        self.connections_total_up = self.connections_tracker.upload_total;
-        self.connections_total_down = self.connections_tracker.download_total;
-        self.connections_active_count = self.connections_tracker.active_count();
-        self.connections_closed_count = self.connections_tracker.closed_count();
-        self.recompute_connection_rows();
-    }
-
-    pub fn recompute_connection_rows(&mut self) {
-        self.connections_rows = self.connections_tracker.filter_and_sort(
-            self.connections_status_filter,
-            &self.connections_search,
-            &self.connections_sort,
-        );
-    }
-
-    pub fn set_connections_filter(
-        &mut self,
-        filter: ConnectionStatusFilter,
-        cx: &mut Context<Self>,
-    ) {
-        if self.connections_status_filter != filter {
-            self.connections_status_filter = filter;
-            self.recompute_connection_rows();
-            cx.notify();
-        }
-    }
-
-    pub fn set_connections_sort(
-        &mut self,
-        sort: Vec<(ConnectionSortColumn, SortDirection)>,
-        cx: &mut Context<Self>,
-    ) {
-        self.connections_sort = sort;
-        self.recompute_connection_rows();
-        cx.notify();
-    }
-
-    pub fn select_connection(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        if self.selected_connection_id != id {
-            self.selected_connection_id = id;
-            cx.notify();
-        }
-    }
-
-    pub fn set_connections_search(&mut self, query: String, cx: &mut Context<Self>) {
-        if self.connections_search == query {
-            return;
-        }
-        self.connections_search = query;
-        if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
-            let (tx, rx) = async_channel::bounded::<()>(1);
-            self.connections_debounce_handle = Some(bridge.spawn_cancellable(async move {
-                tokio::time::sleep(Duration::from_millis(SEARCH_DEBOUNCE_MS)).await;
-                let _ = tx.send(()).await;
-            }));
-            cx.spawn(async move |this, cx| {
-                if rx.recv().await.is_ok() {
-                    let _ = this.update(cx, |store, cx| {
-                        store.recompute_connection_rows();
-                        cx.notify();
-                    });
-                }
-            })
-            .detach();
-        } else {
-            self.recompute_connection_rows();
-            cx.notify();
-        }
-    }
-
-    pub fn close_connection(&mut self, id: String, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
-        if self.selected_connection_id.as_deref() == Some(id.as_str()) {
-            self.selected_connection_id = None;
-        }
-        if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
-            let (tx, rx) = async_channel::bounded(1);
-            bridge.spawn(async move {
-                let res = backend.close_connection(id).await;
-                let _ = tx.send(res).await;
-            });
-            cx.spawn(async move |this, cx| {
-                if let Ok(Ok(())) = rx.recv().await {
-                    let _ = this.update(cx, |store, cx| {
-                        if let Some(b) = store.backend.clone() {
-                            if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
-                                let (tx2, rx2) = async_channel::bounded(1);
-                                bridge.spawn(async move {
-                                    if let Ok(snap) = b.get_connections().await {
-                                        let _ = tx2.send(snap).await;
-                                    }
-                                });
-                                cx.spawn(async move |this2, cx| {
-                                    if let Ok(snap) = rx2.recv().await {
-                                        let _ = this2.update(cx, |s, cx| {
-                                            s.ingest_connections_snapshot(snap);
-                                            cx.notify();
-                                        });
-                                    }
-                                })
-                                .detach();
-                            }
-                        }
-                    });
-                }
-            })
-            .detach();
-        } else {
-            cx.spawn(async move |_, _| {
-                let _ = backend.close_connection(id).await;
-            })
-            .detach();
-        }
-    }
-
-    pub fn close_all_connections(&mut self, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
-        self.selected_connection_id = None;
-        if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
-            let (tx, rx) = async_channel::bounded(1);
-            bridge.spawn(async move {
-                let res = backend.close_all_connections().await;
-                let _ = tx.send(res).await;
-            });
-            cx.spawn(async move |this, cx| {
-                if let Ok(Ok(())) = rx.recv().await {
-                    let _ = this.update(cx, |store, cx| {
-                        store.ingest_connections_snapshot(ConnectionSnapshot::default());
-                        cx.notify();
-                    });
-                }
-            })
-            .detach();
-        } else {
-            cx.spawn(async move |this, cx| {
-                if backend.close_all_connections().await.is_ok() {
-                    let _ = this.update(cx, |store, cx| {
-                        store.ingest_connections_snapshot(ConnectionSnapshot::default());
-                        cx.notify();
-                    });
-                }
-            })
-            .detach();
-        }
-    }
-
-    pub fn set_rules(&mut self, rules: Vec<RuleEntry>, cx: &mut Context<Self>) {
-        let filtered = filter_rules_indices(&rules, &self.rules_search);
-        self.rules = Arc::new(rules);
-        self.filtered_rule_indices = Arc::new(filtered);
-        cx.notify();
-    }
-
-    pub fn refresh_rules_and_providers(&mut self, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
-        self.refreshing_rules = true;
-        cx.notify();
-        let (tx, rx) = async_channel::bounded(1);
-        bridge.spawn(async move {
-            let rules = backend.get_rules().await;
-            let providers = backend.get_rule_providers().await;
-            let _ = tx.send((rules, providers)).await;
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok((rules_res, prov_res)) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    store.refreshing_rules = false;
-                    if let Ok(rules) = rules_res {
-                        let filtered = filter_rules_indices(&rules, &store.rules_search);
-                        store.rules = Arc::new(rules);
-                        store.filtered_rule_indices = Arc::new(filtered);
-                    }
-                    if let Ok(provs) = prov_res {
-                        store.rule_providers = provs;
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn refresh_rule_provider(&mut self, name: String, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
-        self.refreshing_rule_providers.insert(name.clone());
-        cx.notify();
-        let n_c = name.clone();
-        let (tx, rx) = async_channel::bounded(1);
-        bridge.spawn(async move {
-            let res = backend.refresh_rule_provider(n_c).await;
-            let _ = tx.send(res).await;
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(res) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    store.refreshing_rule_providers.remove(&name);
-                    if res.is_ok() {
-                        store.refresh_rules_and_providers(cx);
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn set_rules_search(&mut self, query: String, cx: &mut Context<Self>) {
-        if self.rules_search == query {
-            return;
-        }
-        self.rules_search = query.clone();
-        let rules = self.rules.clone();
-        if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
-            let (tx, rx) = async_channel::bounded::<Vec<usize>>(1);
-            self.rules_debounce_handle = Some(bridge.spawn_cancellable(async move {
-                tokio::time::sleep(Duration::from_millis(SEARCH_DEBOUNCE_MS)).await;
-                let indices = tokio::task::spawn_blocking(move || filter_rules_indices(&rules, &query))
-                    .await
-                    .unwrap_or_default();
-                let _ = tx.send(indices).await;
-            }));
-            cx.spawn(async move |this, cx| {
-                if let Ok(indices) = rx.recv().await {
-                    let _ = this.update(cx, |store, cx| {
-                        store.filtered_rule_indices = Arc::new(indices);
-                        cx.notify();
-                    });
-                }
-            })
-            .detach();
-        } else {
-            self.filtered_rule_indices = Arc::new(filter_rules_indices(&rules, &query));
-            cx.notify();
-        }
-    }
-
-    pub fn ingest_log_batch(&mut self, batch: Vec<LogEntry>) {
-        for entry in batch {
-            self.log_buffer.push(entry);
-        }
-    }
-
-    pub fn push_app_log(&mut self, level: LogLevel, message: impl Into<String>) {
-        let payload = message.into();
-        eprintln!("[rclash][{}] {}", level.as_mihomo_str(), payload);
-        let timestamp_secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        self.log_buffer.push(LogEntry {
-            level,
-            payload,
-            timestamp_secs,
-        });
-    }
-
-    pub fn check_and_log_proxy_env_conflicts(&mut self, force: bool, cx: &mut Context<Self>) {
-        let active_mixed_port = if self.core_config.mixed_port > 0 {
-            self.core_config.mixed_port
-        } else if self.managed_backend.is_some() {
-            self.preferences.managed_mixed_port
-        } else {
-            0
-        };
-        let tun_enabled = self.effective_tun_enabled();
-        if active_mixed_port == 0 && !tun_enabled {
-            return;
-        }
-        let key = (active_mixed_port, tun_enabled);
-        if !force && self.last_proxy_env_check_key == Some(key) {
-            return;
-        }
-        self.last_proxy_env_check_key = Some(key);
-
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
-        let (tx, rx) = async_channel::bounded::<Option<String>>(1);
-        bridge.spawn_blocking(move || {
-            let conflicts = detect_proxy_env_conflicts(active_mixed_port, tun_enabled);
-            let summary =
-                format_proxy_env_conflict_summary(&conflicts, active_mixed_port, tun_enabled);
-            let _ = tx.send_blocking(summary);
-        });
-
-        cx.spawn(async move |this, cx| {
-            if let Ok(summary) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    match summary {
-                        Some(msg) => {
-                            if store.last_logged_proxy_env_warning.as_deref() != Some(msg.as_str())
-                            {
-                                store.last_logged_proxy_env_warning = Some(msg.clone());
-                                store.push_app_log(LogLevel::Warning, msg);
-                                cx.notify();
-                            }
-                        }
-                        None => {
-                            if store.last_logged_proxy_env_warning.take().is_some() {
-                                store.push_app_log(
-                                    LogLevel::Info,
-                                    format!(
-                                        "CLI proxy env conflict cleared (active port {active_mixed_port}, tun={tun_enabled})."
-                                    ),
-                                );
-                                cx.notify();
-                            }
-                        }
-                    }
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn visible_logs(&self) -> Vec<LogEntry> {
-        if self.log_paused {
-            let q = self.log_search.trim().to_ascii_lowercase();
-            return self
-                .log_paused_entries
-                .iter()
-                .filter(|e| q.is_empty() || e.payload.to_ascii_lowercase().contains(&q))
-                .cloned()
-                .collect();
-        }
-        self.log_buffer
-            .filtered(self.log_level, &self.log_search)
-            .into_iter()
-            .cloned()
-            .collect()
-    }
-
-    pub fn set_log_level(&mut self, level: LogLevel, cx: &mut Context<Self>) {
-        if self.log_level != level {
-            self.log_level = level;
-            self.preferences.managed_log_level = level;
-            self.save_preferences();
-            if self.nav_page == NavPage::Logs && self.window_open {
-                self.sync_streams(cx);
-            }
-            cx.notify();
-        }
-    }
-
-    pub fn set_log_search(&mut self, query: String, cx: &mut Context<Self>) {
-        if self.log_search != query {
-            self.log_search = query;
-            self.logs_copied_feedback = false;
-            cx.notify();
-        }
-    }
-
-    pub fn toggle_log_pause(&mut self, cx: &mut Context<Self>) {
-        self.log_paused = !self.log_paused;
-        if self.log_paused {
-            self.log_paused_entries = self
-                .log_buffer
-                .filtered(self.log_level, "")
-                .into_iter()
-                .cloned()
-                .collect();
-        } else {
-            self.log_paused_entries.clear();
-        }
-        cx.notify();
-    }
-
-    pub fn clear_logs(&mut self, cx: &mut Context<Self>) {
-        self.log_buffer.clear();
-        self.log_paused_entries.clear();
-        self.logs_copied_feedback = false;
-        self.last_proxy_env_check_key = None;
-        self.last_logged_proxy_env_warning = None;
-        cx.notify();
-    }
-
-    pub fn redacted_visible_logs(&self) -> String {
-        self.visible_logs()
-            .into_iter()
-            .map(|e| format!("[{}] {}", e.level.as_mihomo_str().to_uppercase(), redact_secrets(&e.payload)))
-            .collect::<Vec<_>>()
-            .join("\n")
     }
 
     pub fn set_delay_test_config(&mut self, url: String, timeout_ms: u32, cx: &mut Context<Self>) {
@@ -2331,402 +1081,11 @@ impl AppStore {
         cx.notify();
     }
 
-    pub fn set_profiles_tab(&mut self, tab: ProfilesTab, cx: &mut Context<Self>) {
-        if self.profiles_tab != tab {
-            self.profiles_tab = tab;
-            cx.notify();
-        }
-    }
-
-    pub fn toggle_diff_preview(&mut self, cx: &mut Context<Self>) {
-        self.show_diff_preview = !self.show_diff_preview;
-        cx.notify();
-    }
-
-    pub fn select_profile(&mut self, id: String, cx: &mut Context<Self>) {
-        self.selected_profile_id = Some(id.clone());
-        self.open_editor_target(EditorTarget::Profile(id), cx);
-    }
-
-    pub fn set_active_profile(&mut self, id: String, cx: &mut Context<Self>) {
-        let store = ProfileStore::new(self.paths.clone());
-        self.profile_index.active_profile_id = Some(id.clone());
-        self.selected_profile_id = Some(id.clone());
-        let _ = store.save_index(&self.profile_index);
-        self.open_editor_target(EditorTarget::Profile(id), cx);
-        if self.capabilities.is_managed && self.managed_backend.is_some() {
-            self.reload_managed_core_config(cx);
-        }
-    }
-
-    pub fn create_local_profile(&mut self, name: String, cx: &mut Context<Self>) {
-        let store = ProfileStore::new(self.paths.clone());
-        let default_yaml = "mixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n";
-        match store.create_local_profile(&mut self.profile_index, name, default_yaml) {
-            Ok(prof) => {
-                self.profiles_tab = ProfilesTab::Managed;
-                self.selected_profile_id = Some(prof.id.clone());
-                self.open_editor_target(EditorTarget::Profile(prof.id), cx);
-            }
-            Err(err) => {
-                self.last_error = Some(err.to_string());
-                cx.notify();
-            }
-        }
-    }
-
-    pub fn add_override(
-        &mut self,
-        global: bool,
-        name: String,
-        kind: OverrideKind,
-        cx: &mut Context<Self>,
-    ) {
-        let store = ProfileStore::new(self.paths.clone());
-        let template = match kind {
-            OverrideKind::YamlMerge => "prepend-rules:\n  - DOMAIN-SUFFIX,example.com,DIRECT\n",
-            OverrideKind::JsScript => "function main(config, profileName) {\n  console.log('override', profileName);\n  return config;\n}\n",
-        };
-        let res = if global {
-            store
-                .add_global_override(&mut self.profile_index, name, kind, template)
-                .map(|ov| EditorTarget::GlobalOverride(ov.id))
-        } else if let Some(pid) = self.selected_profile_id.clone() {
-            store
-                .add_profile_override(&mut self.profile_index, &pid, name, kind, template)
-                .map(|ov| EditorTarget::ProfileOverride {
-                    profile_id: pid,
-                    override_id: ov.id,
-                })
-        } else {
-            return;
-        };
-        match res {
-            Ok(target) => self.open_editor_target(target, cx),
-            Err(err) => {
-                self.last_error = Some(err.to_string());
-                cx.notify();
-            }
-        }
-    }
-
-    pub fn toggle_override(
-        &mut self,
-        global: bool,
-        override_id: &str,
-        cx: &mut Context<Self>,
-    ) {
-        if global {
-            if let Some(ov) = self
-                .profile_index
-                .global_overrides
-                .iter_mut()
-                .find(|o| o.id == override_id)
-            {
-                ov.enabled = !ov.enabled;
-            }
-        } else if let Some(pid) = self.selected_profile_id.as_deref() {
-            if let Some(prof) = self.profile_index.profiles.iter_mut().find(|p| p.id == pid) {
-                if let Some(ov) = prof.overrides.iter_mut().find(|o| o.id == override_id) {
-                    ov.enabled = !ov.enabled;
-                }
-            }
-        }
-        let store = ProfileStore::new(self.paths.clone());
-        let _ = store.save_index(&self.profile_index);
-        cx.notify();
-        let affects_active = global
-            || self.selected_profile_id.as_deref()
-                == self.profile_index.active_profile_id.as_deref();
-        if affects_active && self.capabilities.is_managed && self.managed_backend.is_some() {
-            self.reload_managed_core_config(cx);
-        }
-    }
-
-    pub fn open_editor_target(&mut self, target: EditorTarget, cx: &mut Context<Self>) {
-        let store = ProfileStore::new(self.paths.clone());
-        let loaded = match &target {
-            EditorTarget::Profile(pid) => self
-                .profile_index
-                .profiles
-                .iter()
-                .find(|p| &p.id == pid)
-                .and_then(|p| store.read_profile_yaml(p).ok())
-                .map(|text| ("yaml", text)),
-            EditorTarget::GlobalOverride(oid) => self
-                .profile_index
-                .global_overrides
-                .iter()
-                .find(|o| &o.id == oid)
-                .and_then(|o| {
-                    let lang = match o.kind {
-                        OverrideKind::YamlMerge => "yaml",
-                        OverrideKind::JsScript => "javascript",
-                    };
-                    store.read_override_source(o).ok().map(|t| (lang, t))
-                }),
-            EditorTarget::ProfileOverride {
-                profile_id,
-                override_id,
-            } => self
-                .profile_index
-                .profiles
-                .iter()
-                .find(|p| &p.id == profile_id)
-                .and_then(|p| p.overrides.iter().find(|o| &o.id == override_id))
-                .and_then(|o| {
-                    let lang = match o.kind {
-                        OverrideKind::YamlMerge => "yaml",
-                        OverrideKind::JsScript => "javascript",
-                    };
-                    store.read_override_source(o).ok().map(|t| (lang, t))
-                }),
-        };
-
-        if let Some((lang, text)) = loaded {
-            self.editing_target = Some(target);
-            self.editing_language = lang;
-            self.editing_content = text;
-            self.editing_revision = self.editing_revision.wrapping_add(1);
-            cx.notify();
-        }
-    }
-
-    pub fn save_editing_content(&mut self, new_content: String, cx: &mut Context<Self>) {
-        let Some(target) = self.editing_target.clone() else {
-            return;
-        };
-        let store = ProfileStore::new(self.paths.clone());
-        let res = match &target {
-            EditorTarget::Profile(pid) => self
-                .profile_index
-                .profiles
-                .iter()
-                .find(|p| &p.id == pid)
-                .ok_or_else(|| CoreError::NotFound(pid.clone()))
-                .and_then(|p| store.write_profile_yaml(p, &new_content)),
-            EditorTarget::GlobalOverride(oid) => self
-                .profile_index
-                .global_overrides
-                .iter()
-                .find(|o| &o.id == oid)
-                .ok_or_else(|| CoreError::NotFound(oid.clone()))
-                .and_then(|o| store.write_override_source(o, &new_content)),
-            EditorTarget::ProfileOverride {
-                profile_id,
-                override_id,
-            } => self
-                .profile_index
-                .profiles
-                .iter()
-                .find(|p| &p.id == profile_id)
-                .and_then(|p| p.overrides.iter().find(|o| &o.id == override_id))
-                .ok_or_else(|| CoreError::NotFound(override_id.clone()))
-                .and_then(|o| store.write_override_source(o, &new_content)),
-        };
-        if let Err(err) = res {
-            self.last_error = Some(err.to_string());
-        } else {
-            self.editing_content = new_content;
-            let affects_active = match &target {
-                EditorTarget::GlobalOverride(_) => true,
-                EditorTarget::Profile(pid) | EditorTarget::ProfileOverride { profile_id: pid, .. } => {
-                    self.profile_index.active_profile_id.as_deref() == Some(pid.as_str())
-                }
-            };
-            if affects_active && self.capabilities.is_managed && self.managed_backend.is_some() {
-                self.reload_managed_core_config(cx);
-            }
-        }
-        cx.notify();
-    }
-
-    pub fn run_override_pipeline(&mut self, cx: &mut Context<Self>) {
-        if self.managed_core_status.as_deref() == Some("Starting...") {
-            return;
-        }
-        let Some(prof) = self
-            .selected_profile_id
-            .as_deref()
-            .and_then(|id| self.profile_index.profiles.iter().find(|p| p.id == id))
-            .or_else(|| {
-                self.profile_index
-                    .active_profile_id
-                    .as_deref()
-                    .and_then(|id| self.profile_index.profiles.iter().find(|p| p.id == id))
-            })
-            .cloned()
-        else {
-            return;
-        };
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
-
-        let store = ProfileStore::new(self.paths.clone());
-        let index = self.profile_index.clone();
-        let resolved_bin = self.resolved_core_binary().map(|r| r.path);
-        let paths = self.paths.clone();
-        let injection = RuntimeInjection {
-            engine: self.preferences.core_engine,
-            mixed_port: if self.core_config.mixed_port > 0 {
-                self.core_config.mixed_port
-            } else {
-                self.preferences.managed_mixed_port.max(7890)
-            },
-            allow_lan: self.core_config.allow_lan,
-            ipv6: self.core_config.ipv6,
-            log_level: self.core_config.log_level,
-            tun_enable: self.capabilities.is_managed.then_some(self.tun_enabled),
-            ..Default::default()
-        }
-        .with_controller(
-            self.managed_backend
-                .as_ref()
-                .filter(|m| !m.is_service_elevated())
-                .and_then(|m| m.endpoint()),
-        );
-
-        let (tx, rx) = async_channel::bounded(1);
-        bridge.spawn(async move {
-            let geodb = GeoDbManager::new(paths);
-            let _ = geodb.initialize_from_bundled(None);
-            let outcome = run_pipeline_with_best_validator(
-                store,
-                &index,
-                &prof,
-                &injection,
-                resolved_bin.as_deref(),
-            )
-            .await;
-            let diff = if let Some(ref rt) = outcome.runtime_yaml {
-                compute_yaml_diff_async(outcome.base_yaml.clone(), rt.clone())
-                    .await
-                    .ok()
-            } else {
-                None
-            };
-            let _ = tx.send((outcome, diff)).await;
-        });
-
-        cx.spawn(async move |this, cx| {
-            if let Ok((outcome, diff)) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    store.last_pipeline_outcome = Some(outcome);
-                    store.last_diff_preview = diff;
-                    store.diff_revision = store.diff_revision.wrapping_add(1);
-                    store.show_diff_preview = true;
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
     pub fn clear_error(&mut self, cx: &mut Context<Self>) {
         if self.last_error.is_some() {
             self.last_error = None;
             cx.notify();
         }
-    }
-
-    pub fn open_managed_profiles(&mut self, cx: &mut Context<Self>) {
-        self.profiles_tab = ProfilesTab::Managed;
-        self.set_nav_page(NavPage::Profiles, cx);
-    }
-
-    pub fn import_clash_verge(&mut self, custom_dir: Option<String>, cx: &mut Context<Self>) {
-        let dir = custom_dir
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(std::path::PathBuf::from)
-            .or_else(ClashVergeImporter::detect_source_dir);
-
-        let Some(source_dir) = dir else {
-            self.last_error = Some("Clash Verge directory not found".into());
-            cx.notify();
-            return;
-        };
-
-        match ClashVergeImporter::import_from_dir(&source_dir, &self.paths) {
-            Ok(report) => {
-                if let Some(port) = report.imported_settings.mixed_port.filter(|&p| p > 0) {
-                    self.preferences.managed_mixed_port = port;
-                }
-                if let Some(lan) = report.imported_settings.allow_lan {
-                    self.preferences.managed_allow_lan = lan;
-                }
-                if let Some(v6) = report.imported_settings.ipv6 {
-                    self.preferences.managed_ipv6 = v6;
-                }
-                if let Some(lvl) = report.imported_settings.log_level {
-                    self.preferences.managed_log_level = lvl;
-                }
-                self.save_preferences();
-                self.last_error = None;
-
-                let store = ProfileStore::new(self.paths.clone());
-                self.profile_index = store.load_index();
-                self.selected_profile_id = self
-                    .profile_index
-                    .active_profile_id
-                    .clone()
-                    .or_else(|| self.profile_index.profiles.first().map(|p| p.id.clone()));
-                self.profiles_tab = ProfilesTab::Managed;
-                self.last_import_report = Some(report);
-                if let Some(pid) = self.selected_profile_id.clone() {
-                    self.open_editor_target(EditorTarget::Profile(pid), cx);
-                } else {
-                    cx.notify();
-                }
-            }
-            Err(err) => {
-                self.last_error = Some(err.to_string());
-                cx.notify();
-            }
-        }
-    }
-
-    pub fn open_editing_in_external_editor(&self) {
-        let store = ProfileStore::new(self.paths.clone());
-        let path = match &self.editing_target {
-            Some(EditorTarget::Profile(pid)) => self
-                .profile_index
-                .profiles
-                .iter()
-                .find(|p| &p.id == pid)
-                .map(|p| store.profile_file_path(p)),
-            Some(EditorTarget::GlobalOverride(oid)) => self
-                .profile_index
-                .global_overrides
-                .iter()
-                .find(|o| &o.id == oid)
-                .map(|o| store.override_file_path(o)),
-            Some(EditorTarget::ProfileOverride {
-                profile_id,
-                override_id,
-            }) => self
-                .profile_index
-                .profiles
-                .iter()
-                .find(|p| &p.id == profile_id)
-                .and_then(|p| p.overrides.iter().find(|o| &o.id == override_id))
-                .map(|o| store.override_file_path(o)),
-            None => None,
-        };
-        let Some(path) = path else {
-            return;
-        };
-        #[cfg(target_os = "macos")]
-        let _ = std::process::Command::new("open").arg(&path).spawn();
-        #[cfg(target_os = "windows")]
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", ""])
-            .arg(&path)
-            .spawn();
-        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-        let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
     }
 
     pub fn dismiss_sysproxy_recovery_notice(&mut self, cx: &mut Context<Self>) {
@@ -2738,7 +1097,7 @@ impl AppStore {
     pub fn run_startup_crash_recovery(&mut self, cx: &mut Context<Self>) {
         let proxy = CrashSafeSystemProxy::new(self.paths.clone(), Arc::new(OsSystemProxyDriver));
         if proxy.driver().needs_shell_export_fallback() {
-            let port = self.preferences.managed_mixed_port.max(1);
+            let port = self.preferences.managed_mixed_port;
             self.sysproxy_shell_export_hint = Some(shell_proxy_export_snippet(
                 "127.0.0.1",
                 port,
@@ -2773,707 +1132,6 @@ impl AppStore {
                 self.last_error = Some(err.to_string());
                 cx.notify();
             }
-        }
-    }
-
-    pub fn check_managed_collisions(&mut self, cx: &mut Context<Self>) -> bool {
-        let report = detect_collisions(
-            self.preferences.managed_mixed_port,
-            self.preferences.managed_allow_lan,
-            self.preferences.tun_enabled,
-            None,
-        );
-        let has_blocking = report.collisions.iter().any(|c| {
-            matches!(
-                c,
-                CollisionKind::PortInUse { .. } | CollisionKind::TunInterfaceInUse { .. }
-            )
-        });
-        let report = has_blocking.then_some(report);
-        if self.collision_report != report {
-            self.collision_report = report;
-            cx.notify();
-        }
-        if has_blocking && self.managed_backend.is_none() && !self.collision_recheck_running {
-            self.collision_recheck_running = true;
-            cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor().timer(Duration::from_secs(2)).await;
-                    let keep_checking = this.update(cx, |store, cx| {
-                        let has_collision = store.collision_report.is_some()
-                            && store.managed_backend.is_none()
-                            && store.check_managed_collisions(cx);
-                        store.collision_recheck_running = has_collision;
-                        has_collision
-                    });
-                    if !matches!(keep_checking, Ok(true)) {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        }
-        has_blocking
-    }
-
-    pub fn dismiss_collision(&mut self, cx: &mut Context<Self>) {
-        self.collision_report = None;
-        cx.notify();
-    }
-
-    pub fn resolve_collision_switch_port(&mut self, port: u16, cx: &mut Context<Self>) {
-        self.preferences.managed_mixed_port = port;
-        self.collision_report = None;
-        self.save_preferences();
-        self.sync_system_proxy_if_enabled(cx);
-        self.start_managed_core(cx);
-    }
-
-    pub fn set_core_engine(&mut self, engine: CoreEngine, cx: &mut Context<Self>) {
-        if self.preferences.core_engine == engine {
-            return;
-        }
-        self.core_download_status = None;
-        if self.managed_backend.is_some() || self.preferences.managed_mode_enabled {
-            self.start_managed_core_inner(false, engine, cx);
-        } else {
-            self.preferences.core_engine = engine;
-            self.save_preferences();
-            cx.notify();
-        }
-    }
-
-    pub fn set_core_channel(
-        &mut self,
-        channel: CoreChannel,
-        custom_path: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.preferences.core_channel = channel;
-        self.preferences.custom_core_path = custom_path
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(std::path::PathBuf::from);
-        self.save_preferences();
-        cx.notify();
-    }
-
-    pub fn set_managed_mixed_port(&mut self, port: u16, cx: &mut Context<Self>) {
-        if port > 0 {
-            self.preferences.managed_mixed_port = port;
-            self.save_preferences();
-            self.sync_system_proxy_if_enabled(cx);
-            if self.capabilities.is_managed && self.managed_backend.is_some() {
-                self.reload_managed_core_config(cx);
-            }
-            cx.notify();
-        }
-    }
-
-    pub fn resolved_core_binary(&self) -> Option<ResolvedCoreBinary> {
-        resolve_core_binary_for_engine(
-            &self.paths,
-            self.preferences.core_engine,
-            self.preferences.core_channel,
-            self.preferences.custom_core_path.as_deref(),
-        )
-    }
-
-    pub fn download_core_binary(&mut self, cx: &mut Context<Self>) {
-        if self.core_download_busy {
-            return;
-        }
-        let engine = self.preferences.core_engine;
-        let channel = self.preferences.core_channel;
-        if channel == CoreChannel::Custom || !engine.supports_release_download() {
-            return;
-        }
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
-        let paths = self.paths.clone();
-        let proxy_mode = self.preferences.subscription_proxy_mode;
-        let proxy_addr = (self.preferences.managed_mixed_port > 0)
-            .then(|| format!("127.0.0.1:{}", self.preferences.managed_mixed_port));
-
-        self.core_download_busy = true;
-        self.core_download_status = None;
-        cx.notify();
-
-        let (tx, rx) = async_channel::bounded(1);
-        bridge.spawn(async move {
-            let mgr = CoreReleaseManager::for_engine(engine);
-            let res = mgr
-                .download_and_install_for_engine(&paths, engine, channel, proxy_addr.as_deref(), proxy_mode)
-                .await;
-            let _ = tx.send(res).await;
-        });
-
-        cx.spawn(async move |this, cx| {
-            if let Ok(res) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    store.core_download_busy = false;
-                    match res {
-                        Ok((_path, version)) => {
-                            store.core_download_status = Some(version);
-                            store.last_error = None;
-                        }
-                        Err(err) => {
-                            store.last_error = Some(err.to_string());
-                        }
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn reload_managed_core_config(&mut self, cx: &mut Context<Self>) {
-        if self.managed_core_status.as_deref() == Some("Starting...") {
-            return;
-        }
-        let Some(managed) = self.managed_backend.clone() else {
-            return;
-        };
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
-        let paths = self.paths.clone();
-        let store = ProfileStore::new(paths.clone());
-        let index = self.profile_index.clone();
-        let active_prof = index
-            .active_profile_id
-            .as_deref()
-            .and_then(|id| index.profiles.iter().find(|p| p.id == id))
-            .or_else(|| index.profiles.first())
-            .cloned();
-        let Some(profile) = active_prof else {
-            return;
-        };
-
-        let injection = RuntimeInjection {
-            engine: self.preferences.core_engine,
-            mixed_port: self.preferences.managed_mixed_port,
-            allow_lan: self.preferences.managed_allow_lan,
-            ipv6: self.preferences.managed_ipv6,
-            log_level: self.preferences.managed_log_level,
-            routing_mode: Some(self.preferences.routing_mode),
-            tun_enable: Some(self.tun_enabled),
-            ..Default::default()
-        }
-        .with_controller(
-            managed
-                .endpoint()
-                .filter(|_| !managed.is_service_elevated()),
-        );
-        let saved_selections = self.preferences.selected_proxies.clone();
-        let resolved_bin = self.resolved_core_binary().map(|r| r.path);
-
-        let (tx, rx) = async_channel::bounded::<Result<PipelineOutcome, CoreError>>(1);
-        bridge.spawn(async move {
-            let geodb = GeoDbManager::new(paths.clone());
-            let _ = geodb.initialize_from_bundled(None);
-            let outcome = run_pipeline_with_best_validator(
-                store,
-                &index,
-                &profile,
-                &injection,
-                resolved_bin.as_deref(),
-            )
-            .await;
-            if !outcome.success {
-                let _ = tx.send(Ok(outcome)).await;
-                return;
-            }
-            if let Err(err) = managed
-                .reload_runtime_config(&paths.runtime_config_file())
-                .await
-            {
-                let _ = tx.send(Err(err)).await;
-                return;
-            }
-            restore_selector_selections(managed.as_ref(), &saved_selections, None).await;
-            let _ = tx.send(Ok(outcome)).await;
-        });
-
-        cx.spawn(async move |this, cx| {
-            if let Ok(res) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| match res {
-                    Ok(outcome) if outcome.success => {
-                        store.last_pipeline_outcome = Some(outcome);
-                        store.last_error = None;
-                        store.refresh_all_snapshot(cx);
-                    }
-                    Ok(outcome) => {
-                        let msg = outcome
-                            .error
-                            .clone()
-                            .unwrap_or_else(|| "override pipeline failed".into());
-                        store.last_pipeline_outcome = Some(outcome);
-                        store.last_error = Some(msg);
-                        cx.notify();
-                    }
-                    Err(err) => {
-                        store.last_error = Some(err.to_string());
-                        cx.notify();
-                    }
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn attach_managed_exit_watcher(
-        &mut self,
-        managed: &Arc<ManagedCoreBackend>,
-        cx: &mut Context<Self>,
-    ) {
-        self.managed_exit_watcher = None;
-        if self.disable_exit_watcher {
-            return;
-        }
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
-        let managed_clone = managed.clone();
-        let epoch = self.telemetry_epoch;
-        let (tx, rx) = async_channel::bounded::<String>(1);
-
-        let handle = bridge.spawn_cancellable(async move {
-            let Some(mut exit_rx) = managed_clone.subscribe_exit().await else {
-                return;
-            };
-            while exit_rx.changed().await.is_ok() {
-                let maybe_msg = { exit_rx.borrow().clone() };
-                if let Some(msg) = maybe_msg {
-                    if !msg.is_empty() {
-                        let _ = tx.send(msg).await;
-                    }
-                    break;
-                }
-            }
-        });
-        self.managed_exit_watcher = Some(handle);
-
-        cx.spawn(async move |this, cx| {
-            if let Ok(msg) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    if store.telemetry_epoch != epoch {
-                        return;
-                    }
-                    store.active_streams.clear();
-                    store.managed_exit_watcher = None;
-                    store.managed_backend = None;
-                    store.backend = None;
-                    store.active_endpoint = None;
-                    store.managed_core_status = None;
-                    store.health = EndpointHealth::Error(msg.clone());
-                    store.last_error = Some(msg);
-                    store.notify_tray(cx);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn start_managed_core(&mut self, cx: &mut Context<Self>) {
-        self.start_managed_core_inner(true, self.preferences.core_engine, cx);
-    }
-
-    pub fn start_managed_core_force(&mut self, cx: &mut Context<Self>) {
-        self.start_managed_core_inner(false, self.preferences.core_engine, cx);
-    }
-
-    fn start_managed_core_inner(
-        &mut self,
-        check_collisions: bool,
-        engine: CoreEngine,
-        cx: &mut Context<Self>,
-    ) {
-        if self.tun_busy || self.managed_core_status.as_deref() == Some("Starting...") {
-            return;
-        }
-        let paths = self.paths.clone();
-        let store = ProfileStore::new(paths.clone());
-        let index = self.profile_index.clone();
-        let active_prof = index
-            .active_profile_id
-            .as_deref()
-            .and_then(|id| index.profiles.iter().find(|p| p.id == id))
-            .or_else(|| index.profiles.first())
-            .cloned();
-
-        let Some(profile) = active_prof else {
-            self.last_error = Some(
-                "No active profile available for Managed Core. Import from Clash Verge or add a subscription in Profiles."
-                    .into(),
-            );
-            cx.notify();
-            return;
-        };
-
-        let Some(resolved) = resolve_core_binary_for_engine(
-            &paths,
-            engine,
-            self.preferences.core_channel,
-            self.preferences.custom_core_path.as_deref(),
-        ) else {
-            self.last_error = Some(format!(
-                "No {} sidecar or custom core binary found. Configure a path in Settings.",
-                engine.display_name()
-            ));
-            cx.notify();
-            return;
-        };
-        let binary_path = resolved.path;
-
-        if check_collisions {
-            if self.check_managed_collisions(cx) {
-                eprintln!(
-                    "[rclash] start_managed_core blocked by collisions: {:?}",
-                    self.collision_report
-                );
-                return;
-            }
-        } else {
-            self.collision_report = None;
-        }
-
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            eprintln!("[rclash] TokioBridge missing");
-            return;
-        };
-
-        let ctrl_ep = match managed_controller_endpoint(&paths, engine) {
-            Ok(endpoint) => endpoint,
-            Err(err) => {
-                self.last_error = Some(err.to_string());
-                cx.notify();
-                return;
-            }
-        };
-        let want_tun = self.preferences.tun_enabled;
-        let update_guidance =
-            I18nStrings::for_locale(self.preferences.effective_locale()).home_tun_update_guidance;
-        let tun_sock_override = self.tun_service_socket_override.clone();
-        let sysproxy_backup_json =
-            CrashSafeSystemProxy::new(paths.clone(), Arc::new(OsSystemProxyDriver))
-                .current_backup_json();
-
-        let mixed_port = self.preferences.managed_mixed_port;
-        let allow_lan = self.preferences.managed_allow_lan;
-        let ipv6 = self.preferences.managed_ipv6;
-        let log_level = self.preferences.managed_log_level;
-        let routing_mode = self.preferences.routing_mode;
-        let saved_selections = self.preferences.selected_proxies.clone();
-        let prev_managed = self.managed_backend.clone();
-        let switching_engine = engine != self.preferences.core_engine;
-        let previous_config = prev_managed.as_ref().and_then(|managed| {
-            Some(ManagedCoreConfig {
-                engine: self.preferences.core_engine,
-                paths: paths.clone(),
-                binary_path: self.resolved_core_binary()?.path,
-                runtime_config_path: paths.runtime_config_file(),
-                controller_endpoint: managed.endpoint()?.clone(),
-            })
-        });
-
-        self.managed_core_status = Some("Starting...".into());
-        self.health = EndpointHealth::Reconnecting;
-        cx.notify();
-
-        let (tx, rx) = async_channel::bounded(1);
-        bridge.spawn(async move {
-            let runtime_path = paths.runtime_config_file();
-            let previous_yaml = prev_managed
-                .as_ref()
-                .and_then(|_| std::fs::read(&runtime_path).ok());
-            let mut stopped = false;
-            let mut tun_guidance = None;
-            let result = async {
-                GeoDbManager::new(paths.clone()).initialize_from_bundled(None)?;
-                let use_elevated = if want_tun {
-                    let mgr = match tun_sock_override.as_ref() {
-                        Some(s) => DualTrackTunManager::new(s.clone()),
-                        None => DualTrackTunManager::default(),
-                    };
-                    let status = mgr.detect_available_track().await;
-                    if status.supports_engine(engine) {
-                        if tun_sock_override.is_none() {
-                            sync_trusted_core(engine, &binary_path).await?;
-                        }
-                        true
-                    } else {
-                        if status.service_reachable && prev_managed.is_some() {
-                            return Err(CoreError::Privilege(update_guidance.into()));
-                        }
-                        tun_guidance = Some(if status.service_reachable {
-                            update_guidance.into()
-                        } else {
-                            status.guidance
-                        });
-                        false
-                    }
-                } else {
-                    false
-                };
-                let injection = RuntimeInjection {
-                    engine,
-                    mixed_port,
-                    allow_lan,
-                    ipv6,
-                    log_level,
-                    routing_mode: Some(routing_mode),
-                    tun_enable: Some(use_elevated),
-                    ..Default::default()
-                }
-                .with_controller((!use_elevated).then_some(&ctrl_ep));
-                let outcome = run_pipeline_with_best_validator(
-                    store,
-                    &index,
-                    &profile,
-                    &injection,
-                    Some(&binary_path),
-                )
-                .await;
-                let runtime_yaml = outcome
-                    .runtime_yaml
-                    .filter(|_| outcome.success)
-                    .ok_or_else(|| {
-                        CoreError::Validation(
-                            outcome
-                                .error
-                                .unwrap_or_else(|| "override pipeline failed".into()),
-                        )
-                    })?;
-
-                let previous_proxies =
-                    if let Some(prev) = prev_managed.as_ref().filter(|_| switching_engine) {
-                        tokio::time::timeout(Duration::from_secs(1), prev.get_proxies())
-                            .await
-                            .ok()
-                            .and_then(Result::ok)
-                    } else {
-                        None
-                    };
-                if let Some(prev) = &prev_managed {
-                    stopped = true;
-                    prev.stop_managed().await?;
-                }
-                let managed = launch_managed_backend(
-                    ManagedCoreConfig {
-                        engine,
-                        paths: paths.clone(),
-                        binary_path,
-                        runtime_config_path: runtime_path.clone(),
-                        controller_endpoint: ctrl_ep,
-                    },
-                    use_elevated,
-                    tun_sock_override.as_deref(),
-                    &runtime_yaml,
-                    sysproxy_backup_json.clone(),
-                )
-                .await?;
-                restore_selector_selections(managed.as_ref(), &saved_selections, previous_proxies)
-                    .await;
-                Ok::<_, CoreError>(managed)
-            }
-            .await;
-            let fallback = if result.is_ok() {
-                None
-            } else if !stopped {
-                prev_managed
-            } else if let (Some(prev), Some(config), Some(yaml)) =
-                (prev_managed, previous_config, previous_yaml)
-            {
-                let restore = async {
-                    write_atomic_secure(&runtime_path, &yaml)?;
-                    write_atomic_secure(&paths.last_good_config_file(), &yaml)?;
-                    launch_managed_backend(
-                        config,
-                        prev.is_service_elevated(),
-                        tun_sock_override.as_deref(),
-                        &String::from_utf8_lossy(&yaml),
-                        sysproxy_backup_json,
-                    )
-                    .await
-                }
-                .await;
-                if let Err(err) = &restore {
-                    eprintln!("[rclash] previous managed core could not be restored: {err}");
-                }
-                restore.ok()
-            } else {
-                None
-            };
-            let _ = tx.send((result, fallback, tun_guidance)).await;
-        });
-
-        cx.spawn(async move |this, cx| {
-            if let Ok((res, fallback, tun_guidance)) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    match res {
-                        Ok(managed) => {
-                            store.preferences.core_engine = engine;
-                            store.attach_running_managed_backend(managed, cx);
-                            store.tun_guidance = tun_guidance;
-                            store.collision_report = None;
-                            store.last_error = None;
-                            store.save_preferences();
-                            store.push_app_log(
-                                LogLevel::Info,
-                                format!(
-                                    "Managed core started (engine={}, port={}, tun={}).",
-                                    engine.display_name(),
-                                    store.preferences.managed_mixed_port,
-                                    store.tun_enabled
-                                ),
-                            );
-                            if store.preferences.sysproxy_enabled {
-                                if !store.sysproxy_enabled {
-                                    store.toggle_system_proxy(cx);
-                                } else {
-                                    store.sync_system_proxy_if_enabled(cx);
-                                }
-                            }
-                            store.check_and_log_proxy_env_conflicts(true, cx);
-                        }
-                        Err(err) => {
-                            eprintln!("[rclash] start_managed_core failed: {err}");
-                            if let Some(previous) = fallback {
-                                if store
-                                    .managed_backend
-                                    .as_ref()
-                                    .is_some_and(|m| Arc::ptr_eq(m, &previous))
-                                {
-                                    store.health = EndpointHealth::Connected;
-                                    store.managed_core_status = Some("Running".into());
-                                } else {
-                                    store.attach_running_managed_backend(previous, cx);
-                                }
-                            } else {
-                                store.managed_exit_watcher = None;
-                                if store.managed_backend.take().is_some() {
-                                    store.active_streams.clear();
-                                    store.backend = None;
-                                    store.active_endpoint = None;
-                                    store.capabilities = BackendCapabilities::default();
-                                }
-                                store.health = EndpointHealth::Error(err.to_string());
-                                store.managed_core_status = None;
-                            }
-                            store.last_error = Some(err.to_string());
-                        }
-                    }
-                    store.notify_tray(cx);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn attach_running_managed_backend(
-        &mut self,
-        managed: Arc<ManagedCoreBackend>,
-        cx: &mut Context<Self>,
-    ) {
-        self.active_streams.clear();
-        self.managed_exit_watcher = None;
-        self.reset_runtime_telemetry();
-        self.capabilities = managed.capabilities();
-        self.active_endpoint = managed.endpoint().cloned();
-        self.managed_backend = Some(managed.clone());
-        self.backend = Some(managed.clone());
-        self.health = EndpointHealth::Connected;
-        self.connected_since = Some(Instant::now());
-        self.tun_enabled = managed.is_service_elevated();
-        self.preferences.tun_enabled = self.tun_enabled;
-        self.preferences.managed_mode_enabled = true;
-        self.managed_core_status = Some("Running".into());
-        if !self.tun_enabled {
-            self.attach_managed_exit_watcher(&managed, cx);
-        }
-        self.refresh_all_snapshot(cx);
-        self.sync_streams(cx);
-    }
-
-    pub fn stop_managed_core(&mut self, cx: &mut Context<Self>) {
-        if self.managed_core_status.as_deref() == Some("Starting...") {
-            return;
-        }
-        self.managed_exit_watcher = None;
-        self.active_streams.clear();
-        if let Some(managed) = self.managed_backend.take() {
-            if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
-                bridge.spawn(async move {
-                    let _ = managed.stop_managed().await;
-                });
-            }
-        }
-        self.backend = None;
-        self.active_endpoint = None;
-        self.capabilities = BackendCapabilities::default();
-        self.health = EndpointHealth::Disconnected;
-        self.preferences.managed_mode_enabled = false;
-        self.managed_core_status = None;
-        self.reset_runtime_telemetry();
-        if self.sysproxy_enabled {
-            let proxy =
-                CrashSafeSystemProxy::new(self.paths.clone(), Arc::new(OsSystemProxyDriver));
-            let _ = proxy.clear_system_proxy();
-            self.sysproxy_enabled = false;
-            self.preferences.sysproxy_enabled = false;
-        }
-        self.save_preferences();
-        self.notify_tray(cx);
-        cx.notify();
-    }
-
-    pub fn shutdown_for_quit(&mut self, cx: &mut Context<Self>) {
-        self.managed_exit_watcher = None;
-        self.active_streams.clear();
-        let proxy = CrashSafeSystemProxy::new(self.paths.clone(), Arc::new(OsSystemProxyDriver));
-        if self.sysproxy_enabled || proxy.is_dirty() {
-            let _ = proxy.clear_system_proxy();
-            self.sysproxy_enabled = false;
-        }
-        if let Some(managed) = self.managed_backend.take() {
-            if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
-                let _ = bridge.block_on(async move {
-                    tokio::time::timeout(Duration::from_secs(3), managed.stop_managed()).await
-                });
-            }
-        }
-        self.backend = None;
-        self.save_preferences();
-    }
-
-    pub fn disconnect_external_endpoint(&mut self, cx: &mut Context<Self>) {
-        self.active_streams.clear();
-        self.backend = None;
-        self.active_endpoint = None;
-        self.capabilities = BackendCapabilities::default();
-        self.health = EndpointHealth::Disconnected;
-        self.reset_runtime_telemetry();
-        self.notify_tray(cx);
-        cx.notify();
-    }
-
-    pub fn toggle_proxy_power(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.health, EndpointHealth::Connected) {
-            if self.capabilities.is_managed {
-                self.stop_managed_core(cx);
-            } else {
-                self.disconnect_external_endpoint(cx);
-            }
-        } else if self.preferences.managed_mode_enabled || !self.profile_index.profiles.is_empty() {
-            self.start_managed_core(cx);
-        } else {
-            self.discover_and_connect(cx);
         }
     }
 
@@ -3673,113 +1331,82 @@ impl AppStore {
     }
 
     pub fn toggle_system_proxy(&mut self, cx: &mut Context<Self>) {
-        if !self.capabilities.can_control_sysproxy || self.sysproxy_busy {
-            return;
+        if self.capabilities.can_control_sysproxy
+            && !self.sysproxy_busy
+            && !self.tun_busy
+            && self.managed_core_status.as_deref() != Some("Starting...")
+        {
+            self.apply_system_proxy(!self.sysproxy_enabled, cx);
         }
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
-        let next = !self.sysproxy_enabled;
-        let paths = self.paths.clone();
-        let bypass = self.preferences.sysproxy_bypass.clone();
-        let port = if self.core_config.mixed_port > 0 {
-            self.core_config.mixed_port
-        } else {
-            self.preferences.managed_mixed_port.max(7890)
-        };
-
-        self.sysproxy_busy = true;
-        cx.notify();
-
-        let operation = bridge.spawn_blocking(move || {
-            let proxy = CrashSafeSystemProxy::new(paths, Arc::new(OsSystemProxyDriver));
-            let needs_shell = proxy.driver().needs_shell_export_fallback();
-            let res = if next {
-                proxy.set_system_proxy("127.0.0.1", port, &bypass)
-            } else {
-                proxy.clear_system_proxy()
-            };
-            (res, needs_shell)
-        });
-
-        cx.spawn(async move |this, cx| {
-            let (res, needs_shell) = operation.await.unwrap_or_else(|err| {
-                (Err(CoreError::Transport(err.to_string())), false)
-            });
-            let _ = this.update(cx, |store, cx| {
-                store.sysproxy_busy = false;
-                match res {
-                    Ok(()) => {
-                        store.sysproxy_enabled = next;
-                        store.preferences.sysproxy_enabled = next;
-                        if needs_shell && next {
-                            store.sysproxy_shell_export_hint = Some(shell_proxy_export_snippet(
-                                "127.0.0.1",
-                                port,
-                                &store.preferences.sysproxy_bypass,
-                            ));
-                        }
-                        store.last_error = None;
-                        bridge.spawn_blocking(store.preference_write());
-                        store.push_app_log(
-                            LogLevel::Info,
-                            if next {
-                                format!("System proxy enabled -> 127.0.0.1:{port}.")
-                            } else {
-                                "System proxy cleared.".to_string()
-                            },
-                        );
-                        if next {
-                            store.check_and_log_proxy_env_conflicts(true, cx);
-                        }
-                        store.notify_tray(cx);
-                    }
-                    Err(err) => {
-                        store.last_error = Some(err.to_string());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     pub fn sync_system_proxy_if_enabled(&mut self, cx: &mut Context<Self>) {
-        if !self.sysproxy_enabled {
-            return;
+        if self.sysproxy_enabled && !self.sysproxy_busy {
+            self.apply_system_proxy(true, cx);
         }
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
-        let paths = self.paths.clone();
-        let bypass = self.preferences.sysproxy_bypass.clone();
-        let port = self.preferences.managed_mixed_port.max(7890);
+    }
 
-        let (tx, rx) = async_channel::bounded::<Result<(), CoreError>>(1);
-        bridge.spawn_blocking(move || {
-            let proxy = CrashSafeSystemProxy::new(paths, Arc::new(OsSystemProxyDriver));
-            let res = proxy.set_system_proxy("127.0.0.1", port, &bypass);
-            let _ = tx.send_blocking(res);
-        });
+    fn apply_system_proxy(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let proxy = CrashSafeSystemProxy::new(self.paths.clone(), Arc::new(OsSystemProxyDriver));
+        let port = self.proxy_port();
+        let bypass = self.preferences.sysproxy_bypass.clone();
+        let requested_bypass = bypass.clone();
+        let operation = cx
+            .background_executor()
+            .spawn(async move {
+                if enabled {
+                    proxy.set_system_proxy("127.0.0.1", port, &requested_bypass)
+                } else {
+                    proxy.clear_system_proxy()
+                }
+                .map_err(|err| err.to_string())
+            })
+            .shared();
+        self.pending_proxy_operation = Some(operation.clone());
+        self.sysproxy_busy = true;
+        cx.notify();
 
         cx.spawn(async move |this, cx| {
-            if let Ok(res) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    match res {
-                        Ok(()) => {
+            let result = operation.await;
+            let _ = this.update(cx, |store, cx| {
+                if store.pending_proxy_operation.take().is_none() {
+                    return;
+                }
+                store.sysproxy_busy = false;
+                match result {
+                    Ok(()) => {
+                        let changed = store.sysproxy_enabled != enabled;
+                        if changed {
+                            store.sysproxy_enabled = enabled;
+                            store.preferences.sysproxy_enabled = enabled;
+                            store.last_error = None;
+                            let write = store.preference_write();
+                            cx.background_executor().spawn(async move { write() }).detach();
+                            store.notify_tray(cx);
+                        }
+                        if enabled {
+                            if OsSystemProxyDriver.needs_shell_export_fallback() {
+                                store.sysproxy_shell_export_hint = Some(shell_proxy_export_snippet(
+                                    "127.0.0.1", port, &bypass,
+                                ));
+                            }
+                            let action = if changed { "enabled" } else { "synced" };
                             store.push_app_log(
                                 LogLevel::Info,
-                                format!("System proxy synced -> 127.0.0.1:{port}."),
+                                format!("System proxy {action} -> 127.0.0.1:{port}."),
                             );
                             store.check_and_log_proxy_env_conflicts(true, cx);
-                        }
-                        Err(err) => {
-                            store.last_error = Some(err.to_string());
+                        } else {
+                            store.push_app_log(LogLevel::Info, "System proxy cleared.".to_string());
                         }
                     }
-                    cx.notify();
-                });
-            }
+                    Err(err) => store.last_error = Some(err),
+                }
+                if port != store.proxy_port() || bypass != store.preferences.sysproxy_bypass {
+                    store.sync_system_proxy_if_enabled(cx);
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -3817,7 +1444,7 @@ impl AppStore {
         if self.managed_core_status.as_deref() == Some("Starting...") {
             return;
         }
-        if !self.capabilities.can_control_tun || self.tun_busy || self.service_busy {
+        if !self.capabilities.can_control_tun || self.tun_busy || self.sysproxy_busy || self.service_busy {
             return;
         }
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
@@ -3827,12 +1454,7 @@ impl AppStore {
         let paths = self.paths.clone();
         let store_fs = ProfileStore::new(paths.clone());
         let index = self.profile_index.clone();
-        let active_prof = index
-            .active_profile_id
-            .as_deref()
-            .and_then(|id| index.profiles.iter().find(|p| p.id == id))
-            .or_else(|| index.profiles.first())
-            .cloned();
+        let active_prof = index.active_profile_or_first().cloned();
 
         let Some(profile) = active_prof else {
             self.last_error = Some("No active profile available for TUN mode.".into());
@@ -3897,7 +1519,9 @@ impl AppStore {
             };
             Ok::<_, String>((bin.path, endpoint, backup))
         });
+        let config_lock = self.config_lock.clone();
         bridge.spawn(async move {
+            let _guard = config_lock.lock().await;
             let (unpriv_bin, ctrl_ep, sysproxy_backup_json) =
                 match preparation.await.unwrap_or_else(|err| Err(err.to_string())) {
                     Ok(prepared) => prepared,
@@ -3953,17 +1577,17 @@ impl AppStore {
                     }
                 }
 
-                if sock_override.is_none() {
-                    if let Err(err) = sync_trusted_core(engine, &unpriv_bin).await {
-                        let _ = tx
-                            .send(TunTransitionOutcome::RolledBack {
-                                managed: current_managed,
-                                error: err.to_string(),
-                            })
-                            .await;
-                        return;
+                let service_bin = if sock_override.is_some() {
+                    unpriv_bin.clone()
+                } else {
+                    match sync_trusted_core(engine, &unpriv_bin, None).await {
+                        Ok(path) => path,
+                        Err(err) => {
+                            let _ = tx.send(TunTransitionOutcome::PreparationFailed(err.to_string())).await;
+                            return;
+                        }
                     }
-                }
+                };
 
                 let geodb = GeoDbManager::new(paths.clone());
                 let _ = geodb.initialize_from_bundled(None);
@@ -4009,7 +1633,7 @@ impl AppStore {
                     &paths,
                     engine,
                     sock_override.as_deref(),
-                    &unpriv_bin,
+                    &service_bin,
                     &runtime_yaml,
                     sysproxy_backup_json,
                 )
@@ -4233,135 +1857,6 @@ impl AppStore {
                 store.notify_tray(cx);
                 cx.notify();
             });
-        })
-        .detach();
-    }
-
-    pub fn add_subscription(
-        &mut self,
-        name: String,
-        url: String,
-        proxy_mode: SubscriptionProxyMode,
-        cx: &mut Context<Self>,
-    ) {
-        let trimmed_url = url.trim().to_string();
-        if trimmed_url.is_empty() {
-            return;
-        }
-        self.preferences.subscription_proxy_mode = proxy_mode;
-        self.save_preferences();
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
-
-        let store = ProfileStore::new(self.paths.clone());
-        let mut index = self.profile_index.clone();
-        let ua = self.preferences.subscription_user_agent.clone();
-        let proxy_addr = (self.preferences.managed_mixed_port > 0)
-            .then(|| format!("127.0.0.1:{}", self.preferences.managed_mixed_port));
-
-        self.subscription_busy = true;
-        cx.notify();
-
-        let (tx, rx) = async_channel::bounded(1);
-        bridge.spawn(async move {
-            let fetcher = SubscriptionFetcher::new();
-            let res = fetcher
-                .fetch_and_create(
-                    &store,
-                    &mut index,
-                    Some(name.as_str()),
-                    &trimmed_url,
-                    &ua,
-                    proxy_mode,
-                    proxy_addr.as_deref(),
-                )
-                .await
-                .map(|(prof, _)| (index, prof.id));
-            let _ = tx.send(res).await;
-        });
-
-        cx.spawn(async move |this, cx| {
-            if let Ok(res) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    store.subscription_busy = false;
-                    match res {
-                        Ok((next_index, pid)) => {
-                            store.profile_index = next_index;
-                            store.selected_profile_id = Some(pid.clone());
-                            store.profiles_tab = ProfilesTab::Managed;
-                            store.open_editor_target(EditorTarget::Profile(pid), cx);
-                        }
-                        Err(err) => {
-                            store.last_error = Some(err.to_string());
-                            cx.notify();
-                        }
-                    }
-                });
-            }
-        })
-        .detach();
-    }
-
-    pub fn refresh_subscription(&mut self, profile_id: String, cx: &mut Context<Self>) {
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
-        let store = ProfileStore::new(self.paths.clone());
-        let mut index = self.profile_index.clone();
-        let ua = self.preferences.subscription_user_agent.clone();
-        let proxy_mode = self.preferences.subscription_proxy_mode;
-        let proxy_addr = (self.preferences.managed_mixed_port > 0)
-            .then(|| format!("127.0.0.1:{}", self.preferences.managed_mixed_port));
-
-        self.subscription_busy = true;
-        cx.notify();
-
-        let (tx, rx) = async_channel::bounded(1);
-        bridge.spawn(async move {
-            let fetcher = SubscriptionFetcher::new();
-            let res = fetcher
-                .refresh_existing(
-                    &store,
-                    &mut index,
-                    &profile_id,
-                    &ua,
-                    proxy_mode,
-                    proxy_addr.as_deref(),
-                )
-                .await
-                .map(|_| (index, profile_id));
-            let _ = tx.send(res).await;
-        });
-
-        cx.spawn(async move |this, cx| {
-            if let Ok(res) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    store.subscription_busy = false;
-                    match res {
-                        Ok((next_index, pid)) => {
-                            store.profile_index = next_index;
-                            let is_active = store.profile_index.active_profile_id.as_deref()
-                                == Some(pid.as_str());
-                            if store.selected_profile_id.as_deref() == Some(pid.as_str()) {
-                                store.open_editor_target(EditorTarget::Profile(pid), cx);
-                            } else {
-                                cx.notify();
-                            }
-                            if is_active
-                                && store.capabilities.is_managed
-                                && store.managed_backend.is_some()
-                            {
-                                store.reload_managed_core_config(cx);
-                            }
-                        }
-                        Err(err) => {
-                            store.last_error = Some(err.to_string());
-                            cx.notify();
-                        }
-                    }
-                });
-            }
         })
         .detach();
     }
@@ -4618,11 +2113,7 @@ impl AppStore {
     }
 
     pub fn copy_shell_proxy_export(&self, cx: &mut App) {
-        let port = if self.core_config.mixed_port > 0 {
-            self.core_config.mixed_port
-        } else {
-            self.preferences.managed_mixed_port.max(7890)
-        };
+        let port = self.proxy_port();
         let snippet = shell_proxy_export_snippet("127.0.0.1", port, &self.preferences.sysproxy_bypass);
         cx.write_to_clipboard(ClipboardItem::new_string(snippet));
     }
@@ -4706,9 +2197,10 @@ pub fn open_or_focus_main_window(cx: &mut App) {
     let window_options = WindowOptions {
         titlebar: crate::platform::titlebar_options("Rclash", 12.0),
         window_decorations: crate::platform::window_decorations(),
+        window_min_size: Some(size(px(crate::tokens::WINDOW_MIN_W), px(0.))),
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(1120.), px(760.)),
+            size(px(1100.), px(800.)),
             cx,
         ))),
         ..Default::default()
@@ -4811,12 +2303,13 @@ async fn run_pipeline_with_best_validator(
 
 async fn launch_managed_backend(
     config: ManagedCoreConfig,
+    mixed_port: u16,
     use_elevated: bool,
     service_socket: Option<&std::path::Path>,
     runtime_yaml: &str,
     sysproxy_backup_json: Option<String>,
 ) -> Result<Arc<ManagedCoreBackend>, CoreError> {
-    if use_elevated {
+    let managed = if use_elevated {
         start_elevated_backend(
             &config.paths,
             config.engine,
@@ -4830,7 +2323,12 @@ async fn launch_managed_backend(
         CoreSupervisor::spawn_and_wait(config, Duration::from_secs(10))
             .await
             .map(|supervisor| Arc::new(ManagedCoreBackend::from_supervisor(supervisor)))
+    }?;
+    if let Err(err) = managed.wait_for_mixed_port(mixed_port).await {
+        managed.stop_managed().await?;
+        return Err(err);
     }
+    Ok(managed)
 }
 
 async fn connect_tun_service(
@@ -4845,13 +2343,23 @@ async fn connect_tun_service(
     ServiceIpcClient::connect_default().await
 }
 
-async fn sync_trusted_core(engine: CoreEngine, binary: &std::path::Path) -> Result<(), CoreError> {
-    let trusted = trusted_service_core_path(engine);
+async fn sync_trusted_core(
+    engine: CoreEngine,
+    binary: &std::path::Path,
+    running: Option<&std::path::Path>,
+) -> Result<std::path::PathBuf, CoreError> {
+    use rclash_backend::tun_service::{service_sync_core_slot_command, trusted_core_slot};
+
     let expected = sha256_file(binary)?;
-    if sha256_file(&trusted).is_ok_and(|sha| sha == expected) {
-        return Ok(());
+    for alternate in [false, true] {
+        let path = trusted_core_slot(engine, alternate);
+        if sha256_file(&path).is_ok_and(|sha| sha == expected) {
+            return Ok(path);
+        }
     }
-    let command = service_sync_core_command(engine, binary);
+    let alternate = running == Some(trusted_core_slot(engine, false).as_path());
+    let trusted = trusted_core_slot(engine, alternate);
+    let command = service_sync_core_slot_command(engine, binary, alternate);
     let status = tokio::task::spawn_blocking(move || {
         let (program, args) = command
             .split_first()
@@ -4866,25 +2374,20 @@ async fn sync_trusted_core(engine: CoreEngine, binary: &std::path::Path) -> Resu
             engine.display_name()
         )));
     }
-    Ok(())
+    Ok(trusted)
 }
 
 async fn start_elevated_backend(
     paths: &AppPaths,
     engine: CoreEngine,
     socket_override: Option<&std::path::Path>,
-    fallback_test_bin: &std::path::Path,
+    binary_path: &std::path::Path,
     runtime_yaml: &str,
     sysproxy_backup_json: Option<String>,
 ) -> Result<Arc<ManagedCoreBackend>, CoreError> {
     let mut ipc = connect_tun_service(socket_override).await?;
 
-    let binary_path = if socket_override.is_some() {
-        fallback_test_bin.to_path_buf()
-    } else {
-        trusted_service_core_path(engine)
-    };
-    let expected_sha = sha256_file(&binary_path).ok();
+    let expected_sha = Some(sha256_file(binary_path)?);
     let geodb_sources: Vec<(String, std::path::PathBuf)> = GeoDbManager::new(paths.clone())
         .statuses()
         .into_iter()
@@ -4901,7 +2404,7 @@ async fn start_elevated_backend(
 
     let started = ipc
         .start_core(
-            binary_path,
+            binary_path.to_path_buf(),
             expected_sha,
             runtime_yaml.to_string(),
             geodb_sources,
@@ -4945,6 +2448,7 @@ async fn start_elevated_backend(
     Ok(Arc::new(ManagedCoreBackend::from_service_elevated(
         client,
         ipc,
+        binary_path.to_path_buf(),
         started.pid,
         started.isolated_runtime_dir,
     )))
@@ -4984,7 +2488,7 @@ async fn restore_selector_selections(
 
 #[cfg(test)]
 mod tests {
-    use super::{AppPaths, AppStore, Preferences};
+    use super::{AppPaths, AppStore, CoreEndpoint, Duration, Preferences};
 
     #[test]
     fn exit_ip_accepts_both_providers_and_rejects_bad_responses() {
@@ -5017,5 +2521,179 @@ mod tests {
         delayed();
         let saved = Preferences::load_or_default(&store.paths.preferences_file());
         assert!(saved.sysproxy_enabled && saved.tun_enabled);
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn failed_core_switch_restores_running_core_and_config(cx: &mut gpui::TestAppContext) {
+        use super::{CoreChannel, CoreEngine, ProfileIndex, ProfileStore, TokioBridge};
+        use gpui::AppContext;
+        use std::fs;
+        use std::net::{TcpListener, TcpStream};
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let paths = AppPaths {
+            config_dir: dir.path().join("cfg"),
+            data_dir: dir.path().join("data"),
+        };
+        ProfileStore::new(paths.clone())
+            .create_local_profile(
+                &mut ProfileIndex::default(),
+                "fixture",
+                "mode: rule\nrules:\n  - MATCH,DIRECT\n",
+            )
+            .unwrap();
+        let old_path = dir.path().join("listening-core");
+        let new_path = dir.path().join("broken-core");
+        fs::write(&old_path, include_str!("../tests/ui_seams/fake_mihomo.py")).unwrap();
+        fs::write(
+            &new_path,
+            "#!/usr/bin/env python3\nimport sys\nif '-t' not in sys.argv:\n    sys.exit('fixture launch failure')\n",
+        )
+        .unwrap();
+        for path in [&old_path, &new_path] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let free_port = || TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let old_port = free_port();
+        let preferences = Preferences {
+            core_engine: CoreEngine::Mihomo,
+            core_channel: CoreChannel::Custom,
+            custom_core_path: Some(old_path.clone()),
+            managed_mixed_port: old_port,
+            ..Preferences::default()
+        };
+        let store = cx.update(|cx| {
+            cx.set_global(TokioBridge::new().unwrap());
+            cx.new(|_| AppStore::new(preferences, paths.clone()))
+        });
+        let wait_for_start = |cx: &mut gpui::TestAppContext| {
+            for _ in 0..600 {
+                cx.run_until_parked();
+                if cx.update(|cx| store.read(cx).managed_core_status.as_deref() != Some("Starting...")) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            panic!("managed core start timed out");
+        };
+        cx.update(|cx| store.update(cx, |store, cx| store.start_managed_core_force(cx)));
+        wait_for_start(cx);
+        let previous = cx.update(|cx| store.read(cx).managed_backend.clone().unwrap());
+        TcpStream::connect(("127.0.0.1", old_port)).unwrap();
+        let yaml = fs::read(paths.runtime_config_file()).unwrap();
+        cx.update(|cx| {
+            store.update(cx, |store, cx| {
+                store.save_managed_core_settings(new_path.display().to_string(), free_port(), cx);
+                assert_eq!(store.preferences.custom_core_path.as_ref(), Some(&old_path));
+                assert_eq!(store.preferences.managed_mixed_port, old_port);
+            });
+        });
+        wait_for_start(cx);
+        cx.update(|cx| {
+            store.update(cx, |store, cx| {
+                assert!(store.last_error.as_deref().unwrap().contains("fixture launch failure"));
+                assert!(!Arc::ptr_eq(store.managed_backend.as_ref().unwrap(), &previous));
+                assert_eq!(store.preferences.custom_core_path.as_ref(), Some(&old_path));
+                assert_eq!(store.preferences.managed_mixed_port, old_port);
+                assert_eq!(store.proxy_port(), old_port);
+                assert_eq!(store.selected_core_settings().1, Some(old_path.as_path()));
+                TcpStream::connect(("127.0.0.1", old_port)).unwrap();
+                assert_eq!(fs::read(paths.runtime_config_file()).unwrap(), yaml);
+                assert_eq!(fs::read(paths.last_good_config_file()).unwrap(), yaml);
+                store.shutdown_for_quit(cx);
+            });
+        });
+    }
+
+    #[gpui::test]
+    async fn startup_publishes_pending_before_collision_probe(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext;
+        use rclash_core::models::{EndpointTransport, Profile, ProfileKind, TlsMode};
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths {
+            config_dir: dir.path().join("cfg"),
+            data_dir: dir.path().join("data"),
+        };
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let store = cx.update(|cx| {
+            cx.new(|_| {
+                let mut s = AppStore::new(Preferences::default(), paths);
+                s.preferences.managed_mixed_port = port;
+                s.preferences.tun_enabled = false;
+                s.profile_index.profiles.push(Profile {
+                    id: "fixture".into(),
+                    name: "fixture".into(),
+                    kind: ProfileKind::Local {
+                        file_name: "fixture.yaml".into(),
+                    },
+                    updated_at: None,
+                    overrides: Vec::new(),
+                });
+                s
+            })
+        });
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                s.toggle_proxy_power(cx);
+                s.toggle_proxy_power(cx);
+                assert_eq!(s.managed_core_status.as_deref(), Some("Starting..."));
+                assert!(s.collision_report.is_none());
+            })
+        });
+        cx.condition(&store, |s, _| s.managed_core_status.is_none())
+            .await;
+        cx.update(|cx| {
+            assert!(store.read(cx).collision_report.is_some());
+            assert!(store.read(cx).managed_backend.is_none());
+        });
+        drop(listener);
+        let endpoint = CoreEndpoint {
+            id: "external".into(),
+            name: "External".into(),
+            transport: EndpointTransport::Http {
+                base_url: "http://127.0.0.1:1".into(),
+                tls_mode: TlsMode::SystemRoots,
+            },
+            secret: None,
+            is_auto_discovered: false,
+            is_verge_managed: false,
+            allow_runtime_config_patch: None,
+        };
+        cx.update(|cx| store.update(cx, |store, cx| store.connect_endpoint(endpoint, cx)));
+        cx.executor().advance_clock(Duration::from_secs(3));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let store = store.read(cx);
+            assert_eq!(store.active_endpoint.as_ref().map(|ep| ep.id.as_str()), Some("external"));
+            assert!(store.collision_report.is_none());
+            assert!(store.managed_backend.is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn quit_waits_for_in_flight_restore(cx: &mut gpui::TestAppContext) {
+        use futures::FutureExt;
+        use gpui::AppContext;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths {
+            config_dir: dir.path().join("cfg"),
+            data_dir: dir.path().join("data"),
+        };
+        cx.update(|cx| {
+            let store = cx.new(|_| AppStore::new(Preferences::default(), paths));
+            let task = cx.background_executor().spawn(async { Ok(()) }).shared();
+            store.update(cx, |s, cx| {
+                s.pending_proxy_operation = Some(task.clone());
+                s.shutdown_for_quit(cx);
+                assert!(task.peek().is_some());
+                assert!(s.pending_proxy_operation.is_none());
+            });
+        });
     }
 }

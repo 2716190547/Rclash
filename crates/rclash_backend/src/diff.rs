@@ -19,14 +19,24 @@ pub struct DiffPreview {
 /// Computes a unified diff compatible with `gpui_component::diff::DiffFile::parse`,
 /// capping preview output at `MAX_PREVIEW_HUNKS` (500) hunks and flagging large inputs.
 pub fn compute_yaml_diff(base_yaml: &str, runtime_yaml: &str) -> DiffPreview {
-    let base_lines = base_yaml.lines().count();
-    let runtime_lines = runtime_yaml.lines().count();
-    let exceeds_size_guard = base_yaml.len() > MAX_SYNC_DIFF_BYTES
-        || runtime_yaml.len() > MAX_SYNC_DIFF_BYTES
-        || base_lines > MAX_SYNC_DIFF_LINES
-        || runtime_lines > MAX_SYNC_DIFF_LINES;
-
-    let diff = TextDiff::from_lines(base_yaml, runtime_yaml);
+    // Bound both sides before invoking the diff algorithm, including a single huge line.
+    fn preview(text: &str) -> &str {
+        let end = text.len().min(MAX_SYNC_DIFF_BYTES);
+        let mut offset = 0;
+        for line in text.split_inclusive('\n').take(MAX_SYNC_DIFF_LINES) {
+            if offset + line.len() > end {
+                break;
+            }
+            offset += line.len();
+        }
+        &text[..offset]
+    }
+    let base = preview(base_yaml);
+    let runtime = preview(runtime_yaml);
+    let exceeds_size_guard = base.len() < base_yaml.len() || runtime.len() < runtime_yaml.len();
+    let diff = TextDiff::configure()
+        .timeout(std::time::Duration::from_millis(500))
+        .diff_lines(base, runtime);
     let unified = diff.unified_diff();
     let mut out = String::from(
         "diff --git a/base.yaml b/runtime.yaml\n--- a/base.yaml\n+++ b/runtime.yaml\n",
@@ -38,12 +48,13 @@ pub fn compute_yaml_diff(base_yaml: &str, runtime_yaml: &str) -> DiffPreview {
     let mut removed_lines = 0usize;
     let mut truncated = exceeds_size_guard;
 
-    for hunk in unified.iter_hunks() {
+    'hunks: for hunk in unified.iter_hunks() {
         total_hunks += 1;
         if shown_hunks >= MAX_PREVIEW_HUNKS {
             truncated = true;
             continue;
         }
+        let checkpoint = (out.len(), added_lines, removed_lines);
         shown_hunks += 1;
         let _ = writeln!(out, "{}", hunk.header());
         for change in hunk.iter_changes() {
@@ -59,6 +70,14 @@ pub fn compute_yaml_diff(base_yaml: &str, runtime_yaml: &str) -> DiffPreview {
                 similar::ChangeTag::Equal => ' ',
             };
             let line = change.value();
+            if out.len() + line.len() + 2 > MAX_SYNC_DIFF_BYTES {
+                out.truncate(checkpoint.0);
+                added_lines = checkpoint.1;
+                removed_lines = checkpoint.2;
+                shown_hunks -= 1;
+                truncated = true;
+                break 'hunks;
+            }
             if line.ends_with('\n') {
                 let _ = write!(out, "{sign}{line}");
             } else {

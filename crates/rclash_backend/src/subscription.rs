@@ -555,87 +555,59 @@ impl SubscriptionFetcher {
         })
     }
 
-    pub async fn fetch_and_create(
-        &self,
+}
+
+impl SubscriptionFetchResult {
+    pub fn create_profile(
+        self,
         store: &ProfileStore,
         index: &mut ProfileIndex,
-        name: Option<&str>,
+        name: &str,
         url: &str,
-        user_agent: &str,
-        proxy_mode: SubscriptionProxyMode,
-        proxy_addr: Option<&str>,
-    ) -> Result<(Profile, SubscriptionFetchResult), CoreError> {
-        let fetched = self.fetch(url, user_agent, proxy_mode, proxy_addr).await?;
-        let resolved_name = name
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned)
-            .or_else(|| fetched.suggested_name.clone())
-            .unwrap_or_else(|| "Subscription".to_string());
-
-        let profile = store.create_subscription_profile(
+        user_agent: String,
+    ) -> Result<Profile, CoreError> {
+        let name = match name.trim() {
+            "" => self.suggested_name.as_deref().unwrap_or("Subscription"),
+            name => name,
+        };
+        store.create_subscription_profile(
             index,
-            resolved_name,
+            name,
             url,
-            &fetched.yaml,
-            fetched.userinfo.clone(),
-            fetched.update_interval_mins,
-            Some(user_agent.to_string()),
-        )?;
-        Ok((profile, fetched))
+            &self.yaml,
+            self.userinfo,
+            self.update_interval_mins,
+            Some(user_agent),
+        )
     }
 
-    pub async fn refresh_existing(
-        &self,
+    pub fn refresh_profile(
+        self,
         store: &ProfileStore,
         index: &mut ProfileIndex,
         profile_id: &str,
-        default_user_agent: &str,
-        proxy_mode: SubscriptionProxyMode,
-        proxy_addr: Option<&str>,
-    ) -> Result<SubscriptionFetchResult, CoreError> {
-        let pos = index
+        source_url: &str,
+    ) -> Result<(), CoreError> {
+        let profile = index
             .profiles
-            .iter()
-            .position(|p| p.id == profile_id)
+            .iter_mut()
+            .find(|profile| profile.id == profile_id)
             .ok_or_else(|| CoreError::NotFound(format!("profile {profile_id}")))?;
-
-        let (url, ua) = match &index.profiles[pos].kind {
-            ProfileKind::Subscription {
-                url, user_agent, ..
-            } => (
-                url.clone(),
-                user_agent
-                    .as_deref()
-                    .unwrap_or(default_user_agent)
-                    .to_string(),
-            ),
-            ProfileKind::Local { .. } => {
-                return Err(CoreError::Unsupported(
-                    "cannot refresh a local YAML profile as a subscription".into(),
-                ));
+        match &mut profile.kind {
+            ProfileKind::Subscription { url, userinfo, update_interval_mins, .. }
+                if url == source_url => {
+                if self.userinfo.is_some() {
+                    *userinfo = self.userinfo;
+                }
+                if self.update_interval_mins.is_some() {
+                    *update_interval_mins = self.update_interval_mins;
+                }
             }
-        };
-
-        let fetched = self.fetch(&url, &ua, proxy_mode, proxy_addr).await?;
-        store.write_profile_yaml(&index.profiles[pos], &fetched.yaml)?;
-
-        if let ProfileKind::Subscription {
-            userinfo,
-            update_interval_mins,
-            ..
-        } = &mut index.profiles[pos].kind
-        {
-            if fetched.userinfo.is_some() {
-                *userinfo = fetched.userinfo.clone();
-            }
-            if fetched.update_interval_mins.is_some() {
-                *update_interval_mins = fetched.update_interval_mins;
-            }
+            _ => return Err(CoreError::Validation("Subscription source changed".into())),
         }
-        index.profiles[pos].updated_at = Some(crate::storage::unix_timestamp_str());
-        store.save_index(index)?;
-        Ok(fetched)
+        store.write_profile_yaml(profile, &self.yaml)?;
+        profile.updated_at = Some(crate::storage::unix_timestamp_str());
+        store.save_index(index)
     }
 }
 
@@ -655,7 +627,63 @@ fn parse_content_disposition_filename(header: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::ProfileStore;
+    use rclash_core::config::{AppPaths, ProfileIndex};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn refresh_applies_to_latest_profile_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths {
+            config_dir: dir.path().join("config"),
+            data_dir: dir.path().join("data"),
+        };
+        let store = ProfileStore::new(paths);
+        let mut index = ProfileIndex::default();
+        let subscription = store
+            .create_subscription_profile(
+                &mut index,
+                "Subscription",
+                "https://example.invalid/sub",
+                "mixed-port: 7890\n",
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        let local = store
+            .create_local_profile(
+                &mut index,
+                "Added during download",
+                "mixed-port: 7891\n",
+            )
+            .unwrap();
+        index.active_profile_id = Some(local.id.clone());
+        store.save_index(&index).unwrap();
+
+        SubscriptionFetchResult {
+            yaml: "mixed-port: 7892\n".into(),
+            userinfo: None,
+            update_interval_mins: None,
+            suggested_name: None,
+            route: FetchRoute::Direct,
+        }
+        .refresh_profile(
+            &store,
+            &mut index,
+            &subscription.id,
+            "https://example.invalid/sub",
+        )
+        .unwrap();
+
+        let saved = store.load_index();
+        assert_eq!(saved.profiles.len(), 2);
+        assert_eq!(saved.active_profile_id.as_deref(), Some(local.id.as_str()));
+        assert_eq!(
+            std::fs::read_to_string(store.profile_file_path(&subscription)).unwrap(),
+            "mixed-port: 7892\n"
+        );
+    }
 
     #[tokio::test]
     async fn probe_returns_proxy_unreachable_when_port_closed() {

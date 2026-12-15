@@ -20,7 +20,7 @@ fn default_runtime_root() -> PathBuf {
     }
 }
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() {
     let mut socket_path = PathBuf::from(DEFAULT_UNIX_SOCKET);
     let mut runtime_root = default_runtime_root();

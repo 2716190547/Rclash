@@ -490,10 +490,23 @@ pub fn service_install_command_for_engine(
 }
 
 pub fn service_sync_core_command(engine: CoreEngine, core_bin: &Path) -> Vec<String> {
-    let installed_core_path = trusted_service_core_path(engine);
+    service_sync_core_slot_command(engine, core_bin, false)
+}
+
+pub fn trusted_core_slot(engine: CoreEngine, alternate: bool) -> PathBuf {
+    if alternate {
+        trusted_service_bin_dir().join("alternate").join(engine.executable_name())
+    } else {
+        trusted_service_core_path(engine)
+    }
+}
+
+pub fn service_sync_core_slot_command(engine: CoreEngine, core_bin: &Path, alternate: bool) -> Vec<String> {
+    let installed_core_path = trusted_core_slot(engine, alternate);
+    let directory = installed_core_path.parent().unwrap().display().to_string();
     #[cfg(target_os = "macos")]
     {
-        let bin_dir = "/Library/Application Support/Rclash/service/bin";
+        let bin_dir = directory.as_str();
         let installed_core = installed_core_path.display().to_string();
         let m_src = sh_single_quote(&core_bin.display().to_string());
         let shell_cmd = [
@@ -520,7 +533,7 @@ pub fn service_sync_core_command(engine: CoreEngine, core_bin: &Path) -> Vec<Str
             "cmd".into(),
             "/C".into(),
             format!(
-                "copy /Y \"{}\" \"{}\"",
+                "if not exist \"{directory}\" mkdir \"{directory}\" & copy /Y \"{}\" \"{}\"",
                 core_bin.display(),
                 installed_core_path.display()
             ),
@@ -535,7 +548,7 @@ pub fn service_sync_core_command(engine: CoreEngine, core_bin: &Path) -> Vec<Str
             "sh".into(),
             "-c".into(),
             format!(
-                "mkdir -p /usr/local/lib/rclash/bin && cp -f {m_src} {installed_core} && chmod 755 {installed_core}"
+                "mkdir -p {directory} && cp -f {m_src} {installed_core} && chmod 755 {installed_core}"
             ),
         ]
     }

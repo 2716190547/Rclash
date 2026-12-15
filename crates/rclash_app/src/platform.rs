@@ -239,40 +239,53 @@ pub fn detect_lan_ip() -> Option<String> {
     Some(ip.to_string())
 }
 
-/// Returns the current process resident set size (RSS) in bytes.
+/// Returns the current process memory footprint in bytes (macOS `phys_footprint` matching
+/// Activity Monitor with RSS fallback; Linux RSS).
 pub fn current_process_rss_bytes() -> u64 {
     #[cfg(target_os = "macos")]
     unsafe {
         #[repr(C)]
-        struct MachTaskBasicInfo {
+        struct TaskVmInfoRev1 {
             virtual_size: u64,
+            region_count: i32,
+            page_size: i32,
             resident_size: u64,
-            resident_size_max: u64,
-            user_time: [u32; 2],
-            system_time: [u32; 2],
-            policy: i32,
-            suspend_count: i32,
+            resident_size_peak: u64,
+            device: u64,
+            device_peak: u64,
+            internal: u64,
+            internal_peak: u64,
+            external: u64,
+            external_peak: u64,
+            reusable: u64,
+            reusable_peak: u64,
+            purgeable_volatile_pmap: u64,
+            purgeable_volatile_resident: u64,
+            purgeable_volatile_virtual: u64,
+            compressed: u64,
+            compressed_peak: u64,
+            compressed_lifetime: u64,
+            phys_footprint: u64,
         }
         extern "C" {
             static mach_task_self_: u32;
             fn task_info(
                 target_task: u32,
                 flavor: u32,
-                task_info_out: *mut MachTaskBasicInfo,
+                task_info_out: *mut TaskVmInfoRev1,
                 task_info_outCnt: *mut u32,
             ) -> i32;
         }
-        const MACH_TASK_BASIC_INFO: u32 = 20;
-        let mut info = std::mem::zeroed::<MachTaskBasicInfo>();
-        let mut count = (std::mem::size_of::<MachTaskBasicInfo>() / std::mem::size_of::<u32>()) as u32;
-        let kr = task_info(
-            mach_task_self_,
-            MACH_TASK_BASIC_INFO,
-            &mut info,
-            &mut count,
-        );
+        const TASK_VM_INFO: u32 = 22;
+        let mut info = std::mem::zeroed::<TaskVmInfoRev1>();
+        let mut count = (std::mem::size_of::<TaskVmInfoRev1>() / std::mem::size_of::<u32>()) as u32;
+        let kr = task_info(mach_task_self_, TASK_VM_INFO, &mut info, &mut count);
         if kr == 0 {
-            info.resident_size
+            if info.phys_footprint > 0 {
+                info.phys_footprint
+            } else {
+                info.resident_size
+            }
         } else {
             0
         }

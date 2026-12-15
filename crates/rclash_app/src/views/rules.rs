@@ -60,7 +60,7 @@ pub fn render_rules(
                 .border_color(theme.hairline())
                 .flex()
                 .items_center()
-                .gap(ui_rem(10.0))
+                .gap(ui_rem(tk::GAP_COMPACT))
                 .text_size(ui_rem(tk::TEXT_SMALL))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text_muted)
@@ -97,9 +97,9 @@ pub fn render_rules(
                 matched_count,
                 move |range: Range<usize>, _window, _cx| {
                     range
-                        .map(|row_ix| {
-                            let orig_ix = indices[row_ix];
-                            let rule = &rules[orig_ix];
+                        .filter_map(|row_ix| {
+                            let orig_ix = *indices.get(row_ix)?;
+                            let rule = rules.get(orig_ix)?;
                             let (p_bg, p_fg) = if rule.proxy.eq_ignore_ascii_case("DIRECT") {
                                 (
                                     theme_clone.route_direct.opacity(0.14),
@@ -116,7 +116,7 @@ pub fn render_rules(
                                     theme_clone.route_proxy,
                                 )
                             };
-                            div()
+                            Some(div()
                                 .w_full()
                                 .h(ui_rem(tk::TABLE_ROW_H))
                                 .px(ui_rem(14.0))
@@ -124,7 +124,7 @@ pub fn render_rules(
                                 .border_color(theme_clone.hairline())
                                 .flex()
                                 .items_center()
-                                .gap(ui_rem(10.0))
+                                .gap(ui_rem(tk::GAP_COMPACT))
                                 .child(
                                     div()
                                         .w(ui_rem(col_idx_w))
@@ -186,7 +186,7 @@ pub fn render_rules(
                                             ),
                                     )
                                 })
-                                .into_any_element()
+                                .into_any_element())
                         })
                         .collect()
                 },
@@ -323,13 +323,13 @@ pub fn render_rules(
         // Top Toolbar
         .child(
             div()
-                .mt(ui_rem(10.0))
-                .mb(ui_rem(10.0))
+                .mt(ui_rem(tk::GAP_TOOLBAR))
+                .mb(ui_rem(tk::GAP_TOOLBAR))
                 .flex()
                 .flex_wrap()
                 .items_center()
                 .justify_between()
-                .gap(ui_rem(10.0))
+                .gap(ui_rem(tk::GAP_COMPACT))
                 .child(
                     div()
                         .flex_1()
@@ -432,7 +432,7 @@ pub fn render_rules(
                 reduce_motion,
                 providers_strip,
             )
-            .gap_bottom(10.0),
+            .gap_bottom(tk::GAP_TOOLBAR),
         )
         // Full-width Rules Table
         .child(rules_list)

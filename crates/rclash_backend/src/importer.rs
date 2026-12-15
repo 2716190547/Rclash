@@ -1,5 +1,5 @@
 use crate::storage::{copy_file_secure, sanitize_slug, unix_timestamp_str, ProfileStore};
-use rclash_core::config::AppPaths;
+use rclash_core::config::{AppPaths, Preferences, DEFAULT_MIXED_PORT};
 use rclash_core::models::{
     LogLevel, Override, OverrideKind, SubscriptionUserinfo,
 };
@@ -17,6 +17,29 @@ pub struct ImportedCoreSettings {
     pub log_level: Option<LogLevel>,
     pub enable_tun_mode: Option<bool>,
     pub enable_system_proxy: Option<bool>,
+}
+
+impl ImportedCoreSettings {
+    pub fn apply_to(&self, prefs: &mut Preferences, had_profiles: bool) {
+        // Only seed the port during initial setup. Other apps may depend on it afterwards.
+        if !had_profiles
+            && !prefs.managed_mode_enabled
+            && prefs.managed_mixed_port == DEFAULT_MIXED_PORT
+        {
+            if let Some(port) = self.mixed_port.filter(|&port| port != 0) {
+                prefs.managed_mixed_port = port;
+            }
+        }
+        if let Some(lan) = self.allow_lan {
+            prefs.managed_allow_lan = lan;
+        }
+        if let Some(ipv6) = self.ipv6 {
+            prefs.managed_ipv6 = ipv6;
+        }
+        if let Some(level) = self.log_level {
+            prefs.managed_log_level = level;
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

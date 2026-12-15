@@ -195,6 +195,19 @@ async fn send_controller_reload(
     .map_err(|_| CoreError::Transport("timed out waiting for controller reload".into()))?
 }
 
+#[cfg(target_os = "macos")]
+fn reclaim_memory() {
+    extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+    }
+    unsafe {
+        let _ = malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn reclaim_memory() {}
+
 /// Cross-platform privileged service daemon supervising `mihomo` for authenticated peers.
 pub struct ServiceDaemon {
     policy: BinaryPolicy,
@@ -227,21 +240,40 @@ impl ServiceDaemon {
         let mut owned_session_id: Option<u64> = None;
 
         while let Ok(Some(frame)) = read_frame(&mut stream).await {
-            let resp = match serde_json::from_slice::<ServiceRequest>(&frame) {
+            let (resp, should_reclaim) = match serde_json::from_slice::<ServiceRequest>(&frame) {
                 Ok(req) => {
-                    self.dispatch_request(req, &peer, &mut owned_session_id)
-                        .await
+                    let should_reclaim = matches!(
+                        req,
+                        ServiceRequest::StartCore { .. }
+                            | ServiceRequest::ReloadConfig { .. }
+                            | ServiceRequest::StopCore
+                    );
+                    (
+                        self.dispatch_request(req, &peer, &mut owned_session_id)
+                            .await,
+                        should_reclaim,
+                    )
                 }
-                Err(e) => ServiceResponse::Error {
-                    code: "BAD_REQUEST".into(),
-                    message: format!("invalid JSON request: {e}"),
-                },
+                Err(e) => (
+                    ServiceResponse::Error {
+                        code: "BAD_REQUEST".into(),
+                        message: format!("invalid JSON request: {e}"),
+                    },
+                    false,
+                ),
             };
 
             let Ok(bytes) = serde_json::to_vec(&resp) else {
                 break;
             };
-            if write_frame(&mut stream, &bytes).await.is_err() {
+            drop(frame);
+            drop(resp);
+            let write_res = write_frame(&mut stream, &bytes).await;
+            drop(bytes);
+            if should_reclaim {
+                reclaim_memory();
+            }
+            if write_res.is_err() {
                 break;
             }
         }
@@ -513,11 +545,19 @@ impl ServiceDaemon {
             }
         };
 
-        if let Some(mut sess) = maybe_session {
-            sess.stop().await;
-            let _ = self
-                .recovery_handler
-                .restore_sysproxy_on_eof(&sess.owner, sess.sysproxy_backup_json.as_deref());
+        let cleaned = {
+            if let Some(mut sess) = maybe_session {
+                sess.stop().await;
+                let _ = self
+                    .recovery_handler
+                    .restore_sysproxy_on_eof(&sess.owner, sess.sysproxy_backup_json.as_deref());
+                true
+            } else {
+                false
+            }
+        };
+        if cleaned {
+            reclaim_memory();
         }
     }
 

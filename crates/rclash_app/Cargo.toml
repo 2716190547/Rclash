@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-mark-ui = { path = "../../vendor/mark-ui", version = "=0.1.0" }
+mark-ui = { path = "../../vendor/mark-ui", version = "=0.1.2" }
 rclash_core = { path = "../rclash_core" }
 rclash_backend = { path = "../rclash_backend" }
 gpui.workspace = true
@@ -28,6 +28,7 @@ muda.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 raw-window-handle = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSLocale", "NSString"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSWindow", "NSView", "NSButton", "NSControl", "NSResponder"] }
 cocoa = "0.26"
 objc = "0.2.7"
@@ -45,6 +46,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 [dev-dependencies]
 tempfile.workspace = true
 rclash_service = { path = "../rclash_service" }
-gpui = { package = "gpui-pre", version = "=0.3.16", default-features = false, features = ["font-kit", "test-support"] }
-gpui-component = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "test-support"] }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", default-features = false, features = ["font-kit", "wayland", "x11", "runtime_shaders", "test-support"] }
+gpui = { workspace = true, features = ["test-support"] }
+gpui-component = { workspace = true, features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["test-support"] }
