@@ -23,9 +23,9 @@ Check your outbound IP, measure latency, and switch nodes from Home. To see why 
 
 | Light · Expanded sidebar | Dark · Collapsed sidebar |
 | :---: | :---: |
-| [![Light · Expanded sidebar](docs/plans/dashboard-visual-refresh/final1120.png)](docs/plans/dashboard-visual-refresh/final1120.png) | [![Dark · Collapsed sidebar](docs/plans/dashboard-visual-refresh/dark-folded.png)](docs/plans/dashboard-visual-refresh/dark-folded.png) |
+| [![Light · Expanded sidebar](docs/screenshots/v0.2.0/home-en-light.png)](docs/screenshots/v0.2.0/home-en-light.png) | [![Dark · Collapsed sidebar](docs/screenshots/v0.2.0/home-en-dark.png)](docs/screenshots/v0.2.0/home-en-dark.png) |
 
-<p align="center"><sub>macOS with sample data. Click either image to enlarge. The Home layout has changed since these screenshots were taken.</sub></p>
+<p align="center"><sub>Rclash v0.2.0 · Home on macOS. Nodes, traffic, and memory readings are sample data. Click either image to enlarge.</sub></p>
 
 ## Download and install
 

@@ -23,9 +23,9 @@
 
 | 浅色 · 展开侧栏 | 深色 · 折叠侧栏 |
 | :---: | :---: |
-| [![浅色 · 展开侧栏](docs/plans/dashboard-visual-refresh/final1120.png)](docs/plans/dashboard-visual-refresh/final1120.png) | [![深色 · 折叠侧栏](docs/plans/dashboard-visual-refresh/dark-folded.png)](docs/plans/dashboard-visual-refresh/dark-folded.png) |
+| [![浅色 · 展开侧栏](docs/screenshots/v0.2.0/home-zh-light.png)](docs/screenshots/v0.2.0/home-zh-light.png) | [![深色 · 折叠侧栏](docs/screenshots/v0.2.0/home-zh-dark.png)](docs/screenshots/v0.2.0/home-zh-dark.png) |
 
-<p align="center"><sub>使用示例数据的 macOS 界面图，点击可查看原图。当前版本的概览布局已有调整。</sub></p>
+<p align="center"><sub>Rclash v0.2.0 · macOS 概览页。图中节点、流量和内存读数均为示例数据。点击图片查看原图。</sub></p>
 
 ## 下载与安装
 
