@@ -1,0 +1,29 @@
+---
+title: 更新日志
+description: Rclash 桌面客户端的公开版本与变更记录。
+---
+import { RELEASE_TAG_URL, RELEASES_URL } from '../../../lib/release';
+
+## v0.2.0 正式版
+
+2026 年 12 月 15 日
+
+- 新版概览集中展示当前出口、节点延迟、实时流量和常用服务的连通状态。
+- 界面支持 12 种语言，默认跟随系统，也可在设置中单独选择。
+- 连接速率按实际采样间隔计算。关闭主窗口时释放临时缓存，托盘和代理服务继续运行。
+
+[下载与安装](../download/) · <a href={RELEASE_TAG_URL}>GitHub 发布详情</a>
+
+## v0.1.2 预发布版
+
+2026 年 12 月 12 日
+
+- macOS、Windows 和 Linux 安装包统一内置 Concord，构建版本为 `b7828ab`。
+- 全新安装默认使用 Concord。升级时保留已保存的内核选择。
+- 需要 Mihomo、meow-rs 或 clash-rs 时，可在设置中下载。
+
+## 早期构建
+
+v0.1.0 的 Windows 构建失败，v0.1.1 构建已取消。这两个版本均未发布。
+
+<a href={RELEASES_URL}>查看全部公开版本</a>

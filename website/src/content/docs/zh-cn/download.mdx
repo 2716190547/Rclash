@@ -1,0 +1,24 @@
+---
+title: 下载与安装
+description: 选择 macOS、Windows 或 Linux 的 Rclash 安装包。
+tableOfContents: false
+---
+import DownloadTable from '../../../components/DownloadTable.astro';
+
+<DownloadTable zh />
+
+历史版本与发行说明见 [GitHub Releases](https://github.com/2716190547/Rclash/releases)。首次使用请准备自己的订阅或配置文件。
+
+| 平台 | 安装方式 |
+| --- | --- |
+| macOS | 适用于 Apple Silicon。打开 DMG，将 `Rclash.app` 拖入「应用程序」文件夹后启动。 |
+| Windows | 适用于 x86_64。将 ZIP 完整解压到独立目录，运行 `rclash_app.exe`，保留同目录的内核与资源文件。 |
+| Linux | 适用于 x86_64。解压 `.tar.gz` 后，在解压目录中运行 `Rclash.AppDir/usr/bin/rclash_app`。 |
+
+:::note
+当前 macOS 安装包尚未经过 Apple 公证，首次启动若提示无法验证开发者，可右键点击 `Rclash.app` 选择**打开**。Windows 程序未签名，尚未接入 Windows 服务宿主。
+:::
+
+## 首次运行
+
+按照[快速上手](../guide/quickstart/)添加配置并启动内核。使用其他内核时，请先阅读[内核与端点](../guide/cores/)。
