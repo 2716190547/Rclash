@@ -2,10 +2,14 @@ use super::*;
 
 impl AppStore {
     pub fn ingest_log_batch(&mut self, batch: Vec<LogEntry>) {
-        if !self.log_paused { self.log_view.take(); }
         for entry in batch {
-            self.log_buffer.push(entry);
+            self.append_log(entry);
         }
+    }
+
+    fn append_log(&mut self, entry: LogEntry) {
+        let view = if self.log_paused { None } else { self.log_view.get_mut() };
+        self.log_buffer.push_filtered(entry, view, self.log_level, &self.log_search);
     }
 
     pub fn push_app_log(&mut self, level: LogLevel, message: impl Into<String>) {
@@ -15,8 +19,7 @@ impl AppStore {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        if !self.log_paused { self.log_view.take(); }
-        self.log_buffer.push(LogEntry {
+        self.append_log(LogEntry {
             level,
             payload,
             timestamp_secs,
@@ -82,12 +85,11 @@ impl AppStore {
         .detach();
     }
 
-    pub fn visible_logs(&self) -> Arc<Vec<Arc<LogEntry>>> {
+    pub fn visible_logs(&self) -> Arc<VecDeque<Arc<LogEntry>>> {
         self.log_view.get_or_init(|| {
             let entries = if self.log_paused {
-                let q = self.log_search.trim().to_ascii_lowercase();
                 self.log_paused_entries.iter()
-                    .filter(|e| q.is_empty() || e.payload.to_ascii_lowercase().contains(&q))
+                    .filter(|e| rclash_core::buffers::matches_log(e, LogLevel::Debug, &self.log_search))
                     .cloned()
                     .collect()
             } else {

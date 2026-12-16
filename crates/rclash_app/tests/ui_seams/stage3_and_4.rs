@@ -211,7 +211,7 @@ fn stage3_high_load_connections_rules_logs_and_custom_theme(cx: &mut TestAppCont
             store.push_app_log(LogLevel::Info, "paused");
             assert!(Arc::ptr_eq(&paused, &store.visible_logs()));
             store.toggle_log_pause(cx);
-            assert_eq!(store.visible_logs().last().unwrap().payload, "paused");
+            assert_eq!(store.visible_logs().back().unwrap().payload, "paused");
             store.set_custom_theme_field(false, "accent", "#3b82f6", cx);
         });
     });

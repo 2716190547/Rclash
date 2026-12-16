@@ -42,7 +42,7 @@ use rclash_core::models::{
 };
 use rclash_core::traits::{CoreBackend, PlatformAdapter};
 use rclash_core::{BackendCapabilities, CoreError};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -255,8 +255,8 @@ pub struct AppStore {
     pub log_level: LogLevel,
     pub log_search: String,
     pub log_paused: bool,
-    log_paused_entries: Vec<Arc<LogEntry>>,
-    log_view: std::cell::OnceCell<Arc<Vec<Arc<LogEntry>>>>,
+    log_paused_entries: VecDeque<Arc<LogEntry>>,
+    log_view: std::cell::OnceCell<Arc<VecDeque<Arc<LogEntry>>>>,
     pub logs_copied_feedback: bool,
     // Stage 4: Managed Profiles, Overrides, Pipeline, Importer
     pub profile_index: ProfileIndex,
@@ -388,7 +388,7 @@ impl AppStore {
             log_level,
             log_search: String::new(),
             log_paused: false,
-            log_paused_entries: Vec::new(),
+            log_paused_entries: VecDeque::new(),
             log_view: Default::default(),
             logs_copied_feedback: false,
             profile_index,

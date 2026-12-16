@@ -29,9 +29,9 @@ pub fn render_logs(
     let reduce_motion = store.preferences.reduce_motion;
     let paused = store.log_paused;
     let copied = store.logs_copied_feedback;
-    let entries = store.visible_logs();
+    let log_store = store_entity.clone();
     let total_buffered = store.log_buffer.len();
-    let count = entries.len();
+    let count = store.visible_logs().len();
     let theme_clone = theme.clone();
 
     let store_pause = store_entity.clone();
@@ -201,8 +201,9 @@ pub fn render_logs(
                     uniform_list(
                         "logs-virtual-list",
                         count,
-                        move |range: Range<usize>, _window, _cx| {
-                            range
+                        move |range: Range<usize>, _window, cx| {
+                            let entries = log_store.read(cx).visible_logs();
+                            range.take_while(|&ix| ix < entries.len())
                                 .map(|ix| {
                                     let entry = &entries[ix];
                                     let (l_bg, l_fg) = match entry.level {

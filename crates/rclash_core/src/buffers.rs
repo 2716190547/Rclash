@@ -84,15 +84,36 @@ impl LogBuffer {
     pub fn new(capacity: usize) -> Self {
         Self {
             capacity: capacity.max(1),
-            items: VecDeque::with_capacity(capacity.max(1)),
+            items: VecDeque::new(),
         }
     }
 
     pub fn push(&mut self, entry: LogEntry) {
+        self.push_filtered(entry, None, LogLevel::Debug, "");
+    }
+
+    pub fn push_filtered(
+        &mut self,
+        entry: LogEntry,
+        mut view: Option<&mut Arc<VecDeque<Arc<LogEntry>>>>,
+        level: LogLevel,
+        query: &str,
+    ) {
         if self.items.len() == self.capacity {
-            self.items.pop_front();
+            let oldest = self.items.pop_front().unwrap();
+            if let Some(rows) = view.as_deref_mut() {
+                if rows.front().is_some_and(|row| Arc::ptr_eq(row, &oldest)) {
+                    Arc::make_mut(rows).pop_front();
+                }
+            }
         }
-        self.items.push_back(Arc::new(entry));
+        let entry = Arc::new(entry);
+        if let Some(rows) = view {
+            if matches_log(&entry, level, query) {
+                Arc::make_mut(rows).push_back(entry.clone());
+            }
+        }
+        self.items.push_back(entry);
     }
 
     pub fn len(&self) -> usize {
@@ -112,25 +133,15 @@ impl LogBuffer {
         self.items.shrink_to_fit();
     }
 
-    pub fn filtered(&self, level: LogLevel, query: &str) -> Vec<Arc<LogEntry>> {
-        let q = query.trim().to_ascii_lowercase();
-        let rank = |l: LogLevel| -> u8 {
-            match l {
-                LogLevel::Silent => 0,
-                LogLevel::Error => 1,
-                LogLevel::Warning => 2,
-                LogLevel::Info => 3,
-                LogLevel::Debug => 4,
-            }
-        };
-        let max_rank = rank(level);
-        self.items
-            .iter()
-            .filter(|entry| rank(entry.level) <= max_rank)
-            .filter(|entry| q.is_empty() || entry.payload.to_ascii_lowercase().contains(&q))
-            .cloned()
-            .collect()
+    pub fn filtered(&self, level: LogLevel, query: &str) -> VecDeque<Arc<LogEntry>> {
+        self.items.iter().filter(|e| matches_log(e, level, query)).cloned().collect()
     }
+}
+
+pub fn matches_log(entry: &LogEntry, level: LogLevel, query: &str) -> bool {
+    let query = query.trim().as_bytes();
+    entry.level <= level && (query.is_empty() || entry.payload.as_bytes()
+        .windows(query.len()).any(|part| part.eq_ignore_ascii_case(query)))
 }
 
 /// Redacts bearer tokens, URL query secrets, basic-auth URLs, and password fields before logging or copying.
@@ -241,6 +252,22 @@ mod tests {
             });
         }
         assert_eq!(logs.len(), LOG_BUFFER_CAP);
+    }
+
+    #[test]
+    fn incremental_log_view_matches_full_filter_across_evictions() {
+        let mut logs = LogBuffer::new(3);
+        let mut view = Arc::new(VecDeque::new());
+        for (i, payload) in ["hello", "SKIP", "Hello", "HELLO", "skip", "skip", "skip"].iter().enumerate() {
+            let entry = LogEntry {
+                level: if i == 2 { LogLevel::Debug } else { LogLevel::Info },
+                payload: payload.to_string(),
+                timestamp_secs: i as u64,
+            };
+            logs.push_filtered(entry, Some(&mut view), LogLevel::Info, " HeL ");
+            assert_eq!(*view, logs.filtered(LogLevel::Info, "hel"));
+        }
+        assert!(view.is_empty());
     }
 
     #[test]
