@@ -248,14 +248,19 @@ pub fn throttle_connections_stream(
 pub fn batch_logs_stream(
     upstream: BoxStream<'static, Result<LogEntry, CoreError>>,
 ) -> BoxStream<'static, Result<Vec<LogEntry>, CoreError>> {
-    stream::unfold(Some(Ok(upstream.fuse())), |state| async move {
-        let mut upstream = match state? {
-            Ok(stream) => stream,
-            Err(error) => return Some((Err(error), None)),
+    stream::unfold((Some(upstream), None), |(upstream, pending_error)| async move {
+        let mut upstream = upstream?;
+        let first = match pending_error {
+            Some(error) => Err(error),
+            None => upstream.next().await?,
         };
-        let mut batch = match upstream.next().await? {
-            Ok(first) => vec![first],
-            Err(error) => return Some((Err(error), None)),
+        let mut batch = match first {
+            Ok(entry) => vec![entry],
+            Err(error) => {
+                // A malformed frame does not close the underlying WebSocket.
+                let resume = matches!(error, CoreError::Serialization(_)).then_some(upstream);
+                return Some((Err(error), (resume, None)));
+            }
         };
         let timer = tokio::time::sleep(Duration::from_millis(LOGS_THROTTLE_MS));
         tokio::pin!(timer);
@@ -265,13 +270,13 @@ pub fn batch_logs_stream(
                 _ = &mut timer => break,
                 item = upstream.next() => match item {
                     Some(Ok(entry)) => batch.push(entry),
-                    // Deliver all buffered entries before reporting the terminal error.
-                    Some(Err(error)) => return Some((Ok(batch), Some(Err(error)))),
-                    None => return Some((Ok(batch), None)),
+                    // Deliver all buffered entries before reporting the error.
+                    Some(Err(error)) => return Some((Ok(batch), (Some(upstream), Some(error)))),
+                    None => return Some((Ok(batch), (None, None))),
                 },
             }
         }
-        Some((Ok(batch), Some(Ok(upstream))))
+        Some((Ok(batch), (Some(upstream), None)))
     }).boxed()
 }
 
@@ -376,6 +381,21 @@ mod tests {
         assert_eq!(last.len(), 1);
         assert_eq!(last[0].timestamp_secs, MAX_LOG_BATCH_ITEMS as u64);
         assert!(matches!(batches.next().await, Some(Err(CoreError::Unauthorized))));
+        assert!(batches.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn malformed_logs_report_errors_without_ending_the_subscription() {
+        let invalid = || Err(CoreError::Serialization("bad frame".into()));
+        let log = |time| Ok(LogEntry { timestamp_secs: time, ..Default::default() });
+        let input = stream::iter([invalid(), log(1), invalid(), log(2)]);
+        let mut batches = batch_logs_stream(input.boxed());
+        for time in [1, 2] {
+            assert!(matches!(batches.next().await, Some(Err(CoreError::Serialization(_)))));
+            let batch = batches.next().await.unwrap().unwrap();
+            assert_eq!(batch.len(), 1);
+            assert_eq!(batch[0].timestamp_secs, time);
+        }
         assert!(batches.next().await.is_none());
     }
 
