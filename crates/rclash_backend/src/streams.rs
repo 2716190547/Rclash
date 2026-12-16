@@ -16,11 +16,36 @@ pub const SEARCH_DEBOUNCE_MS: u64 = 120;
 pub const MAX_CLOSED_CONNECTIONS: usize = 2_000;
 pub const MAX_LOG_BATCH_ITEMS: usize = 256;
 
+#[derive(Debug)]
+struct ActiveConnection {
+    row: Arc<ConnectionRow>,
+    seen: bool,
+}
+
+/// Only changes to displayed rows require another filter and sort pass.
+#[derive(Debug, Clone, Copy)]
+pub enum ConnectionChanges {
+    Unchanged,
+    ActiveOnly,
+    ActiveAndClosed,
+}
+
+impl ConnectionChanges {
+    pub fn affects(self, status: ConnectionStatusFilter) -> bool {
+        match self {
+            Self::Unchanged => false,
+            Self::ActiveOnly => status != ConnectionStatusFilter::Closed,
+            Self::ActiveAndClosed => true,
+        }
+    }
+}
+
 /// Tracks active and recently closed connections with per-connection speed calculation.
 #[derive(Debug, Default)]
 pub struct ConnectionsTracker {
     last_sample: Option<Instant>,
-    active: HashMap<String, Arc<ConnectionRow>>,
+    active: HashMap<Box<str>, ActiveConnection>,
+    generation: bool,
     closed: VecDeque<Arc<ConnectionRow>>,
     pub upload_total: u64,
     pub download_total: u64,
@@ -44,11 +69,7 @@ impl ConnectionsTracker {
     }
 
     pub fn clear(&mut self) {
-        self.last_sample = None;
-        self.active.clear();
-        self.closed.clear();
-        self.upload_total = 0;
-        self.download_total = 0;
+        *self = Self::default();
     }
 
     /// Releases transient active/closed connection buffers while preserving cumulative totals.
@@ -60,11 +81,11 @@ impl ConnectionsTracker {
         }
     }
 
-    pub fn ingest(&mut self, snap: ConnectionSnapshot, now_secs: u64) {
-        self.ingest_at(snap, now_secs, Instant::now());
+    pub fn ingest(&mut self, snap: ConnectionSnapshot, now_secs: u64) -> ConnectionChanges {
+        self.ingest_at(snap, now_secs, Instant::now())
     }
 
-    fn ingest_at(&mut self, snap: ConnectionSnapshot, now_secs: u64, now: Instant) {
+    fn ingest_at(&mut self, snap: ConnectionSnapshot, now_secs: u64, now: Instant) -> ConnectionChanges {
         let elapsed = self.last_sample.replace(now)
             .map(|prev| now.saturating_duration_since(prev).as_secs_f64())
             .unwrap_or_default();
@@ -74,29 +95,53 @@ impl ConnectionsTracker {
         self.upload_total = snap.upload_total;
         self.download_total = snap.download_total;
 
-        let mut next_active = HashMap::with_capacity(snap.connections.len());
+        // Each survivor flips its bit once. If all IDs survive, there is no sweep.
+        self.generation = !self.generation;
+        let seen = self.generation;
+        let mut missing = self.active.len();
+        let mut changes = ConnectionChanges::Unchanged;
+        self.active.reserve(snap.connections.len().saturating_sub(missing));
         for record in snap.connections {
-            let (id, row) = match self.active.remove_entry(&record.id) {
-                Some((id, mut previous)) => {
-                    let up = rate(record.upload.saturating_sub(previous.record.upload));
-                    let down = rate(record.download.saturating_sub(previous.record.download));
-                    if let Some(row) = Arc::get_mut(&mut previous) {
-                        row.record = record;
-                        row.upload_speed = up;
-                        row.download_speed = down;
-                    } else if previous.upload_speed != up || previous.download_speed != down
-                        || previous.record != record
-                    {
-                        previous = active_row(record, up, down);
-                    }
-                    (id, previous)
-                }
-                None => (record.id.clone(), active_row(record, 0, 0)),
+            let Some(entry) = self.active.get_mut(record.id.as_str()) else {
+                let id = Box::from(record.id.as_str());
+                self.active.insert(id, ActiveConnection { row: active_row(record, 0, 0), seen });
+                changes = ConnectionChanges::ActiveOnly;
+                continue;
             };
-            next_active.insert(id, row);
+            let previous = &mut entry.row;
+            let (up, down) = if entry.seen == seen {
+                // Duplicate ID in one frame. Preserve last-record-wins with no rate baseline.
+                (0, 0)
+            } else {
+                missing -= 1;
+                entry.seen = seen;
+                (
+                    rate(record.upload.saturating_sub(previous.record.upload)),
+                    rate(record.download.saturating_sub(previous.record.download)),
+                )
+            };
+            if previous.upload_speed == up && previous.download_speed == down
+                && previous.record == record
+            {
+                continue;
+            }
+            changes = ConnectionChanges::ActiveOnly;
+            if let Some(row) = Arc::get_mut(previous) {
+                row.record = record;
+                row.upload_speed = up;
+                row.download_speed = down;
+            } else {
+                *previous = active_row(record, up, down);
+            }
         }
 
-        for (_, mut old) in self.active.drain() {
+        if missing == 0 {
+            return changes;
+        }
+        // Rows beyond the history limit can be dropped without cloning shared records.
+        let removed = self.active.extract_if(|_, entry| entry.seen != seen);
+        for (_, entry) in removed.skip(missing.saturating_sub(MAX_CLOSED_CONNECTIONS)) {
+            let mut old = entry.row;
             let row = Arc::make_mut(&mut old);
             row.active = false;
             row.upload_speed = 0;
@@ -107,15 +152,19 @@ impl ConnectionsTracker {
             }
             self.closed.push_back(old);
         }
-        self.active = next_active;
+        if self.active.capacity() > self.active.len().max(64) * 4 {
+            self.active.shrink_to_fit();
+        }
+        ConnectionChanges::ActiveAndClosed
     }
 
     /// Snapshot only row handles. The tracker remains free to process the next sample.
     pub fn rows_for_status(&self, status: ConnectionStatusFilter) -> Vec<Arc<ConnectionRow>> {
+        let active = self.active.values().map(|entry| &entry.row);
         match status {
-            ConnectionStatusFilter::Active => self.active.values().cloned().collect(),
+            ConnectionStatusFilter::Active => active.cloned().collect(),
             ConnectionStatusFilter::Closed => self.closed.iter().cloned().collect(),
-            ConnectionStatusFilter::All => self.active.values().chain(&self.closed).cloned().collect(),
+            ConnectionStatusFilter::All => active.chain(&self.closed).cloned().collect(),
         }
     }
 
@@ -322,7 +371,7 @@ mod tests {
         let record = ConnectionRecord { rule: "Example".into(), ..Default::default() };
         tracker.ingest(ConnectionSnapshot { connections: vec![record], ..Default::default() }, 10);
         let rows = tracker.filter_and_sort(ConnectionStatusFilter::All, "AMP", &[]);
-        assert!(Arc::ptr_eq(&rows[0], &tracker.active[""]));
+        assert!(Arc::ptr_eq(&rows[0], &tracker.active[""].row));
         tracker.ingest(ConnectionSnapshot::default(), 11);
         assert!(rows[0].active);
         assert_eq!(tracker.closed[0].closed_at_secs, Some(11));
@@ -338,10 +387,70 @@ mod tests {
         tracker.ingest(sample("first"), 1);
         let rows = tracker.rows_for_status(ConnectionStatusFilter::Active);
         tracker.ingest(sample("first"), 2);
-        assert!(Arc::ptr_eq(&rows[0], &tracker.active[""]));
+        assert!(Arc::ptr_eq(&rows[0], &tracker.active[""].row));
         tracker.ingest(sample("next"), 3);
         assert_eq!(rows[0].record.rule, "first");
-        assert_eq!(tracker.active[""].record.rule, "next");
+        assert_eq!(tracker.active[""].row.record.rule, "next");
+    }
+
+    #[test]
+    fn only_changed_statuses_need_new_rows() {
+        use ConnectionStatusFilter::{Active, All, Closed};
+        let mut tracker = ConnectionsTracker::new();
+        let start = Instant::now();
+        let mut sample = |seconds, bytes, total| {
+            tracker.ingest_at(ConnectionSnapshot {
+                download_total: total,
+                connections: vec![ConnectionRecord { download: bytes, ..Default::default() }],
+                ..Default::default()
+            }, seconds, start + Duration::from_secs(seconds))
+        };
+        assert!(sample(0, 0, 0).affects(Active));
+        assert!(!sample(1, 0, 10).affects(All));
+        let traffic = sample(2, 10, 20);
+        assert!(traffic.affects(Active));
+        assert!(!traffic.affects(Closed));
+        assert!(sample(3, 10, 20).affects(All)); // speed returns to zero
+        assert!(!sample(4, 10, 20).affects(All));
+        let closed = tracker.ingest(ConnectionSnapshot::default(), 5);
+        assert!(closed.affects(Active) && closed.affects(Closed));
+        assert!(!tracker.ingest(ConnectionSnapshot::default(), 6).affects(All));
+        assert_eq!(tracker.closed_count(), 1);
+    }
+
+    #[test]
+    fn duplicate_ids_do_not_hide_closed_connections() {
+        let mut tracker = ConnectionsTracker::new();
+        let sample = |records: &[(&str, u64)]| ConnectionSnapshot {
+            connections: records.iter().map(|&(id, upload)| ConnectionRecord {
+                id: id.into(), upload, ..Default::default()
+            }).collect(),
+            ..Default::default()
+        };
+        tracker.ingest(sample(&[("a", 1), ("b", 2)]), 1);
+        tracker.ingest(sample(&[("a", 3), ("a", 4), ("c", 5)]), 2);
+        assert_eq!(tracker.active_count(), 2);
+        assert_eq!(tracker.active["a"].row.record.upload, 4);
+        assert_eq!(tracker.active["a"].row.upload_speed, 0);
+        assert_eq!(tracker.closed[0].record.id, "b");
+        tracker.ingest(sample(&[("c", 5)]), 3);
+        assert_eq!(tracker.closed[1].record.id, "a");
+    }
+
+    #[test]
+    fn mass_close_caps_history_and_releases_the_active_table() {
+        let mut tracker = ConnectionsTracker::new();
+        tracker.ingest(ConnectionSnapshot {
+            connections: (0..MAX_CLOSED_CONNECTIONS + 100).map(|id| ConnectionRecord {
+                id: id.to_string(), ..Default::default()
+            }).collect(),
+            ..Default::default()
+        }, 1);
+        let snapshot = tracker.rows_for_status(ConnectionStatusFilter::Active);
+        tracker.ingest(ConnectionSnapshot::default(), 2);
+        assert_eq!(tracker.closed_count(), MAX_CLOSED_CONNECTIONS);
+        assert_eq!(tracker.active.capacity(), 0);
+        assert!(snapshot.iter().all(|row| row.active));
     }
 
     #[test]
@@ -354,7 +463,7 @@ mod tests {
                 ..Default::default()
             };
             tracker.ingest_at(snap, ms / 1000, start + Duration::from_millis(ms));
-            assert_eq!(tracker.active[""].download_speed, expected);
+            assert_eq!(tracker.active[""].row.download_speed, expected);
         }
     }
 
