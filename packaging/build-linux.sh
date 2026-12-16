@@ -5,12 +5,14 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${ROOT_DIR}/dist/linux"
 APP_DIR="${DIST_DIR}/Rclash.AppDir"
 DRY_RUN=false
+TAR_ONLY=false
 CARGO_PROFILE="release"
 REBUILD_CONCORD=false
 
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=true ;;
+    --tar-only) TAR_ONLY=true ;;
     --fast) CARGO_PROFILE="release-local" ;;
     --rebuild-concord) REBUILD_CONCORD=true ;;
   esac
@@ -67,6 +69,42 @@ fi
 
 if [[ "$DRY_RUN" == "false" ]]; then
   tar -C "${DIST_DIR}" -czf "${DIST_DIR}/Rclash-linux-x86_64.tar.gz" "Rclash.AppDir"
+fi
+
+if [[ "$DRY_RUN" == "false" && "$TAR_ONLY" == "false" ]]; then
+  if ! command -v dpkg-shlibdeps >/dev/null || ! command -v dpkg-deb >/dev/null; then
+    echo "Install dpkg-dev to build the DEB, or use --tar-only." >&2
+    exit 1
+  fi
+  DEB_DIR="$(mktemp -d "${DIST_DIR}/deb.XXXXXXXX")"
+  trap 'rm -rf "$DEB_DIR"' EXIT
+  cd "$DEB_DIR"
+  mkdir -p debian pkg/DEBIAN pkg/usr/bin pkg/usr/lib/rclash
+  # Keep helpers and the sidecar next to the real executable, off the global PATH.
+  cp -a "${APP_DIR}/usr/bin/." pkg/usr/lib/rclash/
+  cp -a "${APP_DIR}/usr/share" pkg/usr/
+  ln -s ../lib/rclash/rclash_app pkg/usr/bin/rclash_app
+  ln -s ../../share/rclash/geodb pkg/usr/lib/rclash/geodb
+
+  # Resolve versioned dependencies from all shipped executables on the build host.
+  cat > debian/control <<'EOF'
+Source: rclash
+
+Package: rclash
+Architecture: amd64
+Section: net
+Priority: optional
+Maintainer: Rclash <2716190547@users.noreply.github.com>
+Description: Desktop proxy client built with Rust and GPUI
+EOF
+  deps="$(dpkg-shlibdeps -O pkg/usr/lib/rclash/rclash_* pkg/usr/lib/rclash/sidecar/concord)"
+  version="$("${ROOT_DIR}/scripts/version.sh")"
+  {
+    sed -n '/^Package:/,$p' debian/control
+    echo "Version: $version"
+    echo "Depends: ${deps#shlibs:Depends=}, libvulkan1"
+  } > pkg/DEBIAN/control
+  dpkg-deb --root-owner-group -Zxz --build pkg "${DIST_DIR}/Rclash-linux-x86_64.deb"
 fi
 
 echo "[Rclash Linux] Staged bundle at ${APP_DIR}"

@@ -33,9 +33,11 @@
 
 | 平台 | 安装包 | 使用方法 |
 | --- | --- | --- |
-| macOS · Apple Silicon | `macos-arm64.dmg` | 打开 DMG，把 Rclash 拖入「应用程序」。应用使用 ad-hoc 签名，尚未公证。 |
-| Windows · x86_64 | `windows-x86_64.zip` | 完整解压后运行 `rclash_app.exe`。程序未签名，暂不支持 Windows 服务宿主。 |
-| Linux · x86_64 | `linux-x86_64.tar.gz` | 解压后运行 `Rclash.AppDir/usr/bin/rclash_app`。 |
+| macOS · Apple Silicon | `macos-arm64.dmg`、`macos-arm64.zip` | 打开 DMG 或解压 ZIP，将 `Rclash.app` 拖入「应用程序」。应用使用 ad-hoc 签名，尚未公证。 |
+| Windows · x86_64 | `windows-x86_64-setup.exe`、`windows-x86_64.zip` | 运行安装器后从开始菜单启动，或完整解压 ZIP 后运行 `rclash_app.exe`。程序未签名，暂不支持 Windows 服务宿主。 |
+| Linux · x86_64 | `linux-x86_64.deb`、`linux-x86_64.tar.gz` | Debian / Ubuntu 可用 `sudo apt install ./Rclash-*.deb` 安装。也可解压 tar.gz 后运行 `Rclash.AppDir/usr/bin/rclash_app`。 |
+
+可用格式以所选版本的附件为准。v0.2.0 提供 macOS DMG、Windows 安装器和 ZIP、Linux tar.gz。
 
 App 默认跟随系统语言，支持 12 种界面语言，也可以在「设置 → 界面语言」中单独选择。外观可跟随系统或固定为浅色、深色。
 
@@ -74,6 +76,8 @@ Rust 和 GPUI 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 | macOS | Windows (PowerShell) | Linux |
 | --- | --- | --- |
 | `./packaging/build-macos.sh` | `./packaging/build-windows.ps1` | `./packaging/build-linux.sh` |
+
+Windows 安装器需要 NSIS 3，Linux DEB 需要 `dpkg-dev`。仅生成压缩包时，三个平台分别传入 `--no-dmg`、`-ZipOnly`、`--tar-only`。
 
 本机 macOS 更新使用 `./packaging/build-macos.sh --install --no-dmg`。发布前同步 `Cargo.toml` 的工作区版本、`Cargo.lock` 和 [CHANGELOG.md](CHANGELOG.md)。手动运行 Desktop release 只构建安装包。推送与清单匹配的新 `vX.Y.Z` 标签后，三平台构建全部成功才会发布正式版及 SHA-256 校验值。已发布标签不重用。
 

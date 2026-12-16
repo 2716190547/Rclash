@@ -6,10 +6,20 @@ import { RELEASE_API_URL, RELEASE_ASSETS, RELEASE_TAG, RELEASE_TAG_URL, RELEASES
 const { zh = false } = Astro.props;
 
 const rows = [
-	{ key: 'macos-dmg', platform: 'macOS (Apple Silicon)', arch: 'arm64', label: '.dmg', re: /macos-arm64\.dmg$/ },
-	{ key: 'win-zip', platform: 'Windows', arch: 'x86_64', label: '.zip', re: /windows-x86_64\.zip$/ },
-	{ key: 'linux-tar', platform: 'Linux', arch: 'x86_64', label: '.tar.gz', re: /linux-x86_64\.tar\.gz$/ },
+	{ platform: 'macOS (Apple Silicon)', arch: 'arm64', packages: [
+		{ key: 'macos-dmg', label: '.dmg', suffix: '-macos-arm64.dmg' },
+		{ key: 'macos-zip', label: '.zip', suffix: '-macos-arm64.zip' },
+	] },
+	{ platform: 'Windows', arch: 'x86_64', packages: [
+		{ key: 'win-setup', label: 'setup.exe', suffix: '-windows-x86_64-setup.exe' },
+		{ key: 'win-zip', label: '.zip', suffix: '-windows-x86_64.zip' },
+	] },
+	{ platform: 'Linux', arch: 'x86_64', packages: [
+		{ key: 'linux-tar', label: '.tar.gz', suffix: '-linux-x86_64.tar.gz' },
+		{ key: 'linux-deb', label: '.deb', suffix: '-linux-x86_64.deb' },
+	] },
 ];
+const fallback: Partial<Record<string, string>> = RELEASE_ASSETS;
 ---
 
 <div class="rc-dl-box not-content">
@@ -50,14 +60,18 @@ const rows = [
 					<td>{row.platform}</td>
 					<td><span class="rc-dl-arch">{row.arch}</span></td>
 					<td class="rc-dl-col-action">
-						<a
-							class="rc-dl-link"
-							data-key={row.key}
-							data-re={row.re.source}
-							href={RELEASE_ASSETS[row.key as keyof typeof RELEASE_ASSETS]}
-						>
-							{row.label}
-						</a>
+						<div class="rc-dl-packages">
+							{row.packages.map((pkg) => (
+								<a
+									class="rc-dl-link"
+									data-key={pkg.key}
+									data-suffix={pkg.suffix}
+									href={fallback[pkg.key]}
+								>
+									{pkg.label}
+								</a>
+							))}
+						</div>
 					</td>
 				</tr>
 			))}
@@ -240,6 +254,17 @@ const rows = [
 		color: var(--sl-color-gray-3);
 	}
 
+	.rc-dl-packages {
+		display: flex;
+		justify-content: flex-end;
+		flex-wrap: wrap;
+		gap: 0.375rem;
+	}
+
+	.rc-dl-link:not([href]) {
+		display: none;
+	}
+
 	.rc-dl-link {
 		display: inline-flex;
 		align-items: center;
@@ -261,47 +286,36 @@ const rows = [
 	}
 </style>
 
-<script define:vars={{ zh, defaultAssets: RELEASE_ASSETS, releasesUrl: RELEASES_URL, releaseApiUrl: RELEASE_API_URL }}>
-	const detectKey = () => {
-		const ua = navigator.userAgent || '';
-		const plat = navigator.platform || '';
-		if (/Win/i.test(plat) || /Windows/i.test(ua)) {
-			return { key: 'win-zip', label: 'Windows x86_64 · .zip', btn: zh ? '下载 Windows (.zip)' : 'Download for Windows (.zip)' };
-		}
-		if (/Linux/i.test(plat) && !/Android/i.test(ua)) {
-			return { key: 'linux-tar', label: 'Linux x86_64 · .tar.gz', btn: zh ? '下载 Linux (.tar.gz)' : 'Download for Linux (.tar.gz)' };
-		}
-		return { key: 'macos-dmg', label: 'macOS (Apple Silicon) · .dmg', btn: zh ? '下载 macOS (.dmg)' : 'Download for macOS (.dmg)' };
+<script define:vars={{ zh, releasesUrl: RELEASES_URL, releaseApiUrl: RELEASE_API_URL }}>
+	const ua = navigator.userAgent || '';
+	const plat = navigator.platform || '';
+	const system = /Win/i.test(plat) || /Windows/i.test(ua) ? 'Windows'
+		: /Linux/i.test(plat) && !/Android/i.test(ua) ? 'Linux' : 'macOS';
+	const links = [...document.querySelectorAll('.rc-dl-link')];
+	const recommend = () => {
+		const key = system === 'Windows' ? 'win-' : system.toLowerCase() + '-';
+		const link = links.find((a) => a.dataset.key.startsWith(key) && a.hasAttribute('href'));
+		if (!link) return;
+		const format = link.textContent.trim();
+		const label = system === 'macOS' ? 'macOS (Apple Silicon)' : system + ' x86_64';
+		document.getElementById('rc-rec-os').textContent = label + ' · ' + format;
+		const btn = document.getElementById('rc-rec-btn');
+		btn.textContent = (zh ? '下载 ' : 'Download for ') + system + ' (' + format + ')';
+		btn.href = link.href;
 	};
-
-	const rec = detectKey();
-	const osEl = document.getElementById('rc-rec-os');
-	const btnEl = document.getElementById('rc-rec-btn');
-	const shaEl = document.getElementById('rc-sha-btn');
-	if (osEl) osEl.textContent = rec.label;
-	if (btnEl) {
-		btnEl.textContent = rec.btn;
-		if (btnEl instanceof HTMLAnchorElement && defaultAssets[rec.key]) {
-			btnEl.href = defaultAssets[rec.key];
-		}
-	}
+	recommend();
 
 	const applyLatestRelease = (rel) => {
-		if (!rel) return;
-		document.querySelectorAll('.rc-dl-link').forEach((a) => {
-			const re = new RegExp(a.dataset.re || '');
-			const asset = rel.assets?.find((x) => re.test(x.name));
-			if (asset) {
-				a.href = asset.browser_download_url;
-				if (a.dataset.key === rec.key && btnEl instanceof HTMLAnchorElement) {
-					btnEl.href = asset.browser_download_url;
-				}
-			}
+		if (!Array.isArray(rel?.assets)) return;
+		const shaAsset = rel.assets.find((x) => x.name === 'SHA256SUMS');
+		const files = links.map((a) => rel.assets.find((x) => x.name.endsWith(a.dataset.suffix)));
+		// Keep the complete fallback release if a new upload is still in progress.
+		if (!shaAsset || links.some((a, i) => a.hasAttribute('href') && !files[i])) return;
+		links.forEach((a, i) => {
+			if (files[i]) a.href = files[i].browser_download_url;
 		});
-		const shaAsset = rel.assets?.find((x) => x.name === 'SHA256SUMS');
-		if (shaAsset && shaEl instanceof HTMLAnchorElement) {
-			shaEl.href = shaAsset.browser_download_url;
-		}
+		recommend();
+		document.getElementById('rc-sha-btn').href = shaAsset.browser_download_url;
 		const v = document.getElementById('rc-version');
 		if (v && rel.tag_name) {
 			v.textContent = rel.tag_name;

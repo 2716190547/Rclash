@@ -11,9 +11,9 @@ import DownloadTable from '../../../components/DownloadTable.astro';
 
 | 平台 | 安装方式 |
 | --- | --- |
-| macOS | 适用于 Apple Silicon。打开 DMG，将 `Rclash.app` 拖入「应用程序」文件夹后启动。 |
-| Windows | 适用于 x86_64。将 ZIP 完整解压到独立目录，运行 `rclash_app.exe`，保留同目录的内核与资源文件。 |
-| Linux | 适用于 x86_64。解压 `.tar.gz` 后，在解压目录中运行 `Rclash.AppDir/usr/bin/rclash_app`。 |
+| macOS | 适用于 Apple Silicon。打开 DMG 或解压 ZIP，将 `Rclash.app` 拖入「应用程序」文件夹后启动。 |
+| Windows | 适用于 x86_64。若有 `setup.exe`，运行安装器后从开始菜单启动。使用 ZIP 时请完整解压到独立目录，再运行其中的 `rclash_app.exe`。 |
+| Linux | 适用于 x86_64。若提供 DEB，Debian / Ubuntu 用户可用 `sudo apt install ./Rclash-*.deb` 安装。也可解压 `.tar.gz` 后运行 `Rclash.AppDir/usr/bin/rclash_app`。 |
 
 :::note
 当前 macOS 安装包尚未经过 Apple 公证，首次启动若提示无法验证开发者，可右键点击 `Rclash.app` 选择**打开**。Windows 程序未签名，尚未接入 Windows 服务宿主。

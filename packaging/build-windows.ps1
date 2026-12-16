@@ -1,6 +1,7 @@
 param(
     [switch]$DryRun,
     [switch]$Fast,
+    [switch]$ZipOnly,
     [switch]$SkipConcord,
     [switch]$RebuildConcord
 )
@@ -106,7 +107,25 @@ if (-not $DryRun) {
     $ZipPath = Join-Path $DistDir "Rclash-windows-x86_64.zip"
     if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
     Compress-Archive -Path "$StageDir\*" -DestinationPath $ZipPath
-    Get-FileHash $ZipPath -Algorithm SHA256 | Format-List | Out-File (Join-Path $DistDir "SHA256SUMS.txt")
+    $Packages = @($ZipPath)
+    if (-not $ZipOnly) {
+        $MakeNSIS = Get-Command makensis.exe -ErrorAction SilentlyContinue
+        if (-not $MakeNSIS) {
+            $MakeNSIS = Get-Command "${env:ProgramFiles(x86)}\NSIS\makensis.exe" -ErrorAction SilentlyContinue
+        }
+        if (-not $MakeNSIS) { throw "Install NSIS 3 (choco install nsis) or use -ZipOnly." }
+        $Metadata = cargo metadata --locked --format-version 1 --no-deps --manifest-path (Join-Path $RootDir "Cargo.toml") | ConvertFrom-Json
+        $Version = ($Metadata.packages | Where-Object name -eq "rclash_app").version
+        if (-not $Version) { throw "Cannot read rclash_app version" }
+        $SetupPath = Join-Path $DistDir "Rclash-windows-x86_64-setup.exe"
+        & $MakeNSIS.Source "/DVERSION=$Version" "/DSTAGE_DIR=$StageDir" "/DOUT_PATH=$SetupPath" `
+            (Join-Path $RootDir "packaging\windows\rclash.nsi")
+        if ($LASTEXITCODE -ne 0) { throw "NSIS installer build failed" }
+        $Packages += $SetupPath
+    }
+    Get-FileHash -Path $Packages -Algorithm SHA256 | ForEach-Object {
+        "$($_.Hash.ToLowerInvariant())  $(Split-Path -Leaf $_.Path)"
+    } | Set-Content -Encoding ASCII (Join-Path $DistDir "SHA256SUMS.txt")
 }
 
 Write-Host "[Rclash Windows] Staged bundle at $StageDir"

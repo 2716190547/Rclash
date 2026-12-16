@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Rclash
-Comment=Cross-platform native Mihomo proxy client
+Comment=Desktop proxy client built with Rust and GPUI
 Exec=rclash_app
 Icon=rclash
 Terminal=false

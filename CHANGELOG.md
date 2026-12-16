@@ -16,7 +16,7 @@ Rclash 首个正式版，支持 macOS（Apple Silicon）、Windows（x86_64）�
 下载对应平台的安装包，使用同页的 `SHA256SUMS` 核对文件。首次使用请自备订阅链接或 Clash YAML 配置。升级会保留已保存的内核和语言选择。
 
 - **macOS** 使用 ad-hoc 签名，尚未公证。
-- **Windows** 安装包未签名，尚未接入 Windows 服务宿主。
+- **Windows** 运行 `Rclash-v0.2.0-windows-x86_64-setup.exe` 安装后从开始菜单启动，或完整解压 ZIP 后运行 `rclash_app.exe`。安装包未签名，尚未接入 Windows 服务宿主。
 - **Linux** 解压后运行 `Rclash.AppDir/usr/bin/rclash_app`。
 
 仅内置 [Concord b7828ab](https://github.com/concord-net/concord/tree/b7828ab388e230a3cb85219d937a35a52be93cb7)。需要其他内核时可在设置中下载。发布包不含 GeoDB，使用地理分流规则时请按配置要求补齐数据文件。

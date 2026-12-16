@@ -33,9 +33,11 @@ Get the package for your platform from [GitHub Releases](https://github.com/2716
 
 | Platform | File ending | Installation |
 | --- | --- | --- |
-| macOS · Apple Silicon | `macos-arm64.dmg` | Open the DMG and drag Rclash into Applications. The app has an ad-hoc signature and has not been notarized. |
-| Windows · x86_64 | `windows-x86_64.zip` | Extract the entire archive and run `rclash_app.exe`. The app is unsigned. Windows service hosting is unavailable. |
-| Linux · x86_64 | `linux-x86_64.tar.gz` | Extract the archive and run `Rclash.AppDir/usr/bin/rclash_app`. |
+| macOS · Apple Silicon | `macos-arm64.dmg`, `macos-arm64.zip` | Open the DMG or extract the ZIP and drag `Rclash.app` into Applications. The app has an ad-hoc signature and has not been notarized. |
+| Windows · x86_64 | `windows-x86_64-setup.exe`, `windows-x86_64.zip` | Run the installer and launch Rclash from Start, or extract the entire ZIP and run `rclash_app.exe`. The app is unsigned. Windows service hosting is unavailable. |
+| Linux · x86_64 | `linux-x86_64.deb`, `linux-x86_64.tar.gz` | On Debian or Ubuntu, run `sudo apt install ./Rclash-*.deb`. Alternatively, extract the tar.gz and run `Rclash.AppDir/usr/bin/rclash_app`. |
+
+Available formats vary by release. v0.2.0 includes the macOS DMG, Windows installer and ZIP, and Linux tar.gz.
 
 Rclash follows your system language by default. Choose any of the 12 languages under **Settings → Language**. Appearance can follow the system or stay in light or dark mode.
 
@@ -74,6 +76,8 @@ The [toolchain](rust-toolchain.toml) pins Rust 1.100.0. The UI uses [Mark UI](ve
 | macOS | Windows (PowerShell) | Linux |
 | --- | --- | --- |
 | `./packaging/build-macos.sh` | `./packaging/build-windows.ps1` | `./packaging/build-linux.sh` |
+
+The Windows installer requires NSIS 3. The Linux DEB requires `dpkg-dev`. For archive-only builds, use `--no-dmg` on macOS, `-ZipOnly` on Windows, or `--tar-only` on Linux.
 
 For local macOS updates, run `./packaging/build-macos.sh --install --no-dmg`. Before publishing, sync the workspace version in `Cargo.toml`, `Cargo.lock`, and [CHANGELOG.md](CHANGELOG.md). Manual Desktop release runs only build packages. Pushing a matching `vX.Y.Z` tag publishes a stable release with SHA-256 checksums once all three builds succeed. Never reuse a published tag.
 

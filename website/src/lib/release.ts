@@ -6,6 +6,7 @@ export const RELEASE_API_URL = 'https://api.github.com/repos/2716190547/Rclash/r
 
 export const RELEASE_ASSETS = {
 	'macos-dmg': `${RELEASES_URL}/download/${RELEASE_TAG}/Rclash-${RELEASE_TAG}-macos-arm64.dmg`,
+	'win-setup': `${RELEASES_URL}/download/${RELEASE_TAG}/Rclash-${RELEASE_TAG}-windows-x86_64-setup.exe`,
 	'win-zip': `${RELEASES_URL}/download/${RELEASE_TAG}/Rclash-${RELEASE_TAG}-windows-x86_64.zip`,
 	'linux-tar': `${RELEASES_URL}/download/${RELEASE_TAG}/Rclash-${RELEASE_TAG}-linux-x86_64.tar.gz`,
 	checksums: `${RELEASES_URL}/download/${RELEASE_TAG}/SHA256SUMS`,
