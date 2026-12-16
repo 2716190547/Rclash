@@ -92,7 +92,7 @@
 | `HOME_MARK_COMPACT_BELOW` | `408px` | 启用紧凑地区标志的卡片内宽阈值 |
 | `HOME_MARK_BODY_ALPHA` / `HOME_MARK_TIPS_ALPHA` | `0.15` / `0.36` | 地区标志主体与两端混合 `accent` 的透明度 |
 | `HOME_ORBIT_SIZE` | `232px` | 十二瓣轨道背景 SVG 尺寸 |
-| `HOME_ORBIT_OFFSET_X` / `HOME_ORBIT_OFFSET_Y` | `41px` / `54px` | 十二瓣轨道相对按钮中心的右/上偏移 |
+| `HOME_ORBIT_OFFSET_X` / `HOME_ORBIT_OFFSET_Y` | `41px` / `16px` | 十二瓣轨道相对按钮中心的右/上偏移 |
 | `HOME_ORBIT_IDLE_ALPHA` / `START` / `RUNNING` | `0.04` / `0.10` / `0.075` | 轨道静止、启动、运行三态透明度 |
 
 #### 概览流量、快捷节点与服务状态
