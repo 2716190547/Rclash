@@ -146,7 +146,6 @@ fn sample_proxies() -> ProxiesSnapshot {
             alive: true,
             udp: true,
             delay: Some(42),
-            history: vec![],
         },
     );
     nodes.insert(
@@ -157,7 +156,6 @@ fn sample_proxies() -> ProxiesSnapshot {
             alive: true,
             udp: true,
             delay: Some(165),
-            history: vec![],
         },
     );
     ProxiesSnapshot {

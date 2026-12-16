@@ -145,7 +145,7 @@ pub fn render_proxies(
                                         .truncate()
                                         .child(format!(
                                             "{} {} · {}",
-                                            prov.proxies.len(),
+                                            prov.proxy_count,
                                             i18n.proxies_nodes,
                                             prov.vehicle_type
                                         )),

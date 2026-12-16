@@ -331,7 +331,6 @@ pub struct ProxyNode {
     pub alive: bool,
     pub udp: bool,
     pub delay: Option<u32>,
-    pub history: Vec<DelayHistoryEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -365,7 +364,6 @@ impl ProxiesSnapshot {
                     alive: item.alive,
                     udp: item.udp,
                     delay,
-                    history: item.history.clone(),
                 },
             );
             if !item.all.is_empty() || item.now.is_some() {
@@ -450,11 +448,14 @@ impl ProxiesSnapshot {
         visited: &mut HashSet<&'a str>,
         depth: usize,
     ) -> Option<u32> {
-        if depth >= 8 || !visited.insert(name) {
+        if depth >= 8 {
             return None;
         }
 
         if let Some(group) = self.groups.iter().find(|g| g.name == name) {
+            if !visited.insert(name) {
+                return None;
+            }
             let next = group.now.trim();
             if !next.is_empty() {
                 if let Some(d) = self.resolve_node_delay_inner(next, visited, depth + 1) {
@@ -473,20 +474,13 @@ impl ProxiesSnapshot {
 
     /// Recomputes every group's `delay` (and matching node entry) from its resolved leaf node.
     pub fn recompute_group_delays(&mut self) {
-        let updates: Vec<(String, Option<u32>)> = self
-            .groups
-            .iter()
-            .map(|g| (g.name.clone(), self.resolve_node_delay(&g.name)))
+        let delays: Vec<_> = self.groups.iter()
+            .map(|group| self.resolve_node_delay(&group.name))
             .collect();
-
-        for (name, delay) in updates {
-            if let Some(g) = self.groups.iter_mut().find(|g| g.name == name) {
-                g.delay = delay;
-            }
-            if let Some(d) = delay {
-                if let Some(node) = self.nodes.get_mut(&name) {
-                    node.delay = Some(d);
-                }
+        for (group, delay) in self.groups.iter_mut().zip(delays) {
+            group.delay = delay;
+            if let (Some(node), Some(delay)) = (self.nodes.get_mut(&group.name), delay) {
+                node.delay = Some(delay);
             }
         }
     }
@@ -551,14 +545,20 @@ impl SubscriptionUserinfo {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+fn proxy_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
+    // IgnoredAny is zero-sized. Count entries without allocating their fields or a backing array.
+    let entries: Vec<serde::de::IgnoredAny> = null_as_default(deserializer)?;
+    Ok(entries.len())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProxyProvider {
     pub name: String,
     pub vehicle_type: String,
     pub updated_at: Option<String>,
-    #[serde(deserialize_with = "null_as_default")]
-    pub proxies: Vec<ProxyItem>,
+    #[serde(rename = "proxies", deserialize_with = "proxy_count")]
+    pub proxy_count: usize,
     pub subscription_info: Option<SubscriptionUserinfo>,
 }
 

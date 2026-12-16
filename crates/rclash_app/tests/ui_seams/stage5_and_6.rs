@@ -463,7 +463,6 @@ fn disconnect_and_stop_reset_all_runtime_telemetry_and_render_home(cx: &mut Test
                 alive: true,
                 udp: true,
                 delay: Some(45),
-                history: vec![],
             },
         );
         store.proxies = ProxiesSnapshot {
@@ -1154,7 +1153,6 @@ async fn outbound_chain_five_probes_single_node_test_and_motion_render(cx: &mut 
                             alive: true,
                             udp: true,
                             delay: Some(128),
-                            history: vec![],
                         },
                     ),
                 ]

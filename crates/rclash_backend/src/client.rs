@@ -269,3 +269,22 @@ impl MihomoClient {
         stream::once(fut).flatten().boxed()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_counts_nodes_without_decoding_their_history() {
+        let response: ProxyProvidersResponse = serde_json::from_str(r#"{
+            "providers": {
+                "a": {"proxies": [{"history": [{"delay": 5}]}, {"name": "B"}]},
+                "b": {"proxies": null},
+                "c": {}
+            }
+        }"#).unwrap();
+        assert_eq!(response.providers["a"].proxy_count, 2);
+        assert_eq!(response.providers["b"].proxy_count, 0);
+        assert_eq!(response.providers["c"].proxy_count, 0);
+    }
+}
