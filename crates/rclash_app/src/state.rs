@@ -201,6 +201,9 @@ pub enum SubscriptionTask {
     Refresh(String),
 }
 
+pub(crate) struct TrafficUpdated;
+impl EventEmitter<TrafficUpdated> for AppStore {}
+
 pub struct AppStore {
     pub backend: Option<Arc<dyn CoreBackend>>,
     pub discovered_endpoints: Vec<DiscoveredEndpoint>,

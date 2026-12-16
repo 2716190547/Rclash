@@ -105,25 +105,6 @@ pub fn render_home(
         .unwrap_or_else(|| i18n.status_disconnected.to_string());
 
     let download_color = ThemeColors::readable_on(theme.chart_download, [theme.card_bg()]);
-    let grid_color = theme
-        .text_primary
-        .opacity(if theme.is_dark { 0.07 } else { 0.05 });
-    let baseline_color = theme.border.opacity(0.65);
-    let chart_label_color = ThemeColors::readable_on(theme.text_muted, [theme.card_bg()]);
-    let traffic_chart = TrafficChart::new(
-        "home-dual-traffic-chart",
-        &store.traffic_history,
-        download_color,
-        theme.chart_upload,
-        grid_color,
-        baseline_color,
-        chart_label_color,
-        theme.card_bg(),
-        i18n,
-        theme.is_dark,
-        zoom,
-    );
-
     let (up_val, up_unit) = split_speed_parts(store.latest_traffic.up);
     let (down_val, down_unit) = split_speed_parts(store.latest_traffic.down);
     let up_total = format_bytes(store.connections_tracker.upload_total);
@@ -1178,6 +1159,18 @@ pub fn render_home(
         })
         .child(mode_selector)
         .child(secondary_controls);
+    // Keep the plot (including its hover state) across unrelated animation frames.
+    let chart_key = gpui::hash(&(
+        theme.chart_download, theme.chart_upload, theme.text_primary, theme.text_muted,
+        theme.card_bg(), theme.border, theme.is_dark, zoom.to_bits(),
+        store.preferences.effective_locale(), store.telemetry_epoch,
+    ));
+    let traffic_chart = window.use_keyed_state(("home-chart", chart_key), cx, |_, cx| {
+        cx.subscribe(store_entity, |_: &mut HomeChart, _, _: &crate::state::TrafficUpdated, cx| {
+            cx.notify();
+        }).detach();
+        HomeChart { store: store_entity.clone(), theme: theme.clone(), i18n, zoom, download_color }
+    });
     let logo = mark.update(cx, |mark, cx| {
         mark.render(region.as_deref(), mark_w, theme, reduce_motion, window, cx)
     });
@@ -1394,12 +1387,7 @@ pub fn render_home(
         .flex_col()
         .gap(ui_rem(tk::GAP_COMPACT))
         .child(home_heading(i18n.home_traffic_chart))
-        .child(
-            div()
-                .w_full()
-                .h(ui_rem(tk::TRAFFIC_CHART_H))
-                .child(traffic_chart),
-        );
+        .child(traffic_chart.cached(StyleRefinement::default().w_full().h(ui_rem(tk::TRAFFIC_CHART_H))));
 
     div()
         .p(ui_rem(tk::CONTENT_PAD))
@@ -1458,6 +1446,33 @@ pub fn render_home(
                 .child(status_column),
         )
         .into_any_element()
+}
+
+struct HomeChart {
+    store: Entity<AppStore>,
+    theme: ThemeColors,
+    i18n: &'static I18nStrings,
+    zoom: f32,
+    download_color: Hsla,
+}
+
+impl Render for HomeChart {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = &self.theme;
+        TrafficChart::new(
+            "home-dual-traffic-chart",
+            &self.store.read(cx).traffic_history,
+            self.download_color,
+            theme.chart_upload,
+            theme.text_primary.opacity(if theme.is_dark { 0.07 } else { 0.05 }),
+            theme.border.opacity(0.65),
+            ThemeColors::readable_on(theme.text_muted, [theme.card_bg()]),
+            theme.card_bg(),
+            self.i18n,
+            theme.is_dark,
+            self.zoom,
+        )
+    }
 }
 
 fn render_service_probe_tile(

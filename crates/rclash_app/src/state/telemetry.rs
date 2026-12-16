@@ -132,6 +132,9 @@ impl AppStore {
                 store.peak_down_bps = store.peak_down_bps.max(sample.down);
                 store.connected_since.get_or_insert_with(Instant::now);
                 store.traffic_history.push(sample);
+                if store.window_open && store.nav_page == NavPage::Home {
+                    cx.emit(TrafficUpdated);
+                }
                 if !matches!(store.health, EndpointHealth::Connected) {
                     store.health = EndpointHealth::Connected;
                     store.notify_tray(cx);
