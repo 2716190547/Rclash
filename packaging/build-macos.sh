@@ -70,12 +70,17 @@ elif [[ -f "${FALLBACK_ICNS}" ]]; then
 fi
 
 if [[ "$DRY_RUN" == "false" ]]; then
-  cp "${ROOT_DIR}/target/${CARGO_PROFILE}/rclash_app" "${APP_BUNDLE}/Contents/MacOS/rclash_app"
-  cp "${ROOT_DIR}/target/${CARGO_PROFILE}/rclash_script_runner" "${APP_BUNDLE}/Contents/MacOS/rclash_script_runner"
-  cp "${ROOT_DIR}/target/${CARGO_PROFILE}/rclash_service" "${APP_BUNDLE}/Contents/MacOS/rclash_service"
-  chmod +x "${APP_BUNDLE}/Contents/MacOS/rclash_app" \
-           "${APP_BUNDLE}/Contents/MacOS/rclash_script_runner" \
-           "${APP_BUNDLE}/Contents/MacOS/rclash_service"
+  for bin in rclash_app rclash_script_runner rclash_service; do
+    src="${ROOT_DIR}/target/${CARGO_PROFILE}/${bin}"
+    dst="${APP_BUNDLE}/Contents/MacOS/${bin}"
+    if [[ "$CARGO_PROFILE" == "release-local" ]]; then
+      # Keep Cargo's symbols for debugging. The bundle is re-signed below.
+      /usr/bin/strip -x -no_code_signature_warning -o "$dst" "$src"
+    else
+      cp "$src" "$dst"
+    fi
+    chmod +x "$dst"
+  done
 fi
 
 RAW_ARCH="$(uname -m)"
