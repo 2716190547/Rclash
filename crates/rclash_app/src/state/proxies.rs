@@ -10,6 +10,41 @@ pub(super) struct ProxyList {
     indices: Arc<[usize]>,
 }
 
+const GROUP_DELAY_TEST_CONCURRENCY: usize = 24;
+const MAX_DELAY_BATCH: usize = GROUP_DELAY_TEST_CONCURRENCY * 2;
+
+// First result and final partial batch go straight through. Only coalesce bursts.
+async fn send_delay_batches<T>(
+    results: impl futures::Stream<Item = T> + Unpin,
+    tx: async_channel::Sender<Vec<T>>,
+) {
+    use tokio::time::{sleep_until, Instant};
+
+    let mut results = results.fuse();
+    let mut deadline = Instant::now();
+    while let Some(first) = results.next().await {
+        let mut batch = vec![first];
+        if Instant::now() < deadline {
+            let timer = sleep_until(deadline);
+            tokio::pin!(timer);
+            while batch.len() < MAX_DELAY_BATCH {
+                tokio::select! {
+                    biased;
+                    _ = &mut timer => break,
+                    next = results.next() => match next {
+                        Some(result) => batch.push(result),
+                        None => break,
+                    },
+                }
+            }
+        }
+        if tx.send(batch).await.is_err() {
+            return;
+        }
+        deadline = Instant::now() + Duration::from_millis(32);
+    }
+}
+
 impl AppStore {
     pub(super) fn replace_proxies(&mut self, snapshot: ProxiesSnapshot) {
         self.quick_nodes.get_mut().take();
@@ -380,8 +415,6 @@ impl AppStore {
     }
 
     pub fn test_group_delay(&mut self, group: String, cx: &mut Context<Self>) {
-        const GROUP_DELAY_TEST_CONCURRENCY: usize = 24;
-
         let Some(backend) = self.backend.clone() else {
             return;
         };
@@ -419,40 +452,24 @@ impl AppStore {
             self.streaming_testing_groups.insert(group.clone());
             Self::notify_proxy_nodes(cx);
 
-            let (tx, rx) = async_channel::bounded(GROUP_DELAY_TEST_CONCURRENCY * 2);
+            let (tx, rx) = async_channel::bounded(1);
             let producer = bridge.spawn_cancellable(async move {
-                futures::stream::iter(nodes_to_test)
-                    .for_each_concurrent(Some(GROUP_DELAY_TEST_CONCURRENCY), |node_name| {
-                        let backend = backend.clone();
-                        let url = url.clone();
-                        let tx = tx.clone();
-                        async move {
-                            if tx.is_closed() {
-                                return;
-                            }
-                            let res = backend
-                                .test_proxy_delay(node_name.to_string(), url, timeout_ms)
-                                .await;
-                            let _ = tx.send((node_name, res)).await;
-                        }
+                let results = futures::stream::iter(nodes_to_test)
+                    .map(|name| {
+                        let request = backend.test_proxy_delay(name.to_string(), url.clone(), timeout_ms);
+                        async move { (name, request.await) }
                     })
-                    .await;
+                    .buffer_unordered(GROUP_DELAY_TEST_CONCURRENCY);
+                send_delay_batches(results, tx).await;
             });
 
             let task = cx.spawn(async move |this, cx| {
                 let _producer = producer;
                 let mut any_succeeded = false;
                 let mut first_fatal_err: Option<String> = None;
-
-                let mut batch = Vec::new();
-                while let Ok(first) = rx.recv().await {
-                    batch.push(first);
-                    while let Ok(next) = rx.try_recv() {
-                        batch.push(next);
-                    }
-
+                while let Ok(batch) = rx.recv().await {
                     let update = this.update(cx, |store, cx| {
-                        for (name, node_res) in batch.drain(..) {
+                        for (name, node_res) in batch {
                             store.testing_nodes.remove(name.as_ref());
                             let delay = match node_res {
                                 Ok(ms) => {
@@ -656,6 +673,23 @@ mod tests {
             ..Default::default()
         }).collect();
         store
+    }
+
+    #[tokio::test]
+    async fn delay_bursts_deliver_first_result_and_bounded_batches_in_completion_order() {
+        let count = super::MAX_DELAY_BATCH * 2 + 5;
+        let (tx, rx) = async_channel::bounded(1);
+        let producer = super::send_delay_batches(futures::stream::iter(0..count), tx);
+        let consumer = async move {
+            assert_eq!(rx.recv().await.unwrap(), [0]);
+            let mut received = Vec::new();
+            while let Ok(batch) = rx.recv().await {
+                assert!(batch.len() <= super::MAX_DELAY_BATCH);
+                received.extend(batch);
+            }
+            assert_eq!(received, (1..count).collect::<Vec<_>>());
+        };
+        tokio::join!(producer, consumer);
     }
 
     #[test]
