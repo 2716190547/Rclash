@@ -693,7 +693,7 @@ impl AppStore {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{AppPaths, AppStore, Arc, Preferences, ProxyGroup, ProxySortMode, RoutingMode};
 
     fn store_with_selectors() -> AppStore {
         let dir = tempfile::tempdir().unwrap();
