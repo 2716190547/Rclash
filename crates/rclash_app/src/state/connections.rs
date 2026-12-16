@@ -10,9 +10,14 @@ impl AppStore {
     }
 
     pub(super) fn apply_connection_snapshot(&mut self, snap: ConnectionSnapshot, cx: &mut Context<Self>) {
+        let previous = self.connections_tracker.totals();
         self.ingest_connections_snapshot(snap);
-        // Finish the current sort even if samples arrive faster than we can display them.
-        if self.connection_query.is_none() {
+        if self.nav_page == NavPage::Home {
+            if previous != self.connections_tracker.totals() {
+                cx.notify();
+            }
+        } else if self.connection_query.is_none() {
+            // Finish the current sort even if samples arrive faster than we can display them.
             self.recompute_connection_rows(cx);
         }
     }

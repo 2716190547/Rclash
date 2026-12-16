@@ -126,32 +126,25 @@ impl AppStore {
 
         if plan.traffic_ws {
             let b = backend.clone();
-            self.forward_stream(StreamKind::Traffic, &bridge, cx, move || b.subscribe_traffic(), |store, sample, cx| {
-                store.latest_traffic = sample;
-                store.peak_up_bps = store.peak_up_bps.max(sample.up);
-                store.peak_down_bps = store.peak_down_bps.max(sample.down);
-                store.connected_since.get_or_insert_with(Instant::now);
-                store.traffic_history.push(sample);
-                if store.window_open && store.nav_page == NavPage::Home {
-                    cx.emit(TrafficUpdated);
-                }
-                if !matches!(store.health, EndpointHealth::Connected) {
-                    store.health = EndpointHealth::Connected;
-                    store.notify_tray(cx);
-                    if store.window_open {
-                        cx.notify();
-                    }
-                } else if cfg!(target_os = "macos") && store.preferences.macos_menubar_speed {
-                    store.notify_speed(cx);
-                }
-            });
+            self.forward_stream(
+                StreamKind::Traffic, &bridge, cx,
+                move || b.subscribe_traffic(),
+                AppStore::apply_traffic,
+            );
         }
         if plan.memory_ws {
             let b = backend.clone();
-            self.forward_stream(StreamKind::Memory, &bridge, cx, move || b.subscribe_memory(), |store, sample, _| {
-                store.latest_memory = sample;
-                store.app_memory_bytes = crate::platform::current_process_rss_bytes();
-            });
+            self.forward_stream(
+                StreamKind::Memory, &bridge, cx,
+                move || b.subscribe_memory().map(|result| {
+                    result.map(|sample| (sample, crate::platform::current_process_rss_bytes()))
+                }).boxed(),
+                |store, (sample, bytes), cx| {
+                    store.latest_memory = sample;
+                    store.app_memory_bytes = bytes;
+                    cx.notify();
+                },
+            );
         }
         if plan.connections_ws || plan.home_connections_poll_3s {
             let b = backend.clone();
@@ -175,8 +168,35 @@ impl AppStore {
             }, AppStore::apply_connection_snapshot);
         }
         if plan.logs_ws {
-            self.forward_stream(StreamKind::Logs(level), &bridge, cx, move || batch_logs_stream(backend.subscribe_logs(level)),
-                |store, batch, _| store.ingest_log_batch(batch));
+            self.forward_stream(
+                StreamKind::Logs(level), &bridge, cx,
+                move || batch_logs_stream(backend.subscribe_logs(level)),
+                |store, batch, cx| {
+                    store.ingest_log_batch(batch);
+                    cx.notify();
+                },
+            );
+        }
+    }
+
+    fn apply_traffic(&mut self, sample: TrafficSample, cx: &mut Context<Self>) {
+        self.latest_traffic = sample;
+        self.peak_up_bps = self.peak_up_bps.max(sample.up);
+        self.peak_down_bps = self.peak_down_bps.max(sample.down);
+        self.connected_since.get_or_insert_with(Instant::now);
+        self.traffic_history.push(sample);
+        let reconnected = !matches!(self.health, EndpointHealth::Connected);
+        if reconnected {
+            self.health = EndpointHealth::Connected;
+            self.notify_tray(cx);
+        } else if cfg!(target_os = "macos") && self.preferences.macos_menubar_speed {
+            self.notify_speed(cx);
+        }
+        if self.window_open && self.nav_page == NavPage::Home {
+            cx.emit(TrafficUpdated);
+            cx.notify();
+        } else if self.window_open && reconnected {
+            cx.notify();
         }
     }
 
@@ -204,18 +224,7 @@ impl AppStore {
         });
         let consumer = cx.spawn(async move |this, cx| {
             while let Ok(value) = rx.recv().await {
-                let result = this.update(cx, |store, cx| {
-                    apply(store, value, cx);
-                    let refresh = match kind {
-                        StreamKind::Traffic => store.nav_page == NavPage::Home,
-                        StreamKind::Connections => false, // Notify when sorted rows are ready.
-                        _ => true,
-                    };
-                    if refresh && store.window_open {
-                        cx.notify();
-                    }
-                });
-                if result.is_err() {
+                if this.update(cx, |store, cx| apply(store, value, cx)).is_err() {
                     break;
                 }
             }

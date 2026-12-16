@@ -34,6 +34,10 @@ impl ConnectionsTracker {
         self.active.len()
     }
 
+    pub fn totals(&self) -> (usize, u64, u64) {
+        (self.active.len(), self.upload_total, self.download_total)
+    }
+
     pub fn closed_count(&self) -> usize {
         self.closed.len()
     }
