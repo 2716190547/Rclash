@@ -222,6 +222,7 @@ pub struct AppStore {
     pub latest_memory: MemorySample,
     pub proxies: ProxiesSnapshot,
     quick_nodes: std::cell::RefCell<Option<(String, Arc<[usize]>)>>,
+    proxy_list: std::cell::RefCell<Option<proxies::ProxyList>>,
     pub proxy_providers: Vec<ProxyProvider>,
     pub selected_proxy_group: Option<String>,
     pub testing_groups: HashSet<String>,
@@ -359,6 +360,7 @@ impl AppStore {
             latest_memory: MemorySample::default(),
             proxies: ProxiesSnapshot::default(),
             quick_nodes: Default::default(),
+            proxy_list: Default::default(),
             proxy_providers: Vec::new(),
             selected_proxy_group,
             testing_groups: HashSet::new(),
@@ -621,6 +623,7 @@ impl AppStore {
         self.last_pipeline_outcome = None;
 
         self.quick_nodes.get_mut().take();
+        self.proxy_list.get_mut().take();
         self.connections_tracker = self.connections_tracker.totals_only();
         self.connections_rows = Vec::new();
         self.selected_connection_id = None;
@@ -671,6 +674,9 @@ impl AppStore {
             return;
         }
         self.nav_page = page;
+        if page != NavPage::Proxies {
+            self.proxy_list.get_mut().take();
+        }
         if page == NavPage::Connections {
             self.recompute_connection_rows(cx);
         } else {

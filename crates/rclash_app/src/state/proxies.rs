@@ -1,8 +1,17 @@
 use super::*;
 
+pub(super) struct ProxyList {
+    group: String,
+    query: String,
+    sort: ProxySortMode,
+    hide_unavailable: bool,
+    indices: Arc<[usize]>,
+}
+
 impl AppStore {
     pub(super) fn replace_proxies(&mut self, snapshot: ProxiesSnapshot) {
         self.quick_nodes.get_mut().take();
+        self.proxy_list.get_mut().take();
         self.proxies = snapshot;
     }
 
@@ -23,6 +32,61 @@ impl AppStore {
         let indices: Arc<[_]> = indices.into();
         *cache = Some((group.name.clone(), indices.clone()));
         indices
+    }
+
+    fn refresh_group_delays(&mut self) {
+        self.proxies.recompute_group_delays();
+        let cached = self.proxy_list.get_mut();
+        if cached.as_ref().is_some_and(|list| {
+            list.hide_unavailable || list.sort == ProxySortMode::DelayAsc
+        }) {
+            *cached = None;
+        }
+    }
+
+    /// None uses group.all directly, so scrolling an unfiltered group only
+    /// reads the visible rows. Only the last filtered or sorted list is kept.
+    pub(crate) fn proxy_list_indices(&self, group: &ProxyGroup, query: &str) -> Option<Arc<[usize]>> {
+        let sort = self.preferences.proxy_sort_mode;
+        let hide_unavailable = self.preferences.hide_unavailable_proxies;
+        let mut cache = self.proxy_list.borrow_mut();
+        if query.is_empty() && !hide_unavailable && sort == ProxySortMode::Default {
+            *cache = None;
+            return None;
+        }
+        if let Some(list) = cache.as_ref() {
+            if list.group == group.name && list.query == query
+                && list.sort == sort && list.hide_unavailable == hide_unavailable
+            {
+                return Some(list.indices.clone());
+            }
+        }
+
+        let mut indices: Vec<_> = group.all.iter().enumerate()
+            .filter(|(_, name)| query.is_empty() || name.to_ascii_lowercase().contains(query))
+            .filter(|(_, name)| {
+                !hide_unavailable
+                    || self.proxies.nodes.get(name.as_str()).is_none_or(|n| n.alive)
+                    || self.proxies.resolve_node_delay(name).is_some()
+            })
+            .map(|(index, _)| index)
+            .collect();
+        match sort {
+            ProxySortMode::Default => {}
+            ProxySortMode::DelayAsc => indices.sort_by_cached_key(|&i| {
+                self.proxies.resolve_node_delay(&group.all[i]).unwrap_or(u32::MAX)
+            }),
+            ProxySortMode::NameAsc => indices.sort_by_cached_key(|&i| group.all[i].to_lowercase()),
+        }
+        let indices: Arc<[_]> = indices.into();
+        *cache = Some(ProxyList {
+            group: group.name.clone(),
+            query: query.to_owned(),
+            sort,
+            hide_unavailable,
+            indices: indices.clone(),
+        });
+        Some(indices)
     }
 
     fn notify_proxy_nodes(cx: &mut Context<Self>) {
@@ -169,7 +233,7 @@ impl AppStore {
             .selected_proxies
             .insert(group.clone(), node.clone());
         self.save_preferences();
-        self.proxies.recompute_group_delays();
+        self.refresh_group_delays();
         self.notify_tray(cx);
         Self::notify_proxy_nodes(cx);
 
@@ -380,7 +444,7 @@ impl AppStore {
                                     }
                                 }
                             }
-                            store.proxies.recompute_group_delays();
+                            store.refresh_group_delays();
                             Self::notify_proxy_nodes(cx);
                             true
                         })
@@ -465,7 +529,7 @@ impl AppStore {
                                 let gen = store.node_delay_gen.entry(name).or_insert(0);
                                 *gen = gen.wrapping_add(1);
                             }
-                            store.proxies.recompute_group_delays();
+                            store.refresh_group_delays();
                         }
                         Err(err) => {
                             store.last_error = Some(err.to_string());
@@ -539,7 +603,7 @@ impl AppStore {
                         }
                     };
                     store.apply_single_node_delay(&node_name, delay, None);
-                    store.proxies.recompute_group_delays();
+                    store.refresh_group_delays();
                     Self::notify_proxy_nodes(cx);
                 });
             }
@@ -674,5 +738,38 @@ mod tests {
         store.core_config.mode = RoutingMode::Rule;
         store.proxies.groups[1].group_type = "URLTest".into();
         assert_eq!(store.home_selector_group().unwrap().name, "GLOBAL");
+    }
+
+    #[test]
+    fn proxy_list_reuses_only_indices_independent_of_measurements() {
+        use rclash_core::models::ProxyNode;
+        let mut store = store_with_selectors();
+        store.proxies.groups[0].all = vec!["NY-B".into(), "NY-A".into(), "Other".into()];
+        let list = |store: &AppStore, query: &str| {
+            store.proxy_list_indices(&store.proxies.groups[0], query)
+        };
+        assert!(list(&store, "").is_none());
+        store.preferences.proxy_sort_mode = ProxySortMode::NameAsc;
+        let names = list(&store, "ny").unwrap();
+        assert_eq!(&*names, &[1, 0]);
+        store.refresh_group_delays();
+        assert!(Arc::ptr_eq(&names, &list(&store, "ny").unwrap()));
+        store.preferences.proxy_sort_mode = ProxySortMode::DelayAsc;
+        assert_eq!(&*list(&store, "ny").unwrap(), &[0, 1]);
+        store.proxies.nodes.insert("NY-A".into(), ProxyNode {
+            delay: Some(12), ..Default::default()
+        });
+        store.refresh_group_delays();
+        assert_eq!(&*list(&store, "ny").unwrap(), &[1, 0]);
+        store.preferences.hide_unavailable_proxies = true;
+        store.proxies.nodes.insert("NY-B".into(), ProxyNode::default());
+        assert_eq!(&*list(&store, "ny").unwrap(), &[1]);
+        let mut snapshot = store.proxies.clone();
+        snapshot.groups[0].all.reverse();
+        snapshot.groups[0].all.remove(0);
+        store.replace_proxies(snapshot);
+        assert_eq!(&*list(&store, "ny").unwrap(), &[0]);
+        store.trim_caches_for_lightweight_mode();
+        assert!(store.proxy_list.borrow().is_none());
     }
 }

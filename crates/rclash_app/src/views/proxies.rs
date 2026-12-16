@@ -48,7 +48,7 @@ pub fn render_proxies(
         .unwrap_or(0);
     let active_group = groups[active_group_idx];
 
-    let query = search_input.read(cx).value().to_string().to_ascii_lowercase();
+    let query = search_input.read(cx).value().to_ascii_lowercase();
     let hide_unavailable = store.preferences.hide_unavailable_proxies;
     let sort_mode = store.preferences.proxy_sort_mode;
     let view_mode = store.preferences.proxy_view_mode;
@@ -60,21 +60,8 @@ pub fn render_proxies(
         store.preferences.delay_test_url, store.preferences.delay_test_timeout_ms
     );
 
-    let mut candidates: Vec<_> = active_group.all.iter().enumerate()
-        .filter(|(_, name)| query.is_empty() || name.to_ascii_lowercase().contains(&query))
-        .filter_map(|(index, name)| {
-            let delay = store.proxies.resolve_node_delay(name);
-            if hide_unavailable && delay.is_none() && store.proxies.nodes.get(name).is_some_and(|n| !n.alive) {
-                return None;
-            }
-            Some((index, delay))
-        }).collect();
-    match sort_mode {
-        ProxySortMode::Default => {}
-        ProxySortMode::DelayAsc => candidates.sort_by_key(|(_, delay)| delay.unwrap_or(u32::MAX)),
-        ProxySortMode::NameAsc => candidates.sort_by_cached_key(|(index, _)| active_group.all[*index].to_lowercase()),
-    }
-
+    let indices = store.proxy_list_indices(active_group, &query);
+    let node_count = indices.as_ref().map_or(active_group.all.len(), |list| list.len());
     let layout_w = content_width / store.preferences.clamped_zoom();
     let is_split = layout_w >= tk::PROXIES_SPLIT_BREAKPOINT;
     let can_reorder = groups.iter().filter(|group| group.name != "GLOBAL").count() > 1;
@@ -487,7 +474,7 @@ pub fn render_proxies(
     let gap = if grid { tk::GAP_COMPACT } else { tk::GAP_INLINE };
     let height = if grid { tk::PROXY_CARD_H } else { tk::PROXY_ROW_H };
     let node_theme = theme.clone();
-    let rows = candidates.len().div_ceil(columns);
+    let rows = node_count.div_ceil(columns);
     let node_list = uniform_list(
         ("proxies-nodes-scroll", gpui::hash(&group_name)), rows,
         move |range, _, cx| {
@@ -498,11 +485,13 @@ pub fn render_proxies(
             let theme = &node_theme;
             range.map(|row| {
                 let start = row * columns;
-                let end = (start + columns).min(candidates.len());
+                let end = (start + columns).min(node_count);
                 div().w_full().h(ui_rem(height + gap)).pb(ui_rem(gap))
                     .grid().grid_cols(columns as u16).gap(ui_rem(gap))
-                    .children(candidates[start..end].iter().filter_map(|&(index, delay)| {
+                    .children((start..end).filter_map(|position| {
+                        let index = indices.as_ref().map_or(position, |list| list[position]);
                         let name = group.all.get(index)?;
+                        let delay = store.proxies.resolve_node_delay(name);
                         let node = store.proxies.nodes.get(name);
                         let kind = node.map_or("Proxy", |n| n.node_type.as_str());
                         let udp = if node.is_some_and(|n| n.udp) { " · UDP" } else { "" };
