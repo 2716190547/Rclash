@@ -8,15 +8,13 @@ import { RELEASES_URL } from '../../../lib/release';
 
 - macOS Apple Silicon 和 Windows 默认安装版可在后台下载更新。校验完成后，点击概览右上角或「设置 → 关于与诊断」中的「安装更新」即可安装并自动重启。Windows 便携版和 Linux 提供下载入口。
 - 使用 Ed25519 验证更新清单，用 SHA-256 核对安装包。重启后检查托管内核、代理端口、系统代理和 TUN 状态，失败时尝试回滚。
-
-从 v0.2.1 或更早版本升级时，请先手动安装 v0.2.2。
-
-## v0.2.1
-
+- 新增 Gitee 镜像。GitHub 连接失败时，客户端可通过镜像获取更新，继续核验签名和文件摘要。
 - 修复 Windows 和 Linux 启动时因快捷键解析失败而闪退的问题。Windows 用户可用新版安装器覆盖安装，便携版用户请完整解压新版 ZIP。
 - 为 Windows 应用和安装器补齐图标，统一 Linux 桌面、macOS 备用图标和网站标志的底色。
 - 支持从 Clash Verge、Clash Verge Rev 和 FlClash 导入配置，减少大列表刷新时的卡顿。
 - macOS 新增 ZIP，Linux 新增 DEB。内置 Concord 更新至 `0b9ec3d`。
+
+旧版用户请先[手动安装 v0.2.2](../download/)。
 
 ## v0.2.0 正式版
 

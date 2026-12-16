@@ -29,7 +29,7 @@ Check your outbound IP, measure latency, and switch nodes from Home. To see why 
 
 ## Download and install
 
-Get the package for your platform from [GitHub Releases](https://github.com/2716190547/Rclash/releases/latest). Verify the download against `SHA256SUMS` on the same page.
+Get the package for your platform from [GitHub Releases](https://github.com/2716190547/Rclash/releases/latest) or the [Gitee mirror](https://gitee.com/zeng_sc/rclash-releases/releases). Verify the download against `SHA256SUMS` on the same page.
 
 | Platform | File ending | Installation |
 | --- | --- | --- |
@@ -37,13 +37,13 @@ Get the package for your platform from [GitHub Releases](https://github.com/2716
 | Windows · x86_64 | `windows-x86_64-setup.exe`, `windows-x86_64.zip` | Run the installer and launch Rclash from Start, or extract the entire ZIP and run `rclash_app.exe`. The app is unsigned. Windows service hosting is unavailable. |
 | Linux · x86_64 | `linux-x86_64.deb`, `linux-x86_64.tar.gz` | On Debian or Ubuntu, run `sudo apt install ./Rclash-*.deb`. Alternatively, extract the tar.gz and run `Rclash.AppDir/usr/bin/rclash_app`. |
 
-Available formats vary by release. On Windows and Linux, use v0.2.1 or later to avoid the startup crash in v0.2.0.
+Available formats vary by release. On Windows and Linux, use v0.2.2 or later to avoid the startup crash in v0.2.0.
 
 Rclash follows your system language by default. Choose any of the 12 languages under **Settings → Language**. Appearance can follow the system or stay in light or dark mode.
 
 ### App updates
 
-If you use v0.2.1 or earlier, upgrade manually first. Starting with v0.2.2, official builds check for updates 30 seconds after launch and every six hours thereafter. Use **Settings → About & Diagnostics** to turn off automatic updates or check manually.
+If you use an older version, upgrade manually first. Starting with v0.2.2, official builds check for updates 30 seconds after launch and every six hours thereafter. Use **Settings → About & Diagnostics** to turn off automatic updates or check manually.
 
 On Apple Silicon Macs and default Windows installations, Rclash downloads and verifies updates in the background. Once ready, **Install update** appears at the top right of Home and next to the app version in Settings. In narrow windows, Home shows only the download icon. Select it to install and restart Rclash. The managed proxy restarts briefly. If recovery fails, Rclash attempts to restore the previous version. You can wait to install. Rclash rechecks the saved package on the next launch.
 
@@ -94,7 +94,7 @@ The [toolchain](rust-toolchain.toml) pins Rust 1.100.0. The UI uses [Mark UI](ve
 
 The Windows installer requires NSIS 3. The Linux DEB requires `dpkg-dev`. For archive-only builds, use `--no-dmg` on macOS, `-ZipOnly` on Windows, or `--tar-only` on Linux.
 
-For local macOS updates, run `./packaging/build-macos.sh --install --no-dmg`. [Configure the update signing keys](docs/release-updates.md) before the first release. Before publishing, sync the workspace version in `Cargo.toml`, `Cargo.lock`, and [CHANGELOG.md](CHANGELOG.md). Manual Desktop release runs only build packages. Pushing a matching `vX.Y.Z` tag publishes a stable release with SHA-256 checksums once all three builds succeed. Never reuse a published tag.
+For local macOS updates, run `./packaging/build-macos.sh --install --no-dmg`. [Configure the update signing keys](docs/release-updates.md) before the first release. Before publishing, sync the workspace version in `Cargo.toml`, `Cargo.lock`, and [CHANGELOG.md](CHANGELOG.md). Run Desktop release on `main` with `publish_tag=vX.Y.Z` to publish, or leave it empty to build packages only. Pushing a matching tag also publishes a release. Stable releases sync to Gitee automatically. Never reuse a published tag.
 
 ## License and community
 

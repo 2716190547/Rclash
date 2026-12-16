@@ -29,7 +29,7 @@
 
 ## 下载与安装
 
-从 [GitHub Releases](https://github.com/2716190547/Rclash/releases/latest) 下载对应平台的文件，用同页的 `SHA256SUMS` 核对校验值。
+从 [GitHub Releases](https://github.com/2716190547/Rclash/releases/latest) 或 [Gitee 镜像](https://gitee.com/zeng_sc/rclash-releases/releases) 下载对应平台的文件，用同页的 `SHA256SUMS` 核对校验值。
 
 | 平台 | 安装包 | 使用方法 |
 | --- | --- | --- |
@@ -37,13 +37,13 @@
 | Windows · x86_64 | `windows-x86_64-setup.exe`、`windows-x86_64.zip` | 运行安装器后从开始菜单启动，或完整解压 ZIP 后运行 `rclash_app.exe`。程序未签名，暂不支持 Windows 服务宿主。 |
 | Linux · x86_64 | `linux-x86_64.deb`、`linux-x86_64.tar.gz` | Debian / Ubuntu 可用 `sudo apt install ./Rclash-*.deb` 安装。也可解压 tar.gz 后运行 `Rclash.AppDir/usr/bin/rclash_app`。 |
 
-可用格式以所选版本的附件为准。Windows 和 Linux 用户请使用 v0.2.1 或更新版本，避免 v0.2.0 的启动闪退问题。
+可用格式以所选版本的附件为准。Windows 和 Linux 用户请使用 v0.2.2 或更新版本，避免 v0.2.0 的启动闪退问题。
 
 App 默认跟随系统语言，支持 12 种界面语言，也可以在「设置 → 界面语言」中单独选择。外观可跟随系统或固定为浅色、深色。
 
 ### 应用更新
 
-使用 v0.2.1 或更早版本时，请先手动升级。自 v0.2.2 起，正式版默认在启动 30 秒后检查更新，之后每 6 小时检查一次。可在「设置 → 关于与诊断」关闭自动更新或手动检查。
+旧版用户请先手动升级。自 v0.2.2 起，正式版默认在启动 30 秒后检查更新，之后每 6 小时检查一次。可在「设置 → 关于与诊断」关闭自动更新或手动检查。
 
 macOS Apple Silicon 和 Windows 默认安装版会在后台下载并校验更新。准备好后，概览右上角和设置页的版本旁会出现「安装更新」。窄窗口中，概览只显示下载图标。点击后，Rclash 会安装更新并自动重启。托管代理会短暂重启，恢复失败时会尝试回滚。暂时不安装也可以，下次启动会重新验证已下载的更新。
 
@@ -94,7 +94,7 @@ Rust 和 GPUI 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 
 Windows 安装器需要 NSIS 3，Linux DEB 需要 `dpkg-dev`。仅生成压缩包时，三个平台分别传入 `--no-dmg`、`-ZipOnly`、`--tar-only`。
 
-本机 macOS 更新使用 `./packaging/build-macos.sh --install --no-dmg`。首次发布前需[配置更新签名密钥](docs/release-updates.md)。发布前同步 `Cargo.toml` 的工作区版本、`Cargo.lock` 和 [CHANGELOG.md](CHANGELOG.md)。手动运行 Desktop release 只构建安装包。推送与清单匹配的新 `vX.Y.Z` 标签后，三平台构建全部成功才会发布正式版及 SHA-256 校验值。已发布标签不重用。
+本机 macOS 更新使用 `./packaging/build-macos.sh --install --no-dmg`。首次发布前需[配置更新签名密钥](docs/release-updates.md)。发布前同步 `Cargo.toml` 的工作区版本、`Cargo.lock` 和 [CHANGELOG.md](CHANGELOG.md)。在 `main` 运行 Desktop release，填写 `publish_tag=vX.Y.Z` 发布正式版，留空仅打包。也可直接推送同名标签。发布成功后自动同步 Gitee。已发布标签不重用。
 
 ## 许可与友链
 

@@ -8,15 +8,13 @@ import { RELEASES_URL } from '../../lib/release';
 
 - On Apple Silicon Macs and default Windows installations, Rclash silently downloads and verifies updates. When ready, select **Install update** on Home or in **Settings → About & Diagnostics** to install and restart. Portable Windows and Linux builds provide a download link.
 - Rclash verifies the Ed25519 manifest signature and SHA-256 package digest. After restart, it checks the managed core, proxy port, system proxy, and TUN state and attempts a rollback if recovery fails.
-
-If you use v0.2.1 or earlier, install v0.2.2 manually first.
-
-## v0.2.1
-
+- Added a Gitee mirror. If GitHub is unreachable, the client can fetch updates from Gitee with the same signature and checksum verification.
 - Fixed a crash while registering keyboard shortcuts on Windows and Linux. On Windows, run the new installer over your existing installation or extract the entire portable ZIP.
 - Added icons to the Windows app and installer. Updated the Linux desktop icon, macOS fallback icon, and website logos to match.
 - Added profile imports from Clash Verge, Clash Verge Rev, and FlClash. Improved responsiveness when refreshing large lists.
 - Added a macOS ZIP and a Linux DEB. Updated the bundled Concord core to `0b9ec3d`.
+
+Upgrading from an older version? [Install v0.2.2 manually](../download/).
 
 ## v0.2.0 Stable
 

@@ -1,6 +1,6 @@
 # 发布应用更新
 
-从 v0.2.2 开始，正式版从 GitHub Releases 获取 `Rclash-update.json`。旧客户端需要先手动安装一次。更新使用独立的 Ed25519 密钥，macOS 仍使用 ad-hoc 签名，Windows 安装器仍未做 Authenticode 签名。
+从 v0.2.2 开始，正式版优先从 GitHub Releases 获取 `Rclash-update.json`，连接失败时可从 [Gitee 镜像](https://gitee.com/zeng_sc/rclash-releases/releases) 获取。旧客户端需要先手动安装一次。更新使用独立的 Ed25519 密钥，macOS 仍使用 ad-hoc 签名，Windows 安装器仍未做 Authenticode 签名。
 
 ## 首次配置
 
@@ -13,21 +13,41 @@ openssl pkey -in rclash-update.pem -pubout -outform DER | tail -c 32 | od -An -v
 echo
 ```
 
-在仓库的 **Settings → Secrets and variables → Actions** 中配置两项。妥善保管私钥的离线备份，避免将私钥写入仓库、构建日志或聊天。
+在仓库的 **Settings → Secrets and variables → Actions** 中配置下列各项。妥善保管私钥的离线备份，避免将私钥写入仓库、构建日志或聊天。
 
 | 类型 | 名称 | 内容 |
 | --- | --- | --- |
 | Repository variable | `RCLASH_UPDATE_PUBLIC_KEY` | 第二条命令输出的 64 位十六进制公钥 |
 | Repository secret | `RCLASH_UPDATE_PRIVATE_KEY` | 完整的未加密 PKCS#8 PEM，含首尾行与换行 |
+| Repository secret | `GITEE_RELEASE_TOKEN` | 用于创建 Gitee 发行版和上传附件的访问令牌，仅镜像任务使用 |
 
 客户端编译时嵌入公钥。直接切换密钥会导致已安装版本拒绝新清单，需要先用旧密钥发布支持新公钥的过渡版本。限制发布标签和工作流的写权限。
 
 ## 发布流程
 
-1. 同步工作区版本、锁文件和变更记录。手动运行 Desktop release 仅生成安装包。没有公钥的构建仅提供 GitHub 下载入口。
-2. 推送对应版本的标签时，工作流将同一公钥传给三个平台，仅发布任务的签名步骤可读取私钥。缺少公钥、私钥不匹配或附件不完整都会阻止发布。
+1. 同步工作区版本、锁文件和变更记录，将待发布提交推到 `main`。在 Desktop release 的 `publish_tag` 中填写与工作区一致的新标签，如 `v0.2.2`。留空只打包。没有公钥的构建仅提供 GitHub 下载入口。
+2. 从 `main` 发布时，工作流在签名完成后为本次构建的提交创建标签。也可直接推送对应版本的标签，两种方式选其一。三平台使用同一公钥，仅发布任务的签名步骤可读取私钥。缺少公钥、私钥不匹配或附件不完整都会阻止发布。
 3. [签名脚本](../scripts/sign-update.py) 对包含版本号、六个附件名、字节数和 SHA-256 的 UTF-8 JSON 字符串签名。外层 JSON 包含原始字符串 `payload` 和十六进制 `signature`。发布附件还包括覆盖安装包及清单的 `SHA256SUMS`。
 4. 客户端先验证签名，只接受比当前版本高的稳定版。下载路径由客户端拼接，安装前再次检查文件摘要。Windows 便携版与 Linux 打开对应版本的下载页。
+
+### 构建耗时与缓存
+
+| 场景 | 如何减少重复工作 |
+| --- | --- |
+| 本机 macOS 安装 | `./packaging/build-macos.sh --install --no-dmg` 使用开启增量编译的 `release-local`，跳过 DMG 和 ZIP。已有归档不会刷新。需要分发时运行不带参数的脚本。 |
+| 日常 CI | 仅改网站、文档或根目录 Markdown 时跳过 Rust CI。其余变更在三平台执行工作区测试，保留脚本集成测试需要的独立 runner，省去先跑一轮 `cargo check`。 |
+| 正式发布 | 优先从 `main` 触发，以便下一版读取默认分支的 Rust 依赖和 Concord 缓存。直接推标签产生的缓存只在该标签下复用。正式包保留 ThinLTO。 |
+| 打包与签名 | 已压缩的安装包直接上传为 Actions artifact。签名脚本复用六个包的 SHA-256，另算一次签名清单摘要生成 `SHA256SUMS`。 |
+
+比较构建时间时，按平台区分冷构建与缓存命中。先看 `concord-cache` 命中后是否跳过源码准备和 Go 安装，再看 Rust 缓存恢复、平台打包和上传各自耗时。镜像同步时间单独记录。
+
+### Gitee 正式版镜像
+
+发布任务直接调用 [镜像工作流](../.github/workflows/mirror-gitee.yml)。手工在 GitHub 发布正式版时也会触发同步。镜像只存放发行附件和下载说明，源码保留在 GitHub。草稿和预发布版不参与同步。
+
+[镜像脚本](../scripts/mirror-gitee.py) 读取 GitHub 发行页，只下载缺失的附件，按 GitHub 提供的 SHA-256 校验后上传。确认三个平台共六个安装包都已就位，再依次同步 `SHA256SUMS` 和原始的 `Rclash-update.json`。客户端只使用镜像 API 提供的稳定版标签，在固定域名下载并按内置公钥验证。
+
+若镜像失败，保留已发布的 GitHub 版本，在 **Mirror stable release to Gitee** 中指定原标签补传即可。也可待线上任务结束后，在已登录 `gh` 并配置了 `GITEE_TOKEN` 的发布机上执行 `python3 -u scripts/mirror-gitee.py v0.2.2`。省略标签时同步最新正式版。不要重建同名安装包或重签清单。
 
 ## 下载与提示
 
