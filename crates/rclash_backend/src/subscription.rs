@@ -701,7 +701,8 @@ mod tests {
         let out = probe_url_via_proxy(
             "http://example.com/",
             &addr.to_string(),
-            1500,
+            // Windows retries loopback connections before reporting refusal.
+            5000,
         )
         .await;
         assert_eq!(out, ProxyProbeOutcome::ProxyUnreachable);

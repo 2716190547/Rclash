@@ -126,13 +126,13 @@ async fn connections_stream_throttles_to_at_most_2hz() {
     assert!(emitted <= 3, "expected <= 3 emissions at 2Hz, got {emitted}");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn logs_stream_batches_at_4hz_and_ring_buffer_caps_at_5000() {
     let upstream = stream::unfold(0usize, |i| async move {
         if i >= 120 {
             return None;
         }
-        tokio::time::sleep(Duration::from_millis(2)).await;
+        tokio::time::sleep(Duration::from_millis(8)).await;
         Some((
             Ok(LogEntry {
                 level: LogLevel::Info,
@@ -155,7 +155,7 @@ async fn logs_stream_batches_at_4hz_and_ring_buffer_caps_at_5000() {
         }
     }
     assert_eq!(total, 120);
-    assert!(batches <= 5, "expected <= 5 batches for 120 items, got {batches}");
+    assert!((4..=5).contains(&batches), "expected 4–5 batches for 120 items, got {batches}");
 
     for i in 0..5_500 {
         ring.push(LogEntry {

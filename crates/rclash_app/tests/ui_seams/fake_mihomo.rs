@@ -8,5 +8,5 @@ fn main() {
         .args(["-c", include_str!("fake_mihomo.py")])
         .args(std::env::args_os().skip(1))
         .exec();
-    panic!("cannot launch fixture: {error}");
+    panic!("cannot launch fixture: {}", error);
 }
