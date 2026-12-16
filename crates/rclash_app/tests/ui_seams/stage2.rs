@@ -30,6 +30,9 @@ struct FakeCoreBackend {
     selected: Mutex<Vec<(String, String)>>,
     modes: Mutex<Vec<RoutingMode>>,
     version_requests: AtomicUsize,
+    rule_requests: AtomicUsize,
+    proxy_updates: AtomicUsize,
+    rule_updates: AtomicUsize,
 }
 
 impl FakeCoreBackend {
@@ -50,6 +53,9 @@ impl FakeCoreBackend {
             selected: Mutex::new(Vec::new()),
             modes: Mutex::new(Vec::new()),
             version_requests: AtomicUsize::new(0),
+            rule_requests: AtomicUsize::new(0),
+            proxy_updates: AtomicUsize::new(0),
+            rule_updates: AtomicUsize::new(0),
         }
     }
 }
@@ -106,6 +112,7 @@ impl CoreBackend for FakeCoreBackend {
         Box::pin(async { Ok(Vec::new()) })
     }
     fn refresh_proxy_provider(&self, _name: String) -> BoxFuture<'_, Result<(), CoreError>> {
+        self.proxy_updates.fetch_add(1, Ordering::Relaxed);
         Box::pin(async { Ok(()) })
     }
     fn get_connections(&self) -> BoxFuture<'_, Result<ConnectionSnapshot, CoreError>> {
@@ -118,12 +125,14 @@ impl CoreBackend for FakeCoreBackend {
         Box::pin(async { Ok(()) })
     }
     fn get_rules(&self) -> BoxFuture<'_, Result<Vec<RuleEntry>, CoreError>> {
+        self.rule_requests.fetch_add(1, Ordering::Relaxed);
         Box::pin(async { Ok(Vec::new()) })
     }
     fn get_rule_providers(&self) -> BoxFuture<'_, Result<Vec<RuleProvider>, CoreError>> {
         Box::pin(async { Ok(Vec::new()) })
     }
     fn refresh_rule_provider(&self, _name: String) -> BoxFuture<'_, Result<(), CoreError>> {
+        self.rule_updates.fetch_add(1, Ordering::Relaxed);
         Box::pin(async { Ok(()) })
     }
     fn subscribe_traffic(&self) -> BoxStream<'static, Result<TrafficSample, CoreError>> {
@@ -235,8 +244,7 @@ fn tray_menu_builds_without_sysproxy_in_phase1() {
     assert_eq!(spec.len(), 7);
 }
 
-#[gpui::test]
-async fn snapshot_refresh_coalesces_bursts_and_drops_pending_work_on_reset(cx: &mut TestAppContext) {
+fn refresh_fixture(cx: &mut TestAppContext) -> (gpui::Entity<AppStore>, Arc<FakeCoreBackend>, tempfile::TempDir) {
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths {
@@ -248,10 +256,61 @@ async fn snapshot_refresh_coalesces_bursts_and_drops_pending_work_on_reset(cx: &
         cx.set_global(rclash_app::tokio_bridge::TokioBridge::new().unwrap());
         cx.new(|_| AppStore::new_with_backend(Preferences::default(), paths, backend.clone()))
     });
+    store.update(cx, |s, _| {
+        s.window_open = true;
+        s.exit_ip_loading = true;
+        s.service_probes.clear();
+    });
+    (store, backend, dir)
+}
+
+#[gpui::test]
+async fn provider_refreshes_deduplicate_by_kind_and_name(cx: &mut TestAppContext) {
+    let (store, backend, _dir) = refresh_fixture(cx);
+    store.update(cx, |s, cx| {
+        for _ in 0..4 {
+            s.refresh_proxy_provider("shared".into(), cx);
+            s.refresh_rule_provider("shared".into(), cx);
+        }
+        s.refresh_rule_provider("second".into(), cx);
+        assert_eq!(s.refreshing_proxy_providers.len(), 1);
+        assert_eq!(s.refreshing_rule_providers.len(), 2);
+    });
+    cx.condition(&store, |s, _| {
+        s.refreshing_proxy_providers.is_empty() && s.refreshing_rule_providers.is_empty()
+            && !s.refreshing_snapshot() && !s.refreshing_rules()
+    }).await;
+    assert_eq!(backend.proxy_updates.load(Ordering::Relaxed), 1);
+    assert_eq!(backend.rule_updates.load(Ordering::Relaxed), 2);
+    assert_eq!(backend.version_requests.load(Ordering::Relaxed), 1);
+    assert_eq!(backend.rule_requests.load(Ordering::Relaxed), 2);
+}
+
+#[gpui::test]
+async fn rules_refresh_coalesces_bursts_and_cancels_on_close(cx: &mut TestAppContext) {
+    let (store, backend, _dir) = refresh_fixture(cx);
+    store.update(cx, |s, cx| {
+        for _ in 0..8 {
+            s.refresh_rules_and_providers(cx);
+        }
+        assert!(s.refreshing_rules());
+    });
+    cx.condition(&store, |s, _| !s.refreshing_rules()).await;
+    assert_eq!(backend.rule_requests.load(Ordering::Relaxed), 2);
+    store.update(cx, |s, cx| {
+        s.refresh_rules_and_providers(cx);
+        s.refresh_rule_provider("one".into(), cx);
+        s.set_window_open(false, cx);
+        assert!(!s.refreshing_rules());
+        assert!(s.refreshing_rule_providers.is_empty());
+    });
+}
+
+#[gpui::test]
+async fn snapshot_refresh_coalesces_bursts_and_drops_pending_work_on_reset(cx: &mut TestAppContext) {
+    let (store, backend, _dir) = refresh_fixture(cx);
     cx.update(|cx| {
         store.update(cx, |s, cx| {
-            s.exit_ip_loading = true;
-            s.service_probes.clear();
             for _ in 0..8 {
                 s.refresh_all_snapshot(cx);
             }

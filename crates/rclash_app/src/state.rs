@@ -228,7 +228,7 @@ pub struct AppStore {
     pub testing_groups: HashSet<String>,
     pub streaming_testing_groups: HashSet<String>,
     pub testing_nodes: HashSet<String>,
-    pub refreshing_proxy_providers: HashSet<String>,
+    pub refreshing_proxy_providers: HashMap<String, Task<()>>,
     pub group_delay_gen: HashMap<String, u64>,
     pub node_delay_gen: HashMap<String, u64>,
     pub preferences: Preferences,
@@ -258,8 +258,8 @@ pub struct AppStore {
     pub filtered_rule_indices: Option<Arc<Vec<usize>>>,
     pub rules_search: String,
     pub rule_providers: Vec<RuleProvider>,
-    pub refreshing_rule_providers: HashSet<String>,
-    pub refreshing_rules: bool,
+    pub refreshing_rule_providers: HashMap<String, Task<()>>,
+    rules_refresh: Option<telemetry::SnapshotRefresh>,
     pub rules_providers_expanded: bool,
     rules_query: Option<Task<()>>,
     pub log_buffer: LogBuffer,
@@ -367,7 +367,7 @@ impl AppStore {
             testing_groups: HashSet::new(),
             streaming_testing_groups: HashSet::new(),
             testing_nodes: HashSet::new(),
-            refreshing_proxy_providers: HashSet::new(),
+            refreshing_proxy_providers: HashMap::new(),
             group_delay_gen: HashMap::new(),
             node_delay_gen: HashMap::new(),
             preferences,
@@ -395,8 +395,8 @@ impl AppStore {
             filtered_rule_indices: None,
             rules_search: String::new(),
             rule_providers: Vec::new(),
-            refreshing_rule_providers: HashSet::new(),
-            refreshing_rules: false,
+            refreshing_rule_providers: HashMap::new(),
+            rules_refresh: None,
             rules_providers_expanded: true,
             rules_query: None,
             log_buffer: LogBuffer::default(),
@@ -620,7 +620,7 @@ impl AppStore {
         // The next window starts with a new, empty search input.
         self.rules_search = String::new();
         self.rules_query = None;
-        self.refreshing_rules = false;
+        self.rules_refresh = None;
         self.refreshing_rule_providers.clear();
         self.last_diff_preview = None;
         self.last_pipeline_outcome = None;
@@ -888,12 +888,9 @@ impl AppStore {
         self.testing_groups = HashSet::new();
         self.streaming_testing_groups = HashSet::new();
         self.testing_nodes = HashSet::new();
-        self.refreshing_proxy_providers.clear();
         self.rules = Arc::new(Vec::new());
         self.filtered_rule_indices = None;
         self.rule_providers.clear();
-        self.refreshing_rule_providers.clear();
-        self.refreshing_rules = false;
         for probe in &mut self.service_probes {
             probe.status = ServiceProbeStatus::Idle;
         }

@@ -28,7 +28,7 @@ pub fn render_rules(
     let matched_count = indices.as_ref().map_or(total_count, |rows| rows.len());
     let providers = &store.rule_providers;
     let refreshing = &store.refreshing_rule_providers;
-    let refreshing_rules = store.refreshing_rules;
+    let refreshing_rules = store.refreshing_rules();
     let providers_expanded = store.rules_providers_expanded;
     let reduce_motion = store.preferences.reduce_motion;
     let layout_w = content_w / store.preferences.clamped_zoom();
@@ -225,7 +225,7 @@ pub fn render_rules(
                         .grid_cols(prov_cols)
                         .gap(ui_rem(8.0))
                         .children(providers.iter().map(|prov| {
-                            let is_ref = refreshing.contains(&prov.name);
+                            let is_ref = refreshing.contains_key(&prov.name);
                             let p_name = prov.name.clone();
                             let s_c = store_entity.clone();
                             div()

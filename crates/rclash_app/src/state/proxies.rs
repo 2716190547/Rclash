@@ -689,35 +689,6 @@ impl AppStore {
         self.select_proxy_group(group_name, cx);
         self.set_nav_page(NavPage::Proxies, cx);
     }
-
-    pub fn refresh_proxy_provider(&mut self, name: String, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
-        self.refreshing_proxy_providers.insert(name.clone());
-        cx.notify();
-        let n_c = name.clone();
-        let (tx, rx) = async_channel::bounded(1);
-        bridge.spawn(async move {
-            let res = backend.refresh_proxy_provider(n_c).await;
-            let _ = tx.send(res).await;
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(res) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    store.refreshing_proxy_providers.remove(&name);
-                    if res.is_ok() {
-                        store.refresh_all_snapshot(cx);
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
 }
 
 #[cfg(test)]

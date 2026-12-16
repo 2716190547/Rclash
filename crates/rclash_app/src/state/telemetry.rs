@@ -16,16 +16,94 @@ pub(super) struct ActiveStream {
     _consumer: Task<()>,
 }
 
+#[derive(Clone, Copy)]
+enum ProviderKind {
+    Proxy,
+    Rule,
+}
+
+impl ProviderKind {
+    fn tasks(self, store: &mut AppStore) -> &mut HashMap<String, Task<()>> {
+        match self {
+            Self::Proxy => &mut store.refreshing_proxy_providers,
+            Self::Rule => &mut store.refreshing_rule_providers,
+        }
+    }
+}
+
 pub(super) struct SnapshotRefresh {
     backend: Arc<dyn CoreBackend>,
     pending: bool,
     _task: Task<()>,
 }
 
+impl SnapshotRefresh {
+    // A reload or provider update may have finished after this batch started.
+    pub(super) fn queue_followup(&mut self, backend: &Arc<dyn CoreBackend>) -> bool {
+        if Arc::ptr_eq(&self.backend, backend) {
+            self.pending = true;
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn new(backend: &Arc<dyn CoreBackend>, task: Task<()>) -> Self {
+        Self { backend: backend.clone(), pending: false, _task: task }
+    }
+
+    pub(super) fn finish(slot: &mut Option<Self>, backend: Option<&Arc<dyn CoreBackend>>) -> Option<bool> {
+        let current = slot.take()?;
+        Arc::ptr_eq(backend?, &current.backend).then_some(current.pending)
+    }
+}
+
 impl AppStore {
     pub(super) fn cancel_telemetry_tasks(&mut self) {
         self.active_streams.clear();
         self.snapshot_refresh = None;
+        self.rules_refresh = None;
+        self.refreshing_rule_providers.clear();
+        self.refreshing_proxy_providers.clear();
+    }
+
+    pub fn refresh_proxy_provider(&mut self, name: String, cx: &mut Context<Self>) {
+        self.refresh_provider(ProviderKind::Proxy, name, cx);
+    }
+
+    pub fn refresh_rule_provider(&mut self, name: String, cx: &mut Context<Self>) {
+        self.refresh_provider(ProviderKind::Rule, name, cx);
+    }
+
+    fn refresh_provider(&mut self, kind: ProviderKind, name: String, cx: &mut Context<Self>) {
+        if kind.tasks(self).contains_key(&name) {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else { return };
+        let Some(bridge) = cx.try_global::<TokioBridge>() else { return };
+        // Let the requested write finish even if its UI result is discarded.
+        let target = name.clone();
+        let request = bridge.spawn(async move {
+            match kind {
+                ProviderKind::Proxy => backend.refresh_proxy_provider(target).await,
+                ProviderKind::Rule => backend.refresh_rule_provider(target).await,
+            }
+        });
+        let key = name.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let result = request.await;
+            let _ = this.update(cx, |store, cx| {
+                kind.tasks(store).remove(&name);
+                if let Ok(Ok(())) = result {
+                    match kind {
+                        ProviderKind::Proxy => store.refresh_all_snapshot(cx),
+                        ProviderKind::Rule => store.refresh_rules_and_providers(cx),
+                    }
+                }
+                cx.notify();
+            });
+        });
+        kind.tasks(self).insert(key, task);
+        cx.notify();
     }
 
     pub fn refreshing_snapshot(&self) -> bool {
@@ -36,13 +114,8 @@ impl AppStore {
         let Some(backend) = self.backend.as_ref() else {
             return;
         };
-        if let Some(refresh) = &mut self.snapshot_refresh {
-            if Arc::ptr_eq(&refresh.backend, backend) {
-                // A config reload may have finished after this batch started.
-                refresh.pending = true;
-                return;
-            }
-            self.snapshot_refresh = None;
+        if self.snapshot_refresh.as_mut().is_some_and(|r| r.queue_followup(backend)) {
+            return;
         }
         let Some(bridge) = cx.try_global::<TokioBridge>() else {
             return;
@@ -64,13 +137,12 @@ impl AppStore {
                 if store.telemetry_epoch != epoch {
                     return;
                 }
-                let Some(refresh) = store.snapshot_refresh.take() else {
+                let Some(pending) = SnapshotRefresh::finish(
+                    &mut store.snapshot_refresh, store.backend.as_ref(),
+                ) else {
                     return;
                 };
                 cx.notify();
-                if !store.backend.as_ref().is_some_and(|b| Arc::ptr_eq(b, &refresh.backend)) {
-                    return;
-                }
                 if let Ok((ver, cfg, proxies, providers)) = result {
                     match ver {
                         Ok(v) => {
@@ -125,16 +197,12 @@ impl AppStore {
                     }
                     store.notify_tray(cx);
                 }
-                if refresh.pending {
+                if pending {
                     store.refresh_all_snapshot(cx);
                 }
             });
         });
-        self.snapshot_refresh = Some(SnapshotRefresh {
-            backend: backend.clone(),
-            pending: false,
-            _task: task,
-        });
+        self.snapshot_refresh = Some(SnapshotRefresh::new(backend, task));
         cx.notify();
     }
 

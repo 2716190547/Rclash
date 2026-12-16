@@ -1,4 +1,5 @@
 use super::*;
+use super::telemetry::SnapshotRefresh;
 
 impl AppStore {
     pub fn set_rules(&mut self, rules: Vec<RuleEntry>, cx: &mut Context<Self>) {
@@ -6,76 +7,48 @@ impl AppStore {
         self.filter_rules(false, cx);
     }
 
-    pub fn refresh_rules_and_providers(&mut self, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
-        if !self.window_open || self.refreshing_rules {
-            return;
-        }
-        let epoch = (self.telemetry_epoch, self.window_epoch);
-        self.refreshing_rules = true;
-        cx.notify();
-        let (tx, rx) = async_channel::bounded(1);
-        bridge.spawn(async move {
-            let rules = backend.get_rules().await;
-            let providers = backend.get_rule_providers().await;
-            let _ = tx.send((rules, providers)).await;
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok((rules_res, prov_res)) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    if epoch != (store.telemetry_epoch, store.window_epoch) {
-                        return;
-                    }
-                    store.refreshing_rules = false;
-                    if let Ok(rules) = rules_res {
-                        store.set_rules(rules, cx);
-                    }
-                    if let Ok(provs) = prov_res {
-                        store.rule_providers = provs;
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+    pub fn refreshing_rules(&self) -> bool {
+        self.rules_refresh.is_some()
     }
 
-    pub fn refresh_rule_provider(&mut self, name: String, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.clone() else {
+    pub fn refresh_rules_and_providers(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.as_ref() else {
             return;
         };
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
+        if !self.window_open || self.rules_refresh.as_mut().is_some_and(|r| r.queue_followup(backend)) {
+            return;
+        }
+        let Some(bridge) = cx.try_global::<TokioBridge>() else {
             return;
         };
-        let epoch = (self.telemetry_epoch, self.window_epoch);
-        self.refreshing_rule_providers.insert(name.clone());
-        cx.notify();
-        let n_c = name.clone();
-        let (tx, rx) = async_channel::bounded(1);
-        bridge.spawn(async move {
-            let res = backend.refresh_rule_provider(n_c).await;
-            let _ = tx.send(res).await;
+        let source = backend.clone();
+        let request = bridge.spawn_cancellable(async move {
+            tokio::join!(source.get_rules(), source.get_rule_providers())
         });
-        cx.spawn(async move |this, cx| {
-            if let Ok(res) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    if epoch != (store.telemetry_epoch, store.window_epoch) {
-                        return;
+        let task = cx.spawn(async move |this, cx| {
+            let result = request.join().await;
+            let _ = this.update(cx, |store, cx| {
+                let Some(pending) = SnapshotRefresh::finish(
+                    &mut store.rules_refresh, store.backend.as_ref(),
+                ) else {
+                    return;
+                };
+                if let Ok((rules, providers)) = result {
+                    if let Ok(rules) = rules {
+                        store.set_rules(rules, cx);
                     }
-                    store.refreshing_rule_providers.remove(&name);
-                    if res.is_ok() {
-                        store.refresh_rules_and_providers(cx);
+                    if let Ok(providers) = providers {
+                        store.rule_providers = providers;
                     }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+                }
+                if pending {
+                    store.refresh_rules_and_providers(cx);
+                }
+                cx.notify();
+            });
+        });
+        self.rules_refresh = Some(SnapshotRefresh::new(backend, task));
+        cx.notify();
     }
 
     pub fn set_rules_search(&mut self, query: String, cx: &mut Context<Self>) {

@@ -87,7 +87,7 @@ pub fn render_proxies(
                 .children(providers.iter().enumerate().map(|(i, prov)| {
                     let p_name = prov.name.clone();
                     let p_hash = gpui::hash(&p_name);
-                    let is_ref = refreshing_provs.contains(&p_name);
+                    let is_ref = refreshing_provs.contains_key(&p_name);
                     let s_c = store_prov.clone();
                     div()
                         .py(ui_rem(6.0))
