@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 serde.workspace = true
+smol_str = { version = "0.3", features = ["serde"] }
 sys-locale = "0.3"
 toml.workspace = true
 thiserror.workspace = true

@@ -338,6 +338,23 @@ mod tests {
     }
 
     #[test]
+    fn rule_fields_inline_short_labels_and_preserve_long_utf8_text() {
+        let response: RulesResponse = serde_json::from_str(r#"{"rules":[
+            {"type":"DOMAIN-SUFFIX","payload":"example.com","proxy":"DIRECT","size":1},
+            {"type":"MATCH","proxy":"香港节点组 · 自动选择很长的名字"}, {}
+        ]}"#).unwrap();
+        let rule = &response.rules[0];
+        assert!(!rule.rule_type.is_heap_allocated());
+        assert!(!rule.proxy.is_heap_allocated());
+        assert!(!rule.payload.is_heap_allocated());
+        assert_eq!(rule.size, Some(1));
+        assert_eq!(response.rules[1].proxy, "香港节点组 · 自动选择很长的名字");
+        assert_eq!(response.rules[2], RuleEntry::default());
+        let json = serde_json::to_vec(&response.rules).unwrap();
+        assert_eq!(serde_json::from_slice::<Vec<RuleEntry>>(&json).unwrap(), response.rules);
+    }
+
+    #[test]
     fn provider_counts_nodes_without_decoding_their_history() {
         let response: ProxyProvidersResponse = serde_json::from_str(r#"{
             "providers": {

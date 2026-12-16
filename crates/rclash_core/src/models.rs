@@ -1,4 +1,5 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use smol_str::SmolStr;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -665,9 +666,9 @@ pub struct ConnectionSnapshot {
 #[serde(default)]
 pub struct RuleEntry {
     #[serde(rename = "type")]
-    pub rule_type: String,
-    pub payload: String,
-    pub proxy: String,
+    pub rule_type: SmolStr,
+    pub payload: SmolStr,
+    pub proxy: SmolStr,
     pub size: Option<i64>,
 }
 

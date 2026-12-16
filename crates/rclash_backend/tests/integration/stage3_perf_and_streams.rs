@@ -80,7 +80,7 @@ fn rules_100k_filter_completes_quickly() {
             } else {
                 "IP-CIDR".into()
             },
-            payload: format!("sub{i}.domain{}.com", i % 500),
+            payload: format!("sub{i}.domain{}.com", i % 500).into(),
             proxy: if i % 5 == 0 {
                 "DIRECT".into()
             } else {

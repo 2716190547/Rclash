@@ -480,7 +480,7 @@ fn disconnect_and_stop_reset_all_runtime_telemetry_and_render_home(cx: &mut Test
         store.selected_proxy_group = Some("Proxy".into());
         store.rules = Arc::new(vec![RuleEntry {
             rule_type: "MATCH".into(),
-            payload: String::new(),
+            payload: Default::default(),
             proxy: "Proxy".into(),
             size: None,
         }]);

@@ -227,7 +227,7 @@ fn stage3_high_load_connections_rules_logs_and_custom_theme(cx: &mut TestAppCont
     let rules: Vec<RuleEntry> = (0..20_000)
         .map(|i| RuleEntry {
             rule_type: "DOMAIN-SUFFIX".into(),
-            payload: format!("rule-{i}.example.com"),
+            payload: format!("rule-{i}.example.com").into(),
             proxy: if i % 2 == 0 { "DIRECT" } else { "Proxy" }.into(),
             size: Some(1),
         })

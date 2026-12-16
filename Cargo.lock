@@ -6183,6 +6183,7 @@ dependencies = [
  "futures",
  "percent-encoding",
  "serde",
+ "smol_str",
  "sys-locale",
  "tempfile",
  "thiserror 2.0.21",

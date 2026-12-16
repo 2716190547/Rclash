@@ -146,7 +146,7 @@ pub fn render_rules(
                                         .child(pill(
                                             theme_clone.control_bg(),
                                             theme_clone.text_primary,
-                                            rule.rule_type.clone(),
+                                            rule.rule_type.as_str(),
                                         )),
                                 )
                                 .child(
@@ -157,7 +157,7 @@ pub fn render_rules(
                                         .text_size(ui_rem(tk::TEXT_BODY))
                                         .text_color(theme_clone.text_primary)
                                         .truncate()
-                                        .child(rule.payload.clone()),
+                                        .child(SharedString::from(rule.payload.as_str())),
                                 )
                                 .child(
                                     div()
@@ -167,7 +167,7 @@ pub fn render_rules(
                                         .items_center()
                                         .overflow_hidden()
                                         .child(
-                                            pill(p_bg, p_fg, rule.proxy.clone())
+                                            pill(p_bg, p_fg, rule.proxy.as_str())
                                                 .max_w_full()
                                                 .truncate(),
                                         ),
