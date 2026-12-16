@@ -41,6 +41,12 @@
 
 App 默认跟随系统语言，支持 12 种界面语言，也可以在「设置 → 界面语言」中单独选择。外观可跟随系统或固定为浅色、深色。
 
+### 应用更新
+
+v0.2.1 及更早版本需要先手动升级。自 v0.2.2 起，正式版默认在启动 30 秒后和此后每 6 小时检查一次。可在「设置 → 应用更新」关闭后台检查或手动检查。
+
+macOS Apple Silicon 和 Windows 默认安装版会后台下载并校验更新，点击「重启以更新」后安装。切换时托管代理会短暂重启，恢复失败时会尝试回滚。Windows 便携版和 Linux 提供对应版本的下载入口。
+
 ## 快速上手
 
 请自备订阅链接或 Clash YAML 配置。Rclash 不提供节点。
@@ -86,7 +92,7 @@ Rust 和 GPUI 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 
 Windows 安装器需要 NSIS 3，Linux DEB 需要 `dpkg-dev`。仅生成压缩包时，三个平台分别传入 `--no-dmg`、`-ZipOnly`、`--tar-only`。
 
-本机 macOS 更新使用 `./packaging/build-macos.sh --install --no-dmg`。发布前同步 `Cargo.toml` 的工作区版本、`Cargo.lock` 和 [CHANGELOG.md](CHANGELOG.md)。手动运行 Desktop release 只构建安装包。推送与清单匹配的新 `vX.Y.Z` 标签后，三平台构建全部成功才会发布正式版及 SHA-256 校验值。已发布标签不重用。
+本机 macOS 更新使用 `./packaging/build-macos.sh --install --no-dmg`。首次发布前需[配置更新签名密钥](docs/release-updates.md)。发布前同步 `Cargo.toml` 的工作区版本、`Cargo.lock` 和 [CHANGELOG.md](CHANGELOG.md)。手动运行 Desktop release 只构建安装包。推送与清单匹配的新 `vX.Y.Z` 标签后，三平台构建全部成功才会发布正式版及 SHA-256 校验值。已发布标签不重用。
 
 ## 许可与友链
 

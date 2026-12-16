@@ -4,6 +4,13 @@ description: Rclash 桌面客户端的公开版本与变更记录。
 ---
 import { RELEASES_URL } from '../../../lib/release';
 
+## v0.2.2
+
+- 「设置 → 应用更新」支持后台检查新版本。macOS Apple Silicon 和 Windows 默认安装版可在后台下载安装包，点击「重启以更新」后安装。Windows 便携版和 Linux 提供下载入口。
+- 使用 Ed25519 验证更新清单，用 SHA-256 核对安装包。重启后检查托管内核、代理端口、系统代理和 TUN 状态，失败时尝试回滚。
+
+从 v0.2.1 或更早版本升级时，请先手动安装 v0.2.2。
+
 ## v0.2.1
 
 - 修复 Windows 和 Linux 启动时因快捷键解析失败而闪退的问题。Windows 用户可用新版安装器覆盖安装，便携版用户请完整解压新版 ZIP。

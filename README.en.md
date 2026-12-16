@@ -41,6 +41,12 @@ Available formats vary by release. On Windows and Linux, use v0.2.1 or later to 
 
 Rclash follows your system language by default. Choose any of the 12 languages under **Settings → Language**. Appearance can follow the system or stay in light or dark mode.
 
+### App updates
+
+Install v0.2.2 manually if you use v0.2.1 or earlier. Starting with v0.2.2, official builds check for updates 30 seconds after launch and every six hours thereafter. Use **Settings → App updates** to turn off background checks or check manually.
+
+Apple Silicon Macs and default Windows installations download and verify updates in the background. Select **Restart to update** to install. The managed proxy restarts briefly. If recovery fails, Rclash attempts to restore the previous version. Portable Windows and Linux builds link to the release downloads.
+
 ## Quick start
 
 Bring a subscription URL or Clash YAML configuration. Rclash does not supply proxy nodes.
@@ -86,7 +92,7 @@ The [toolchain](rust-toolchain.toml) pins Rust 1.100.0. The UI uses [Mark UI](ve
 
 The Windows installer requires NSIS 3. The Linux DEB requires `dpkg-dev`. For archive-only builds, use `--no-dmg` on macOS, `-ZipOnly` on Windows, or `--tar-only` on Linux.
 
-For local macOS updates, run `./packaging/build-macos.sh --install --no-dmg`. Before publishing, sync the workspace version in `Cargo.toml`, `Cargo.lock`, and [CHANGELOG.md](CHANGELOG.md). Manual Desktop release runs only build packages. Pushing a matching `vX.Y.Z` tag publishes a stable release with SHA-256 checksums once all three builds succeed. Never reuse a published tag.
+For local macOS updates, run `./packaging/build-macos.sh --install --no-dmg`. [Configure the update signing keys](docs/release-updates.md) before the first release. Before publishing, sync the workspace version in `Cargo.toml`, `Cargo.lock`, and [CHANGELOG.md](CHANGELOG.md). Manual Desktop release runs only build packages. Pushing a matching `vX.Y.Z` tag publishes a stable release with SHA-256 checksums once all three builds succeed. Never reuse a published tag.
 
 ## License and community
 
