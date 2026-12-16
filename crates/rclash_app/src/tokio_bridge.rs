@@ -5,23 +5,25 @@ use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
 /// Cancels the underlying Tokio task automatically when dropped (e.g. view/endpoint teardown).
-pub struct AbortOnDropHandle(Option<JoinHandle<()>>);
+pub struct AbortOnDropHandle<T = ()>(JoinHandle<T>);
 
-impl AbortOnDropHandle {
+impl<T> AbortOnDropHandle<T> {
     pub fn is_finished(&self) -> bool {
-        self.0.as_ref().is_none_or(JoinHandle::is_finished)
+        self.0.is_finished()
     }
 
-    pub fn new(handle: JoinHandle<()>) -> Self {
-        Self(Some(handle))
+    pub fn new(handle: JoinHandle<T>) -> Self {
+        Self(handle)
+    }
+
+    pub async fn join(mut self) -> Result<T, tokio::task::JoinError> {
+        (&mut self.0).await
     }
 }
 
-impl Drop for AbortOnDropHandle {
+impl<T> Drop for AbortOnDropHandle<T> {
     fn drop(&mut self) {
-        if let Some(handle) = self.0.take() {
-            handle.abort();
-        }
+        self.0.abort();
     }
 }
 
@@ -53,9 +55,10 @@ impl TokioBridge {
         self.runtime.spawn(fut)
     }
 
-    pub fn spawn_cancellable<F>(&self, fut: F) -> AbortOnDropHandle
+    pub fn spawn_cancellable<F>(&self, fut: F) -> AbortOnDropHandle<F::Output>
     where
-        F: Future<Output = ()> + Send + 'static,
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
     {
         AbortOnDropHandle::new(self.runtime.spawn(fut))
     }

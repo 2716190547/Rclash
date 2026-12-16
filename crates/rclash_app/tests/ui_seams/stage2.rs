@@ -21,6 +21,7 @@ use rclash_core::traits::CoreBackend;
 use rclash_core::{BackendCapabilities, CoreError};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 struct FakeCoreBackend {
@@ -28,6 +29,7 @@ struct FakeCoreBackend {
     endpoint: CoreEndpoint,
     selected: Mutex<Vec<(String, String)>>,
     modes: Mutex<Vec<RoutingMode>>,
+    version_requests: AtomicUsize,
 }
 
 impl FakeCoreBackend {
@@ -47,6 +49,7 @@ impl FakeCoreBackend {
             },
             selected: Mutex::new(Vec::new()),
             modes: Mutex::new(Vec::new()),
+            version_requests: AtomicUsize::new(0),
         }
     }
 }
@@ -59,10 +62,11 @@ impl CoreBackend for FakeCoreBackend {
         Some(&self.endpoint)
     }
     fn get_version(&self) -> BoxFuture<'_, Result<CoreVersion, CoreError>> {
-        Box::pin(async {
+        self.version_requests.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async move {
             Ok(CoreVersion {
                 meta: true,
-                version: "v1.19.34".into(),
+                version: self.endpoint.name.clone(),
             })
         })
     }
@@ -229,6 +233,53 @@ fn tray_menu_builds_without_sysproxy_in_phase1() {
         TrayMenuSpec::Action { label, .. } if label == "System Proxy" || label == "TUN Mode"
     )));
     assert_eq!(spec.len(), 7);
+}
+
+#[gpui::test]
+async fn snapshot_refresh_coalesces_bursts_and_drops_pending_work_on_reset(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths {
+        config_dir: dir.path().join("cfg"),
+        data_dir: dir.path().join("data"),
+    };
+    let backend = Arc::new(FakeCoreBackend::new(BackendCapabilities::default()));
+    let store = cx.update(|cx| {
+        cx.set_global(rclash_app::tokio_bridge::TokioBridge::new().unwrap());
+        cx.new(|_| AppStore::new_with_backend(Preferences::default(), paths, backend.clone()))
+    });
+    cx.update(|cx| {
+        store.update(cx, |s, cx| {
+            s.exit_ip_loading = true;
+            s.service_probes.clear();
+            for _ in 0..8 {
+                s.refresh_all_snapshot(cx);
+            }
+            assert!(s.refreshing_snapshot());
+        });
+    });
+    cx.condition(&store, |s, _| !s.refreshing_snapshot()).await;
+    assert_eq!(backend.version_requests.load(Ordering::Relaxed), 2);
+
+    let mut replacement = FakeCoreBackend::new(BackendCapabilities::default());
+    replacement.endpoint.name = "Replacement".into();
+    let replacement = Arc::new(replacement);
+    cx.update(|cx| {
+        store.update(cx, |s, cx| {
+            assert_eq!(s.version.as_ref().unwrap().version, "Fake Mihomo");
+            s.refresh_all_snapshot(cx);
+            s.refresh_all_snapshot(cx);
+            s.reset_runtime_telemetry();
+            assert!(!s.refreshing_snapshot());
+            assert!(s.version.is_none());
+            s.backend = Some(replacement.clone());
+            s.exit_ip_loading = true;
+            s.refresh_all_snapshot(cx);
+        });
+    });
+    cx.condition(&store, |s, _| !s.refreshing_snapshot()).await;
+    assert_eq!(replacement.version_requests.load(Ordering::Relaxed), 1);
+    cx.update(|cx| assert_eq!(store.read(cx).version.as_ref().unwrap().version, "Replacement"));
 }
 
 #[gpui::test]

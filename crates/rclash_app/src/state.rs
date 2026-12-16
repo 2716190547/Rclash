@@ -228,7 +228,6 @@ pub struct AppStore {
     pub testing_groups: HashSet<String>,
     pub streaming_testing_groups: HashSet<String>,
     pub testing_nodes: HashSet<String>,
-    pub refreshing_snapshot: bool,
     pub refreshing_proxy_providers: HashSet<String>,
     pub group_delay_gen: HashMap<String, u64>,
     pub node_delay_gen: HashMap<String, u64>,
@@ -243,6 +242,7 @@ pub struct AppStore {
     pub tray_available: bool,
     pub last_error: Option<String>,
     active_streams: Vec<telemetry::ActiveStream>,
+    snapshot_refresh: Option<telemetry::SnapshotRefresh>,
     pub current_stream_plan: StreamPlan,
     // Stage 3: Connections, Rules, Logs
     pub connections_tracker: ConnectionsTracker,
@@ -366,7 +366,6 @@ impl AppStore {
             testing_groups: HashSet::new(),
             streaming_testing_groups: HashSet::new(),
             testing_nodes: HashSet::new(),
-            refreshing_snapshot: false,
             refreshing_proxy_providers: HashSet::new(),
             group_delay_gen: HashMap::new(),
             node_delay_gen: HashMap::new(),
@@ -381,6 +380,7 @@ impl AppStore {
             tray_available: true,
             last_error: None,
             active_streams: Vec::new(),
+            snapshot_refresh: None,
             current_stream_plan: StreamPlan::default(),
             connections_tracker: ConnectionsTracker::new(),
             connections_rows: Vec::new(),
@@ -856,7 +856,7 @@ impl AppStore {
 
     pub fn reset_runtime_telemetry(&mut self) {
         self.telemetry_epoch = self.telemetry_epoch.wrapping_add(1);
-        self.active_streams.clear();
+        self.cancel_telemetry_tasks();
         self.rules_debounce_handle = None;
         self.reload_running = false;
         self.reload_pending = false;
@@ -885,7 +885,6 @@ impl AppStore {
         self.testing_groups = HashSet::new();
         self.streaming_testing_groups = HashSet::new();
         self.testing_nodes = HashSet::new();
-        self.refreshing_snapshot = false;
         self.refreshing_proxy_providers.clear();
         self.rules = Arc::new(Vec::new());
         self.filtered_rule_indices = Arc::new(Vec::new());
@@ -1790,7 +1789,7 @@ impl AppStore {
             let _ = this.update(cx, |store, cx| {
                 store.tun_busy = false;
                 if !matches!(&outcome, TunTransitionOutcome::PreparationFailed(_)) {
-                    store.active_streams.clear();
+                    store.cancel_telemetry_tasks();
                 }
                 match outcome {
                     TunTransitionOutcome::PreparationFailed(error) => {

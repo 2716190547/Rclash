@@ -121,7 +121,7 @@ pub fn render_home(
         .iter()
         .any(|p| p.status == ServiceProbeStatus::Probing);
     let exit_ip_loading = store.exit_ip_loading;
-    let is_refreshing = store.refreshing_snapshot || exit_ip_loading;
+    let is_refreshing = store.refreshing_snapshot() || exit_ip_loading;
     let exit_ip_tip = i18n.home_exit_ip_refresh_tip;
 
     let active_selector_group = is_connected.then(|| store.home_selector_group()).flatten();

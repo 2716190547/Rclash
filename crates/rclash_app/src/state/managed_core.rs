@@ -363,7 +363,7 @@ impl AppStore {
                     if store.telemetry_epoch != epoch {
                         return;
                     }
-                    store.active_streams.clear();
+                    store.cancel_telemetry_tasks();
                     store.managed_exit_watcher = None;
                     store.managed_backend = None;
                     store.backend = None;
@@ -725,7 +725,7 @@ impl AppStore {
                             } else {
                                 store.managed_exit_watcher = None;
                                 if store.managed_backend.take().is_some() {
-                                    store.active_streams.clear();
+                                    store.cancel_telemetry_tasks();
                                     store.backend = None;
                                     store.active_endpoint = None;
                                     store.capabilities = BackendCapabilities::default();
@@ -749,7 +749,6 @@ impl AppStore {
         managed: Arc<ManagedCoreBackend>,
         cx: &mut Context<Self>,
     ) {
-        self.active_streams.clear();
         self.managed_exit_watcher = None;
         self.reset_runtime_telemetry();
         self.capabilities = managed.capabilities();
@@ -777,7 +776,7 @@ impl AppStore {
             return;
         }
         self.managed_exit_watcher = None;
-        self.active_streams.clear();
+        self.reset_runtime_telemetry();
         if let Some(managed) = self.managed_backend.take() {
             if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
                 bridge.spawn(async move {
@@ -791,7 +790,6 @@ impl AppStore {
         self.health = EndpointHealth::Disconnected;
         self.preferences.managed_mode_enabled = false;
         self.managed_core_status = None;
-        self.reset_runtime_telemetry();
         if self.sysproxy_enabled {
             self.sysproxy_enabled = false;
             self.preferences.sysproxy_enabled = false;
@@ -812,7 +810,7 @@ impl AppStore {
             let _ = cx.foreground_executor().block_on(operation);
         }
         self.managed_exit_watcher = None;
-        self.active_streams.clear();
+        self.cancel_telemetry_tasks();
         let proxy = CrashSafeSystemProxy::new(self.paths.clone(), Arc::new(OsSystemProxyDriver));
         if proxy.is_dirty() {
             let _ = proxy.clear_system_proxy();
@@ -831,7 +829,6 @@ impl AppStore {
     }
 
     pub fn disconnect_external_endpoint(&mut self, cx: &mut Context<Self>) {
-        self.active_streams.clear();
         self.backend = None;
         self.active_endpoint = None;
         self.capabilities = BackendCapabilities::default();

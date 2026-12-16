@@ -16,37 +16,62 @@ pub(super) struct ActiveStream {
     _consumer: Task<()>,
 }
 
-impl AppStore {
-    pub fn refresh_all_snapshot(&mut self, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.clone() else {
-            return;
-        };
-        let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
-            return;
-        };
+pub(super) struct SnapshotRefresh {
+    backend: Arc<dyn CoreBackend>,
+    pending: bool,
+    _task: Task<()>,
+}
 
-        self.refreshing_snapshot = true;
-        cx.notify();
+impl AppStore {
+    pub(super) fn cancel_telemetry_tasks(&mut self) {
+        self.active_streams.clear();
+        self.snapshot_refresh = None;
+    }
+
+    pub fn refreshing_snapshot(&self) -> bool {
+        self.snapshot_refresh.is_some()
+    }
+
+    pub fn refresh_all_snapshot(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.as_ref() else {
+            return;
+        };
+        if let Some(refresh) = &mut self.snapshot_refresh {
+            if Arc::ptr_eq(&refresh.backend, backend) {
+                // A config reload may have finished after this batch started.
+                refresh.pending = true;
+                return;
+            }
+            self.snapshot_refresh = None;
+        }
+        let Some(bridge) = cx.try_global::<TokioBridge>() else {
+            return;
+        };
 
         let epoch = self.telemetry_epoch;
-        let (tx, rx) = async_channel::bounded(1);
-        bridge.spawn(async move {
-            let (ver, cfg, proxies, providers) = tokio::join!(
-                backend.get_version(),
-                backend.get_configs(),
-                backend.get_proxies(),
-                backend.get_proxy_providers(),
-            );
-            let _ = tx.send((ver, cfg, proxies, providers)).await;
+        let source = backend.clone();
+        let request = bridge.spawn_cancellable(async move {
+            tokio::join!(
+                source.get_version(),
+                source.get_configs(),
+                source.get_proxies(),
+                source.get_proxy_providers(),
+            )
         });
-
-        cx.spawn(async move |this, cx| {
-            if let Ok((ver, cfg, proxies, providers)) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    if store.telemetry_epoch != epoch {
-                        return;
-                    }
-                    store.refreshing_snapshot = false;
+        let task = cx.spawn(async move |this, cx| {
+            let result = request.join().await;
+            let _ = this.update(cx, |store, cx| {
+                if store.telemetry_epoch != epoch {
+                    return;
+                }
+                let Some(refresh) = store.snapshot_refresh.take() else {
+                    return;
+                };
+                cx.notify();
+                if !store.backend.as_ref().is_some_and(|b| Arc::ptr_eq(b, &refresh.backend)) {
+                    return;
+                }
+                if let Ok((ver, cfg, proxies, providers)) = result {
                     match ver {
                         Ok(v) => {
                             store.version = Some(v);
@@ -99,11 +124,18 @@ impl AppStore {
                         store.refresh_exit_ip(cx);
                     }
                     store.notify_tray(cx);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+                }
+                if refresh.pending {
+                    store.refresh_all_snapshot(cx);
+                }
+            });
+        });
+        self.snapshot_refresh = Some(SnapshotRefresh {
+            backend: backend.clone(),
+            pending: false,
+            _task: task,
+        });
+        cx.notify();
     }
 
     pub fn sync_streams(&mut self, cx: &mut Context<Self>) {
