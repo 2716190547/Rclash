@@ -16,6 +16,8 @@ use std::{
 };
 
 pub const RELEASES: &str = "https://github.com/2716190547/Rclash/releases";
+const MIRROR: &str = "https://gitee.com/zeng_sc/rclash-releases/releases";
+const MIRROR_LATEST: &str = "https://gitee.com/api/v5/repos/zeng_sc/rclash-releases/releases/latest";
 const KEY: Option<&str> = option_env!("RCLASH_UPDATE_PUBLIC_KEY");
 const PACKAGE_NAME: &str = if cfg!(windows) {
     "setup.exe"
@@ -38,6 +40,8 @@ pub struct Release {
     assets: BTreeMap<String, Asset>,
     #[serde(skip)]
     signed_manifest: Vec<u8>,
+    #[serde(skip)]
+    from_mirror: bool,
 }
 
 #[derive(Deserialize)]
@@ -219,11 +223,37 @@ async fn fetch<W: Write>(
     Err(last_error)
 }
 
+fn mirror_tag(metadata: &[u8]) -> Result<String, CoreError> {
+    #[derive(Deserialize)]
+    struct Metadata {
+        tag_name: String,
+    }
+    let Metadata { tag_name } = serde_json::from_slice(metadata).map_err(|_| invalid())?;
+    version(tag_name.strip_prefix('v').ok_or_else(invalid)?)?;
+    Ok(tag_name)
+}
+
 pub async fn check(proxy: Option<&str>) -> Result<Option<Release>, CoreError> {
     let key = hex::decode(KEY.ok_or_else(invalid)?).map_err(|_| invalid())?;
+    let installed = env!("CARGO_PKG_VERSION");
     let url = format!("{RELEASES}/latest/download/Rclash-update.json");
-    let (bytes, _) = fetch(&url, proxy, MAX_MANIFEST, || Ok(Vec::new())).await?;
-    verify(&bytes, &key, env!("CARGO_PKG_VERSION"))
+    if let Ok((bytes, _)) = fetch(&url, proxy, MAX_MANIFEST, || Ok(Vec::new())).await {
+        return verify(&bytes, &key, installed);
+    }
+
+    // Only use the mirror's stable tag. Never accept a download URL from its API.
+    let (metadata, _) = fetch(MIRROR_LATEST, None, MAX_MANIFEST, || Ok(Vec::new())).await?;
+    let tag = mirror_tag(&metadata)?;
+    let url = format!("{MIRROR}/download/{tag}/Rclash-update.json");
+    let (bytes, _) = fetch(&url, None, MAX_MANIFEST, || Ok(Vec::new())).await?;
+    let mut release = verify(&bytes, &key, installed)?;
+    if let Some(release) = &mut release {
+        if release.version != &tag[1..] {
+            return Err(invalid());
+        }
+        release.from_mirror = true;
+    }
+    Ok(release)
 }
 
 impl Release {
@@ -251,11 +281,22 @@ impl Release {
         let dir = cache_dir(paths);
         let (name, package) = self.package(&dir, platform_suffix()?)?;
         ensure_secure_dir(&dir)?;
-        let url = format!("{RELEASES}/download/v{}/{name}", self.version);
-        let (file, _) = fetch(&url, proxy, package.size, || {
-            tempfile::NamedTempFile::new_in(&dir)
-        })
-        .await?;
+        let path = format!("/download/v{}/{name}", self.version);
+        let open = || tempfile::NamedTempFile::new_in(&dir);
+        let (first, fallback) = if self.from_mirror {
+            ((MIRROR, None), (RELEASES, proxy))
+        } else {
+            ((RELEASES, proxy), (MIRROR, None))
+        };
+        let download = |(base, route)| {
+            let url = format!("{base}{path}");
+            let size = package.size;
+            async move { fetch(&url, route, size, open).await }
+        };
+        let (file, _) = match download(first).await {
+            Ok(result) => result,
+            Err(_) => download(fallback).await?,
+        };
         let signed_manifest = self.signed_manifest.clone();
         tokio::task::spawn_blocking(move || {
             package.verify_file(file.path())?;
@@ -274,6 +315,15 @@ impl Release {
 mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    #[test]
+    fn mirror_only_supplies_a_canonical_stable_tag() {
+        assert_eq!(mirror_tag(br#"{"tag_name":"v0.2.3"}"#).unwrap(), "v0.2.3");
+        for tag in ["0.2.3", "v01.2.3", "v0.2.3-beta", "v0.2.3/../other"] {
+            let metadata = serde_json::json!({ "tag_name": tag });
+            assert!(mirror_tag(metadata.to_string().as_bytes()).is_err());
+        }
+    }
 
     #[test]
     fn restore_requires_a_newer_signed_platform_asset_and_rechecks_the_installed_copy() {
