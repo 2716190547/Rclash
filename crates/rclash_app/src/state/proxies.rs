@@ -1,5 +1,6 @@
 use super::*;
 use rclash_core::formatting::contains_ignore_ascii_case;
+use rclash_core::models::ProxyResolver;
 
 pub(super) struct ProxyList {
     group: String,
@@ -59,7 +60,12 @@ impl AppStore {
 
     /// None uses group.all directly, so scrolling an unfiltered group only
     /// reads the visible rows. Only the last filtered or sorted list is kept.
-    pub(crate) fn proxy_list_indices(&self, group: &ProxyGroup, query: &str) -> Option<Arc<[usize]>> {
+    pub(crate) fn proxy_list_indices(
+        &self,
+        group: &ProxyGroup,
+        query: &str,
+        resolver: &ProxyResolver<'_>,
+    ) -> Option<Arc<[usize]>> {
         let sort = self.preferences.proxy_sort_mode;
         let hide_unavailable = self.preferences.hide_unavailable_proxies;
         let mut cache = self.proxy_list.borrow_mut();
@@ -80,14 +86,14 @@ impl AppStore {
             .filter(|(_, name)| {
                 !hide_unavailable
                     || self.proxies.nodes.get(name.as_str()).is_none_or(|n| n.alive)
-                    || self.proxies.resolve_node_delay(name).is_some()
+                    || resolver.resolve(name).delay.is_some()
             })
             .map(|(index, _)| index)
             .collect();
         match sort {
             ProxySortMode::Default => {}
             ProxySortMode::DelayAsc => indices.sort_by_cached_key(|&i| {
-                self.proxies.resolve_node_delay(&group.all[i]).unwrap_or(u32::MAX)
+                resolver.resolve(&group.all[i]).delay.unwrap_or(u32::MAX)
             }),
             ProxySortMode::NameAsc => indices.sort_by_cached_key(|&i| group.all[i].to_lowercase()),
         }
@@ -575,13 +581,9 @@ impl AppStore {
         }
         Self::notify_proxy_nodes(cx);
 
-        let is_group = self.proxies.groups.iter().any(|g| g.name == node_name);
-        let leaf_fallback = if is_group {
-            let leaf = self.proxies.resolve_proxy(&node_name).leaf();
-            (leaf != node_name && Self::is_proxy_delay_testable(leaf)).then(|| leaf.to_owned())
-        } else {
-            None
-        };
+        let leaf = self.proxies.resolve_proxy(&node_name).leaf();
+        let leaf_fallback = (leaf != node_name && Self::is_proxy_delay_testable(leaf))
+            .then(|| leaf.to_owned());
 
         let url = self.preferences.delay_test_url.clone();
         let timeout_ms = self.preferences.delay_test_timeout_ms;
@@ -719,7 +721,7 @@ mod tests {
         let mut store = store_with_selectors();
         store.proxies.groups[0].all = vec!["NY-B".into(), "NY-A".into(), "Other".into()];
         let list = |store: &AppStore, query: &str| {
-            store.proxy_list_indices(&store.proxies.groups[0], query)
+            store.proxy_list_indices(&store.proxies.groups[0], query, &store.proxies.batch_resolver())
         };
         assert!(list(&store, "").is_none());
         store.preferences.proxy_sort_mode = ProxySortMode::NameAsc;

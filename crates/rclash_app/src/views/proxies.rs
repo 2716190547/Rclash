@@ -60,7 +60,8 @@ pub fn render_proxies(
         store.preferences.delay_test_url, store.preferences.delay_test_timeout_ms
     );
 
-    let indices = store.proxy_list_indices(active_group, &query);
+    let resolver = store.proxies.batch_resolver();
+    let indices = store.proxy_list_indices(active_group, &query, &resolver);
     let node_count = indices.as_ref().map_or(active_group.all.len(), |list| list.len());
     let layout_w = content_width / store.preferences.clamped_zoom();
     let is_split = layout_w >= tk::PROXIES_SPLIT_BREAKPOINT;
@@ -196,7 +197,7 @@ pub fn render_proxies(
                             let g_hash = gpui::hash(&g_name);
                             let s_c = store_entity.clone();
                             let s_grp_test = store_entity.clone();
-                            let resolved = store.proxies.resolve_proxy(&group.name);
+                            let resolved = resolver.resolve(&group.name);
                             let chain = resolved.chain();
                             let group_now_label = if chain.len() > 2 {
                                 format!("{} › {}", chain[1], resolved.leaf())
@@ -347,7 +348,7 @@ pub fn render_proxies(
                 let g_hash = gpui::hash(&g_name);
                 let s_c = store_entity.clone();
                 let s_grp_test = store_entity.clone();
-                let resolved = store.proxies.resolve_proxy(&group.name);
+                let resolved = resolver.resolve(&group.name);
                 let group_delay = resolved.delay.or(group.delay);
                 let (group_testing, group_gen) = store.group_delay_state(resolved.chain());
                 let testable = AppStore::is_proxy_delay_testable(&group.now);

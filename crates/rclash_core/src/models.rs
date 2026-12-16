@@ -1,6 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use smol_str::SmolStr;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 /// Deserializes JSON `null` as `T::default()` for resilient Mihomo API parsing.
@@ -433,32 +433,21 @@ impl ProxiesSnapshot {
         snapshot
     }
 
-    /// Follow up to eight selections. The deepest available latency wins, with
-    /// a node's own measurement taking precedence over its group fallback.
     pub fn resolve_proxy<'a>(&'a self, name: &'a str) -> ResolvedProxy<'a> {
-        let mut resolved = ResolvedProxy {
-            names: [name; MAX_GROUP_HOPS + 1],
-            len: 1,
-            delay: None,
-        };
-        // As before, the eighth hop is part of the displayed path but its
-        // destination is beyond the latency lookup's depth limit.
-        for _ in 0..MAX_GROUP_HOPS {
-            let current = resolved.leaf();
-            let delay = self.nodes.get(current).and_then(|node| node.delay);
-            let Some(group) = self.groups.iter().find(|g| g.name == current) else {
-                resolved.delay = delay.or(resolved.delay);
-                break;
-            };
-            resolved.delay = delay.or(group.delay).or(resolved.delay);
-            let next = group.now.trim();
-            if next.is_empty() || resolved.chain().contains(&next) {
-                break;
+        ProxyResolver { snapshot: self, groups: None }.resolve(name)
+    }
+
+    /// Share a borrowed index across a batch. Tiny group lists use the linear path.
+    pub fn batch_resolver(&self) -> ProxyResolver<'_> {
+        let groups = (self.groups.len() > 8).then(|| {
+            let mut index = HashMap::with_capacity(self.groups.len());
+            for group in &self.groups {
+                // As in iter().find(), the first group with a given name wins.
+                index.entry(group.name.as_str()).or_insert(group);
             }
-            resolved.names[resolved.len] = next;
-            resolved.len += 1;
-        }
-        resolved
+            index
+        });
+        ProxyResolver { snapshot: self, groups }
     }
 
     pub fn resolve_group_chain(&self, group_name: &str) -> Vec<String> {
@@ -471,15 +460,58 @@ impl ProxiesSnapshot {
 
     /// Recomputes every group's `delay` (and matching node entry) from its resolved leaf node.
     pub fn recompute_group_delays(&mut self) {
-        let delays: Vec<_> = self.groups.iter()
-            .map(|group| self.resolve_node_delay(&group.name))
-            .collect();
+        let delays: Vec<_> = {
+            let resolver = self.batch_resolver();
+            self.groups.iter().map(|group| resolver.resolve(&group.name).delay).collect()
+        };
         for (group, delay) in self.groups.iter_mut().zip(delays) {
             group.delay = delay;
             if let (Some(node), Some(delay)) = (self.nodes.get_mut(&group.name), delay) {
                 node.delay = Some(delay);
             }
         }
+    }
+}
+
+pub struct ProxyResolver<'snapshot> {
+    snapshot: &'snapshot ProxiesSnapshot,
+    groups: Option<HashMap<&'snapshot str, &'snapshot ProxyGroup>>,
+}
+
+impl<'snapshot> ProxyResolver<'snapshot> {
+    /// Follow up to eight selections. The deepest available latency wins, with
+    /// a node's own measurement taking precedence over its group fallback.
+    pub fn resolve<'a>(&self, name: &'a str) -> ResolvedProxy<'a>
+    where
+        'snapshot: 'a,
+    {
+        let mut resolved = ResolvedProxy {
+            names: [name; MAX_GROUP_HOPS + 1],
+            len: 1,
+            delay: None,
+        };
+        // As before, the eighth hop is part of the displayed path but its
+        // destination is beyond the latency lookup's depth limit.
+        for _ in 0..MAX_GROUP_HOPS {
+            let current = resolved.leaf();
+            let delay = self.snapshot.nodes.get(current).and_then(|node| node.delay);
+            let group = match &self.groups {
+                Some(groups) => groups.get(current).copied(),
+                None => self.snapshot.groups.iter().find(|g| g.name == current),
+            };
+            let Some(group) = group else {
+                resolved.delay = delay.or(resolved.delay);
+                break;
+            };
+            resolved.delay = delay.or(group.delay).or(resolved.delay);
+            let next = group.now.trim();
+            if next.is_empty() || resolved.chain().contains(&next) {
+                break;
+            }
+            resolved.names[resolved.len] = next;
+            resolved.len += 1;
+        }
+        resolved
     }
 }
 
@@ -839,6 +871,24 @@ mod tests {
         assert_eq!(snapshot.resolve_node_delay("0"), Some(106));
         snapshot.nodes.insert("7".into(), ProxyNode { delay: Some(42), ..Default::default() });
         assert_eq!(snapshot.resolve_node_delay("0"), Some(42));
+    }
+
+    #[test]
+    fn indexed_batch_matches_single_lookups_including_aliases_and_cycles() {
+        let mut snapshot = ProxiesSnapshot::default();
+        snapshot.groups = (0..16).map(|i| ProxyGroup {
+            name: i.to_string(), now: ((i + 1) % 16).to_string(), delay: Some(i),
+            ..Default::default()
+        }).collect();
+        snapshot.groups[4].now = "2".into();
+        snapshot.groups[12].name = "3".into();
+        let resolver = snapshot.batch_resolver();
+        for group in &snapshot.groups {
+            let expected = snapshot.resolve_proxy(&group.name);
+            let actual = resolver.resolve(&group.name);
+            assert_eq!(actual.chain(), expected.chain());
+            assert_eq!(actual.delay, expected.delay);
+        }
     }
 
     #[test]
