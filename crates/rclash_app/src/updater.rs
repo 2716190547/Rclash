@@ -31,7 +31,12 @@ const HELPER: &str = if cfg!(windows) {
     "helper"
 };
 
-pub(crate) fn installation() -> Option<PathBuf> {
+pub(crate) fn can_install() -> bool {
+    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SUPPORTED.get_or_init(|| installation().is_some())
+}
+
+fn installation() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let root = exe.ancestors().nth(EXE.split('/').count())?;
     if !root.ends_with(ROOT) || exe != root.join(EXE) {
@@ -79,12 +84,12 @@ pub(crate) fn prepare(package: Package) -> Result<Stage, CoreError> {
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700))?;
     }
     let bundle = dir.path().join(ROOT);
-    let archive = package.verified_path()?;
+    let archive = package.verified_copy(dir.path())?;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         // NSIS requires /D= to be last, without quotes even when it contains spaces.
-        let status = Command::new(archive)
+        let status = Command::new(&archive)
             .args(["/S", "/RCLASHSTAGE"])
             .raw_arg(format!("/D={}", bundle.display()))
             .status()?;
@@ -97,7 +102,7 @@ pub(crate) fn prepare(package: Package) -> Result<Stage, CoreError> {
     {
         let status = Command::new("/usr/bin/ditto")
             .args(["-x", "-k"])
-            .arg(archive)
+            .arg(&archive)
             .arg(dir.path())
             .status()?;
         ensure(status.success(), "Bundle extraction failed")?;
@@ -107,6 +112,7 @@ pub(crate) fn prepare(package: Package) -> Result<Stage, CoreError> {
             .status()?;
         ensure(status.success(), "Bundle verification failed")?;
     }
+    fs::remove_file(archive)?;
     ensure(bundle.join(EXE).is_file(), "Missing staged application")?;
     Ok(Stage { dir, bundle, live })
 }

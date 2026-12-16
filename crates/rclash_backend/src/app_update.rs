@@ -1,10 +1,19 @@
 //! The build fixes the trust root. Neither the feed nor redirects choose what to execute.
 use crate::{subscription::get_response, verify_sha256_file};
 use http_body_util::BodyExt;
-use rclash_core::CoreError;
+use rclash_core::{
+    config::{ensure_secure_dir, write_atomic_secure, AppPaths},
+    CoreError,
+};
 use ring::signature;
 use serde::Deserialize;
-use std::{collections::BTreeMap, fs::File, io::Write, path::PathBuf, time::Duration};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 pub const RELEASES: &str = "https://github.com/2716190547/Rclash/releases";
 const KEY: Option<&str> = option_env!("RCLASH_UPDATE_PUBLIC_KEY");
@@ -13,6 +22,8 @@ const PACKAGE_NAME: &str = if cfg!(windows) {
 } else {
     "Rclash.zip"
 };
+const MANIFEST: &str = "release.json";
+const MAX_MANIFEST: u64 = 65536;
 const MAX_PACKAGE: u64 = 512 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -25,6 +36,8 @@ struct Envelope {
 pub struct Release {
     pub version: String,
     assets: BTreeMap<String, Asset>,
+    #[serde(skip)]
+    signed_manifest: Vec<u8>,
 }
 
 #[derive(Deserialize)]
@@ -34,16 +47,84 @@ struct Asset {
 }
 
 pub struct Package {
-    directory: tempfile::TempDir,
+    path: PathBuf,
     hash: String,
+    size: u64,
 }
 
 impl Package {
-    pub fn verified_path(&self) -> Result<PathBuf, CoreError> {
-        let path = self.directory.path().join(PACKAGE_NAME);
-        verify_sha256_file(&path, &self.hash)?;
+    fn verify_file(&self, path: &Path) -> Result<(), CoreError> {
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.is_file() || metadata.len() != self.size {
+            return Err(invalid());
+        }
+        verify_sha256_file(path, &self.hash)
+    }
+
+    // Launch only a private copy checked against the digest held in memory.
+    // A concurrent cache replacement cannot change what the installer runs.
+    pub fn verified_copy(&self, directory: &Path) -> Result<PathBuf, CoreError> {
+        let path = directory.join(PACKAGE_NAME);
+        let source = fs::symlink_metadata(&self.path)?;
+        if !source.is_file() || source.len() != self.size {
+            return Err(invalid());
+        }
+        fs::copy(&self.path, &path)?;
+        self.verify_file(&path)?;
         Ok(path)
     }
+}
+
+fn cache_dir(paths: &AppPaths) -> PathBuf {
+    paths.data_dir.join("updates")
+}
+
+pub fn discard(paths: &AppPaths) {
+    let dir = cache_dir(paths);
+    for file in [MANIFEST, PACKAGE_NAME] {
+        let _ = fs::remove_file(dir.join(file));
+    }
+}
+
+fn platform_suffix() -> Result<&'static str, CoreError> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Ok("macos-arm64.zip"),
+        ("windows", "x86_64") => Ok("windows-x86_64-setup.exe"),
+        _ => Err(CoreError::Unsupported("Manual update required".into())),
+    }
+}
+
+fn cached_package(
+    dir: &Path,
+    key: &[u8],
+    installed: &str,
+    suffix: &str,
+) -> Result<Option<(String, Package)>, CoreError> {
+    let path = dir.join(MANIFEST);
+    let meta = fs::symlink_metadata(&path)?;
+    if !meta.is_file() || meta.len() > MAX_MANIFEST {
+        return Err(invalid());
+    }
+    let Some(release) = verify(&fs::read(path)?, key, installed)? else {
+        return Ok(None);
+    };
+    let (_, package) = release.package(dir, suffix)?;
+    package.verify_file(&package.path)?;
+    Ok(Some((release.version, package)))
+}
+
+/// Restoring an update never depends on a working network or trusts cached metadata.
+pub fn restore(paths: &AppPaths) -> Result<Option<(String, Package)>, CoreError> {
+    let dir = cache_dir(paths);
+    if !dir.join(MANIFEST).exists() {
+        return Ok(None);
+    }
+    let key = hex::decode(KEY.ok_or_else(invalid)?).map_err(|_| invalid())?;
+    let result = cached_package(&dir, &key, env!("CARGO_PKG_VERSION"), platform_suffix()?);
+    if !matches!(result, Ok(Some(_))) {
+        discard(paths);
+    }
+    result
 }
 
 fn invalid() -> CoreError {
@@ -51,7 +132,7 @@ fn invalid() -> CoreError {
 }
 
 pub fn configured() -> bool {
-    KEY.is_some_and(|key| hex::decode(key).is_ok_and(|bytes| bytes.len() == 32))
+    KEY.is_some_and(|key| key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn version(value: &str) -> Result<[u64; 3], CoreError> {
@@ -76,7 +157,8 @@ fn verify(bytes: &[u8], key: &[u8], installed: &str) -> Result<Option<Release>, 
     signature::UnparsedPublicKey::new(&signature::ED25519, key)
         .verify(signed.payload.as_bytes(), &sig)
         .map_err(|_| invalid())?;
-    let release: Release = serde_json::from_str(&signed.payload).map_err(|_| invalid())?;
+    let mut release: Release = serde_json::from_str(&signed.payload).map_err(|_| invalid())?;
+    release.signed_manifest = bytes.to_vec();
     Ok((version(&release.version)? > version(installed)?).then_some(release))
 }
 
@@ -127,7 +209,7 @@ async fn fetch<W: Write>(
             }
             Err(invalid())
         };
-        let timeout = if limit <= 65536 { 20 } else { 600 };
+        let timeout = if limit <= MAX_MANIFEST { 20 } else { 600 };
         match tokio::time::timeout(Duration::from_secs(timeout), request).await {
             Ok(Ok(result)) => return Ok(result),
             Ok(Err(err)) => last_error = err,
@@ -140,37 +222,51 @@ async fn fetch<W: Write>(
 pub async fn check(proxy: Option<&str>) -> Result<Option<Release>, CoreError> {
     let key = hex::decode(KEY.ok_or_else(invalid)?).map_err(|_| invalid())?;
     let url = format!("{RELEASES}/latest/download/Rclash-update.json");
-    let (bytes, _) = fetch(&url, proxy, 65536, || Ok(Vec::new())).await?;
+    let (bytes, _) = fetch(&url, proxy, MAX_MANIFEST, || Ok(Vec::new())).await?;
     verify(&bytes, &key, env!("CARGO_PKG_VERSION"))
 }
 
 impl Release {
-    pub async fn download(&self, proxy: Option<&str>) -> Result<Package, CoreError> {
-        let suffix = match (std::env::consts::OS, std::env::consts::ARCH) {
-            ("macos", "aarch64") => "macos-arm64.zip",
-            ("windows", "x86_64") => "windows-x86_64-setup.exe",
-            _ => return Err(CoreError::Unsupported("Manual update required".into())),
-        };
+    fn package(&self, dir: &Path, suffix: &str) -> Result<(String, Package), CoreError> {
         let name = format!("Rclash-v{}-{suffix}", self.version);
         let asset = self.assets.get(&name).ok_or_else(invalid)?;
         if !(1..=MAX_PACKAGE).contains(&asset.size) {
             return Err(invalid());
         }
+        Ok((
+            name,
+            Package {
+                path: dir.join(PACKAGE_NAME),
+                hash: asset.sha256.clone(),
+                size: asset.size,
+            },
+        ))
+    }
+
+    pub async fn download(
+        &self,
+        paths: &AppPaths,
+        proxy: Option<&str>,
+    ) -> Result<Package, CoreError> {
+        let dir = cache_dir(paths);
+        let (name, package) = self.package(&dir, platform_suffix()?)?;
+        ensure_secure_dir(&dir)?;
         let url = format!("{RELEASES}/download/v{}/{name}", self.version);
-        let directory = tempfile::Builder::new()
-            .prefix("rclash-download-")
-            .tempdir()?;
-        let path = directory.path().join(PACKAGE_NAME);
-        let (file, size) = fetch(&url, proxy, asset.size, || File::create(&path)).await?;
-        drop(file);
-        if size != asset.size {
-            return Err(invalid());
-        }
-        verify_sha256_file(&path, &asset.sha256)?;
-        Ok(Package {
-            directory,
-            hash: asset.sha256.clone(),
+        let (file, _) = fetch(&url, proxy, package.size, || {
+            tempfile::NamedTempFile::new_in(&dir)
         })
+        .await?;
+        let signed_manifest = self.signed_manifest.clone();
+        tokio::task::spawn_blocking(move || {
+            package.verify_file(file.path())?;
+            file.as_file().sync_all()?;
+            file.persist(&package.path).map_err(|err| err.error)?;
+            // Publish the signed envelope last. Interrupted writes never produce a ready state.
+            write_atomic_secure(&dir.join(MANIFEST), &signed_manifest)?;
+            Ok(package)
+        })
+        .await
+        .map_err(|err| CoreError::Validation(err.to_string()))?
     }
 }
 
@@ -180,15 +276,35 @@ mod tests {
     use ring::signature::{Ed25519KeyPair, KeyPair};
 
     #[test]
-    fn recheck_the_download_before_installation() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join(PACKAGE_NAME);
-        std::fs::write(&path, b"signed package").unwrap();
-        let hash = crate::sha256_file(&path).unwrap();
-        let package = Package { directory, hash };
-        assert_eq!(package.verified_path().unwrap(), path);
-        std::fs::write(&path, b"modified").unwrap();
-        assert!(package.verified_path().is_err());
+    fn restore_requires_a_newer_signed_platform_asset_and_rechecks_the_installed_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(PACKAGE_NAME);
+        fs::write(&path, b"package").unwrap();
+        let key = Ed25519KeyPair::from_seed_unchecked(&[9; 32]).unwrap();
+        let public = key.public_key().as_ref();
+        let payload = serde_json::json!({
+            "version":"0.2.3",
+            "assets":{"Rclash-v0.2.3-macos-arm64.zip":{"size":7,"sha256":crate::sha256_file(&path).unwrap()}}
+        }).to_string();
+        let envelope = serde_json::json!({
+            "payload":payload, "signature":hex::encode(key.sign(payload.as_bytes()).as_ref())
+        });
+        fs::write(dir.path().join(MANIFEST), envelope.to_string()).unwrap();
+        let load = |installed, suffix| cached_package(dir.path(), public, installed, suffix);
+        let suffix = "macos-arm64.zip";
+        assert!(load("0.2.3", suffix).unwrap().is_none());
+        assert!(load("0.2.2", "windows-x86_64-setup.exe").is_err());
+        assert!(cached_package(dir.path(), &[0; 32], "0.2.2", suffix).is_err());
+        let (version, package) = load("0.2.2", suffix).unwrap().unwrap();
+        assert_eq!(version, "0.2.3");
+        let stage = tempfile::tempdir().unwrap();
+        let copy = package.verified_copy(stage.path()).unwrap();
+        fs::write(&path, b"changed").unwrap();
+        assert_eq!(fs::read(copy).unwrap(), b"package");
+        assert!(load("0.2.2", suffix).is_err());
+        assert!(package.verified_copy(stage.path()).is_err());
+        fs::remove_file(&path).unwrap();
+        assert!(load("0.2.2", suffix).is_err());
     }
 
     #[test]
