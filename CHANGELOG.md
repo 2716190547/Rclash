@@ -4,18 +4,15 @@
 
 - macOS Apple Silicon 和 Windows 默认安装版可在后台下载更新。校验完成后，点击概览右上角或「设置 → 关于与诊断」中的「安装更新」即可安装并自动重启。Windows 便携版和 Linux 提供下载入口。
 - 使用 Ed25519 验证更新清单，用 SHA-256 核对安装包。重启后检查托管内核、代理端口、系统代理和 TUN 状态，失败时尝试回滚。
-
-从 v0.2.1 或更早版本升级时，请先手动安装 v0.2.2。
-
-## 0.2.1
-
+- 增加 [Gitee 正式版镜像](https://gitee.com/zeng_sc/rclash-releases/releases)。GitHub 连接失败时可从镜像获取更新，两个渠道共用同一份签名清单。
+- 连接列表在后台排序，日志按需分批处理，减少代理和规则页的重复搜索。断开数据流后自动重连。
 - 修复 Windows 和 Linux 启动时因快捷键解析失败而直接退出的问题。命令面板在这两个平台使用 `Ctrl+K`，macOS 继续使用 `⌘K`。
 - 为 Windows 应用、开始菜单、任务栏、安装器和卸载器补齐带底图标。统一 Linux 桌面图标和 macOS 备用图标，并更新官网与文档站的深浅色标志。
 - 首次使用时，可从概览页导入 Clash Verge、Clash Verge Rev 或 FlClash 的配置。
 - 优化概览、代理、连接和日志页的刷新，减少大列表排序和后台采样对界面的影响。
 - 内置 [Concord 0b9ec3d](https://github.com/concord-net/concord/tree/0b9ec3d6200428f03647bda4de7a534878021aa7)。macOS 新增 ZIP，Linux 新增 DEB。
 
-如果 Windows 上的 v0.2.0 双击后没有反应，请运行 `Rclash-v0.2.1-windows-x86_64-setup.exe` 覆盖安装。使用便携版时，请完整解压新 ZIP 后再启动 `rclash_app.exe`。
+从旧版升级请手动安装 v0.2.2。Windows 用户可运行 `Rclash-v0.2.2-windows-x86_64-setup.exe` 覆盖安装。使用便携版时，请完整解压新 ZIP 后再启动 `rclash_app.exe`。
 
 ## 0.2.0
 
