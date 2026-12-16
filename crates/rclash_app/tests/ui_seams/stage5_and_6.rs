@@ -849,11 +849,19 @@ async fn toggle_tun_service_reachable_transitions_and_rolls_back_on_failure() {
     fs::create_dir_all(&untrusted_dir).unwrap();
     fs::set_permissions(&trusted_dir, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let fake_script = include_str!("fake_mihomo.py");
     let trusted_bin = trusted_dir.join("mihomo");
     let untrusted_bin = untrusted_dir.join("mihomo");
-    fs::write(&trusted_bin, fake_script).unwrap();
-    fs::write(&untrusted_bin, fake_script).unwrap();
+    #[cfg(target_os = "linux")]
+    assert!(std::process::Command::new("rustc")
+        .arg("tests/ui_seams/fake_mihomo.rs")
+        .arg("-o")
+        .arg(&trusted_bin)
+        .status()
+        .unwrap()
+        .success());
+    #[cfg(not(target_os = "linux"))]
+    fs::write(&trusted_bin, include_str!("fake_mihomo.py")).unwrap();
+    fs::copy(&trusted_bin, &untrusted_bin).unwrap();
     fs::set_permissions(&trusted_bin, fs::Permissions::from_mode(0o755)).unwrap();
     fs::set_permissions(&untrusted_bin, fs::Permissions::from_mode(0o755)).unwrap();
 
