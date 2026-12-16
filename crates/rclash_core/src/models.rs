@@ -415,31 +415,17 @@ impl ProxiesSnapshot {
             });
         }
 
-        let mut ordered_names: Vec<String> = Vec::new();
-        if let Some(global) = group_items.get("GLOBAL") {
-            for candidate in &global.all {
-                if group_items.contains_key(candidate) && candidate != "GLOBAL" {
-                    ordered_names.push(candidate.clone());
-                }
-            }
+        let mut groups = Vec::with_capacity(group_items.len());
+        let global = group_items.remove("GLOBAL");
+        if let Some(global) = &global {
+            // Removing on first use skips duplicate and non-group entries in GLOBAL.all.
+            groups.extend(global.all.iter().filter_map(|key| group_items.remove(key)));
         }
-        for name in group_items.keys() {
-            if name != "GLOBAL" && !ordered_names.contains(name) {
-                ordered_names.push(name.clone());
-            }
+        groups.extend(group_items.into_values());
+        groups.extend(global);
+        for group in &mut groups {
+            group.delay = nodes.get(&group.now).and_then(|n| n.delay).or(group.delay);
         }
-        if group_items.contains_key("GLOBAL") {
-            ordered_names.push("GLOBAL".to_string());
-        }
-
-        let groups = ordered_names
-            .into_iter()
-            .filter_map(|name| {
-                let mut group = group_items.remove(&name)?;
-                group.delay = nodes.get(&group.now).and_then(|n| n.delay).or(group.delay);
-                Some(group)
-            })
-            .collect();
 
         let mut snapshot = Self { groups, nodes };
         snapshot.recompute_group_delays();
@@ -783,6 +769,25 @@ mod tests {
             hidden: false,
             icon: String::new(),
         }
+    }
+
+    #[test]
+    fn global_order_uses_map_keys_once_and_keeps_unlisted_groups_sorted() {
+        let mut map = BTreeMap::new();
+        for name in ["B", "A", "C"] {
+            map.insert(name.to_owned(), make_item(name, "Selector", Some("Leaf"), vec![], None));
+        }
+        map.insert("D".into(), make_item("Alias", "Selector", Some("Leaf"), vec![], None));
+        map.insert("Leaf".into(), make_item("Leaf", "VLESS", None, vec![], Some(34)));
+        map.insert(
+            "GLOBAL".into(),
+            make_item("GLOBAL", "Selector", Some("C"),
+                vec!["D", "Leaf", "GLOBAL", "C", "D", "missing"], None),
+        );
+        let snapshot = ProxiesSnapshot::from_mihomo_map(map);
+        let names: Vec<_> = snapshot.groups.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(names, ["Alias", "C", "A", "B", "GLOBAL"]);
+        assert_eq!(snapshot.groups.last().unwrap().delay, Some(34));
     }
 
     #[test]
