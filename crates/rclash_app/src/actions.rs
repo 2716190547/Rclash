@@ -38,12 +38,16 @@ actions!(
 );
 
 pub fn bind_default_keys(cx: &mut App) {
+    cx.bind_keys(default_bindings());
+}
+
+fn default_bindings() -> Vec<KeyBinding> {
     macro_rules! shortcut {
         ($key:literal) => {
             if cfg!(target_os = "macos") {
                 concat!("cmd-", $key)
             } else {
-                concat!("secondary-", $key)
+                concat!("ctrl-", $key)
             }
         };
     }
@@ -76,5 +80,17 @@ pub fn bind_default_keys(cx: &mut App) {
         ]);
     }
 
-    cx.bind_keys(bindings);
+    bindings
+}
+
+#[test]
+fn default_shortcuts_parse_on_this_platform() {
+    // Use the same static parser as startup. KeyBinding::new panics on unsupported modifiers.
+    let bindings = default_bindings();
+    assert!(!bindings.is_empty());
+    for binding in bindings {
+        let modifiers = binding.keystrokes()[0].inner().modifiers;
+        assert_eq!(modifiers.platform, cfg!(target_os = "macos"));
+        assert_eq!(modifiers.control, !cfg!(target_os = "macos"));
+    }
 }
