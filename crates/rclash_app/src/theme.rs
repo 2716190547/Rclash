@@ -350,7 +350,12 @@ pub fn sync_component_theme(theme: &ThemeColors, zoom: f32, window: &mut Window,
     colors.scrollbar_thumb = theme.text_muted.opacity(0.45);
     colors.scrollbar_thumb_hover = theme.text_muted.opacity(0.75);
 
+    // GPUI resolves the default mono family to an installed fallback. Reapplying
+    // a missing default on every render would refresh all windows indefinitely.
+    #[cfg(target_os = "macos")]
     let mono_font: SharedString = crate::platform::DEFAULT_MONO_FONT.into();
+    #[cfg(not(target_os = "macos"))]
+    let mono_font = Theme::global(cx).mono_font_family.clone();
     let rem_size = px(crate::tokens::BASE_REM_SIZE * zoom);
     if colors != Theme::global(cx).colors
         || Theme::global(cx).scrollbar_mode != ScrollbarMode::Hover
