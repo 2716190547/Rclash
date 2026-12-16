@@ -1,4 +1,5 @@
 use crate::config::{normalize_hex_rgb, CustomThemePreferences, CUSTOM_PALETTE_ID};
+use std::sync::LazyLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RgbColor {
@@ -32,15 +33,17 @@ impl RgbColor {
 
     /// WCAG 2.1 relative luminance in `[0.0, 1.0]`.
     pub fn relative_luminance(self) -> f64 {
-        fn linearize(channel: u8) -> f64 {
-            let c = channel as f64 / 255.0;
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        }
-        0.2126 * linearize(self.r) + 0.7152 * linearize(self.g) + 0.0722 * linearize(self.b)
+        // Each sRGB channel has just 256 inputs, shared across all palettes and frames.
+        static LINEAR: LazyLock<[f64; 256]> = LazyLock::new(|| {
+            std::array::from_fn(|channel| {
+                let c = channel as f64 / 255.0;
+                if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            })
+        });
+        let linear = &*LINEAR;
+        0.2126 * linear[self.r as usize]
+            + 0.7152 * linear[self.g as usize]
+            + 0.0722 * linear[self.b as usize]
     }
 
     pub fn contrast_ratio(self, other: Self) -> f64 {
@@ -151,10 +154,6 @@ impl PaletteSpec {
         let delay_timeout = readable(self.text_muted, &backgrounds, 4.5);
         let route_direct = readable(RgbColor::from_hex(0x2A7B76), &backgrounds, 4.5);
         let route_proxy = readable(self.accent, &backgrounds, 4.5);
-        let route_reject = readable(RgbColor::from_hex(0xB8423E), &backgrounds, 4.5);
-        let health_connected = readable(RgbColor::from_hex(0x2E8B57), &backgrounds, 4.5);
-        let health_reconnecting = readable(RgbColor::from_hex(0xC6831E), &backgrounds, 4.5);
-        let health_error = readable(RgbColor::from_hex(0xB8423E), &backgrounds, 4.5);
         let chart_download = self.accent;
         let upload_base = if self.id == "claude" {
             if self.is_dark { 0x6DA69C } else { 0x4A7C74 }
@@ -171,10 +170,10 @@ impl PaletteSpec {
             delay_timeout,
             route_direct,
             route_proxy,
-            route_reject,
-            health_connected,
-            health_reconnecting,
-            health_error,
+            route_reject: delay_slow,
+            health_connected: delay_fast,
+            health_reconnecting: delay_medium,
+            health_error: delay_slow,
             chart_upload,
             chart_download,
         }
@@ -528,6 +527,17 @@ impl PaletteSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn luminance_matches_the_srgb_curve_for_every_channel_value() {
+        for value in 0..=u8::MAX {
+            let c = f64::from(value) / 255.0;
+            let expected = if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+            let gray = RgbColor::new(value, value, value);
+            assert!((gray.relative_luminance() - expected).abs() < 1e-12);
+        }
+        assert_eq!(RgbColor::new(0, 255, 0).relative_luminance(), 0.7152);
+    }
 
     #[test]
     fn all_builtin_palettes_meet_wcag_aa_4_5() {
