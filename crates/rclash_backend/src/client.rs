@@ -1,4 +1,6 @@
+use crate::streams::throttle_frames;
 use crate::transport::MihomoTransport;
+use bytes::Bytes;
 use futures::stream::{self, BoxStream, StreamExt};
 use hyper::Method;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
@@ -217,57 +219,48 @@ impl MihomoClient {
     }
 
     pub fn subscribe_traffic(&self) -> BoxStream<'static, Result<TrafficSample, CoreError>> {
-        self.ws_json_stream("/traffic", |text| {
-            let mut sample: TrafficSample = serde_json::from_str(&text)
-                .map_err(|e| CoreError::Serialization(e.to_string()))?;
+        self.ws_frames("/traffic").map(|frame| {
+            let mut sample: TrafficSample = decode_frame(frame)?;
             sample.timestamp_secs = now_unix_secs();
             Ok(sample)
-        })
+        }).boxed()
     }
 
     pub fn subscribe_memory(&self) -> BoxStream<'static, Result<MemorySample, CoreError>> {
-        self.ws_json_stream("/memory", |text| {
-            serde_json::from_str(&text).map_err(|e| CoreError::Serialization(e.to_string()))
-        })
+        self.ws_frames("/memory").map(decode_frame).boxed()
     }
 
     pub fn subscribe_connections(
         &self,
     ) -> BoxStream<'static, Result<ConnectionSnapshot, CoreError>> {
-        self.ws_json_stream("/connections", |text| {
-            serde_json::from_str(&text).map_err(|e| CoreError::Serialization(e.to_string()))
-        })
+        // Discard superseded frames before allocating connection records and metadata.
+        throttle_frames(self.ws_frames("/connections")).map(decode_frame).boxed()
     }
 
     pub fn subscribe_logs(&self, level: LogLevel) -> BoxStream<'static, Result<LogEntry, CoreError>> {
         let path = format!("/logs?level={}", level.as_mihomo_str());
-        self.ws_json_stream(&path, |text| {
-            let mut entry: LogEntry = serde_json::from_str(&text)
-                .map_err(|e| CoreError::Serialization(e.to_string()))?;
+        self.ws_frames(&path).map(|frame| {
+            let mut entry: LogEntry = decode_frame(frame)?;
             entry.timestamp_secs = now_unix_secs();
             Ok(entry)
-        })
+        }).boxed()
     }
 
-    fn ws_json_stream<T, F>(
-        &self,
-        path_and_query: &str,
-        mapper: F,
-    ) -> BoxStream<'static, Result<T, CoreError>>
-    where
-        T: Send + 'static,
-        F: Fn(String) -> Result<T, CoreError> + Send + Sync + 'static,
-    {
+    fn ws_frames(&self, path: &str) -> BoxStream<'static, Result<Bytes, CoreError>> {
         let transport = self.transport.clone();
-        let path = path_and_query.to_string();
-        let fut = async move {
+        let path = path.to_owned();
+        stream::once(async move {
             match transport.connect_ws(&path).await {
-                Ok(ws) => ws.map(move |res| res.and_then(&mapper)).boxed(),
+                Ok(ws) => ws,
                 Err(e) => stream::once(async move { Err(e) }).boxed(),
             }
-        };
-        stream::once(fut).flatten().boxed()
+        }).flatten().boxed()
     }
+}
+
+fn decode_frame<T: serde::de::DeserializeOwned>(frame: Result<Bytes, CoreError>) -> Result<T, CoreError> {
+    let bytes = frame?;
+    serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))
 }
 
 #[cfg(test)]

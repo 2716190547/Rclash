@@ -209,65 +209,38 @@ fn compare_connection_rows(
     a.record.id.cmp(&b.record.id)
 }
 
-/// Coalesces a `/connections` stream to at most 2Hz (500ms interval), emitting the first item immediately.
-pub fn throttle_connections_stream(
-    mut upstream: BoxStream<'static, Result<ConnectionSnapshot, CoreError>>,
-) -> BoxStream<'static, Result<ConnectionSnapshot, CoreError>> {
-    let min_interval = Duration::from_millis(CONNECTIONS_THROTTLE_MS);
-    let (tx, rx) = tokio::sync::mpsc::channel(4);
+/// Deliver the first frame immediately and retain only the latest one per interval.
+/// No worker or timer remains live while the input is idle.
+pub(crate) fn throttle_frames<T: Send + 'static>(
+    upstream: BoxStream<'static, Result<T, CoreError>>,
+) -> BoxStream<'static, Result<T, CoreError>> {
+    use tokio::time::{sleep_until, Instant};
 
-    tokio::spawn(async move {
-        let mut last_emit: Option<Instant> = None;
-        let mut pending: Option<ConnectionSnapshot> = None;
-        let mut ticker = tokio::time::interval(min_interval);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
-        loop {
-            tokio::select! {
-                _ = tx.closed() => break,
-                item = upstream.next() => {
-                    match item {
-                        Some(Ok(snap)) => {
-                            let now = Instant::now();
-                            let can_emit_now = last_emit
-                                .is_none_or(|t| now.duration_since(t) >= min_interval);
-                            if can_emit_now {
-                                last_emit = Some(now);
-                                pending = None;
-                                if tx.send(Ok(snap)).await.is_err() {
-                                    break;
-                                }
-                            } else {
-                                pending = Some(snap);
-                            }
-                        }
-                        Some(Err(err)) => {
-                            let _ = tx.send(Err(err)).await;
-                            break;
-                        }
-                        None => {
-                            if let Some(snap) = pending.take() {
-                                let _ = tx.send(Ok(snap)).await;
-                            }
-                            break;
-                        }
-                    }
-                }
-                _ = ticker.tick() => {
-                    if let Some(snap) = pending.take() {
-                        last_emit = Some(Instant::now());
-                        if tx.send(Ok(snap)).await.is_err() {
-                            break;
-                        }
-                    }
+    let interval = Duration::from_millis(CONNECTIONS_THROTTLE_MS);
+    stream::unfold((upstream.fuse(), None), move |(mut upstream, deadline)| async move {
+        let mut item = upstream.next().await?;
+        if let Some(due) = deadline {
+            let timer = sleep_until(due);
+            tokio::pin!(timer);
+            while item.is_ok() && Instant::now() < due {
+                tokio::select! {
+                    biased;
+                    _ = &mut timer => break,
+                    next = upstream.next() => match next {
+                        Some(latest) => item = latest,
+                        None => break,
+                    },
                 }
             }
         }
-    });
+        Some((item, (upstream, Some(Instant::now() + interval))))
+    }).boxed()
+}
 
-    Box::pin(stream::unfold(rx, |mut rx| async move {
-        rx.recv().await.map(|item| (item, rx))
-    }))
+pub fn throttle_connections_stream(
+    upstream: BoxStream<'static, Result<ConnectionSnapshot, CoreError>>,
+) -> BoxStream<'static, Result<ConnectionSnapshot, CoreError>> {
+    throttle_frames(upstream)
 }
 
 /// Batches `/logs` stream items to at most 4Hz (250ms cadence) to prevent UI thread flooding.
@@ -392,6 +365,15 @@ mod tests {
             tracker.ingest_at(snap, ms / 1000, start + Duration::from_millis(ms));
             assert_eq!(tracker.active[""].download_speed, expected);
         }
+    }
+
+    #[tokio::test]
+    async fn burst_preserves_first_and_last_frame() {
+        let input = stream::iter([Ok(1), Ok(2), Ok(3)]).boxed();
+        let mut frames = throttle_frames(input);
+        assert_eq!(frames.next().await.unwrap().unwrap(), 1);
+        assert_eq!(frames.next().await.unwrap().unwrap(), 3);
+        assert!(frames.next().await.is_none());
     }
 
     #[tokio::test]

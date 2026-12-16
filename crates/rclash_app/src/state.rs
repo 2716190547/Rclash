@@ -17,7 +17,7 @@ use rclash_backend::{
     discover_local_endpoints, fetch_url, filter_rules_indices, format_proxy_env_conflict_summary,
     managed_controller_endpoint, probe_url_via_proxy, resolve_core_binary_for_engine,
     service_install_command_for_engine, service_uninstall_command,
-    sha256_file, shell_proxy_export_snippet, throttle_connections_stream,
+    sha256_file, shell_proxy_export_snippet,
     ClashVergeImporter, CollisionKind, CollisionReport,
     ConcordCliValidator, ConnectionsTracker, CoreReleaseManager, CoreSupervisor,
     CrashSafeSystemProxy, DiffPreview, DualTrackTunManager, ExternalCoreBackend, GeoDbFileStatus,

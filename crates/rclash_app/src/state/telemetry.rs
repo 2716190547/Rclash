@@ -155,7 +155,7 @@ impl AppStore {
                 if plan.connections_ws {
                     let initial = futures::stream::once(async move {
                         let snap = b.get_connections().await;
-                        let updates = throttle_connections_stream(b.subscribe_connections());
+                        let updates = b.subscribe_connections();
                         futures::stream::iter([snap]).chain(updates)
                     });
                     initial.flatten().boxed()

@@ -448,7 +448,7 @@ impl MihomoTransport {
     pub async fn connect_ws(
         &self,
         path_and_query: &str,
-    ) -> Result<BoxStream<'static, Result<String, CoreError>>, CoreError> {
+    ) -> Result<BoxStream<'static, Result<Bytes, CoreError>>, CoreError> {
         let stream = self.connect_stream().await?;
         let ws_url = match &self.endpoint.transport {
             EndpointTransport::Http { base_url, .. } => {
@@ -485,10 +485,8 @@ impl MihomoTransport {
 
         let stream = ws_stream.filter_map(|msg| async move {
             match msg {
-                Ok(Message::Text(text)) => Some(Ok(text.to_string())),
-                Ok(Message::Binary(bin)) => {
-                    Some(Ok(String::from_utf8_lossy(&bin).into_owned()))
-                }
+                Ok(Message::Text(text)) => Some(Ok(text.into())),
+                Ok(Message::Binary(bin)) => Some(Ok(bin)),
                 Ok(Message::Ping(_)) | Ok(Message::Pong(_)) | Ok(Message::Frame(_)) => None,
                 Ok(Message::Close(_)) => None,
                 Err(e) => Some(Err(CoreError::Transport(format!("ws stream error: {e}")))),
