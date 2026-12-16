@@ -43,17 +43,10 @@ pub fn render_proxies(
             .into_any_element();
     }
 
-    let selected_group_name = store
-        .selected_proxy_group
-        .clone()
-        .filter(|name| groups.iter().any(|g| &g.name == name))
-        .unwrap_or_else(|| groups[0].name.clone());
-
-    let active_group = groups
-        .iter()
-        .find(|g| g.name == selected_group_name)
-        .copied()
-        .unwrap_or(groups[0]);
+    let active_group_idx = store.selected_proxy_group.as_ref()
+        .and_then(|name| groups.iter().position(|g| &g.name == name))
+        .unwrap_or(0);
+    let active_group = groups[active_group_idx];
 
     let query = search_input.read(cx).value().to_string().to_ascii_lowercase();
     let hide_unavailable = store.preferences.hide_unavailable_proxies;
@@ -82,10 +75,6 @@ pub fn render_proxies(
         ProxySortMode::NameAsc => candidates.sort_by_cached_key(|(index, _)| active_group.all[*index].to_lowercase()),
     }
 
-    let active_group_idx = groups
-        .iter()
-        .position(|g| g.name == active_group.name)
-        .unwrap_or(0);
     let layout_w = content_width / store.preferences.clamped_zoom();
     let is_split = layout_w >= tk::PROXIES_SPLIT_BREAKPOINT;
     let can_reorder = groups.iter().filter(|group| group.name != "GLOBAL").count() > 1;
@@ -220,20 +209,15 @@ pub fn render_proxies(
                             let g_hash = gpui::hash(&g_name);
                             let s_c = store_entity.clone();
                             let s_grp_test = store_entity.clone();
-                            let chain = store.proxies.resolve_group_chain(&g_name);
+                            let resolved = store.proxies.resolve_proxy(&group.name);
+                            let chain = resolved.chain();
                             let group_now_label = if chain.len() > 2 {
-                                format!(
-                                    "{} › {}",
-                                    chain[1],
-                                    chain.last().map(String::as_str).unwrap_or("")
-                                )
+                                format!("{} › {}", chain[1], resolved.leaf())
                             } else {
                                 group.now.clone()
                             };
-                            let group_delay =
-                                store.proxies.resolve_node_delay(&g_name).or(group.delay);
-                            let group_testing = store.is_group_delay_testing(&g_name);
-                            let group_gen = store.group_delay_generation(&g_name);
+                            let group_delay = resolved.delay.or(group.delay);
+                            let (group_testing, group_gen) = store.group_delay_state(chain);
                             let testable = AppStore::is_proxy_delay_testable(&group.now);
                             let grp_tip_sub = if can_reorder && group.name != "GLOBAL" {
                                 format!(
@@ -376,9 +360,9 @@ pub fn render_proxies(
                 let g_hash = gpui::hash(&g_name);
                 let s_c = store_entity.clone();
                 let s_grp_test = store_entity.clone();
-                let group_delay = store.proxies.resolve_node_delay(&g_name).or(group.delay);
-                let group_testing = store.is_group_delay_testing(&g_name);
-                let group_gen = store.group_delay_generation(&g_name);
+                let resolved = store.proxies.resolve_proxy(&group.name);
+                let group_delay = resolved.delay.or(group.delay);
+                let (group_testing, group_gen) = store.group_delay_state(resolved.chain());
                 let testable = AppStore::is_proxy_delay_testable(&group.now);
                 let g_tip = group_test_tip.clone();
                 let tab_sub = format!("{} · {}", group.group_type, group.now);

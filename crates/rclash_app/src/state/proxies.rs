@@ -216,23 +216,26 @@ impl AppStore {
                 && !self.streaming_testing_groups.contains(group_name))
     }
 
+    pub(crate) fn group_delay_state(&self, chain: &[&str]) -> (bool, u64) {
+        let group = chain[0];
+        let mut testing = self.testing_groups.contains(group)
+            && !self.streaming_testing_groups.contains(group);
+        let mut generation = self.group_delay_gen.get(group).copied().unwrap_or(0);
+        for &name in chain {
+            testing |= self.testing_nodes.contains(name);
+            if let Some(&value) = self.node_delay_gen.get(name) {
+                generation = generation.max(value);
+            }
+        }
+        (testing, generation)
+    }
+
     pub fn is_group_delay_testing(&self, group_name: &str) -> bool {
-        self.proxies
-            .resolve_group_chain(group_name)
-            .iter()
-            .any(|n| self.testing_nodes.contains(n))
-            || (self.testing_groups.contains(group_name)
-                && !self.streaming_testing_groups.contains(group_name))
+        self.group_delay_state(self.proxies.resolve_proxy(group_name).chain()).0
     }
 
     pub fn group_delay_generation(&self, group_name: &str) -> u64 {
-        let mut gen = self.group_delay_gen.get(group_name).copied().unwrap_or(0);
-        for name in self.proxies.resolve_group_chain(group_name) {
-            if let Some(&n_gen) = self.node_delay_gen.get(&name) {
-                gen = gen.max(n_gen);
-            }
-        }
-        gen
+        self.group_delay_state(self.proxies.resolve_proxy(group_name).chain()).1
     }
 
     pub(super) fn apply_single_node_delay(
@@ -494,11 +497,8 @@ impl AppStore {
 
         let is_group = self.proxies.groups.iter().any(|g| g.name == node_name);
         let leaf_fallback = if is_group {
-            self.proxies
-                .resolve_group_chain(&node_name)
-                .into_iter()
-                .last()
-                .filter(|l| l != &node_name && Self::is_proxy_delay_testable(l))
+            let leaf = self.proxies.resolve_proxy(&node_name).leaf();
+            (leaf != node_name && Self::is_proxy_delay_testable(leaf)).then(|| leaf.to_owned())
         } else {
             None
         };
@@ -592,8 +592,9 @@ impl AppStore {
         let Some(group) = self.primary_outbound_group_name() else {
             return (None, Vec::new(), None);
         };
-        let chain = self.proxies.resolve_group_chain(&group);
-        let delay = self.proxies.resolve_node_delay(&group);
+        let resolved = self.proxies.resolve_proxy(&group);
+        let chain = resolved.chain().iter().map(|&name| name.to_owned()).collect();
+        let delay = resolved.delay;
         (Some(group), chain, delay)
     }
 

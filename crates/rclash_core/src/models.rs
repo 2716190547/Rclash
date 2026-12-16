@@ -1,5 +1,5 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// Deserializes JSON `null` as `T::default()` for resilient Mihomo API parsing.
@@ -363,6 +363,25 @@ pub struct ProxiesSnapshot {
     pub nodes: BTreeMap<String, ProxyNode>,
 }
 
+const MAX_GROUP_HOPS: usize = 8;
+
+/// The selection path borrows its names from the snapshot and the requested node.
+pub struct ResolvedProxy<'a> {
+    names: [&'a str; MAX_GROUP_HOPS + 1],
+    len: usize,
+    pub delay: Option<u32>,
+}
+
+impl<'a> ResolvedProxy<'a> {
+    pub fn chain(&self) -> &[&'a str] {
+        &self.names[..self.len]
+    }
+
+    pub fn leaf(&self) -> &'a str {
+        self.names[self.len - 1]
+    }
+}
+
 impl ProxiesSnapshot {
     /// Parses Mihomo `/proxies` JSON map into ordered `ProxyGroup`s and `ProxyNode`s.
     ///
@@ -427,62 +446,40 @@ impl ProxiesSnapshot {
         snapshot
     }
 
-    /// Follows nested group selections (`now`) up to 8 hops with cycle protection.
-    pub fn resolve_group_chain(&self, group_name: &str) -> Vec<String> {
-        let mut chain = vec![group_name.to_string()];
-        let mut visited = HashSet::new();
-        visited.insert(group_name);
-        let mut current = group_name;
-
-        for _ in 0..8 {
+    /// Follow up to eight selections. The deepest available latency wins, with
+    /// a node's own measurement taking precedence over its group fallback.
+    pub fn resolve_proxy<'a>(&'a self, name: &'a str) -> ResolvedProxy<'a> {
+        let mut resolved = ResolvedProxy {
+            names: [name; MAX_GROUP_HOPS + 1],
+            len: 1,
+            delay: None,
+        };
+        // As before, the eighth hop is part of the displayed path but its
+        // destination is beyond the latency lookup's depth limit.
+        for _ in 0..MAX_GROUP_HOPS {
+            let current = resolved.leaf();
+            let delay = self.nodes.get(current).and_then(|node| node.delay);
             let Some(group) = self.groups.iter().find(|g| g.name == current) else {
+                resolved.delay = delay.or(resolved.delay);
                 break;
             };
+            resolved.delay = delay.or(group.delay).or(resolved.delay);
             let next = group.now.trim();
-            if next.is_empty() || !visited.insert(next) {
+            if next.is_empty() || resolved.chain().contains(&next) {
                 break;
             }
-            chain.push(next.to_string());
-            current = next;
+            resolved.names[resolved.len] = next;
+            resolved.len += 1;
         }
-
-        chain
+        resolved
     }
 
-    /// Resolves effective latency for a node or nested group, propagating leaf node delays upward.
+    pub fn resolve_group_chain(&self, group_name: &str) -> Vec<String> {
+        self.resolve_proxy(group_name).chain().iter().map(|&name| name.to_owned()).collect()
+    }
+
     pub fn resolve_node_delay(&self, name: &str) -> Option<u32> {
-        let mut visited = HashSet::new();
-        self.resolve_node_delay_inner(name, &mut visited, 0)
-    }
-
-    fn resolve_node_delay_inner<'a>(
-        &'a self,
-        name: &'a str,
-        visited: &mut HashSet<&'a str>,
-        depth: usize,
-    ) -> Option<u32> {
-        if depth >= 8 {
-            return None;
-        }
-
-        if let Some(group) = self.groups.iter().find(|g| g.name == name) {
-            if !visited.insert(name) {
-                return None;
-            }
-            let next = group.now.trim();
-            if !next.is_empty() {
-                if let Some(d) = self.resolve_node_delay_inner(next, visited, depth + 1) {
-                    return Some(d);
-                }
-            }
-            return self
-                .nodes
-                .get(name)
-                .and_then(|n| n.delay)
-                .or(group.delay);
-        }
-
-        self.nodes.get(name).and_then(|n| n.delay)
+        self.resolve_proxy(name).delay
     }
 
     /// Recomputes every group's `delay` (and matching node entry) from its resolved leaf node.
@@ -817,6 +814,25 @@ mod tests {
         assert_eq!(snapshot.resolve_node_delay("Auto"), Some(142));
         let sanmao = snapshot.groups.iter().find(|g| g.name == "Sanmao").unwrap();
         assert_eq!(sanmao.delay, Some(142));
+    }
+
+    #[test]
+    fn nested_group_depth_keeps_the_last_hop_and_nearest_available_delay() {
+        let mut snapshot = ProxiesSnapshot::default();
+        snapshot.groups = (0..10).map(|i| ProxyGroup {
+            name: i.to_string(),
+            now: format!(" {} ", i + 1),
+            delay: Some(100 + i),
+            ..Default::default()
+        }).collect();
+        let resolved = snapshot.resolve_proxy("0");
+        assert_eq!(resolved.chain().len(), 9);
+        assert_eq!(resolved.leaf(), "8");
+        assert_eq!(resolved.delay, Some(107));
+        snapshot.groups[7].delay = None;
+        assert_eq!(snapshot.resolve_node_delay("0"), Some(106));
+        snapshot.nodes.insert("7".into(), ProxyNode { delay: Some(42), ..Default::default() });
+        assert_eq!(snapshot.resolve_node_delay("0"), Some(42));
     }
 
     #[test]
