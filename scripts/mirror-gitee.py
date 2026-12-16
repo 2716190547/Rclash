@@ -90,6 +90,9 @@ def mirror(requested=None):
     except urllib.error.HTTPError as error:
         if error.code != 404:
             raise
+        release = None
+    # Gitee can return HTTP 200 with JSON null before a repository's first release.
+    if release is None:
         release = api("/releases", {
             "tag_name": tag, "target_commitish": "master", "name": "Rclash " + tag,
             "body": source["body"] or f"https://github.com/{SOURCE}/releases/tag/{tag}",
