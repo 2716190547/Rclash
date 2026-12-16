@@ -4,7 +4,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::Sizable;
 use rclash_core::formatting::{
-    format_bytes, format_bytes_compact, format_uptime, is_info_pseudo_node, split_speed_parts,
+    format_bytes, format_bytes_compact, format_uptime, split_speed_parts,
 };
 use rclash_core::i18n::I18nStrings;
 use rclash_core::models::{EndpointHealth, RoutingMode};
@@ -34,7 +34,7 @@ pub fn render_home(
 ) -> AnyElement {
     let group_key = gpui::hash(&store_entity.read(cx).selected_proxy_group);
     let grid_scroll =
-        window.use_keyed_state(("quick-scroll", group_key), cx, |_, _| ScrollHandle::new());
+        window.use_keyed_state(("quick-scroll", group_key), cx, |_, _| UniformListScrollHandle::new());
     let grid_scroll = grid_scroll.read(cx).clone();
     let orbit = window.use_keyed_state("home-connection-orbit", cx, |_, cx| {
         ConnectionOrbit::new(cx.background_executor().now())
@@ -143,7 +143,6 @@ pub fn render_home(
     let exit_ip_loading = store.exit_ip_loading;
     let is_refreshing = store.refreshing_snapshot || exit_ip_loading;
     let exit_ip_tip = i18n.home_exit_ip_refresh_tip;
-    let single_test_tip = i18n.proxies_test_single_tip.to_string();
 
     // Compact Strategy Group & Node Switcher candidates
     let mut selector_groups: Vec<_> = store
@@ -648,18 +647,7 @@ pub fn render_home(
         active_selector_group.map(|active_group| {
             let active_group_name = active_group.name.clone();
             let g_hash = gpui::hash(&active_group_name);
-            let now = active_group.now.clone();
-
-            let mut nodes: Vec<String> = active_group
-                .all
-                .iter()
-                .filter(|name| !is_info_pseudo_node(name))
-                .cloned()
-                .collect();
-            if nodes.is_empty() {
-                nodes = active_group.all.clone();
-            }
-
+            let nodes = store.quick_node_indices(active_group);
             let store_nav = store_entity.clone();
             let g_nav = active_group_name.clone();
             let current_group = active_group_name.clone();
@@ -687,165 +675,6 @@ pub fn render_home(
                 } else {
                     max_node_cols
                 };
-                let animated_grid = motion::animated(
-                    div().w_full().flex_shrink_0().child(
-                        div()
-                            .w_full()
-                            .grid()
-                            .grid_cols(quick_node_cols as u16)
-                            .gap_x(ui_rem(tk::GAP_TOOLBAR)).gap_y(ui_rem(tk::GAP_COMPACT))
-                            .children(nodes.into_iter().map(|node_name| {
-                                let selected = node_name == now;
-                                let nested =
-                                    store.proxies.groups.iter().any(|g| g.name == node_name);
-                                let delay = store.proxies.resolve_node_delay(&node_name);
-                                let node_testing =
-                                    store.is_node_testing(&active_group_name, &node_name);
-                                let node_gen =
-                                    store.node_delay_gen.get(&node_name).copied().unwrap_or(0);
-                                let node_type = store
-                                    .proxies
-                                    .nodes
-                                    .get(&node_name)
-                                    .map(|n| n.node_type.clone())
-                                    .unwrap_or_else(|| "Proxy".into());
-                                let testable = AppStore::is_proxy_delay_testable(&node_name);
-                                let g = active_group_name.clone();
-                                let n = node_name.clone();
-                                let n_test = node_name.clone();
-                                let s_c = store_entity.clone();
-                                let s_node_test = store_entity.clone();
-                                let pair_hash = gpui::hash(&(g.clone(), n.clone()));
-                                let tip = single_test_tip.clone();
-                                let card_sub =
-                                    format!("{node_type} · {}", i18n.proxies_click_select_tip);
-                                with_tooltip(
-                                    div()
-                                        .id(("home-quick-node", pair_hash))
-                                        .group("quick-node")
-                                        .min_w_0()
-                                        .h(ui_rem(tk::QUICK_NODE_H))
-                                        .rounded(ui_rem(tk::RADIUS))
-                                        .border_1()
-                                        .border_color(transparent_black())
-                                        .focusable()
-                                        .tab_stop(true)
-                                        .focus_visible(|s| s.border_color(selection_text))
-                                        .overflow_hidden()
-                                        .flex()
-                                        .items_center()
-                                        .cursor_pointer()
-                                        .bg(if selected { selected_bg } else { node_bg })
-                                        .when(!selected, |el| el.hover(|s| s.bg(node_hover)))
-                                        .active(|s| s.opacity(0.84))
-                                        .on_click(move |_, _, cx| {
-                                            s_c.update(cx, |s, cx| {
-                                                s.select_proxy(g.clone(), n.clone(), cx);
-                                            });
-                                        })
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .px(ui_rem(tk::CONTROL_PX))
-                                                .flex()
-                                                .items_center()
-                                                .justify_between()
-                                                .gap(ui_rem(6.0))
-                                                .child(quick_node_label(&node_name, nested, selected, &node_theme, selection_text))
-                                                .when(selected && !testable, |el| {
-                                                    el.child(svg_icon("icons/check.svg", tk::TEXT_SECTION, selection_text))
-                                                })
-                                                .when(testable, |el| {
-                                                    el.child(
-                                                        div()
-                                                            .id(("home-node-delay-btn", pair_hash))
-                                                            .w(ui_rem(
-                                                                if delay.is_some() || node_testing {
-                                                                    tk::QUICK_NODE_DELAY_W
-                                                                } else {
-                                                                    tk::CONTROL_H
-                                                                },
-                                                            ))
-                                                            .h(ui_rem(tk::CONTROL_H))
-                                                            .flex_shrink_0()
-                                                            .px(ui_rem(4.0))
-                                                            .py(ui_rem(2.0))
-                                                            .rounded(ui_rem(tk::RADIUS_INNER))
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_end()
-                                                            .hover(|s| s.bg(theme.control_bg()))
-                                                            .tooltip(move |_w, cx| {
-                                                                let t = tip.clone();
-                                                                cx.new(|_| {
-                                                                    TooltipView::new(
-                                                                        t,
-                                                                        tooltip_colors,
-                                                                    )
-                                                                })
-                                                                .into()
-                                                            })
-                                                            .on_mouse_down(
-                                                                MouseButton::Left,
-                                                                |_, _, cx| {
-                                                                    cx.stop_propagation();
-                                                                },
-                                                            )
-                                                            .on_click(move |_, _, cx| {
-                                                                cx.stop_propagation();
-                                                                s_node_test.update(cx, |s, cx| {
-                                                                    s.test_single_proxy_delay(
-                                                                        n_test.clone(),
-                                                                        cx,
-                                                                    );
-                                                                });
-                                                            })
-                                                            .child(
-                                                                if node_testing || delay.is_some() {
-                                                                    render_delay_label(
-                                                                        format!(
-                                                                            "home-node-{pair_hash}"
-                                                                        ),
-                                                                        delay,
-                                                                        node_testing,
-                                                                        node_gen,
-                                                                        reduce_motion,
-                                                                        node_theme.delay_color(delay),
-                                                                        tk::TEXT_BODY,
-                                                                        theme.accent,
-                                                                    )
-                                                                } else {
-                                                                    div()
-                                                                        .relative()
-                                                                        .when(selected, |el| el.child(div().absolute().inset_0().group_hover("quick-node", |st| st.opacity(0.)).child(svg_icon("icons/check.svg", tk::TEXT_NAV, selection_text))))
-                                                                        .child(div().opacity(0.)
-                                                                        .group_hover(
-                                                                            "quick-node",
-                                                                            |st| st.opacity(1.),
-                                                                        )
-                                                                        .child(svg_icon(
-                                                                            "icons/gauge.svg",
-                                                                            tk::TEXT_SUBTITLE,
-                                                                            node_theme.text_muted,
-                                                                        )))
-                                                                        .into_any_element()
-                                                                },
-                                                            ),
-                                                    )
-                                                }),
-                                        ),
-                                    node_name.clone(),
-                                    Some(card_sub),
-                                    tooltip_colors,
-                                )
-                            })),
-                    ),
-                    reduce_motion,
-                    format!("home-nodes-grid-{g_hash}"),
-                    150,
-                    |el, d| el.opacity(0.45 + 0.55 * d),
-                );
                 if row_count == 0 {
                     div()
                         .h(ui_rem(tk::QUICK_NODE_H))
@@ -856,12 +685,198 @@ pub fn render_home(
                         .text_color(theme.text_muted)
                         .child(i18n.home_no_data)
                         .into_any_element()
-                } else if row_count > tk::QUICK_NODE_ROWS {
-                    home_scroll(("home-proxy-nodes-scroll",g_hash), grid_scroll,tk::QUICK_GRID_H)
-                        .child(animated_grid)
-                        .into_any_element()
                 } else {
-                    div().w_full().child(animated_grid).into_any_element()
+                    let store_entity = store_entity.clone();
+                    let group_name = active_group_name.clone();
+                    let render_node = move |store: &AppStore, group: &rclash_core::models::ProxyGroup, node_name: &String| {
+                        let selected = node_name == &group.now;
+                        let nested =
+                            store.proxies.groups.iter().any(|g| &g.name == node_name);
+                        let delay = store.proxies.resolve_node_delay(node_name);
+                        let node_testing =
+                            store.is_node_testing(&group.name, node_name);
+                        let node_gen =
+                            store.node_delay_gen.get(node_name).copied().unwrap_or(0);
+                        let node_type = store
+                            .proxies
+                            .nodes
+                            .get(node_name)
+                            .map_or("Proxy", |n| n.node_type.as_str());
+                        let testable = AppStore::is_proxy_delay_testable(node_name);
+                        let g = group.name.clone();
+                        let n = node_name.clone();
+                        let n_test = node_name.clone();
+                        let s_c = store_entity.clone();
+                        let s_node_test = store_entity.clone();
+                        let pair_hash = gpui::hash(&(&g, &n));
+                        let tip = i18n.proxies_test_single_tip;
+                        let card_sub =
+                            format!("{node_type} · {}", i18n.proxies_click_select_tip);
+                        with_tooltip(
+                            div()
+                                .id(("home-quick-node", pair_hash))
+                                .group("quick-node")
+                                .min_w_0()
+                                .h(ui_rem(tk::QUICK_NODE_H))
+                                .rounded(ui_rem(tk::RADIUS))
+                                .border_1()
+                                .border_color(transparent_black())
+                                .focusable()
+                                .tab_stop(true)
+                                .focus_visible(|s| s.border_color(selection_text))
+                                .overflow_hidden()
+                                .flex()
+                                .items_center()
+                                .cursor_pointer()
+                                .bg(if selected { selected_bg } else { node_bg })
+                                .when(!selected, |el| el.hover(|s| s.bg(node_hover)))
+                                .active(|s| s.opacity(0.84))
+                                .on_click(move |_, _, cx| {
+                                    s_c.update(cx, |s, cx| {
+                                        s.select_proxy(g.clone(), n.clone(), cx);
+                                    });
+                                })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .px(ui_rem(tk::CONTROL_PX))
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(ui_rem(6.0))
+                                        .child(quick_node_label(node_name, nested, selected, &node_theme, selection_text))
+                                        .when(selected && !testable, |el| {
+                                            el.child(svg_icon("icons/check.svg", tk::TEXT_SECTION, selection_text))
+                                        })
+                                        .when(testable, |el| {
+                                            el.child(
+                                                div()
+                                                    .id(("home-node-delay-btn", pair_hash))
+                                                    .w(ui_rem(
+                                                        if delay.is_some() || node_testing {
+                                                            tk::QUICK_NODE_DELAY_W
+                                                        } else {
+                                                            tk::CONTROL_H
+                                                        },
+                                                    ))
+                                                    .h(ui_rem(tk::CONTROL_H))
+                                                    .flex_shrink_0()
+                                                    .px(ui_rem(4.0))
+                                                    .py(ui_rem(2.0))
+                                                    .rounded(ui_rem(tk::RADIUS_INNER))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_end()
+                                                    .hover(|s| s.bg(node_theme.control_bg()))
+                                                    .tooltip(move |_w, cx| {
+                                                        let t = tip.to_string();
+                                                        cx.new(|_| {
+                                                            TooltipView::new(
+                                                                t,
+                                                                tooltip_colors,
+                                                            )
+                                                        })
+                                                        .into()
+                                                    })
+                                                    .on_mouse_down(
+                                                        MouseButton::Left,
+                                                        |_, _, cx| {
+                                                            cx.stop_propagation();
+                                                        },
+                                                    )
+                                                    .on_click(move |_, _, cx| {
+                                                        cx.stop_propagation();
+                                                        s_node_test.update(cx, |s, cx| {
+                                                            s.test_single_proxy_delay(
+                                                                n_test.clone(),
+                                                                cx,
+                                                            );
+                                                        });
+                                                    })
+                                                    .child(
+                                                        if node_testing || delay.is_some() {
+                                                            render_delay_label(
+                                                                format!(
+                                                                    "home-node-{pair_hash}"
+                                                                ),
+                                                                delay,
+                                                                node_testing,
+                                                                node_gen,
+                                                                reduce_motion,
+                                                                node_theme.delay_color(delay),
+                                                                tk::TEXT_BODY,
+                                                                node_theme.accent,
+                                                            )
+                                                        } else {
+                                                            div()
+                                                                .relative()
+                                                                .when(selected, |el| el.child(div().absolute().inset_0().group_hover("quick-node", |st| st.opacity(0.)).child(svg_icon("icons/check.svg", tk::TEXT_NAV, selection_text))))
+                                                                .child(div().opacity(0.)
+                                                                .group_hover(
+                                                                    "quick-node",
+                                                                    |st| st.opacity(1.),
+                                                                )
+                                                                .child(svg_icon(
+                                                                    "icons/gauge.svg",
+                                                                    tk::TEXT_SUBTITLE,
+                                                                    node_theme.text_muted,
+                                                                )))
+                                                                .into_any_element()
+                                                        },
+                                                    ),
+                                            )
+                                        }),
+                                ),
+                            node_name.clone(),
+                            Some(card_sub),
+                            tooltip_colors,
+                        )
+                    };
+                    let grid = move || div().w_full().grid().grid_cols(quick_node_cols as u16)
+                        .gap_x(ui_rem(tk::GAP_TOOLBAR));
+                    let content = if row_count <= tk::QUICK_NODE_ROWS {
+                        grid().gap_y(ui_rem(tk::GAP_COMPACT))
+                            .children(nodes.iter().map(|&i| render_node(store, active_group, &active_group.all[i])))
+                            .into_any_element()
+                    } else {
+                        let scroll = grid_scroll.0.borrow().base_handle.clone();
+                        let store_nodes = store_nav.clone();
+                        uniform_list(("home-proxy-nodes-scroll", g_hash), row_count, move |range, _, cx| {
+                            let store = store_nodes.read(cx);
+                            let Some(group) = store.proxies.groups.iter().find(|g| g.name == group_name) else {
+                                return Vec::new();
+                            };
+                            range.map(|row| {
+                                let start = row * quick_node_cols;
+                                let end = (start + quick_node_cols).min(nodes.len());
+                                grid().h(ui_rem(tk::QUICK_NODE_H + tk::GAP_COMPACT))
+                                    .pb(ui_rem(tk::GAP_COMPACT))
+                                    .children(nodes[start..end].iter().filter_map(|&i| {
+                                        Some(render_node(store, group, group.all.get(i)?))
+                                    }))
+                            }).collect()
+                        })
+                        .track_scroll(&grid_scroll)
+                        .w_full().h(ui_rem(tk::QUICK_GRID_H))
+                        .on_scroll(move |event, window, cx| {
+                            let dy = event.delta.pixel_delta(window.line_height()).y;
+                            let offset = scroll.offset().y;
+                            if (dy < px(0.) && offset > -scroll.max_offset().y)
+                                || (dy > px(0.) && offset < px(0.))
+                            {
+                                cx.stop_propagation();
+                            }
+                        })
+                        .into_any_element()
+                    };
+                    motion::animated(
+                        div().w_full().flex_shrink_0().child(content),
+                        reduce_motion,
+                        format!("home-nodes-grid-{g_hash}"),
+                        150,
+                        |el, d| el.opacity(0.45 + 0.55 * d),
+                    )
                 }
             };
 
@@ -1689,25 +1704,6 @@ fn home_toolbar() -> Div {
         .justify_between()
         .min_h(ui_rem(tk::CONTROL_H))
         .gap(ui_rem(tk::GAP_COMPACT))
-}
-
-fn home_scroll(id: impl Into<ElementId>, scroll: ScrollHandle, height: f32) -> Stateful<Div> {
-    div()
-        .id(id)
-        .w_full()
-        .h(ui_rem(height))
-        .overflow_y_scroll()
-        .track_scroll(&scroll)
-        .on_scroll(move |event, window, cx| {
-            let dy = event.delta.pixel_delta(window.line_height()).y;
-            let offset = scroll.offset().y;
-            if (dy < px(0.) && offset > -scroll.max_offset().y) || (dy > px(0.) && offset < px(0.))
-            {
-                cx.stop_propagation();
-            }
-        })
-        .flex()
-        .flex_col()
 }
 
 // Keep location suffixes (e.g. 美国LA) and distinguish otherwise identical protocols.

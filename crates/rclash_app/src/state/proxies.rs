@@ -1,6 +1,30 @@
 use super::*;
 
 impl AppStore {
+    pub(super) fn replace_proxies(&mut self, snapshot: ProxiesSnapshot) {
+        self.quick_nodes.get_mut().take();
+        self.proxies = snapshot;
+    }
+
+    pub(crate) fn quick_node_indices(&self, group: &ProxyGroup) -> Arc<[usize]> {
+        let mut cache = self.quick_nodes.borrow_mut();
+        if let Some((name, indices)) = cache.as_ref() {
+            if name == &group.name {
+                return indices.clone();
+            }
+        }
+        let mut indices: Vec<_> = group.all.iter().enumerate()
+            .filter(|(_, name)| !rclash_core::formatting::is_info_pseudo_node(name))
+            .map(|(index, _)| index)
+            .collect();
+        if indices.is_empty() {
+            indices.extend(0..group.all.len());
+        }
+        let indices: Arc<[_]> = indices.into();
+        *cache = Some((group.name.clone(), indices.clone()));
+        indices
+    }
+
     pub fn set_proxy_view_mode(&mut self, mode: ProxyViewMode, cx: &mut Context<Self>) {
         self.preferences.proxy_view_mode = mode;
         self.save_preferences();
@@ -396,7 +420,7 @@ impl AppStore {
                     }
                     store.testing_groups.remove(&group);
                     match res {
-                        Ok((_, Some(snapshot))) => store.proxies = snapshot,
+                        Ok((_, Some(snapshot))) => store.replace_proxies(snapshot),
                         Ok((delays, None)) => {
                             for (name, delay) in delays {
                                 if let Some(node) = store.proxies.nodes.get_mut(&name) {

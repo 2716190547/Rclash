@@ -67,7 +67,7 @@ impl AppStore {
                         store.check_and_log_proxy_env_conflicts(false, cx);
                     }
                     if let Ok(p) = proxies {
-                        store.proxies = p;
+                        store.replace_proxies(p);
                         if store
                             .selected_proxy_group
                             .as_ref()

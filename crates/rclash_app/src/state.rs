@@ -213,6 +213,7 @@ pub struct AppStore {
     pub latest_traffic: TrafficSample,
     pub latest_memory: MemorySample,
     pub proxies: ProxiesSnapshot,
+    quick_nodes: std::cell::RefCell<Option<(String, Arc<[usize]>)>>,
     pub proxy_providers: Vec<ProxyProvider>,
     pub selected_proxy_group: Option<String>,
     pub testing_groups: HashSet<String>,
@@ -346,6 +347,7 @@ impl AppStore {
             latest_traffic: TrafficSample::default(),
             latest_memory: MemorySample::default(),
             proxies: ProxiesSnapshot::default(),
+            quick_nodes: Default::default(),
             proxy_providers: Vec::new(),
             selected_proxy_group,
             testing_groups: HashSet::new(),
@@ -604,6 +606,7 @@ impl AppStore {
         self.last_diff_preview = None;
         self.last_pipeline_outcome = None;
 
+        self.quick_nodes.get_mut().take();
         self.connections_tracker.clear_and_shrink();
         self.connections_rows = Arc::default();
         self.selected_connection_id = None;
@@ -851,7 +854,7 @@ impl AppStore {
         self.connections_tracker.clear();
         self.connections_rows = Arc::default();
         self.selected_connection_id = None;
-        self.proxies = ProxiesSnapshot::default();
+        self.replace_proxies(ProxiesSnapshot::default());
         self.proxy_providers.clear();
         self.selected_proxy_group = self.preferences.selected_proxy_group.clone();
         self.testing_groups.clear();
