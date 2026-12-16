@@ -7,6 +7,7 @@ impl AppStore {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         Arc::make_mut(&mut self.connections_tracker).ingest(snap, now_secs);
+        self.connection_revision = self.connection_revision.wrapping_add(1);
     }
 
     pub(super) fn apply_connection_snapshot(&mut self, snap: ConnectionSnapshot, cx: &mut Context<Self>) {
@@ -30,7 +31,7 @@ impl AppStore {
         let query = self.connections_search.clone();
         let sort = self.connections_sort.clone();
         let tracker = self.connections_tracker.clone();
-        let source = Arc::downgrade(&tracker);
+        let revision = self.connection_revision;
         let task = cx.background_spawn(async move { tracker.filter_and_sort(status, &query, &sort) });
         // Changing the query or leaving the page drops the old result receiver.
         self.connection_query = Some(cx.spawn(async move |this, cx| {
@@ -38,7 +39,7 @@ impl AppStore {
             let _ = this.update(cx, |store, cx| {
                 store.connection_query = None;
                 store.connections_rows = rows;
-                if source.as_ptr() != Arc::as_ptr(&store.connections_tracker) {
+                if revision != store.connection_revision {
                     store.recompute_connection_rows(cx);
                 }
                 cx.notify();
