@@ -135,6 +135,9 @@ impl AppStore {
                 if !matches!(store.health, EndpointHealth::Connected) {
                     store.health = EndpointHealth::Connected;
                     store.notify_tray(cx);
+                    if store.window_open {
+                        cx.notify();
+                    }
                 } else if cfg!(target_os = "macos") && store.preferences.macos_menubar_speed {
                     store.notify_speed(cx);
                 }
@@ -203,7 +206,12 @@ impl AppStore {
             while let Ok(value) = rx.recv().await {
                 let result = this.update(cx, |store, cx| {
                     apply(store, value, cx);
-                    if store.window_open && kind != StreamKind::Connections {
+                    let refresh = match kind {
+                        StreamKind::Traffic => store.nav_page == NavPage::Home,
+                        StreamKind::Connections => false, // Notify when sorted rows are ready.
+                        _ => true,
+                    };
+                    if refresh && store.window_open {
                         cx.notify();
                     }
                 });

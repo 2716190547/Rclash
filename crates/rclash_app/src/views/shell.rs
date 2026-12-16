@@ -434,7 +434,6 @@ impl Render for ShellView {
             page,
             health,
             mode,
-            traffic,
             endpoint_label,
             palette_open,
             last_error,
@@ -462,7 +461,6 @@ impl Render for ShellView {
                 store.nav_page,
                 store.health.clone(),
                 store.core_config.mode,
-                store.latest_traffic,
                 endpoint_label,
                 store.command_palette_open,
                 store.last_error.clone(),
@@ -681,64 +679,65 @@ impl Render for ShellView {
         };
         let status_anchor = |expanded: bool| {
             let store = store_status.clone();
-            let tip = format!(
-                "{health_label} · {mode_label}   ↑ {}   ↓ {}",
-                format_speed(traffic.up),
-                format_speed(traffic.down)
-            );
-            with_tooltip(
-                div()
-                    .id("sidebar-status-anchor")
-                    .focusable()
-                    .tab_stop(true)
-                    .border_1()
-                    .border_color(transparent_black())
-                    .focus_visible(|s| s.border_color(nav_text))
-                    .px(ui_rem(sidebar_inset))
-                    .h(ui_rem(tk::CONTROL_H))
-                    .rounded(ui_rem(tk::RADIUS))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.sidebar_hover_bg()))
-                    .on_click(move |_, _, cx| {
-                        store.update(cx, |s, cx| s.set_nav_page(NavPage::Profiles, cx));
-                    })
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(ui_rem(tk::TITLE_GAP))
-                    .child(motion::pulsing_dot(
-                        "sidebar-health-dot",
-                        6.0,
-                        theme.health_dot_color(&health),
-                        matches!(health, EndpointHealth::Reconnecting),
-                        reduce_motion,
-                    ))
-                    .when(expanded, |el| {
-                        el.child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(ui_rem(tk::TEXT_BODY))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(ThemeColors::readable_on(
-                                    theme.text_primary,
-                                    sidebar_bgs,
-                                ))
-                                .child(health_label),
-                        )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(ui_rem(tk::TEXT_SMALL))
-                                .text_color(nav_text)
-                                .child(mode_label),
-                        )
-                    }),
-                endpoint_label.clone(),
-                Some(tip),
-                tooltip_colors,
-            )
+            let tooltip_store = store.clone();
+            let endpoint = endpoint_label.clone();
+            div()
+                .id("sidebar-status-anchor")
+                .focusable()
+                .tab_stop(true)
+                .border_1()
+                .border_color(transparent_black())
+                .focus_visible(|s| s.border_color(nav_text))
+                .px(ui_rem(sidebar_inset))
+                .h(ui_rem(tk::CONTROL_H))
+                .rounded(ui_rem(tk::RADIUS))
+                .cursor_pointer()
+                .hover(|s| s.bg(theme.sidebar_hover_bg()))
+                .on_click(move |_, _, cx| {
+                    store.update(cx, |s, cx| s.set_nav_page(NavPage::Profiles, cx));
+                })
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(ui_rem(tk::TITLE_GAP))
+                .child(motion::pulsing_dot(
+                    "sidebar-health-dot",
+                    6.0,
+                    theme.health_dot_color(&health),
+                    matches!(health, EndpointHealth::Reconnecting),
+                    reduce_motion,
+                ))
+                .when(expanded, |el| {
+                    el.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(ui_rem(tk::TEXT_BODY))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(ThemeColors::readable_on(
+                                theme.text_primary,
+                                sidebar_bgs,
+                            ))
+                            .child(health_label),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(ui_rem(tk::TEXT_SMALL))
+                            .text_color(nav_text)
+                            .child(mode_label),
+                    )
+                })
+                .tooltip(move |_, cx| {
+                    let traffic = tooltip_store.read(cx).latest_traffic;
+                    let tip = format!(
+                        "{health_label} · {mode_label}   ↑ {}   ↓ {}",
+                        format_speed(traffic.up),
+                        format_speed(traffic.down)
+                    );
+                    cx.new(|_| TooltipView::with_subtitle(endpoint.clone(), Some(tip), tooltip_colors)).into()
+                })
         };
         let navigation = || {
             div()
