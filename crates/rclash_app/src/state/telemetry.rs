@@ -166,7 +166,10 @@ impl AppStore {
                         Some((b.get_connections().await, (b, false)))
                     }).boxed()
                 }
-            }, |store, snap, _| store.ingest_connections_snapshot(snap));
+            }, |store, snap, cx| {
+                store.ingest_connections_snapshot(snap);
+                store.recompute_connection_rows(cx);
+            });
         }
         if plan.logs_ws {
             self.forward_stream(StreamKind::Logs(level), &bridge, cx, move || batch_logs_stream(backend.subscribe_logs(level)),
@@ -200,7 +203,7 @@ impl AppStore {
             while let Ok(value) = rx.recv().await {
                 let result = this.update(cx, |store, cx| {
                     apply(store, value, cx);
-                    if store.window_open {
+                    if store.window_open && kind != StreamKind::Connections {
                         cx.notify();
                     }
                 });

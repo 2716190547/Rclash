@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::*;
 use gpui_component::input::{Input, InputState};
@@ -20,7 +19,6 @@ use crate::views::components::{
 use crate::views::{card, motion, pill, svg_icon, ui_rem, with_tooltip};
 
 pub struct ConnectionsTableDelegate {
-    pub rows: Arc<Vec<ConnectionRow>>,
     locale: &'static I18nStrings,
     pub columns: Vec<Column>,
     pub theme: ThemeColors,
@@ -30,7 +28,6 @@ pub struct ConnectionsTableDelegate {
 impl ConnectionsTableDelegate {
     pub fn new(store: Entity<AppStore>, theme: ThemeColors, i18n: &'static I18nStrings) -> Self {
         Self {
-            rows: Arc::default(),
             locale: i18n,
             columns: Self::build_columns(i18n),
             theme,
@@ -71,8 +68,7 @@ impl ConnectionsTableDelegate {
         ]
     }
 
-    pub fn sync_from_store(&mut self, store: &AppStore, theme: ThemeColors, i18n: &'static I18nStrings) {
-        self.rows = store.connections_rows.clone();
+    pub fn sync_from_store(&mut self, theme: ThemeColors, i18n: &'static I18nStrings) {
         self.theme = theme;
         if std::ptr::eq(self.locale, i18n) {
             return;
@@ -112,8 +108,8 @@ impl TableDelegate for ConnectionsTableDelegate {
         self.columns.len()
     }
 
-    fn rows_count(&self, _cx: &App) -> usize {
-        self.rows.len()
+    fn rows_count(&self, cx: &App) -> usize {
+        self.store.read(cx).connections_rows.len()
     }
 
     fn column(&self, col_ix: usize, _cx: &App) -> Column {
@@ -136,7 +132,6 @@ impl TableDelegate for ConnectionsTableDelegate {
                 store.update(cx, |s, cx| {
                     s.set_connections_sort(specs, cx);
                 });
-                self.rows = self.store.read(cx).connections_rows.clone();
             }
         }
     }
@@ -159,7 +154,6 @@ impl TableDelegate for ConnectionsTableDelegate {
         store.update(cx, |s, cx| {
             s.set_connections_sort(specs, cx);
         });
-        self.rows = self.store.read(cx).connections_rows.clone();
     }
 
     fn render_td(
@@ -167,9 +161,9 @@ impl TableDelegate for ConnectionsTableDelegate {
         row_ix: usize,
         col_ix: usize,
         _window: &mut Window,
-        _cx: &mut Context<TableState<Self>>,
+        cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let Some(row) = self.rows.get(row_ix) else {
+        let Some(row) = self.store.read(cx).connections_rows.get(row_ix) else {
             return div().into_any_element();
         };
         let theme = &self.theme;
@@ -276,8 +270,8 @@ impl TableDelegate for ConnectionsTableDelegate {
         }
     }
 
-    fn cell_label(&self, row_ix: usize, col_ix: usize, _cx: &App) -> Option<SharedString> {
-        let row = self.rows.get(row_ix)?;
+    fn cell_label(&self, row_ix: usize, col_ix: usize, cx: &App) -> Option<SharedString> {
+        let row = self.store.read(cx).connections_rows.get(row_ix)?;
         let val = match col_ix {
             0 => row.display_host().to_string(),
             1 => row.record.metadata.network.clone(),
@@ -348,7 +342,7 @@ pub fn render_connections(
     let is_empty = store.connections_rows.is_empty();
 
     table_state.update(cx, |ts, cx| {
-        ts.delegate_mut().sync_from_store(store_entity.read(cx), theme.clone(), i18n);
+        ts.delegate_mut().sync_from_store(theme.clone(), i18n);
         ts.refresh(cx);
     });
 

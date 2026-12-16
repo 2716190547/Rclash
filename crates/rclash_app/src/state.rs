@@ -236,13 +236,13 @@ pub struct AppStore {
     active_streams: Vec<telemetry::ActiveStream>,
     pub current_stream_plan: StreamPlan,
     // Stage 3: Connections, Rules, Logs
-    pub connections_tracker: ConnectionsTracker,
-    pub connections_rows: Arc<Vec<ConnectionRow>>,
+    pub connections_tracker: Arc<ConnectionsTracker>,
+    pub connections_rows: Vec<Arc<ConnectionRow>>,
     pub connections_status_filter: ConnectionStatusFilter,
     pub connections_search: String,
     pub connections_sort: Vec<(ConnectionSortColumn, SortDirection)>,
     pub selected_connection_id: Option<String>,
-    pub connections_debounce_handle: Option<AbortOnDropHandle>,
+    connection_query: Option<Task<()>>,
     pub rules: Arc<Vec<RuleEntry>>,
     pub filtered_rule_indices: Arc<Vec<usize>>,
     pub rules_search: String,
@@ -369,13 +369,13 @@ impl AppStore {
             last_error: None,
             active_streams: Vec::new(),
             current_stream_plan: StreamPlan::default(),
-            connections_tracker: ConnectionsTracker::new(),
-            connections_rows: Arc::default(),
+            connections_tracker: Arc::default(),
+            connections_rows: Vec::new(),
             connections_status_filter: ConnectionStatusFilter::Active,
             connections_search: String::new(),
             connections_sort: Vec::new(),
             selected_connection_id: None,
-            connections_debounce_handle: None,
+            connection_query: None,
             rules: Arc::new(Vec::new()),
             filtered_rule_indices: Arc::new(Vec::new()),
             rules_search: String::new(),
@@ -599,7 +599,7 @@ impl AppStore {
 
     /// Releases transient UI-only buffers (connections, rules, logs, diff previews) when the window closes.
     pub fn trim_caches_for_lightweight_mode(&mut self) {
-        self.connections_debounce_handle = None;
+        self.connection_query = None;
         self.rules_debounce_handle = None;
         self.refreshing_rules = false;
         self.refreshing_rule_providers.clear();
@@ -607,8 +607,8 @@ impl AppStore {
         self.last_pipeline_outcome = None;
 
         self.quick_nodes.get_mut().take();
-        self.connections_tracker.clear_and_shrink();
-        self.connections_rows = Arc::default();
+        Arc::make_mut(&mut self.connections_tracker).clear_and_shrink();
+        self.connections_rows = Vec::new();
         self.selected_connection_id = None;
 
         self.rule_providers = Vec::new();
@@ -658,9 +658,10 @@ impl AppStore {
         }
         self.nav_page = page;
         if page == NavPage::Connections {
-            self.recompute_connection_rows();
+            self.recompute_connection_rows(cx);
         } else {
-            self.connections_rows = Arc::default();
+            self.connection_query = None;
+            self.connections_rows = Vec::new();
         }
         self.sync_streams(cx);
         if page == NavPage::Rules && self.rules.is_empty() {
@@ -851,8 +852,9 @@ impl AppStore {
         self.exit_ip = None;
         self.exit_ip_loading = false;
         self.exit_ip_failed = false;
-        self.connections_tracker.clear();
-        self.connections_rows = Arc::default();
+        self.connection_query = None;
+        self.connections_tracker = Arc::default();
+        self.connections_rows = Vec::new();
         self.selected_connection_id = None;
         self.replace_proxies(ProxiesSnapshot::default());
         self.proxy_providers.clear();

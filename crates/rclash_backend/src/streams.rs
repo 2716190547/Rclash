@@ -5,6 +5,7 @@ use rclash_core::models::{
 };
 use rclash_core::CoreError;
 use std::cmp::Ordering;
+use std::sync::Arc;
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -15,11 +16,11 @@ pub const MAX_CLOSED_CONNECTIONS: usize = 2_000;
 pub const MAX_LOG_BATCH_ITEMS: usize = 256;
 
 /// Tracks active and recently closed connections with per-connection speed calculation.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ConnectionsTracker {
     last_sample: Option<Instant>,
-    active: HashMap<String, ConnectionRow>,
-    closed: VecDeque<ConnectionRow>,
+    active: HashMap<String, Arc<ConnectionRow>>,
+    closed: VecDeque<Arc<ConnectionRow>>,
     pub upload_total: u64,
     pub download_total: u64,
 }
@@ -70,38 +71,33 @@ impl ConnectionsTracker {
 
         let mut next_active = HashMap::with_capacity(snap.connections.len());
         for record in snap.connections {
-            let (up_speed, down_speed) = if let Some(prev) = self.active.get(&record.id) {
-                (
+            let (id, up_speed, down_speed) = match self.active.remove_entry(&record.id) {
+                Some((id, prev)) => (
+                    id,
                     rate(record.upload.saturating_sub(prev.record.upload)),
                     rate(record.download.saturating_sub(prev.record.download)),
-                )
-            } else {
-                (0, 0)
+                ),
+                None => (record.id.clone(), 0, 0),
             };
-            let id = record.id.clone();
-            next_active.insert(
-                id,
-                ConnectionRow {
-                    record,
-                    active: true,
-                    upload_speed: up_speed,
-                    download_speed: down_speed,
-                    closed_at_secs: None,
-                },
-            );
+            next_active.insert(id, Arc::new(ConnectionRow {
+                record,
+                active: true,
+                upload_speed: up_speed,
+                download_speed: down_speed,
+                closed_at_secs: None,
+            }));
         }
 
-        for (id, mut old) in self.active.drain() {
-            if !next_active.contains_key(&id) {
-                old.active = false;
-                old.upload_speed = 0;
-                old.download_speed = 0;
-                old.closed_at_secs = Some(now_secs);
-                if self.closed.len() >= MAX_CLOSED_CONNECTIONS {
-                    self.closed.pop_front();
-                }
-                self.closed.push_back(old);
+        for (_, mut old) in self.active.drain() {
+            let row = Arc::make_mut(&mut old);
+            row.active = false;
+            row.upload_speed = 0;
+            row.download_speed = 0;
+            row.closed_at_secs = Some(now_secs);
+            if self.closed.len() >= MAX_CLOSED_CONNECTIONS {
+                self.closed.pop_front();
             }
+            self.closed.push_back(old);
         }
         self.active = next_active;
     }
@@ -111,49 +107,35 @@ impl ConnectionsTracker {
         status: ConnectionStatusFilter,
         query: &str,
         sort: &[(ConnectionSortColumn, SortDirection)],
-    ) -> Vec<ConnectionRow> {
-        let q = query.trim().to_ascii_lowercase();
-        let matches = |row: &ConnectionRow| -> bool {
-            if q.is_empty() {
-                return true;
-            }
-            row.display_host().to_ascii_lowercase().contains(&q)
-                || row.record.metadata.process.to_ascii_lowercase().contains(&q)
-                || row.record.rule.to_ascii_lowercase().contains(&q)
-                || row.record.rule_payload.to_ascii_lowercase().contains(&q)
-                || row
-                    .record
-                    .chains
-                    .iter()
-                    .any(|c| c.to_ascii_lowercase().contains(&q))
-                || row.record.metadata.network.to_ascii_lowercase().contains(&q)
-        };
-
-        let mut rows: Vec<ConnectionRow> = match status {
-            ConnectionStatusFilter::Active => {
-                self.active.values().filter(|r| matches(r)).cloned().collect()
-            }
-            ConnectionStatusFilter::Closed => {
-                self.closed.iter().filter(|r| matches(r)).cloned().collect()
-            }
-            ConnectionStatusFilter::All => self
-                .active
-                .values()
-                .chain(self.closed.iter())
-                .filter(|r| matches(r))
-                .cloned()
-                .collect(),
-        };
+    ) -> Vec<Arc<ConnectionRow>> {
+        let query = query.trim();
+        let matches = |text: &str| text.as_bytes().windows(query.len())
+            .any(|part| part.eq_ignore_ascii_case(query.as_bytes()));
+        let mut rows = Vec::new();
+        if status != ConnectionStatusFilter::Closed {
+            rows.extend(self.active.values().cloned());
+        }
+        if status != ConnectionStatusFilter::Active {
+            rows.extend(self.closed.iter().cloned());
+        }
+        if !query.is_empty() {
+            rows.retain(|row| {
+                let record = &row.record;
+                matches(row.display_host()) || matches(&record.metadata.process)
+                    || matches(&record.rule) || matches(&record.rule_payload)
+                    || record.chains.iter().any(|c| matches(c)) || matches(&record.metadata.network)
+            });
+        }
 
         if sort.is_empty() {
-            rows.sort_by(|a, b| {
+            rows.sort_unstable_by(|a, b| {
                 b.active
                     .cmp(&a.active)
                     .then_with(|| b.record.start.cmp(&a.record.start))
                     .then_with(|| a.record.id.cmp(&b.record.id))
             });
         } else {
-            rows.sort_by(|a, b| compare_connection_rows(a, b, sort));
+            rows.sort_unstable_by(|a, b| compare_connection_rows(a, b, sort));
         }
 
         rows
@@ -170,8 +152,8 @@ fn compare_connection_rows(
         let ord = match col {
             ConnectionSortColumn::Host => a
                 .display_host()
-                .to_ascii_lowercase()
-                .cmp(&b.display_host().to_ascii_lowercase()),
+                .bytes().map(|c| c.to_ascii_lowercase())
+                .cmp(b.display_host().bytes().map(|c| c.to_ascii_lowercase())),
             ConnectionSortColumn::Network => a
                 .record
                 .metadata
@@ -344,6 +326,18 @@ pub fn filter_rules_indices(rules: &[RuleEntry], query: &str) -> Vec<usize> {
 mod tests {
     use super::*;
     use rclash_core::models::ConnectionRecord;
+
+    #[test]
+    fn filtered_rows_share_records_and_preserve_previous_state_on_close() {
+        let mut tracker = ConnectionsTracker::new();
+        let record = ConnectionRecord { rule: "Example".into(), ..Default::default() };
+        tracker.ingest(ConnectionSnapshot { connections: vec![record], ..Default::default() }, 10);
+        let rows = tracker.filter_and_sort(ConnectionStatusFilter::All, "AMP", &[]);
+        assert!(Arc::ptr_eq(&rows[0], &tracker.active[""]));
+        tracker.ingest(ConnectionSnapshot::default(), 11);
+        assert!(rows[0].active);
+        assert_eq!(tracker.closed[0].closed_at_secs, Some(11));
+    }
 
     #[test]
     fn connection_rates_follow_elapsed_time() {

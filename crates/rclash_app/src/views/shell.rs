@@ -125,12 +125,10 @@ impl ShellView {
                 this.store.update(cx, |s, cx| s.set_log_search(q, cx));
             }
         });
-        let table_sub = cx.subscribe(&connections_table, |this, state, event: &TableEvent, cx| {
+        let table_sub = cx.subscribe(&connections_table, |this, _, event: &TableEvent, cx| {
             if let TableEvent::SelectRow(row_ix) = event {
-                let id = state
-                    .read(cx)
-                    .delegate()
-                    .rows
+                let id = this.store.read(cx)
+                    .connections_rows
                     .get(*row_ix)
                     .map(|r| r.record.id.clone());
                 this.store.update(cx, |s, cx| s.select_connection(id, cx));
