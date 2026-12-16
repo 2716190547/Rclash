@@ -5,14 +5,48 @@ use std::net::{Ipv4Addr, TcpStream};
 
 pub(crate) enum AppUpdate {
     Idle,
-    Checking,
+    Checking {
+        manual: bool,
+        abort: tokio::task::AbortHandle,
+    },
     Current,
-    Downloading(String),
     Ready(String, Package),
     Manual(String),
     Installing,
     Failed,
     RolledBack,
+}
+
+impl AppUpdate {
+    pub(crate) fn ready_version(&self) -> Option<&str> {
+        match self {
+            Self::Ready(version, _) => Some(version),
+            _ => None,
+        }
+    }
+}
+
+async fn find_update(paths: AppPaths, proxy: Option<String>) -> Result<AppUpdate, CoreError> {
+    let can_install = updater::can_install();
+    if can_install {
+        let local_paths = paths.clone();
+        let cached = tokio::task::spawn_blocking(move || app_update::restore(&local_paths))
+            .await
+            .map_err(|err| CoreError::Validation(err.to_string()))?;
+        match cached {
+            Ok(Some((version, package))) => return Ok(AppUpdate::Ready(version, package)),
+            Ok(None) => {}
+            Err(err) => eprintln!("Discarding invalid cached update: {err}"),
+        }
+    }
+    let Some(release) = app_update::check(proxy.as_deref()).await? else {
+        return Ok(AppUpdate::Current);
+    };
+    if !can_install {
+        return Ok(AppUpdate::Manual(release.version));
+    }
+    let package = release.download(&paths, proxy.as_deref()).await?;
+    Ok(AppUpdate::Ready(release.version, package))
 }
 
 fn listening(port: u16) -> bool {
@@ -66,8 +100,9 @@ impl AppStore {
                         {
                             if rollback {
                                 store.resuming_update = false;
-                                store.last_error =
-                                    Some("Proxy recovery failed after rollback".into());
+                                let t =
+                                    I18nStrings::for_locale(store.preferences.effective_locale());
+                                store.last_error = Some(t.update_recovery_failed.into());
                                 cx.notify();
                             } else {
                                 cx.defer(|cx| cx.quit());
@@ -86,6 +121,32 @@ impl AppStore {
         if !app_update::configured() {
             return;
         }
+        // An offline restart must not lose a verified download. A rollback
+        // must not immediately offer the same failed package again.
+        if updater::can_install() {
+            let paths = self.paths.clone();
+            let resumed = self.resuming_update;
+            let restore = cx.global::<TokioBridge>().spawn_blocking(move || {
+                if resumed {
+                    app_update::discard(&paths);
+                    return Ok(None);
+                }
+                app_update::restore(&paths)
+            });
+            cx.spawn(async move |this, cx| match restore.await {
+                Ok(Ok(Some((version, package)))) => {
+                    let _ = this.update(cx, |store, cx| {
+                        if matches!(store.app_update, AppUpdate::Idle) {
+                            store.app_update = AppUpdate::Ready(version, package);
+                            cx.notify();
+                        }
+                    });
+                }
+                Ok(Err(err)) => eprintln!("Discarding invalid cached update: {err}"),
+                _ => {}
+            })
+            .detach();
+        }
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_secs(30))
@@ -96,7 +157,7 @@ impl AppStore {
                         if store.preferences.auto_update
                             && !matches!(store.app_update, AppUpdate::RolledBack)
                         {
-                            store.check_app_update(cx);
+                            store.check_app_update(false, cx);
                         }
                     })
                     .is_err()
@@ -115,91 +176,91 @@ impl AppStore {
         self.preferences.auto_update = enabled;
         self.save_preferences();
         if enabled {
-            self.check_app_update(cx);
+            self.check_app_update(false, cx);
+        } else if let AppUpdate::Checking {
+            manual: false,
+            abort,
+        } = &self.app_update
+        {
+            abort.abort();
+            self.app_update = AppUpdate::Idle;
         }
         cx.notify();
     }
 
-    pub(crate) fn app_update_action(&mut self, cx: &mut Context<Self>) {
+    // A delayed click on "Check" must never turn into a restart if the
+    // download finishes between rendering the button and handling the click.
+    pub(crate) fn request_update_check(&mut self, cx: &mut Context<Self>) {
         if !app_update::configured() {
             cx.open_url(&format!("{}/latest", app_update::RELEASES));
-            return;
-        }
-        match &self.app_update {
-            AppUpdate::Ready(..) => self.install_update(cx),
-            AppUpdate::Manual(version) => {
-                cx.open_url(&format!("{}/tag/v{version}", app_update::RELEASES));
-            }
-            _ => self.check_app_update(cx),
+        } else if let AppUpdate::Manual(version) = &self.app_update {
+            cx.open_url(&format!("{}/tag/v{version}", app_update::RELEASES));
+        } else {
+            self.check_app_update(true, cx);
         }
     }
 
     fn update_error(&mut self, err: impl std::fmt::Display, cx: &mut Context<Self>) {
+        if matches!(self.app_update, AppUpdate::Installing) {
+            let t = I18nStrings::for_locale(self.preferences.effective_locale());
+            self.last_error = Some(t.update_failed.into());
+        }
         self.app_update = AppUpdate::Failed;
         self.push_app_log(LogLevel::Warning, format!("Rclash update: {err}"));
         cx.notify();
     }
 
-    fn check_app_update(&mut self, cx: &mut Context<Self>) {
-        if self.resuming_update
-            || !matches!(
-                self.app_update,
-                AppUpdate::Idle
-                    | AppUpdate::Failed
-                    | AppUpdate::Current
-                    | AppUpdate::RolledBack
-                    | AppUpdate::Manual(_)
-            )
-        {
+    fn check_app_update(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if self.resuming_update {
             return;
         }
-        let bridge = cx.global::<TokioBridge>().clone();
-        let proxy = self.local_proxy_addr();
-        self.app_update = AppUpdate::Checking;
-        cx.notify();
-        let request_proxy = proxy.clone();
-        let request =
-            bridge.spawn(async move { app_update::check(request_proxy.as_deref()).await });
-        cx.spawn(async move |this, cx| {
-            let release = match request.await {
-                Ok(Ok(Some(release))) => release,
-                result => {
-                    let _ = this.update(cx, |s, cx| match result {
-                        Ok(Ok(_)) => {
-                            s.app_update = AppUpdate::Current;
-                            cx.notify();
-                        }
-                        Ok(Err(err)) => s.update_error(err, cx),
-                        Err(err) => s.update_error(err, cx),
-                    });
-                    return;
-                }
-            };
-            let automatic = updater::installation().is_some();
-            if this
-                .update(cx, |s, cx| {
-                    s.app_update = if automatic {
-                        AppUpdate::Downloading(release.version.clone())
-                    } else {
-                        AppUpdate::Manual(release.version.clone())
-                    };
+        match &mut self.app_update {
+            AppUpdate::Ready(..) | AppUpdate::Installing => return,
+            AppUpdate::Checking {
+                manual: visible, ..
+            } => {
+                if manual {
+                    *visible = true;
                     cx.notify();
-                })
-                .is_err()
-                || !automatic
-            {
+                }
                 return;
             }
-            let version = release.version.clone();
-            let download = bridge.spawn(async move { release.download(proxy.as_deref()).await });
-            let result = download.await;
-            let _ = this.update(cx, |s, cx| match result {
-                Ok(Ok(package)) => {
-                    s.app_update = AppUpdate::Ready(version, package);
-                    cx.notify();
+            _ => {}
+        }
+        let request = cx
+            .global::<TokioBridge>()
+            .spawn(find_update(self.paths.clone(), self.local_proxy_addr()));
+        let id = request.id();
+        self.app_update = AppUpdate::Checking {
+            manual,
+            abort: request.abort_handle(),
+        };
+        if manual {
+            cx.notify();
+        }
+        cx.spawn(async move |this, cx| {
+            let result = request
+                .await
+                .unwrap_or_else(|err| Err(CoreError::Transport(err.to_string())));
+            let _ = this.update(cx, |s, cx| {
+                let AppUpdate::Checking { manual, ref abort } = s.app_update else {
+                    return;
+                };
+                if abort.id() != id {
+                    return;
                 }
-                Ok(Err(err)) => s.update_error(err, cx),
-                Err(err) => s.update_error(err, cx),
+                match result {
+                    Ok(AppUpdate::Current) if !manual => s.app_update = AppUpdate::Idle,
+                    Ok(update) => {
+                        s.app_update = update;
+                        cx.notify();
+                    }
+                    Err(err) if manual => s.update_error(err, cx),
+                    Err(err) => {
+                        s.app_update = AppUpdate::Idle;
+                        s.push_app_log(LogLevel::Warning, format!("Rclash update: {err}"));
+                    }
+                }
             });
         })
         .detach();
@@ -220,10 +281,13 @@ impl AppStore {
                     && self.preferences.sysproxy_enabled == self.sysproxy_enabled))
     }
 
-    fn install_update(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn install_update(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.app_update, AppUpdate::Ready(..)) || self.resuming_update {
+            return;
+        }
         if !self.can_restart() {
-            self.last_error =
-                Some("Wait for the proxy and configuration to be ready before updating.".into());
+            let t = I18nStrings::for_locale(self.preferences.effective_locale());
+            self.last_error = Some(t.update_busy.into());
             cx.notify();
             return;
         }

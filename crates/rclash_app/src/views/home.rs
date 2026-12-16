@@ -14,7 +14,8 @@ use crate::state::{AppStore, NavPage, ServiceProbeEntry, ServiceProbeStatus};
 use crate::theme::ThemeColors;
 use crate::tokens as tk;
 use crate::views::components::{
-    render_delay_label, render_header_refresh_button, render_icon_button_sized, render_ios_toggle,
+    render_delay_label, render_header_refresh_button, render_icon_button_sized, render_install_update_button,
+    render_ios_toggle,
     render_loading_primary_button, render_loading_secondary_button, render_node_label,
     render_page_header_sized, render_pending_toggle, render_play_pause_button,
     render_secondary_button, render_segment, render_segmented, render_text_button,
@@ -177,13 +178,19 @@ pub fn render_home(
             });
         },
     );
+    let layout_w = content_w / zoom;
+    let show_imports = !has_profiles && !store.import_sources.is_empty();
     let header_action = div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap(ui_rem(tk::GAP_COMPACT))
-        .when(!has_profiles && !store.import_sources.is_empty(), |row| {
+        .when(show_imports, |row| {
             row.child(super::profiles::render_import_actions(store_entity, false, theme, i18n, cx))
+        })
+        .when_some(store.app_update.ready_version(), |row, version| {
+            let compact = show_imports || layout_w < tk::HOME_CONTROLS_INLINE_W;
+            row.child(render_install_update_button(store_entity, version, compact, theme, i18n))
         })
         // Closing without a tray would quit the app instead of keeping the proxy running.
         .when(store.tray_available, |row| {
@@ -209,7 +216,6 @@ pub fn render_home(
         RoutingMode::Direct => 2,
     };
 
-    let layout_w = content_w / zoom;
     let card_inner_w = (layout_w - 2.0 * (tk::CONTENT_PAD + tk::CARD_PX)).max(240.0);
     let split = card_inner_w >= tk::HOME_SPLIT_W;
     let lower_split = card_inner_w

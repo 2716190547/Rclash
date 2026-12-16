@@ -18,7 +18,7 @@ use crate::state::{AppStore, AppUpdate, NavPage};
 use crate::theme::ThemeColors;
 use crate::tokens as tk;
 use crate::views::components::{
-    palette_preview_theme, render_icon_button, render_ios_toggle, render_loading_primary_button,
+    palette_preview_theme, render_icon_button, render_install_update_button, render_ios_toggle, render_loading_primary_button,
     render_loading_secondary_button, render_page_header, render_palette_card,
     render_primary_button, render_secondary_button, render_section, render_section_title,
     render_segment, render_segmented, render_setting_group, render_setting_row,
@@ -1094,32 +1094,7 @@ pub fn render_settings(
                 }),
             theme,
         ))
-        .child(update_settings(store_entity, store, theme, i18n))
-        // About & Diagnostics section
-        .child(render_section(
-            Some(i18n.settings_about.into()),
-            card(theme)
-                .grid()
-                .grid_cols(if wide_settings { 2 } else { 1 })
-                .gap(ui_rem(10.0))
-                .child(diag_row(
-                    theme,
-                    i18n.settings_app_version,
-                    env!("CARGO_PKG_VERSION").to_string(),
-                ))
-                .child(diag_row(theme, i18n.settings_core_version, core_ver_label))
-                .child(diag_row(
-                    theme,
-                    i18n.settings_config_dir,
-                    store.paths.config_dir.display().to_string(),
-                ))
-                .child(diag_row(
-                    theme,
-                    i18n.settings_data_dir,
-                    store.paths.data_dir.display().to_string(),
-                )),
-            theme,
-        ))
+        .child(about_settings(store_entity, store, core_ver_label, wide_settings, theme, i18n))
         .into_any_element()
 }
 
@@ -1163,58 +1138,121 @@ fn diag_row(theme: &ThemeColors, label: &'static str, value: String) -> Div {
         )
 }
 
-fn update_settings(
+fn about_settings(
     entity: &Entity<AppStore>,
     store: &AppStore,
+    core_version: String,
+    wide: bool,
     theme: &ThemeColors,
     t: &'static I18nStrings,
 ) -> AnyElement {
     let configured = rclash_backend::app_update::configured();
     let reduce = store.preferences.reduce_motion;
-    let (status, label, busy) = match &store.app_update {
-        AppUpdate::Idle if !configured => (None, t.update_download, false),
-        AppUpdate::Idle => (None, t.update_check, false),
-        AppUpdate::Checking => (None, t.update_checking, true),
-        AppUpdate::Current => (Some(t.update_current.into()), t.update_check, false),
-        AppUpdate::Downloading(v) => (Some(format!("v{v}").into()), t.settings_core_downloading, true),
-        AppUpdate::Ready(v, _) => (Some(format!("v{v}").into()), t.update_restart, false),
-        AppUpdate::Manual(v) => (Some(format!("v{v}").into()), t.update_download, false),
-        AppUpdate::Installing => (None, t.update_installing, true),
-        AppUpdate::Failed => (Some(t.update_failed.into()), t.update_check, false),
-        AppUpdate::RolledBack => (Some(t.update_rollback.into()), t.update_check, false),
+    let status = match &store.app_update {
+        AppUpdate::Current => Some(t.update_current.into()),
+        AppUpdate::Manual(version) => Some(format!("v{version}").into()),
+        AppUpdate::Failed => Some(t.update_failed.into()),
+        AppUpdate::RolledBack => Some(t.update_rollback.into()),
+        _ => None,
     };
-    let action = entity.clone();
-    let mut rows = vec![render_setting_row(
-        format!("Rclash v{}", env!("CARGO_PKG_VERSION")),
-        status,
+    let button = if let Some(version) = store.app_update.ready_version() {
+        render_install_update_button(entity, version, false, theme, t)
+    } else {
+        let (label, busy) = match &store.app_update {
+            AppUpdate::Checking { manual: true, .. } => (t.update_checking, true),
+            AppUpdate::Installing => (t.update_installing, true),
+            AppUpdate::Manual(_) => (t.update_download, false),
+            _ if !configured => (t.update_download, false),
+            _ => (t.update_check, false),
+        };
+        let action = entity.clone();
+        let icon = if !configured || matches!(store.app_update, AppUpdate::Manual(_)) {
+            "icons/download.svg"
+        } else {
+            "icons/refresh-cw.svg"
+        };
         render_loading_secondary_button(
-            "app-update-action", "icons/refresh-cw.svg", label, busy, reduce, theme,
-            move |_, _, cx| action.update(cx, |s, cx| s.app_update_action(cx)),
-        ),
-        theme,
-    ).into_any_element()];
-    if matches!(store.app_update, AppUpdate::Failed) {
-        rows.push(render_setting_row(
-            "GitHub Releases",
-            None,
-            render_secondary_button("app-update-manual", t.update_download, theme, |_, _, cx| {
-                cx.open_url(&format!("{}/latest", rclash_backend::app_update::RELEASES));
-            }),
+            "app-update-check",
+            icon,
+            label,
+            busy,
+            reduce,
             theme,
-        ).into_any_element());
+            move |_, _, cx| {
+                if !busy {
+                    action.update(cx, |s, cx| s.request_update_check(cx));
+                }
+            },
+        )
+        .when(busy, |el| el.cursor_default())
+    };
+    let mut rows = vec![render_setting_row(
+        format!("{}  {}", t.settings_app_version, env!("CARGO_PKG_VERSION")),
+        status,
+        button,
+        theme,
+    )
+    .into_any_element()];
+    if matches!(store.app_update, AppUpdate::Failed) {
+        rows.push(
+            render_setting_row(
+                "GitHub Releases",
+                None,
+                render_secondary_button(
+                    "app-update-manual",
+                    t.update_download,
+                    theme,
+                    |_, _, cx| {
+                        cx.open_url(&format!("{}/latest", rclash_backend::app_update::RELEASES));
+                    },
+                ),
+                theme,
+            )
+            .into_any_element(),
+        );
     }
     if configured {
         let toggle = entity.clone();
         let enabled = store.preferences.auto_update;
-        rows.push(render_setting_row(
-            t.update_automatic,
-            None,
-            render_ios_toggle(
-                "toggle-app-update", enabled, busy, reduce, theme,
-                move |_, _, cx| toggle.update(cx, |s, cx| s.set_auto_update(!enabled, cx)),
-            ),
-            theme,
-        ).into_any_element());
+        rows.push(
+            render_setting_row(
+                if crate::updater::can_install() {
+                    t.update_auto_download
+                } else {
+                    t.update_automatic
+                },
+                None,
+                render_ios_toggle(
+                    "toggle-app-update",
+                    enabled,
+                    matches!(store.app_update, AppUpdate::Installing),
+                    reduce,
+                    theme,
+                    move |_, _, cx| toggle.update(cx, |s, cx| s.set_auto_update(!enabled, cx)),
+                ),
+                theme,
+            )
+            .into_any_element(),
+        );
     }
-    render_setting_group(Some(t.update_title.into()), rows, theme).into_any_element()
+    rows.push(
+        div()
+            .grid()
+            .grid_cols(if wide { 2 } else { 1 })
+            .gap(ui_rem(tk::GAP_COMPACT))
+            .py(ui_rem(tk::ROW_PY))
+            .child(diag_row(theme, t.settings_core_version, core_version))
+            .child(diag_row(
+                theme,
+                t.settings_config_dir,
+                store.paths.config_dir.display().to_string(),
+            ))
+            .child(diag_row(
+                theme,
+                t.settings_data_dir,
+                store.paths.data_dir.display().to_string(),
+            ))
+            .into_any_element(),
+    );
+    render_setting_group(Some(t.settings_about.into()), rows, theme).into_any_element()
 }

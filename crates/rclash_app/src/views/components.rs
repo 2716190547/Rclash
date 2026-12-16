@@ -88,6 +88,48 @@ pub fn render_brand_symbol(size_px: f32, theme: &ThemeColors) -> impl IntoElemen
         )
 }
 
+/// Keep installation distinct from the neighboring dashboard refresh action.
+pub(crate) fn render_install_update_button(
+    entity: &Entity<AppStore>,
+    version: &str,
+    compact: bool,
+    theme: &ThemeColors,
+    t: &'static I18nStrings,
+) -> Stateful<Div> {
+    let store = entity.clone();
+    let ink = theme.selection_text();
+    let button = div()
+        .id("install-app-update")
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .h(ui_rem(tk::CONTROL_H))
+        .rounded(ui_rem(tk::RADIUS))
+        .bg(theme.control_selection_bg())
+        .text_color(ink)
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.90))
+        .active(|s| s.opacity(0.84))
+        .on_click(move |_, _, cx| store.update(cx, |s, cx| s.install_update(cx)))
+        .child(svg_icon("icons/download.svg", tk::TEXT_NAV, ink))
+        .when(compact, |el| el.w(ui_rem(tk::CONTROL_H)))
+        .when(!compact, |el| {
+            el.px(ui_rem(tk::CONTROL_PX))
+                .gap(ui_rem(tk::TITLE_GAP))
+                .text_size(ui_rem(tk::TEXT_BODY))
+                .font_weight(FontWeight::MEDIUM)
+                .whitespace_nowrap()
+                .child(t.update_install)
+        });
+    with_tooltip(
+        button,
+        t.update_install_tip.replace("{}", version),
+        None,
+        theme.tooltip_colors(),
+    )
+}
+
 /// Paper-elevated square refresh button with spinning feedback while loading.
 pub fn render_header_refresh_button<F>(
     id: impl Into<SharedString>,
