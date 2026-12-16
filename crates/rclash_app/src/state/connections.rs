@@ -6,7 +6,7 @@ impl AppStore {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        Arc::make_mut(&mut self.connections_tracker).ingest(snap, now_secs);
+        self.connections_tracker.ingest(snap, now_secs);
         self.connection_revision = self.connection_revision.wrapping_add(1);
     }
 
@@ -30,9 +30,11 @@ impl AppStore {
         let status = self.connections_status_filter;
         let query = self.connections_search.clone();
         let sort = self.connections_sort.clone();
-        let tracker = self.connections_tracker.clone();
+        let rows = self.connections_tracker.rows_for_status(status);
         let revision = self.connection_revision;
-        let task = cx.background_spawn(async move { tracker.filter_and_sort(status, &query, &sort) });
+        let task = cx.background_spawn(async move {
+            rclash_backend::streams::filter_and_sort_rows(rows, &query, &sort)
+        });
         // Changing the query or leaving the page drops the old result receiver.
         self.connection_query = Some(cx.spawn(async move |this, cx| {
             let rows = task.await;

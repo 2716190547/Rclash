@@ -239,7 +239,7 @@ pub struct AppStore {
     active_streams: Vec<telemetry::ActiveStream>,
     pub current_stream_plan: StreamPlan,
     // Stage 3: Connections, Rules, Logs
-    pub connections_tracker: Arc<ConnectionsTracker>,
+    pub connections_tracker: ConnectionsTracker,
     pub connections_rows: Vec<Arc<ConnectionRow>>,
     pub connections_status_filter: ConnectionStatusFilter,
     pub connections_search: String,
@@ -373,7 +373,7 @@ impl AppStore {
             last_error: None,
             active_streams: Vec::new(),
             current_stream_plan: StreamPlan::default(),
-            connections_tracker: Arc::default(),
+            connections_tracker: ConnectionsTracker::new(),
             connections_rows: Vec::new(),
             connections_status_filter: ConnectionStatusFilter::Active,
             connections_search: String::new(),
@@ -612,7 +612,7 @@ impl AppStore {
         self.last_pipeline_outcome = None;
 
         self.quick_nodes.get_mut().take();
-        self.connections_tracker = Arc::new(self.connections_tracker.totals_only());
+        self.connections_tracker = self.connections_tracker.totals_only();
         self.connections_rows = Vec::new();
         self.selected_connection_id = None;
 
@@ -858,7 +858,7 @@ impl AppStore {
         self.exit_ip_loading = false;
         self.exit_ip_failed = false;
         self.connection_query = None;
-        self.connections_tracker = Arc::default();
+        self.connections_tracker = ConnectionsTracker::new();
         self.connections_rows = Vec::new();
         self.selected_connection_id = None;
         self.replace_proxies(ProxiesSnapshot::default());
