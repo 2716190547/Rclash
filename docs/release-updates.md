@@ -39,6 +39,16 @@ echo
 | 正式发布 | 优先从 `main` 触发，以便下一版读取默认分支的 Rust 依赖和 Concord 缓存。直接推标签产生的缓存只在该标签下复用。正式包保留 ThinLTO。 |
 | 打包与签名 | 已压缩的安装包直接上传为 Actions artifact。签名脚本复用六个包的 SHA-256，另算一次签名清单摘要生成 `SHA256SUMS`。 |
 
+macOS 的 `release-local` 安装包在签名前裁剪本地符号。排查崩溃时，可使用同一次构建保存在 `target/release-local/` 下的原始可执行文件。
+
+macOS 默认不随包附带 GeoDB，也不会自动读取 `.cache/core-assets/`。已有安装继续使用用户目录中的数据库。若要让新安装离线使用地理分流规则，打包时将 `RCLASH_GEODB_DIR` 指向备有相应数据的目录。例如，在 Apple Silicon 上使用已缓存的数据库时运行以下命令。
+
+```bash
+RCLASH_GEODB_DIR="$PWD/.cache/core-assets/arm64/geodb" ./packaging/build-macos.sh --install --no-dmg
+```
+
+脚本只打包该目录中已有且非空的 `Country.mmdb`、`geoip.dat`、`geosite.dat` 和 `ASN.mmdb`。指定目录中没有符合条件的文件时，脚本会在编译前退出。
+
 比较构建时间时，按平台区分冷构建与缓存命中。先看 `concord-cache` 命中后是否跳过源码准备和 Go 安装，再看 Rust 缓存恢复、平台打包和上传各自耗时。镜像同步时间单独记录。
 
 #### v0.2.2 编译耗时记录

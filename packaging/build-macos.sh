@@ -31,6 +31,20 @@ if [[ -z "${CARGO_PROFILE}" ]]; then
   fi
 fi
 
+geodb_files=()
+if [[ -n "${RCLASH_GEODB_DIR:-}" ]]; then
+  for name in Country.mmdb geoip.dat geosite.dat ASN.mmdb; do
+    file="${RCLASH_GEODB_DIR}/${name}"
+    if [[ -f "$file" && -s "$file" ]]; then
+      geodb_files+=("$file")
+    fi
+  done
+  if [[ ${#geodb_files[@]} -eq 0 ]]; then
+    echo "[Rclash macOS] No supported non-empty GeoDB files in RCLASH_GEODB_DIR: ${RCLASH_GEODB_DIR}" >&2
+    exit 1
+  fi
+fi
+
 echo "[Rclash macOS] Root: ${ROOT_DIR} (profile: ${CARGO_PROFILE})"
 if [[ "$DRY_RUN" == "false" ]]; then
   cargo build --locked --profile "${CARGO_PROFILE}" --manifest-path "${ROOT_DIR}/Cargo.toml" \
@@ -38,9 +52,14 @@ if [[ "$DRY_RUN" == "false" ]]; then
 fi
 
 rm -rf "${APP_BUNDLE}"
+# An empty geodb directory stops runtime discovery at the bundle boundary.
 mkdir -p "${APP_BUNDLE}/Contents/MacOS" \
          "${APP_BUNDLE}/Contents/Resources/sidecar" \
          "${APP_BUNDLE}/Contents/Resources/geodb"
+if [[ ${#geodb_files[@]} -gt 0 ]]; then
+  cp -- "${geodb_files[@]}" "${APP_BUNDLE}/Contents/Resources/geodb/"
+  echo "[Rclash macOS] Bundled ${#geodb_files[@]} GeoDB files from ${RCLASH_GEODB_DIR}"
+fi
 
 cp "${ROOT_DIR}/packaging/macos/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
 
@@ -81,35 +100,13 @@ if [[ "$DRY_RUN" == "false" ]]; then
     fi
     chmod +x "$dst"
   done
-fi
 
-RAW_ARCH="$(uname -m)"
-case "${RAW_ARCH}" in
-  arm64|aarch64) ARCH="arm64" ;;
-  x86_64|amd64) ARCH="amd64" ;;
-  *) ARCH="arm64" ;;
-esac
-CACHE_DIR="${ROOT_DIR}/.cache/core-assets/${ARCH}"
-
-if [[ "$DRY_RUN" == "false" ]]; then
   if [[ "$REBUILD_CONCORD" == "true" ]]; then
     python3 "${ROOT_DIR}/scripts/release-core.py" --rebuild "${APP_BUNDLE}/Contents/Resources/sidecar"
   else
     python3 "${ROOT_DIR}/scripts/release-core.py" "${APP_BUNDLE}/Contents/Resources/sidecar"
   fi
-fi
 
-GEODB_SRC="${RCLASH_GEODB_DIR:-${CACHE_DIR}/geodb}"
-if [[ -n "${GEODB_SRC}" && -d "${GEODB_SRC}" ]]; then
-  for f in Country.mmdb geoip.dat geosite.dat ASN.mmdb; do
-    if [[ -f "${GEODB_SRC}/${f}" ]]; then
-      cp "${GEODB_SRC}/${f}" "${APP_BUNDLE}/Contents/Resources/geodb/${f}"
-    fi
-  done
-  echo "[Rclash macOS] Bundled GeoDB from ${GEODB_SRC}"
-fi
-
-if [[ "$DRY_RUN" == "false" ]]; then
   codesign --force --sign - "${APP_BUNDLE}/Contents/Resources/sidecar/concord"
   codesign --force --deep --sign - "${APP_BUNDLE}"
   echo "[Rclash macOS] Ad-hoc signed ${APP_BUNDLE}"
