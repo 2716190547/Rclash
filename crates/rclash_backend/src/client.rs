@@ -14,7 +14,7 @@ use rclash_core::CoreError;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Deserialize)]
 struct ProxiesResponse {
@@ -247,14 +247,60 @@ impl MihomoClient {
     }
 
     fn ws_frames(&self, path: &str) -> BoxStream<'static, Result<Bytes, CoreError>> {
-        let transport = self.transport.clone();
-        let path = path.to_owned();
-        stream::once(async move {
-            match transport.connect_ws(&path).await {
-                Ok(ws) => ws,
-                Err(e) => stream::once(async move { Err(e) }).boxed(),
+        let subscription = Subscription {
+            transport: self.transport.clone(),
+            path: path.to_owned(),
+            socket: None,
+            retries: 0,
+        };
+        stream::unfold(Some(subscription), |state| async move {
+            let mut sub = state?;
+            loop {
+                let error = match &mut sub.socket {
+                    None => match sub.transport.connect_ws(&sub.path).await {
+                        Ok(ws) => {
+                            sub.socket = Some((ws, Instant::now()));
+                            continue;
+                        }
+                        Err(error) => error,
+                    },
+                    Some((ws, since)) => {
+                        let frame = ws.next().await;
+                        if since.elapsed() >= Duration::from_secs(30) {
+                            sub.retries = 0;
+                        }
+                        match frame {
+                            Some(Ok(frame)) => return Some((Ok(frame), Some(sub))),
+                            Some(Err(error)) => error,
+                            None => CoreError::Transport("websocket closed".into()),
+                        }
+                    }
+                };
+                sub.socket = None;
+                let Some(delay) = retry_delay(&error, sub.retries) else {
+                    return Some((Err(error), None));
+                };
+                sub.retries += 1;
+                tokio::time::sleep(delay).await;
             }
-        }).flatten().boxed()
+        }).boxed()
+    }
+}
+
+// The stream owns the socket and the retry wait. Dropping it cancels both.
+struct Subscription {
+    transport: Arc<MihomoTransport>,
+    path: String,
+    socket: Option<(BoxStream<'static, Result<Bytes, CoreError>>, Instant)>,
+    retries: u32,
+}
+
+fn retry_delay(error: &CoreError, retries: u32) -> Option<Duration> {
+    match error {
+        CoreError::Transport(_) | CoreError::Io(_) if retries < 5 => {
+            Some(Duration::from_millis(250 << retries))
+        }
+        _ => None,
     }
 }
 
@@ -266,6 +312,15 @@ fn decode_frame<T: serde::de::DeserializeOwned>(frame: Result<Bytes, CoreError>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transient_retries_are_bounded_and_skip_auth_failures() {
+        let lost = CoreError::Transport("closed".into());
+        assert_eq!(retry_delay(&lost, 0), Some(Duration::from_millis(250)));
+        assert_eq!(retry_delay(&lost, 4), Some(Duration::from_secs(4)));
+        assert_eq!(retry_delay(&lost, 5), None);
+        assert_eq!(retry_delay(&CoreError::Unauthorized, 0), None);
+    }
 
     #[test]
     fn last_delay_including_timeout_wins() {

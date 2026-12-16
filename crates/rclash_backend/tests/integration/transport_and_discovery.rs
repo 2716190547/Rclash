@@ -241,6 +241,9 @@ async fn mock_http_rest_ws_percent_encoding_and_401_discovery() {
     let sample = traffic.next().await.unwrap().unwrap();
     assert_eq!(sample.up, 1200);
     assert_eq!(sample.down, 48000);
+    // The mock closes each socket after one frame. A second sample needs a new socket.
+    let next = tokio::time::timeout(Duration::from_secs(3), traffic.next()).await.unwrap();
+    assert_eq!(next.unwrap().unwrap().up, 1200);
 
     let paths = recorded.lock().unwrap().clone();
     assert!(paths.iter().any(|p| p == "/proxies/2x%E4%B8%93%E7%BA%BF%2F%E7%BB%84"));

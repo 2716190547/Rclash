@@ -480,6 +480,9 @@ impl MihomoTransport {
                 {
                     CoreError::Unauthorized
                 }
+                tokio_tungstenite::tungstenite::Error::Http(resp) if resp.status().is_client_error() => {
+                    CoreError::HttpStatus { status: resp.status().as_u16(), body: String::new() }
+                }
                 other => CoreError::Transport(format!("ws handshake failed: {other}")),
             })?;
 
