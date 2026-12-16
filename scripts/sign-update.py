@@ -9,7 +9,7 @@ import tempfile
 
 
 def main():
-    tag = os.environ["GITHUB_REF_NAME"]
+    tag = os.environ.get("RELEASE_TAG") or os.environ["GITHUB_REF_NAME"]
     if not re.fullmatch(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", tag):
         raise SystemExit("Expected a stable release tag")
     assets = {}
@@ -41,9 +41,16 @@ def main():
         signature = subprocess.check_output([
             "openssl", "pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", message,
         ])
-    Path("Rclash-update.json").write_text(json.dumps({
+    manifest = Path("Rclash-update.json")
+    manifest.write_text(json.dumps({
         "payload": payload, "signature": signature.hex(),
     }), encoding="utf-8")
+    checksums = {name: asset["sha256"] for name, asset in assets.items()}
+    checksums[manifest.name] = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    Path("SHA256SUMS").write_text(
+        "".join(f"{digest}  {name}\n" for name, digest in sorted(checksums.items())),
+        encoding="ascii",
+    )
 
 
 if __name__ == "__main__":

@@ -1,6 +1,10 @@
 name: Desktop release
 on:
   workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: 'Publish this version from main (vX.Y.Z). Leave empty to build only.'
+        type: string
   push:
     tags: ['v*']
 permissions:
@@ -15,9 +19,14 @@ jobs:
       - uses: actions/checkout@v4
       - id: version
         env:
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
           PUBLIC_KEY: ${{ vars.RCLASH_UPDATE_PUBLIC_KEY }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == push || -n "$PUBLIC_KEY" ]]; then
+          if [[ -n "$PUBLISH_TAG" ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]] || exit 1
+            scripts/version.sh "$PUBLISH_TAG"
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == push || -n "$PUBLISH_TAG" || -n "$PUBLIC_KEY" ]]; then
             [[ "$PUBLIC_KEY" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "Invalid update public key"; exit 1; }
             echo "public_key=$PUBLIC_KEY" >> "$GITHUB_OUTPUT"
           fi
@@ -63,6 +72,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+          shared-key: desktop-release
       - id: concord-cache
         uses: actions/cache@v4
         with:
@@ -97,10 +107,13 @@ jobs:
         with:
           name: desktop-${{ runner.os }}
           path: output/*
+          compression-level: 0
           if-no-files-found: error
   publish:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || inputs.publish_tag != ''
     needs: [version, build]
+    env:
+      RELEASE_TAG: v${{ needs.version.outputs.number }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -123,11 +136,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum Rclash-* > SHA256SUMS
-          awk -v version="${GITHUB_REF_NAME#v}" '
+          awk -v version="${RELEASE_TAG#v}" '
             /^## / { selected = ($2 == version); next }
             selected { print }
           ' ../CHANGELOG.md > ../release-notes.md
           test -s ../release-notes.md
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
-            --title "Rclash $GITHUB_REF_NAME" --notes-file ../release-notes.md Rclash-* SHA256SUMS
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" --silent
+          fi
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "Rclash $RELEASE_TAG" --notes-file ../release-notes.md Rclash-* SHA256SUMS
+  mirror:
+    needs: [version, publish]
+    uses: ./.github/workflows/mirror-gitee.yml
+    with:
+      tag: v${{ needs.version.outputs.number }}
+    secrets:
+      GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
