@@ -10,6 +10,7 @@ SetCompressor /SOLID lzma
 !define MUI_UNICON "rclash.ico"
 !include "MUI2.nsh"
 !include "x64.nsh"
+!include "FileFunc.nsh"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\rclash_app.exe"
@@ -28,9 +29,19 @@ Function .onInit
 FunctionEnd
 
 Section "Rclash"
+  ClearErrors
   SetOutPath "$INSTDIR"
   File /r "${STAGE_DIR}\*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+  IfErrors 0 +3
+    SetErrorLevel 1
+    Abort
+  ; Updater stages on the same volume. Keep live shortcuts and registry untouched.
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/RCLASHSTAGE" $1
+  IfErrors +2
+    Return
   CreateShortcut "$SMPROGRAMS\Rclash.lnk" "$INSTDIR\rclash_app.exe"
   CreateShortcut "$DESKTOP\Rclash.lnk" "$INSTDIR\rclash_app.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "Rclash"

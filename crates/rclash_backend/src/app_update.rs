@@ -8,6 +8,11 @@ use std::{collections::BTreeMap, fs::File, io::Write, path::PathBuf, time::Durat
 
 pub const RELEASES: &str = "https://github.com/2716190547/Rclash/releases";
 const KEY: Option<&str> = option_env!("RCLASH_UPDATE_PUBLIC_KEY");
+const PACKAGE_NAME: &str = if cfg!(windows) {
+    "setup.exe"
+} else {
+    "Rclash.zip"
+};
 const MAX_PACKAGE: u64 = 512 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -35,7 +40,7 @@ pub struct Package {
 
 impl Package {
     pub fn verified_path(&self) -> Result<PathBuf, CoreError> {
-        let path = self.directory.path().join("package.exe");
+        let path = self.directory.path().join(PACKAGE_NAME);
         verify_sha256_file(&path, &self.hash)?;
         Ok(path)
     }
@@ -89,10 +94,13 @@ async fn fetch<W: Write>(
             for _ in 0..=5 {
                 let response = get_response(&current, "Rclash-Updater", route).await?;
                 if response.status().is_redirection() {
-                    current = response.headers().get("location")
+                    current = response
+                        .headers()
+                        .get("location")
                         .and_then(|v| v.to_str().ok())
                         .filter(|v| v.starts_with("https://"))
-                        .ok_or_else(invalid)?.to_owned();
+                        .ok_or_else(invalid)?
+                        .to_owned();
                     continue;
                 }
                 if response.status() != hyper::StatusCode::OK {
@@ -149,15 +157,20 @@ impl Release {
             return Err(invalid());
         }
         let url = format!("{RELEASES}/download/v{}/{name}", self.version);
-        let directory = tempfile::Builder::new().prefix("rclash-download-").tempdir()?;
-        let path = directory.path().join("package.exe");
+        let directory = tempfile::Builder::new()
+            .prefix("rclash-download-")
+            .tempdir()?;
+        let path = directory.path().join(PACKAGE_NAME);
         let (file, size) = fetch(&url, proxy, asset.size, || File::create(&path)).await?;
         drop(file);
         if size != asset.size {
             return Err(invalid());
         }
         verify_sha256_file(&path, &asset.sha256)?;
-        Ok(Package { directory, hash: asset.sha256.clone() })
+        Ok(Package {
+            directory,
+            hash: asset.sha256.clone(),
+        })
     }
 }
 
@@ -165,6 +178,18 @@ impl Release {
 mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    #[test]
+    fn recheck_the_download_before_installation() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(PACKAGE_NAME);
+        std::fs::write(&path, b"signed package").unwrap();
+        let hash = crate::sha256_file(&path).unwrap();
+        let package = Package { directory, hash };
+        assert_eq!(package.verified_path().unwrap(), path);
+        std::fs::write(&path, b"modified").unwrap();
+        assert!(package.verified_path().is_err());
+    }
 
     #[test]
     fn only_newer_signed_stable_releases_are_offered() {

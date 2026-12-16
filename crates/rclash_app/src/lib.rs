@@ -8,3 +8,4 @@ pub mod tokens;
 pub mod tokio_bridge;
 pub mod tray;
 pub mod views;
+pub mod updater;

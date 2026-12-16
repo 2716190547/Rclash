@@ -1,4 +1,6 @@
 mod managed_core;
+mod updates;
+pub(crate) use updates::AppUpdate;
 mod proxies;
 mod subscriptions;
 mod profiles;
@@ -297,6 +299,8 @@ pub struct AppStore {
     pub managed_backend: Option<Arc<ManagedCoreBackend>>,
     pub managed_exit_watcher: Option<AbortOnDropHandle>,
     managed_collision_probe: bool,
+    pub(crate) app_update: AppUpdate,
+    resuming_update: bool,
     pub core_download_busy: bool,
     pub core_download_status: Option<String>,
     pub sysproxy_busy: bool,
@@ -432,6 +436,8 @@ impl AppStore {
             managed_backend: None,
             managed_exit_watcher: None,
             managed_collision_probe: false,
+            app_update: AppUpdate::Idle,
+            resuming_update: false,
             core_download_busy: false,
             core_download_status: None,
             sysproxy_busy: false,
@@ -2360,6 +2366,15 @@ async fn sync_trusted_core(
     binary: &std::path::Path,
     running: Option<&std::path::Path>,
 ) -> Result<std::path::PathBuf, CoreError> {
+    resolve_trusted_core(engine, binary, running, true).await
+}
+
+async fn resolve_trusted_core(
+    engine: CoreEngine,
+    binary: &std::path::Path,
+    running: Option<&std::path::Path>,
+    allow_prompt: bool,
+) -> Result<std::path::PathBuf, CoreError> {
     use rclash_backend::tun_service::{service_sync_core_slot_command, trusted_core_slot};
 
     let expected = sha256_file(binary)?;
@@ -2368,6 +2383,9 @@ async fn sync_trusted_core(
         if sha256_file(&path).is_ok_and(|sha| sha == expected) {
             return Ok(path);
         }
+    }
+    if !allow_prompt {
+        return Err(CoreError::Privilege("Trusted core changed during update".into()));
     }
     let alternate = running == Some(trusted_core_slot(engine, false).as_path());
     let trusted = trusted_core_slot(engine, alternate);

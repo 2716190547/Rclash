@@ -499,6 +499,7 @@ impl AppStore {
             }
         };
         let want_tun = self.preferences.tun_enabled;
+        let allow_prompt = !self.resuming_update;
         let update_guidance =
             I18nStrings::for_locale(self.preferences.effective_locale()).home_tun_update_guidance;
         let tun_sock_override = self.tun_service_socket_override.clone();
@@ -578,7 +579,7 @@ impl AppStore {
                 };
                 let launch_path = if use_elevated && tun_sock_override.is_none() {
                     let running = previous_config.as_ref().map(|config| config.binary_path.as_path());
-                    sync_trusted_core(engine, &binary_path, running).await?
+                    resolve_trusted_core(engine, &binary_path, running, allow_prompt).await?
                 } else {
                     binary_path.clone()
                 };

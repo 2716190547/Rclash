@@ -15,6 +15,13 @@ use rclash_core::config::{AppPaths, Preferences};
 use std::sync::{Arc, Mutex};
 
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--update-helper") {
+        if let Err(err) = rclash_app::updater::run_helper() {
+            eprintln!("Updater: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let paths = AppPaths::resolve();
     if std::env::args().any(|a| a == "--import-verge") {
         let Some(src) = rclash_backend::ClashVergeImporter::detect_source_dir() else {
@@ -167,6 +174,7 @@ fn main() {
         });
 
         store_entity.update(cx, |store, cx| {
+            store.start_app_updates(cx);
             store.run_startup_crash_recovery(cx);
             store.refresh_geodb_statuses();
             store.refresh_service_status(cx);

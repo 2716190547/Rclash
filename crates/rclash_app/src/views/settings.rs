@@ -14,7 +14,7 @@ use rclash_core::theme::PaletteSpec;
 use std::sync::Arc;
 
 use crate::platform;
-use crate::state::{AppStore, NavPage};
+use crate::state::{AppStore, AppUpdate, NavPage};
 use crate::theme::ThemeColors;
 use crate::tokens as tk;
 use crate::views::components::{
@@ -1094,6 +1094,7 @@ pub fn render_settings(
                 }),
             theme,
         ))
+        .child(update_settings(store_entity, store, theme, i18n))
         // About & Diagnostics section
         .child(render_section(
             Some(i18n.settings_about.into()),
@@ -1160,4 +1161,60 @@ fn diag_row(theme: &ThemeColors, label: &'static str, value: String) -> Div {
                 .truncate()
                 .child(value),
         )
+}
+
+fn update_settings(
+    entity: &Entity<AppStore>,
+    store: &AppStore,
+    theme: &ThemeColors,
+    t: &'static I18nStrings,
+) -> AnyElement {
+    let configured = rclash_backend::app_update::configured();
+    let reduce = store.preferences.reduce_motion;
+    let (status, label, busy) = match &store.app_update {
+        AppUpdate::Idle if !configured => (None, t.update_download, false),
+        AppUpdate::Idle => (None, t.update_check, false),
+        AppUpdate::Checking => (None, t.update_checking, true),
+        AppUpdate::Current => (Some(t.update_current.into()), t.update_check, false),
+        AppUpdate::Downloading(v) => (Some(format!("v{v}").into()), t.settings_core_downloading, true),
+        AppUpdate::Ready(v, _) => (Some(format!("v{v}").into()), t.update_restart, false),
+        AppUpdate::Manual(v) => (Some(format!("v{v}").into()), t.update_download, false),
+        AppUpdate::Installing => (None, t.update_installing, true),
+        AppUpdate::Failed => (Some(t.update_failed.into()), t.update_check, false),
+        AppUpdate::RolledBack => (Some(t.update_rollback.into()), t.update_check, false),
+    };
+    let action = entity.clone();
+    let mut rows = vec![render_setting_row(
+        format!("Rclash v{}", env!("CARGO_PKG_VERSION")),
+        status,
+        render_loading_secondary_button(
+            "app-update-action", "icons/refresh-cw.svg", label, busy, reduce, theme,
+            move |_, _, cx| action.update(cx, |s, cx| s.app_update_action(cx)),
+        ),
+        theme,
+    ).into_any_element()];
+    if matches!(store.app_update, AppUpdate::Failed) {
+        rows.push(render_setting_row(
+            "GitHub Releases",
+            None,
+            render_secondary_button("app-update-manual", t.update_download, theme, |_, _, cx| {
+                cx.open_url(&format!("{}/latest", rclash_backend::app_update::RELEASES));
+            }),
+            theme,
+        ).into_any_element());
+    }
+    if configured {
+        let toggle = entity.clone();
+        let enabled = store.preferences.auto_update;
+        rows.push(render_setting_row(
+            t.update_automatic,
+            None,
+            render_ios_toggle(
+                "toggle-app-update", enabled, busy, reduce, theme,
+                move |_, _, cx| toggle.update(cx, |s, cx| s.set_auto_update(!enabled, cx)),
+            ),
+            theme,
+        ).into_any_element());
+    }
+    render_setting_group(Some(t.update_title.into()), rows, theme).into_any_element()
 }
