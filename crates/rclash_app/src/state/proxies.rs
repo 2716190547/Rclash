@@ -12,6 +12,18 @@ impl AppStore {
     pub(super) fn replace_proxies(&mut self, snapshot: ProxiesSnapshot) {
         self.quick_nodes.get_mut().take();
         self.proxy_list.get_mut().take();
+        if !self.node_delay_gen.is_empty() || !self.group_delay_gen.is_empty() {
+            let groups: HashSet<_> = snapshot.groups.iter().map(|g| g.name.as_str()).collect();
+            self.group_delay_gen.retain(|name, _| groups.contains(name.as_str()));
+            self.node_delay_gen.retain(|name, _| {
+                snapshot.nodes.contains_key(name) || groups.contains(name.as_str())
+            });
+            for generations in [&mut self.node_delay_gen, &mut self.group_delay_gen] {
+                if generations.capacity() > generations.len().saturating_mul(4) {
+                    generations.shrink_to_fit();
+                }
+            }
+        }
         self.proxies = snapshot;
     }
 
@@ -302,42 +314,62 @@ impl AppStore {
         self.group_delay_state(self.proxies.resolve_proxy(group_name).chain()).1
     }
 
-    pub(super) fn apply_single_node_delay(
+    fn bump_node_delay(&mut self, name: &str) {
+        if !self.window_open {
+            return;
+        }
+        if let Some(generation) = self.node_delay_gen.get_mut(name) {
+            *generation = generation.wrapping_add(1);
+        } else {
+            self.node_delay_gen.insert(name.to_owned(), 1);
+        }
+    }
+
+    fn finish_group_delay(&mut self, group: String, cx: &mut Context<Self>) {
+        self.testing_groups.remove(&group);
+        self.streaming_testing_groups.remove(&group);
+        if self.testing_nodes.is_empty() {
+            self.testing_nodes.shrink_to_fit();
+        }
+        if self.window_open && self.proxies.groups.iter().any(|g| g.name == group) {
+            let generation = self.group_delay_gen.entry(group).or_default();
+            *generation = generation.wrapping_add(1);
+        }
+        Self::notify_proxy_nodes(cx);
+    }
+
+    fn apply_single_node_delay(
         &mut self,
         node_name: &str,
         delay: Option<u32>,
-        batch_members: Option<&HashSet<String>>,
+        batch_members: Option<&HashSet<Arc<str>>>,
     ) {
-        if let Some(node) = self.proxies.nodes.get_mut(node_name) {
+        let node = self.proxies.nodes.get_mut(node_name);
+        let group = self.proxies.groups.iter_mut().find(|g| g.name == node_name);
+        if node.is_none() && group.is_none() {
+            // A subscription refresh may have removed this node during the test.
+            return;
+        }
+        if let Some(node) = node {
             node.delay = delay;
             node.alive = delay.is_some();
         }
-        let mut updated_leaf: Option<String> = None;
-        if let Some(grp) = self.proxies.groups.iter_mut().find(|g| g.name == node_name) {
-            grp.delay = delay;
-            let chain = self.proxies.resolve_group_chain(node_name);
-            if let Some(leaf) = chain.last() {
-                if leaf != node_name
-                    && batch_members.map_or(true, |m| !m.contains(leaf))
-                    && !self.testing_nodes.contains(leaf)
-                {
-                    if let Some(leaf_node) = self.proxies.nodes.get_mut(leaf) {
-                        leaf_node.delay = delay;
-                        leaf_node.alive = delay.is_some();
-                        updated_leaf = Some(leaf.clone());
-                    }
+        if let Some(group) = group {
+            group.delay = delay;
+            let leaf = self.proxies.resolve_proxy(node_name).leaf();
+            if leaf != node_name
+                && batch_members.is_none_or(|members| !members.contains(leaf))
+                && !self.testing_nodes.contains(leaf)
+            {
+                let leaf = leaf.to_owned();
+                if let Some(node) = self.proxies.nodes.get_mut(&leaf) {
+                    node.delay = delay;
+                    node.alive = delay.is_some();
+                    self.bump_node_delay(&leaf);
                 }
             }
         }
-        if let Some(leaf) = updated_leaf {
-            let gen = self.node_delay_gen.entry(leaf).or_insert(0);
-            *gen = gen.wrapping_add(1);
-        }
-        let gen = self
-            .node_delay_gen
-            .entry(node_name.to_string())
-            .or_insert(0);
-        *gen = gen.wrapping_add(1);
+        self.bump_node_delay(node_name);
     }
 
     pub fn test_group_delay(&mut self, group: String, cx: &mut Context<Self>) {
@@ -357,21 +389,21 @@ impl AppStore {
         let timeout_ms = self.preferences.delay_test_timeout_ms;
         let epoch = self.telemetry_epoch;
 
-        let members: Option<Vec<String>> = self
+        let members = self
             .proxies
             .groups
             .iter()
             .find(|g| g.name == group)
-            .map(|g| g.all.clone())
+            .map(|g| &g.all)
             .filter(|all| !all.is_empty());
 
         if let Some(all_members) = members {
             let mut batch_members = HashSet::with_capacity(all_members.len());
             let mut nodes_to_test = Vec::with_capacity(all_members.len());
             for member in all_members {
-                batch_members.insert(member.clone());
-                if self.testing_nodes.insert(member.clone()) {
-                    nodes_to_test.push(member);
+                let name: Arc<str> = Arc::from(member.as_str());
+                if batch_members.insert(name.clone()) && self.testing_nodes.insert(member.clone()) {
+                    nodes_to_test.push(name);
                 }
             }
             if nodes_to_test.is_empty() {
@@ -381,7 +413,7 @@ impl AppStore {
             self.streaming_testing_groups.insert(group.clone());
             Self::notify_proxy_nodes(cx);
 
-            let (tx, rx) = async_channel::bounded::<(String, Result<u32, CoreError>)>(GROUP_DELAY_TEST_CONCURRENCY * 2);
+            let (tx, rx) = async_channel::bounded(GROUP_DELAY_TEST_CONCURRENCY * 2);
             bridge.spawn(async move {
                 futures::stream::iter(nodes_to_test)
                     .for_each_concurrent(Some(GROUP_DELAY_TEST_CONCURRENCY), |node_name| {
@@ -393,7 +425,7 @@ impl AppStore {
                                 return;
                             }
                             let res = backend
-                                .test_proxy_delay(node_name.clone(), url, timeout_ms)
+                                .test_proxy_delay(node_name.to_string(), url, timeout_ms)
                                 .await;
                             let _ = tx.send((node_name, res)).await;
                         }
@@ -405,8 +437,9 @@ impl AppStore {
                 let mut any_succeeded = false;
                 let mut first_fatal_err: Option<String> = None;
 
+                let mut batch = Vec::new();
                 while let Ok(first) = rx.recv().await {
-                    let mut batch = vec![first];
+                    batch.push(first);
                     while let Ok(next) = rx.try_recv() {
                         batch.push(next);
                     }
@@ -416,33 +449,23 @@ impl AppStore {
                             if store.telemetry_epoch != epoch {
                                 return false;
                             }
-                            for (name, node_res) in batch {
-                                store.testing_nodes.remove(&name);
-                                match node_res {
+                            for (name, node_res) in batch.drain(..) {
+                                store.testing_nodes.remove(name.as_ref());
+                                let delay = match node_res {
                                     Ok(ms) => {
                                         any_succeeded = true;
-                                        let delay = if ms > 0 { Some(ms) } else { None };
-                                        store.apply_single_node_delay(
-                                            &name,
-                                            delay,
-                                            Some(&batch_members),
-                                        );
+                                        (ms > 0).then_some(ms)
                                     }
                                     Err(err) => {
-                                        if matches!(
-                                            err,
-                                            CoreError::Unauthorized | CoreError::Transport(_)
-                                        ) && first_fatal_err.is_none()
+                                        if matches!(err, CoreError::Unauthorized | CoreError::Transport(_))
+                                            && first_fatal_err.is_none()
                                         {
                                             first_fatal_err = Some(err.to_string());
                                         }
-                                        store.apply_single_node_delay(
-                                            &name,
-                                            None,
-                                            Some(&batch_members),
-                                        );
+                                        None
                                     }
-                                }
+                                };
+                                store.apply_single_node_delay(&name, delay, Some(&batch_members));
                             }
                             store.refresh_group_delays();
                             Self::notify_proxy_nodes(cx);
@@ -459,16 +482,12 @@ impl AppStore {
                     if store.telemetry_epoch != epoch {
                         return;
                     }
-                    store.testing_groups.remove(&group);
-                    store.streaming_testing_groups.remove(&group);
                     if !any_succeeded {
                         if let Some(err) = first_fatal_err {
                             store.last_error = Some(err);
                         }
                     }
-                    let gen = store.group_delay_gen.entry(group.clone()).or_insert(0);
-                    *gen = gen.wrapping_add(1);
-                    Self::notify_proxy_nodes(cx);
+                    store.finish_group_delay(group, cx);
                 });
             })
             .detach();
@@ -518,16 +537,14 @@ impl AppStore {
                     if store.telemetry_epoch != epoch {
                         return;
                     }
-                    store.testing_groups.remove(&group);
                     match res {
                         Ok((_, Some(snapshot))) => store.replace_proxies(snapshot),
                         Ok((delays, None)) => {
                             for (name, delay) in delays {
                                 if let Some(node) = store.proxies.nodes.get_mut(&name) {
-                                    node.delay = if delay > 0 { Some(delay) } else { None };
+                                    node.delay = (delay > 0).then_some(delay);
+                                    store.bump_node_delay(&name);
                                 }
-                                let gen = store.node_delay_gen.entry(name).or_insert(0);
-                                *gen = gen.wrapping_add(1);
                             }
                             store.refresh_group_delays();
                         }
@@ -535,9 +552,7 @@ impl AppStore {
                             store.last_error = Some(err.to_string());
                         }
                     }
-                    let gen = store.group_delay_gen.entry(group.clone()).or_insert(0);
-                    *gen = gen.wrapping_add(1);
-                    Self::notify_proxy_nodes(cx);
+                    store.finish_group_delay(group, cx);
                 });
             }
         })
@@ -771,5 +786,29 @@ mod tests {
         assert_eq!(&*list(&store, "ny").unwrap(), &[0]);
         store.trim_caches_for_lightweight_mode();
         assert!(store.proxy_list.borrow().is_none());
+    }
+
+    #[test]
+    fn removed_or_background_nodes_do_not_repopulate_animation_state() {
+        let mut store = store_with_selectors();
+        store.window_open = true;
+        store.group_delay_gen.insert("B".into(), 1);
+        store.apply_single_node_delay("A", Some(10), None);
+        store.apply_single_node_delay("B", Some(20), None);
+        store.testing_nodes.insert("B".into());
+        let mut snapshot = store.proxies.clone();
+        snapshot.groups.retain(|g| g.name != "B");
+        store.replace_proxies(snapshot);
+        store.apply_single_node_delay("B", Some(30), None);
+        assert!(store.group_delay_gen.is_empty());
+        assert_eq!(store.node_delay_gen.len(), 1);
+        assert_eq!(store.node_delay_gen["A"], 1);
+        assert!(store.testing_nodes.contains("B"));
+        store.window_open = false;
+        store.trim_caches_for_lightweight_mode();
+        store.apply_single_node_delay("A", Some(40), None);
+        assert_eq!(store.proxies.groups[0].delay, Some(40));
+        assert!(store.node_delay_gen.is_empty());
+        assert!(store.testing_nodes.contains("B"));
     }
 }

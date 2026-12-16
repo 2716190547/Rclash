@@ -624,6 +624,9 @@ impl AppStore {
 
         self.quick_nodes.get_mut().take();
         self.proxy_list.get_mut().take();
+        self.node_delay_gen = HashMap::new();
+        self.group_delay_gen = HashMap::new();
+        self.testing_nodes.shrink_to_fit();
         self.connections_tracker = self.connections_tracker.totals_only();
         self.connections_rows = Vec::new();
         self.selected_connection_id = None;
@@ -879,13 +882,11 @@ impl AppStore {
         self.replace_proxies(ProxiesSnapshot::default());
         self.proxy_providers.clear();
         self.selected_proxy_group = self.preferences.selected_proxy_group.clone();
-        self.testing_groups.clear();
-        self.streaming_testing_groups.clear();
-        self.testing_nodes.clear();
+        self.testing_groups = HashSet::new();
+        self.streaming_testing_groups = HashSet::new();
+        self.testing_nodes = HashSet::new();
         self.refreshing_snapshot = false;
         self.refreshing_proxy_providers.clear();
-        self.group_delay_gen.clear();
-        self.node_delay_gen.clear();
         self.rules = Arc::new(Vec::new());
         self.filtered_rule_indices = Arc::new(Vec::new());
         self.rule_providers.clear();
