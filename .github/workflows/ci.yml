@@ -43,4 +43,4 @@ jobs:
           cache-on-failure: true
       # Backend integration tests spawn the standalone runner.
       - run: cargo build --locked -p rclash_script_runner
-      - run: cargo test --locked --workspace
+      - run: cargo test --locked --workspace --no-fail-fast
