@@ -34,12 +34,8 @@ mkdir -p "${APP_DIR}/usr/lib/rclash" \
 
 cp "${ROOT_DIR}/assets/brand/Anton-OFL.txt" "${APP_DIR}/usr/bin/"
 cp "${ROOT_DIR}/packaging/linux/rclash.desktop" "${APP_DIR}/usr/share/applications/rclash.desktop"
-if [[ -f "${ROOT_DIR}/assets/brand/rclash-icon-512.png" ]]; then
-  cp "${ROOT_DIR}/assets/brand/rclash-icon-512.png" "${APP_DIR}/usr/share/icons/hicolor/512x512/apps/rclash.png"
-fi
-if [[ -f "${ROOT_DIR}/assets/brand/rclash-app-icon-dark.svg" ]]; then
-  cp "${ROOT_DIR}/assets/brand/rclash-app-icon-dark.svg" "${APP_DIR}/usr/share/icons/hicolor/scalable/apps/rclash.svg"
-fi
+cp "${ROOT_DIR}/assets/brand/rclash-icon-512.png" "${APP_DIR}/usr/share/icons/hicolor/512x512/apps/rclash.png"
+cp "${ROOT_DIR}/assets/brand/rclash-app-icon-light.svg" "${APP_DIR}/usr/share/icons/hicolor/scalable/apps/rclash.svg"
 
 if [[ "$DRY_RUN" == "false" ]]; then
   cp "${ROOT_DIR}/target/${CARGO_PROFILE}/rclash_app" "${APP_DIR}/usr/bin/rclash_app"

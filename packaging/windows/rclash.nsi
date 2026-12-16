@@ -6,6 +6,8 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Rclash"
+!define MUI_ICON "rclash.ico"
+!define MUI_UNICON "rclash.ico"
 !include "MUI2.nsh"
 !include "x64.nsh"
 !insertmacro MUI_PAGE_WELCOME
