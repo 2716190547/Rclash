@@ -502,7 +502,7 @@ fn disconnect_and_stop_reset_all_runtime_telemetry_and_render_home(cx: &mut Test
                 start: "2026-12-11T00:00:00Z".into(),
                 chains: vec!["Proxy".into()],
                 rule: "MATCH".into(),
-                rule_payload: String::new(),
+                rule_payload: Default::default(),
             }],
         });
         store.service_probes[0].status = ServiceProbeStatus::Ok(181);

@@ -169,8 +169,8 @@ impl TableDelegate for ConnectionsTableDelegate {
         let theme = &self.theme;
         match col_ix {
             0 => {
-                let host = row.display_host().to_string();
-                let proc_name = row.record.metadata.process.clone();
+                let host = row.display_host();
+                let proc_name = row.record.metadata.process.as_str();
                 div()
                     .w_full()
                     .h_full()
@@ -185,14 +185,14 @@ impl TableDelegate for ConnectionsTableDelegate {
                             .text_size(ui_rem(tk::TEXT_BODY))
                             .text_color(theme.text_primary)
                             .truncate()
-                            .child(host.clone()),
+                            .child(SharedString::from(host)),
                         host,
                         None,
                         theme.tooltip_colors(),
                     ))
                     .when(!proc_name.is_empty(), |el| {
                         el.child(with_tooltip(
-                            pill(theme.control_bg(), theme.text_muted, proc_name.clone())
+                            pill(theme.control_bg(), theme.text_muted, proc_name)
                                 .id(("connection-process", row_ix))
                                 .flex_shrink_0()
                                 .max_w(relative(0.40))
@@ -216,14 +216,13 @@ impl TableDelegate for ConnectionsTableDelegate {
                 ))
                 .into_any_element(),
             2 => {
-                let chain = row
-                    .record
-                    .chains
-                    .iter()
-                    .rev()
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(" → ");
+                let mut chain = String::new();
+                for (index, name) in row.record.chains.iter().rev().enumerate() {
+                    if index > 0 {
+                        chain.push_str(" → ");
+                    }
+                    chain.push_str(name);
+                }
                 div()
                     .w_full()
                     .h_full()
@@ -237,9 +236,9 @@ impl TableDelegate for ConnectionsTableDelegate {
             }
             3 => {
                 let rule_label = if row.record.rule_payload.is_empty() {
-                    row.record.rule.clone()
+                    SharedString::from(row.record.rule.as_str())
                 } else {
-                    format!("{}({})", row.record.rule, row.record.rule_payload)
+                    SharedString::from(format!("{}({})", row.record.rule, row.record.rule_payload))
                 };
                 div()
                     .w_full()
@@ -272,18 +271,17 @@ impl TableDelegate for ConnectionsTableDelegate {
 
     fn cell_label(&self, row_ix: usize, col_ix: usize, cx: &App) -> Option<SharedString> {
         let row = self.store.read(cx).connections_rows.get(row_ix)?;
-        let val = match col_ix {
-            0 => row.display_host().to_string(),
-            1 => row.record.metadata.network.clone(),
-            2 => row.record.chains.join(" -> "),
-            3 => row.record.rule.clone(),
-            4 => format_bytes(row.record.upload),
-            5 => format_bytes(row.record.download),
-            6 => format_speed(row.total_speed()),
-            7 => short_timestamp(&row.record.start),
-            _ => String::new(),
-        };
-        Some(val.into())
+        Some(match col_ix {
+            0 => row.display_host().into(),
+            1 => row.record.metadata.network.as_str().into(),
+            2 => row.record.chains.join(" -> ").into(),
+            3 => row.record.rule.as_str().into(),
+            4 => format_bytes(row.record.upload).into(),
+            5 => format_bytes(row.record.download).into(),
+            6 => format_speed(row.total_speed()).into(),
+            7 => short_timestamp(&row.record.start).into(),
+            _ => SharedString::default(),
+        })
     }
 }
 
@@ -557,7 +555,7 @@ fn render_detail_drawer(
         )
     };
     let dest = if row.record.metadata.destination_ip.is_empty() {
-        row.record.metadata.remote_destination.clone()
+        row.record.metadata.remote_destination.to_string()
     } else {
         format!(
             "{}:{}",
@@ -565,7 +563,7 @@ fn render_detail_drawer(
         )
     };
     let process = if row.record.metadata.process_path.is_empty() {
-        row.record.metadata.process.clone()
+        row.record.metadata.process.to_string()
     } else {
         format!(
             "{} ({})",

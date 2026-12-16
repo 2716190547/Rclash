@@ -234,13 +234,8 @@ fn compare_connection_rows(
                 .metadata
                 .network
                 .cmp(&b.record.metadata.network),
-            ConnectionSortColumn::Chain => a
-                .record
-                .chains
-                .first()
-                .map(String::as_str)
-                .unwrap_or("")
-                .cmp(b.record.chains.first().map(String::as_str).unwrap_or("")),
+            ConnectionSortColumn::Chain => a.record.chains.first().map_or("", |s| s.as_str())
+                .cmp(b.record.chains.first().map_or("", |s| s.as_str())),
             ConnectionSortColumn::Rule => a.record.rule.cmp(&b.record.rule),
             ConnectionSortColumn::Upload => a.record.upload.cmp(&b.record.upload),
             ConnectionSortColumn::Download => a.record.download.cmp(&b.record.download),

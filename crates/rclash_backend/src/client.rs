@@ -338,6 +338,26 @@ mod tests {
     }
 
     #[test]
+    fn connection_fields_preserve_wire_names_and_nullable_chains() {
+        let snapshot: ConnectionSnapshot = serde_json::from_str(r#"{"connections":[
+            {"metadata":{"network":"tcp","type":"HTTPS","destinationIP":"::1","sourcePort":"443"},
+             "chains":["节点", "Proxy"],"rulePayload":"example.com"},
+            {"metadata":{"host":"a-very-long-host-name.example.org"},"chains":null}
+        ]}"#).unwrap();
+        let first = &snapshot.connections[0];
+        assert_eq!(first.metadata.conn_type, "HTTPS");
+        assert_eq!(first.metadata.destination_ip, "::1");
+        assert_eq!(first.metadata.source_port, "443");
+        assert!(!first.metadata.network.is_heap_allocated());
+        assert!(!first.rule_payload.is_heap_allocated());
+        assert_eq!(first.chains.join(" → "), "节点 → Proxy");
+        assert!(snapshot.connections[1].chains.is_empty());
+        assert_eq!(snapshot.connections[1].metadata.host, "a-very-long-host-name.example.org");
+        let json = serde_json::to_vec(&snapshot).unwrap();
+        assert_eq!(serde_json::from_slice::<ConnectionSnapshot>(&json).unwrap(), snapshot);
+    }
+
+    #[test]
     fn rule_fields_inline_short_labels_and_preserve_long_utf8_text() {
         let response: RulesResponse = serde_json::from_str(r#"{"rules":[
             {"type":"DOMAIN-SUFFIX","payload":"example.com","proxy":"DIRECT","size":1},

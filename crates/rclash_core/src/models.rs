@@ -572,19 +572,19 @@ pub struct RuleProvider {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ConnectionMetadata {
-    pub network: String,
+    pub network: SmolStr,
     #[serde(rename = "type")]
-    pub conn_type: String,
+    pub conn_type: SmolStr,
     #[serde(rename = "sourceIP")]
-    pub source_ip: String,
+    pub source_ip: SmolStr,
     #[serde(rename = "destinationIP")]
-    pub destination_ip: String,
-    pub source_port: String,
-    pub destination_port: String,
-    pub host: String,
-    pub process: String,
+    pub destination_ip: SmolStr,
+    pub source_port: SmolStr,
+    pub destination_port: SmolStr,
+    pub host: SmolStr,
+    pub process: SmolStr,
     pub process_path: String,
-    pub remote_destination: String,
+    pub remote_destination: SmolStr,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -596,10 +596,10 @@ pub struct ConnectionRecord {
     pub download: u64,
     pub start: String,
     #[serde(deserialize_with = "null_as_default")]
-    pub chains: Vec<String>,
-    pub rule: String,
+    pub chains: Vec<SmolStr>,
+    pub rule: SmolStr,
     #[serde(rename = "rulePayload")]
-    pub rule_payload: String,
+    pub rule_payload: SmolStr,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
