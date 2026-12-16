@@ -2572,6 +2572,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         use std::sync::Arc;
 
+        // The fixture uses real process I/O and wakes GPUI from the Tokio runtime.
+        cx.executor().allow_parking();
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let paths = AppPaths {
             config_dir: dir.path().join("cfg"),

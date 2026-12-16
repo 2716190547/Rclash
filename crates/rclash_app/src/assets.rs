@@ -94,9 +94,14 @@ mod tests {
         let (rgba, w, h) = tray_icon_rgba();
         assert!(w >= 32 && h >= 32, "unexpected tray icon size: {w}x{h}");
         assert_eq!(rgba.len(), (w * h * 4) as usize);
-        let has_transparent = rgba.chunks_exact(4).any(|px| px[3] == 0);
-        let has_opaque = rgba.chunks_exact(4).any(|px| px[3] > 200);
-        assert!(has_transparent && has_opaque);
+        assert!(rgba.chunks_exact(4).any(|px| px[3] > 200));
+        if cfg!(target_os = "macos") {
+            // Template icons need a transparent background for system tinting.
+            assert!(rgba.chunks_exact(4).any(|px| px[3] == 0));
+        } else {
+            // Windows and Linux use the full-color icon with its own background.
+            assert!(rgba.chunks_exact(4).any(|px| px[3] > 200 && px[..3] != rgba[..3]));
+        }
     }
 
     #[test]

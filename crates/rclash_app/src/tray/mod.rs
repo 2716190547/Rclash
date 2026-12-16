@@ -422,7 +422,7 @@ mod tests {
             ..Default::default()
         };
         let tip = build_tray_tooltip(&zh_tun);
-        assert!(tip.contains("运行中"));
+        assert!(tip.contains("已连接"));
         assert!(tip.contains("TUN + 系统代理 (:7890)"));
         assert!(tip.contains("规则"));
         assert!(tip.contains("节点: "));
