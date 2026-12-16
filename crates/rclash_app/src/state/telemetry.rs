@@ -64,6 +64,10 @@ impl AppStore {
         self.rules_refresh = None;
         self.refreshing_rule_providers.clear();
         self.refreshing_proxy_providers.clear();
+        self.testing_groups.clear();
+        self.streaming_testing_groups.clear();
+        self.single_node_tests.clear();
+        self.testing_nodes = HashSet::new();
     }
 
     pub fn refresh_proxy_provider(&mut self, name: String, cx: &mut Context<Self>) {

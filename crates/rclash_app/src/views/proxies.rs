@@ -52,7 +52,7 @@ pub fn render_proxies(
     let hide_unavailable = store.preferences.hide_unavailable_proxies;
     let sort_mode = store.preferences.proxy_sort_mode;
     let view_mode = store.preferences.proxy_view_mode;
-    let is_testing = store.testing_groups.contains(&active_group.name);
+    let is_testing = store.testing_groups.contains_key(&active_group.name);
     let tooltip_colors = theme.tooltip_colors();
     let group_test_tip = i18n.proxies_test_active_node_tip.to_string();
     let delay_cfg_sub = format!(

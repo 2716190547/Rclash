@@ -226,9 +226,10 @@ pub struct AppStore {
     proxy_list: std::cell::RefCell<Option<proxies::ProxyList>>,
     pub proxy_providers: Vec<ProxyProvider>,
     pub selected_proxy_group: Option<String>,
-    pub testing_groups: HashSet<String>,
+    pub testing_groups: HashMap<String, Task<()>>,
     pub streaming_testing_groups: HashSet<String>,
-    pub testing_nodes: HashSet<String>,
+    pub testing_nodes: HashSet<Arc<str>>,
+    single_node_tests: HashMap<Arc<str>, Task<()>>,
     pub refreshing_proxy_providers: HashMap<String, Task<()>>,
     pub group_delay_gen: HashMap<String, u64>,
     pub node_delay_gen: HashMap<String, u64>,
@@ -365,9 +366,10 @@ impl AppStore {
             proxy_list: Default::default(),
             proxy_providers: Vec::new(),
             selected_proxy_group,
-            testing_groups: HashSet::new(),
+            testing_groups: HashMap::new(),
             streaming_testing_groups: HashSet::new(),
             testing_nodes: HashSet::new(),
+            single_node_tests: HashMap::new(),
             refreshing_proxy_providers: HashMap::new(),
             group_delay_gen: HashMap::new(),
             node_delay_gen: HashMap::new(),
@@ -888,9 +890,6 @@ impl AppStore {
         self.replace_proxies(ProxiesSnapshot::default());
         self.proxy_providers.clear();
         self.selected_proxy_group = self.preferences.selected_proxy_group.clone();
-        self.testing_groups = HashSet::new();
-        self.streaming_testing_groups = HashSet::new();
-        self.testing_nodes = HashSet::new();
         self.rules = Arc::default();
         self.filtered_rule_indices = None;
         self.rule_providers.clear();

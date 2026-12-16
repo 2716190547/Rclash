@@ -1215,7 +1215,7 @@ async fn outbound_chain_default_probes_single_node_test_and_motion_render(cx: &m
     window.update(|_, cx| {
         store_entity.update(cx, |s, cx| {
             s.preferences.reduce_motion = true;
-            s.testing_groups.insert("Sanmao".into());
+            s.testing_groups.insert("Sanmao".into(), gpui::Task::ready(()));
             s.testing_nodes.insert("LeafA".into());
             s.service_probes[0].status = ServiceProbeStatus::Probing;
             s.service_probes[1].status = ServiceProbeStatus::Ok(180);
@@ -1387,7 +1387,7 @@ async fn group_delay_streams_fast_nodes_before_slow_nodes_finish(cx: &mut TestAp
         assert!(store.proxies.nodes["FastNode"].alive);
         assert!(!store.is_node_testing("Proxy", "FastNode"));
         assert!(store.is_node_testing("Proxy", "SlowNode"));
-        assert!(store.testing_groups.contains("Proxy"));
+        assert!(store.testing_groups.contains_key("Proxy"));
         assert!(!store.is_group_delay_testing("Proxy"));
         assert_eq!(store.proxies.resolve_node_delay("Proxy"), Some(45));
     });
@@ -1404,6 +1404,21 @@ async fn group_delay_streams_fast_nodes_before_slow_nodes_finish(cx: &mut TestAp
         assert!(store.streaming_testing_groups.is_empty());
         assert!(store.last_error.is_none());
     });
+
+    // Start a second group and an independent node, then retire the endpoint
+    // before GPUI can deliver any queued results.
+    store.update(cx, |s, cx| {
+        s.test_group_delay("Proxy".into(), cx);
+        s.test_single_proxy_delay("Standalone".into(), cx);
+        assert_eq!(s.testing_nodes.len(), 3);
+        s.reset_runtime_telemetry();
+        assert!(s.testing_groups.is_empty());
+        assert!(s.streaming_testing_groups.is_empty());
+        assert!(s.testing_nodes.is_empty());
+    });
+    slow_release.notify_one();
+    cx.run_until_parked();
+    cx.update(|cx| assert!(store.read(cx).proxies.nodes.is_empty()));
 }
 
 #[gpui::test]

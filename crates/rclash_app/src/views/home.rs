@@ -646,7 +646,7 @@ pub fn render_home(
                 }
                 menu
             });
-        let testing = store.testing_groups.contains(active_group_name);
+        let testing = store.testing_groups.contains_key(active_group_name);
         let test_store = store_entity.clone();
         let test_group = active_group_name.clone();
         let view_all = render_text_button("home-all-proxies-btn", all_proxies, theme, move |_, _, cx| {

@@ -295,13 +295,13 @@ impl AppStore {
 
     pub fn is_node_testing(&self, group_name: &str, node_name: &str) -> bool {
         self.testing_nodes.contains(node_name)
-            || (self.testing_groups.contains(group_name)
+            || (self.testing_groups.contains_key(group_name)
                 && !self.streaming_testing_groups.contains(group_name))
     }
 
     pub(crate) fn group_delay_state(&self, chain: &[&str]) -> (bool, u64) {
         let group = chain[0];
-        let mut testing = self.testing_groups.contains(group)
+        let mut testing = self.testing_groups.contains_key(group)
             && !self.streaming_testing_groups.contains(group);
         let mut generation = self.group_delay_gen.get(group).copied().unwrap_or(0);
         for &name in chain {
@@ -388,13 +388,13 @@ impl AppStore {
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
             return;
         };
-        if !self.testing_groups.insert(group.clone()) {
+        if self.testing_groups.contains_key(&group) {
             return;
         }
 
         let url = self.preferences.delay_test_url.clone();
         let timeout_ms = self.preferences.delay_test_timeout_ms;
-        let epoch = self.telemetry_epoch;
+        let key = group.clone();
 
         let members = self
             .proxies
@@ -409,19 +409,18 @@ impl AppStore {
             let mut nodes_to_test = Vec::with_capacity(all_members.len());
             for member in all_members {
                 let name: Arc<str> = Arc::from(member.as_str());
-                if batch_members.insert(name.clone()) && self.testing_nodes.insert(member.clone()) {
+                if batch_members.insert(name.clone()) && self.testing_nodes.insert(name.clone()) {
                     nodes_to_test.push(name);
                 }
             }
             if nodes_to_test.is_empty() {
-                self.testing_groups.remove(&group);
                 return;
             }
             self.streaming_testing_groups.insert(group.clone());
             Self::notify_proxy_nodes(cx);
 
             let (tx, rx) = async_channel::bounded(GROUP_DELAY_TEST_CONCURRENCY * 2);
-            bridge.spawn(async move {
+            let producer = bridge.spawn_cancellable(async move {
                 futures::stream::iter(nodes_to_test)
                     .for_each_concurrent(Some(GROUP_DELAY_TEST_CONCURRENCY), |node_name| {
                         let backend = backend.clone();
@@ -440,7 +439,8 @@ impl AppStore {
                     .await;
             });
 
-            cx.spawn(async move |this, cx| {
+            let task = cx.spawn(async move |this, cx| {
+                let _producer = producer;
                 let mut any_succeeded = false;
                 let mut first_fatal_err: Option<String> = None;
 
@@ -451,44 +451,34 @@ impl AppStore {
                         batch.push(next);
                     }
 
-                    let keep_going = this
-                        .update(cx, |store, cx| {
-                            if store.telemetry_epoch != epoch {
-                                return false;
-                            }
-                            for (name, node_res) in batch.drain(..) {
-                                store.testing_nodes.remove(name.as_ref());
-                                let delay = match node_res {
-                                    Ok(ms) => {
-                                        any_succeeded = true;
-                                        (ms > 0).then_some(ms)
+                    let update = this.update(cx, |store, cx| {
+                        for (name, node_res) in batch.drain(..) {
+                            store.testing_nodes.remove(name.as_ref());
+                            let delay = match node_res {
+                                Ok(ms) => {
+                                    any_succeeded = true;
+                                    (ms > 0).then_some(ms)
+                                }
+                                Err(err) => {
+                                    if matches!(err, CoreError::Unauthorized | CoreError::Transport(_))
+                                        && first_fatal_err.is_none()
+                                    {
+                                        first_fatal_err = Some(err.to_string());
                                     }
-                                    Err(err) => {
-                                        if matches!(err, CoreError::Unauthorized | CoreError::Transport(_))
-                                            && first_fatal_err.is_none()
-                                        {
-                                            first_fatal_err = Some(err.to_string());
-                                        }
-                                        None
-                                    }
-                                };
-                                store.apply_single_node_delay(&name, delay, Some(&batch_members));
-                            }
-                            store.refresh_group_delays();
-                            Self::notify_proxy_nodes(cx);
-                            true
-                        })
-                        .unwrap_or(false);
-
-                    if !keep_going {
+                                    None
+                                }
+                            };
+                            store.apply_single_node_delay(&name, delay, Some(&batch_members));
+                        }
+                        store.refresh_group_delays();
+                        Self::notify_proxy_nodes(cx);
+                    });
+                    if update.is_err() {
                         return;
                     }
                 }
 
                 let _ = this.update(cx, |store, cx| {
-                    if store.telemetry_epoch != epoch {
-                        return;
-                    }
                     if !any_succeeded {
                         if let Some(err) = first_fatal_err {
                             store.last_error = Some(err);
@@ -496,8 +486,8 @@ impl AppStore {
                     }
                     store.finish_group_delay(group, cx);
                 });
-            })
-            .detach();
+            });
+            self.testing_groups.insert(key, task);
             return;
         }
 
@@ -505,9 +495,7 @@ impl AppStore {
         let clash_rs =
             self.capabilities.is_managed && self.preferences.core_engine == CoreEngine::ClashRs;
         let group_name = group.clone();
-        let (tx, rx) = async_channel::bounded(1);
-
-        bridge.spawn(async move {
+        let request = bridge.spawn_cancellable(async move {
             let res = backend
                 .test_group_delay(group_name.clone(), url, timeout_ms)
                 .await;
@@ -527,43 +515,36 @@ impl AppStore {
                 }
                 Err(_) => false,
             };
-            let res = if read_history {
+            if read_history {
                 backend
                     .get_proxies()
                     .await
                     .map(|snapshot| (Default::default(), Some(snapshot)))
             } else {
                 res.map(|delays| (delays, None))
-            };
-            let _ = tx.send(res).await;
-        });
-
-        cx.spawn(async move |this, cx| {
-            if let Ok(res) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    if store.telemetry_epoch != epoch {
-                        return;
-                    }
-                    match res {
-                        Ok((_, Some(snapshot))) => store.replace_proxies(snapshot),
-                        Ok((delays, None)) => {
-                            for (name, delay) in delays {
-                                if let Some(node) = store.proxies.nodes.get_mut(&name) {
-                                    node.delay = (delay > 0).then_some(delay);
-                                    store.bump_node_delay(&name);
-                                }
-                            }
-                            store.refresh_group_delays();
-                        }
-                        Err(err) => {
-                            store.last_error = Some(err.to_string());
-                        }
-                    }
-                    store.finish_group_delay(group, cx);
-                });
             }
-        })
-        .detach();
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let result = request.join().await;
+            let _ = this.update(cx, |store, cx| {
+                match result {
+                    Ok(Ok((_, Some(snapshot)))) => store.replace_proxies(snapshot),
+                    Ok(Ok((delays, None))) => {
+                        for (name, delay) in delays {
+                            if let Some(node) = store.proxies.nodes.get_mut(&name) {
+                                node.delay = (delay > 0).then_some(delay);
+                                store.bump_node_delay(&name);
+                            }
+                        }
+                        store.refresh_group_delays();
+                    }
+                    Ok(Err(err)) => store.last_error = Some(err.to_string()),
+                    Err(err) => store.last_error = Some(err.to_string()),
+                }
+                store.finish_group_delay(group, cx);
+            });
+        });
+        self.testing_groups.insert(key, task);
     }
 
     pub fn test_single_proxy_delay(&mut self, node_name: String, cx: &mut Context<Self>) {
@@ -576,7 +557,8 @@ impl AppStore {
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
             return;
         };
-        if !self.testing_nodes.insert(node_name.clone()) {
+        let key: Arc<str> = Arc::from(node_name.as_str());
+        if !self.testing_nodes.insert(key.clone()) {
             return;
         }
         Self::notify_proxy_nodes(cx);
@@ -587,46 +569,43 @@ impl AppStore {
 
         let url = self.preferences.delay_test_url.clone();
         let timeout_ms = self.preferences.delay_test_timeout_ms;
-        let epoch = self.telemetry_epoch;
-        let node_c = node_name.clone();
-        let (tx, rx) = async_channel::bounded(1);
-
-        bridge.spawn(async move {
+        let name = key.clone();
+        let request = bridge.spawn_cancellable(async move {
             let mut res = backend
-                .test_proxy_delay(node_c, url.clone(), timeout_ms)
+                .test_proxy_delay(node_name, url.clone(), timeout_ms)
                 .await;
             if let (Err(CoreError::HttpStatus { status, .. }), Some(leaf)) = (&res, leaf_fallback) {
                 if matches!(*status, 400 | 404 | 501) {
                     res = backend.test_proxy_delay(leaf, url, timeout_ms).await;
                 }
             }
-            let _ = tx.send(res).await;
+            res
         });
-
-        cx.spawn(async move |this, cx| {
-            if let Ok(res) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    if store.telemetry_epoch != epoch {
-                        return;
-                    }
-                    store.testing_nodes.remove(&node_name);
-                    let delay = match res {
-                        Ok(ms) if ms > 0 => Some(ms),
-                        Ok(_) => None,
-                        Err(err) => {
-                            if matches!(err, CoreError::Unauthorized | CoreError::Transport(_)) {
-                                store.last_error = Some(err.to_string());
+        let task = cx.spawn(async move |this, cx| {
+            let result = request.join().await;
+            let _ = this.update(cx, |store, cx| {
+                store.single_node_tests.remove(&name);
+                store.testing_nodes.remove(&name);
+                match result {
+                    Ok(res) => {
+                        let delay = match res {
+                            Ok(ms) => (ms > 0).then_some(ms),
+                            Err(err) => {
+                                if matches!(err, CoreError::Unauthorized | CoreError::Transport(_)) {
+                                    store.last_error = Some(err.to_string());
+                                }
+                                None
                             }
-                            None
-                        }
-                    };
-                    store.apply_single_node_delay(&node_name, delay, None);
-                    store.refresh_group_delays();
-                    Self::notify_proxy_nodes(cx);
-                });
-            }
-        })
-        .detach();
+                        };
+                        store.apply_single_node_delay(&name, delay, None);
+                        store.refresh_group_delays();
+                    }
+                    Err(err) => store.last_error = Some(err.to_string()),
+                }
+                Self::notify_proxy_nodes(cx);
+            });
+        });
+        self.single_node_tests.insert(key, task);
     }
 
     pub fn primary_outbound_group_name(&self) -> Option<&str> {
