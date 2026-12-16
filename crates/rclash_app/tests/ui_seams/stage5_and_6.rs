@@ -1099,7 +1099,7 @@ fn global_error_collision_variants_and_managed_onboarding_seams(cx: &mut TestApp
 }
 
 #[gpui::test]
-async fn outbound_chain_five_probes_single_node_test_and_motion_render(cx: &mut TestAppContext) {
+async fn outbound_chain_default_probes_single_node_test_and_motion_render(cx: &mut TestAppContext) {
     use rclash_core::models::{ProxyGroup, ProxyNode};
 
     let dir = tempfile::tempdir().unwrap();
@@ -1166,10 +1166,9 @@ async fn outbound_chain_five_probes_single_node_test_and_motion_render(cx: &mut 
 
     cx.update(|cx| {
         let s = store_entity.read(cx);
-        assert_eq!(s.service_probes.len(), 5);
         assert_eq!(
             s.service_probes.iter().map(|p| p.id).collect::<Vec<_>>(),
-            vec!["google", "github", "youtube", "chatgpt", "apple"]
+            vec!["google", "github", "youtube", "openai"]
         );
         let (grp, chain, delay) = s.active_outbound_chain();
         assert_eq!(grp.as_deref(), Some("Sanmao"));
