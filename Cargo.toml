@@ -59,6 +59,7 @@ codegen-units = 4
 opt-level = "s"
 
 [profile.release-local]
+incremental = true
 inherits = "release"
 lto = false
 codegen-units = 16

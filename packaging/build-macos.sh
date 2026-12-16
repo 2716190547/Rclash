@@ -108,7 +108,9 @@ if [[ "$DRY_RUN" == "false" ]]; then
   codesign --force --sign - "${APP_BUNDLE}/Contents/Resources/sidecar/concord"
   codesign --force --deep --sign - "${APP_BUNDLE}"
   echo "[Rclash macOS] Ad-hoc signed ${APP_BUNDLE}"
-  ditto -c -k --sequesterRsrc --keepParent "${APP_BUNDLE}" "${DIST_DIR}/Rclash-macos.zip"
+  if [[ "$INSTALL" == "false" || "$NO_DMG" == "false" ]]; then
+    ditto -c -k --sequesterRsrc --keepParent "${APP_BUNDLE}" "${DIST_DIR}/Rclash-macos.zip"
+  fi
 fi
 
 if [[ "$DRY_RUN" == "false" && "$NO_DMG" == "false" ]] && command -v hdiutil >/dev/null 2>&1; then

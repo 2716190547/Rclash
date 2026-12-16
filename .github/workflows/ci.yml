@@ -2,7 +2,12 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: &docs
+      - 'website/**'
+      - 'docs/**'
+      - '*.md'
   pull_request:
+    paths-ignore: *docs
   workflow_dispatch:
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -36,6 +41,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - run: cargo check --locked --workspace --all-targets
+      # Backend integration tests spawn the standalone runner.
       - run: cargo build --locked -p rclash_script_runner
       - run: cargo test --locked --workspace
