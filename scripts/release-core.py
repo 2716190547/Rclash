@@ -12,8 +12,8 @@ import tempfile
 import time
 import urllib.request
 
-REV = "b7828ab388e230a3cb85219d937a35a52be93cb7"
-SHA256 = "d8db79f9a0d8ec8e1cd31661c5e7cef900cd53baa024958f119ecd332c5dc5cc"
+REV = "0b9ec3d6200428f03647bda4de7a534878021aa7"
+SHA256 = "09951474e403302178395fd6cafa2e6c24c1f02f91f4025c2f5495aff3fe7466"
 CA_DIGEST = "a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505"
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / ".cache" / (f"concord-{REV[:12]}" if os.name == "nt" else f"concord-{REV}")

@@ -49,7 +49,7 @@ Bring a subscription URL or Clash YAML configuration. Rclash does not supply pro
 2. Click **Start Managed Core**. Once Home shows **Connected**, open **Proxies**, test latency, and select a node.
 3. On Home, select **Rule** mode and enable **System Proxy**. Visit a page in a browser that uses the system proxy. Search for its domain in **Connections** to verify the route.
 
-**Already running a core?** Add its HTTP or HTTPS controller under **Profiles → Core Endpoints**. Releases ship with [Concord b7828ab](https://github.com/concord-net/concord/tree/b7828ab388e230a3cb85219d937a35a52be93cb7). Use Settings to download Mihomo, meow-rs, or clash-rs, or select a local executable. Supply any GeoDB files required by your routing rules separately.
+**Already running a core?** Add its HTTP or HTTPS controller under **Profiles → Core Endpoints**. Releases ship with [Concord 0b9ec3d](https://github.com/concord-net/concord/tree/0b9ec3d6200428f03647bda4de7a534878021aa7). Use Settings to download Mihomo, meow-rs, or clash-rs, or select a local executable. Supply any GeoDB files required by your routing rules separately.
 
 ## Everyday use
 
@@ -83,6 +83,6 @@ For local macOS updates, run `./packaging/build-macos.sh --install --no-dmg`. Be
 
 ## License and community
 
-Rclash source is available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). The bundled Concord core has a separate [GPL-3.0 license](https://github.com/concord-net/concord/blob/b7828ab388e230a3cb85219d937a35a52be93cb7/LICENSE).
+Rclash source is available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). The bundled Concord core has a separate [GPL-3.0 license](https://github.com/concord-net/concord/blob/0b9ec3d6200428f03647bda4de7a534878021aa7/LICENSE).
 
 [LINUX DO](https://linux.do/) · Chinese-language technology community

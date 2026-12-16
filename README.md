@@ -49,7 +49,7 @@ App 默认跟随系统语言，支持 12 种界面语言，也可以在「设置
 2. 点击「立即启动托管内核」。如果概览已显示「已连接」，直接进入「代理」页测速并选择节点。
 3. 在「概览」选择「规则」模式，开启「系统代理」。用遵循系统代理的浏览器访问网页，再到「连接」搜索域名，确认请求的去向。
 
-**已有自己的内核？** 在「配置与端点」中添加 HTTP/HTTPS 控制端点即可。安装包仅附带 [Concord b7828ab](https://github.com/concord-net/concord/tree/b7828ab388e230a3cb85219d937a35a52be93cb7)，也可在设置中下载 Mihomo、meow-rs、clash-rs 或指定本地可执行文件。发布包不含 GeoDB，使用地理分流规则时请按配置补齐数据文件。
+**已有自己的内核？** 在「配置与端点」中添加 HTTP/HTTPS 控制端点即可。安装包仅附带 [Concord 0b9ec3d](https://github.com/concord-net/concord/tree/0b9ec3d6200428f03647bda4de7a534878021aa7)，也可在设置中下载 Mihomo、meow-rs、clash-rs 或指定本地可执行文件。发布包不含 GeoDB，使用地理分流规则时请按配置补齐数据文件。
 
 ## 日常使用
 
@@ -83,6 +83,6 @@ Windows 安装器需要 NSIS 3，Linux DEB 需要 `dpkg-dev`。仅生成压缩�
 
 ## 许可与友链
 
-Rclash 源码可选用 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 许可。随包分发的 Concord 使用独立的 [GPL-3.0 许可](https://github.com/concord-net/concord/blob/b7828ab388e230a3cb85219d937a35a52be93cb7/LICENSE)。
+Rclash 源码可选用 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 许可。随包分发的 Concord 使用独立的 [GPL-3.0 许可](https://github.com/concord-net/concord/blob/0b9ec3d6200428f03647bda4de7a534878021aa7/LICENSE)。
 
 友情链接　[LINUX DO](https://linux.do/) · 技术交流社区
