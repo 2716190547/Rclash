@@ -283,14 +283,38 @@ pub struct TunConfigPatch {
     pub enable: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct DelayHistoryEntry {
-    pub time: String,
-    pub delay: u32,
+// Mihomo sends a history array, but only its last reading determines current latency.
+fn latest_delay<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, D::Error> {
+    #[derive(Deserialize)]
+    struct Reading {
+        #[serde(default)]
+        delay: u32,
+    }
+
+    struct History;
+    impl<'de> serde::de::Visitor<'de> for History {
+        type Value = Option<u32>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a delay history array or null")
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut last = None;
+            while let Some(reading) = seq.next_element::<Reading>()? {
+                last = Some(reading.delay);
+            }
+            Ok(last.filter(|&delay| delay > 0))
+        }
+    }
+    deserializer.deserialize_any(History)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct ProxyItem {
     pub name: String,
@@ -299,8 +323,8 @@ pub struct ProxyItem {
     pub now: Option<String>,
     #[serde(deserialize_with = "null_as_default")]
     pub all: Vec<String>,
-    #[serde(deserialize_with = "null_as_default")]
-    pub history: Vec<DelayHistoryEntry>,
+    #[serde(rename = "history", deserialize_with = "latest_delay")]
+    pub delay: Option<u32>,
     pub alive: bool,
     pub udp: bool,
     pub hidden: bool,
@@ -344,10 +368,6 @@ impl ProxiesSnapshot {
     ///
     /// Preserves the group ordering defined in `GLOBAL.all` when present, placing `GLOBAL` last.
     pub fn from_mihomo_map(proxies: BTreeMap<String, ProxyItem>) -> Self {
-        let latest_delay = |history: &[DelayHistoryEntry]| -> Option<u32> {
-            history.last().and_then(|e| if e.delay > 0 { Some(e.delay) } else { None })
-        };
-
         let mut nodes = BTreeMap::new();
         let mut group_items = BTreeMap::new();
 
@@ -355,20 +375,25 @@ impl ProxiesSnapshot {
             if item.name.is_empty() {
                 item.name = key.clone();
             }
-            let delay = latest_delay(&item.history);
-            nodes.insert(
-                key.clone(),
-                ProxyNode {
+            let is_group = !item.all.is_empty() || item.now.is_some();
+            if is_group {
+                group_items.insert(key.clone(), ProxyGroup {
                     name: item.name.clone(),
-                    node_type: item.proxy_type.clone(),
-                    alive: item.alive,
-                    udp: item.udp,
-                    delay,
-                },
-            );
-            if !item.all.is_empty() || item.now.is_some() {
-                group_items.insert(key, item);
+                    group_type: item.proxy_type.clone(),
+                    now: item.now.unwrap_or_default(),
+                    all: item.all,
+                    hidden: item.hidden,
+                    icon: item.icon,
+                    delay: item.delay,
+                });
             }
+            nodes.insert(key, ProxyNode {
+                name: item.name,
+                node_type: item.proxy_type,
+                alive: item.alive,
+                udp: item.udp,
+                delay: item.delay,
+            });
         }
 
         let mut ordered_names: Vec<String> = Vec::new();
@@ -391,21 +416,9 @@ impl ProxiesSnapshot {
         let groups = ordered_names
             .into_iter()
             .filter_map(|name| {
-                let item = group_items.remove(&name)?;
-                let now = item.now.unwrap_or_default();
-                let delay = nodes
-                    .get(&now)
-                    .and_then(|n| n.delay)
-                    .or_else(|| latest_delay(&item.history));
-                Some(ProxyGroup {
-                    name: item.name,
-                    group_type: item.proxy_type,
-                    now,
-                    all: item.all,
-                    hidden: item.hidden,
-                    icon: item.icon,
-                    delay,
-                })
+                let mut group = group_items.remove(&name)?;
+                group.delay = nodes.get(&group.now).and_then(|n| n.delay).or(group.delay);
+                Some(group)
             })
             .collect();
 
@@ -767,9 +780,7 @@ mod tests {
             proxy_type: proxy_type.to_string(),
             now: now.map(str::to_string),
             all: all.into_iter().map(str::to_string).collect(),
-            history: delay
-                .map(|d| vec![DelayHistoryEntry { time: String::new(), delay: d }])
-                .unwrap_or_default(),
+            delay,
             alive: true,
             udp: true,
             hidden: false,

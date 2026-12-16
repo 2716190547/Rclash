@@ -275,6 +275,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn last_delay_including_timeout_wins() {
+        let response: ProxiesResponse = serde_json::from_str(r#"{
+            "proxies": {
+                "a": {"history": [{"delay": 5}, {"delay": 9}]},
+                "b": {"history": [{"delay": 5}, {"delay": 0}]},
+                "c": {"history": []}, "d": {"history": null}, "e": {}
+            }
+        }"#).unwrap();
+        assert_eq!(response.proxies["a"].delay, Some(9));
+        for key in ["b", "c", "d", "e"] {
+            assert_eq!(response.proxies[key].delay, None);
+        }
+    }
+
+    #[test]
     fn provider_counts_nodes_without_decoding_their_history() {
         let response: ProxyProvidersResponse = serde_json::from_str(r#"{
             "providers": {
