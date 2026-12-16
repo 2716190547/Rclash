@@ -43,9 +43,11 @@ Rclash follows your system language by default. Choose any of the 12 languages u
 
 ### App updates
 
-Install v0.2.2 manually if you use v0.2.1 or earlier. Starting with v0.2.2, official builds check for updates 30 seconds after launch and every six hours thereafter. Use **Settings → App updates** to turn off background checks or check manually.
+If you use v0.2.1 or earlier, upgrade manually first. Starting with v0.2.2, official builds check for updates 30 seconds after launch and every six hours thereafter. Use **Settings → About & Diagnostics** to turn off automatic updates or check manually.
 
-Apple Silicon Macs and default Windows installations download and verify updates in the background. Select **Restart to update** to install. The managed proxy restarts briefly. If recovery fails, Rclash attempts to restore the previous version. Portable Windows and Linux builds link to the release downloads.
+On Apple Silicon Macs and default Windows installations, Rclash downloads and verifies updates in the background. Once ready, **Install update** appears at the top right of Home and next to the app version in Settings. In narrow windows, Home shows only the download icon. Select it to install and restart Rclash. The managed proxy restarts briefly. If recovery fails, Rclash attempts to restore the previous version. You can wait to install. Rclash rechecks the saved package on the next launch.
+
+Portable Windows and Linux builds show a download link under **About & Diagnostics**.
 
 ## Quick start
 

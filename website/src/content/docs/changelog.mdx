@@ -6,7 +6,7 @@ import { RELEASES_URL } from '../../lib/release';
 
 ## v0.2.2
 
-- Settings → App updates checks for new versions in the background. On Apple Silicon Macs and default Windows installations, Rclash downloads the package and waits for you to select **Restart to update**. Portable Windows and Linux users get a download link.
+- On Apple Silicon Macs and default Windows installations, Rclash silently downloads and verifies updates. When ready, select **Install update** on Home or in **Settings → About & Diagnostics** to install and restart. Portable Windows and Linux builds provide a download link.
 - Rclash verifies the Ed25519 manifest signature and SHA-256 package digest. After restart, it checks the managed core, proxy port, system proxy, and TUN state and attempts a rollback if recovery fails.
 
 If you use v0.2.1 or earlier, install v0.2.2 manually first.
