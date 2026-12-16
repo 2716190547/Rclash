@@ -232,7 +232,7 @@ pub struct AppStore {
     pub window_open: bool,
     pub tray_available: bool,
     pub last_error: Option<String>,
-    pub active_streams: Vec<AbortOnDropHandle>,
+    active_streams: Vec<telemetry::ActiveStream>,
     pub current_stream_plan: StreamPlan,
     // Stage 3: Connections, Rules, Logs
     pub connections_tracker: ConnectionsTracker,
@@ -315,7 +315,6 @@ pub struct AppStore {
     pub service_probes: Vec<ServiceProbeEntry>,
     pub telemetry_epoch: u64,
     window_epoch: u64,
-    stream_epoch: u64,
     config_lock: Arc<tokio::sync::Mutex<()>>,
     reload_running: bool,
     reload_pending: bool,
@@ -447,7 +446,6 @@ impl AppStore {
             service_probes: ServiceProbeEntry::default_probes(),
             telemetry_epoch: 0,
             window_epoch: 0,
-            stream_epoch: 0,
             config_lock: Arc::default(),
             reload_running: false,
             reload_pending: false,
@@ -610,6 +608,7 @@ impl AppStore {
         self.connections_rows = Arc::default();
         self.selected_connection_id = None;
 
+        self.rule_providers = Vec::new();
         self.rules = Arc::new(Vec::new());
         self.filtered_rule_indices = Arc::new(Vec::new());
 
@@ -660,12 +659,7 @@ impl AppStore {
         } else {
             self.connections_rows = Arc::default();
         }
-        if self.current_stream_plan != StreamPlan::for_mode(self.stream_view_mode())
-            || self.active_streams.is_empty()
-            || self.active_streams.iter().any(AbortOnDropHandle::is_finished)
-        {
-            self.sync_streams(cx);
-        }
+        self.sync_streams(cx);
         if page == NavPage::Rules && self.rules.is_empty() {
             self.refresh_rules_and_providers(cx);
         }
@@ -835,7 +829,7 @@ impl AppStore {
 
     pub fn reset_runtime_telemetry(&mut self) {
         self.telemetry_epoch = self.telemetry_epoch.wrapping_add(1);
-        self.stream_epoch = self.stream_epoch.wrapping_add(1);
+        self.active_streams.clear();
         self.rules_debounce_handle = None;
         self.reload_running = false;
         self.reload_pending = false;
@@ -1769,6 +1763,9 @@ impl AppStore {
             });
             let _ = this.update(cx, |store, cx| {
                 store.tun_busy = false;
+                if !matches!(&outcome, TunTransitionOutcome::PreparationFailed(_)) {
+                    store.active_streams.clear();
+                }
                 match outcome {
                     TunTransitionOutcome::PreparationFailed(error) => {
                         store.last_error = Some(error);

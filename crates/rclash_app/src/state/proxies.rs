@@ -548,11 +548,8 @@ impl AppStore {
     }
 
     pub fn open_proxy_group(&mut self, group_name: String, cx: &mut Context<Self>) {
-        self.selected_proxy_group = Some(group_name.clone());
-        self.preferences.selected_proxy_group = Some(group_name);
-        self.nav_page = NavPage::Proxies;
-        self.save_preferences();
-        cx.notify();
+        self.select_proxy_group(group_name, cx);
+        self.set_nav_page(NavPage::Proxies, cx);
     }
 
     pub fn refresh_proxy_provider(&mut self, name: String, cx: &mut Context<Self>) {

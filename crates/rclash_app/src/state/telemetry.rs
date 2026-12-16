@@ -1,5 +1,21 @@
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StreamKind {
+    Traffic,
+    Memory,
+    HomePoll,
+    Connections,
+    Logs(LogLevel),
+}
+
+// Dropping a subscription cancels both the producer and any queued UI updates.
+pub(super) struct ActiveStream {
+    kind: StreamKind,
+    producer: AbortOnDropHandle,
+    _consumer: Task<()>,
+}
+
 impl AppStore {
     pub fn refresh_all_snapshot(&mut self, cx: &mut Context<Self>) {
         let Some(backend) = self.backend.clone() else {
@@ -9,8 +25,6 @@ impl AppStore {
             return;
         };
 
-        let window_epoch = self.window_epoch;
-        let fetch_connections = self.window_open && !matches!(self.nav_page, NavPage::Home | NavPage::Connections);
         self.refreshing_snapshot = true;
         cx.notify();
 
@@ -21,12 +35,11 @@ impl AppStore {
             let cfg = backend.get_configs().await;
             let proxies = backend.get_proxies().await;
             let providers = backend.get_proxy_providers().await;
-            let conns = if fetch_connections { backend.get_connections().await.ok() } else { None };
-            let _ = tx.send((ver, cfg, proxies, providers, conns)).await;
+            let _ = tx.send((ver, cfg, proxies, providers)).await;
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok((ver, cfg, proxies, providers, conns)) = rx.recv().await {
+            if let Ok((ver, cfg, proxies, providers)) = rx.recv().await {
                 let _ = this.update(cx, |store, cx| {
                     if store.telemetry_epoch != epoch {
                         return;
@@ -71,9 +84,6 @@ impl AppStore {
                     if let Ok(prov) = providers {
                         store.proxy_providers = prov;
                     }
-                    if let Some(c) = conns.filter(|_| store.window_open && store.window_epoch == window_epoch) {
-                        store.ingest_connections_snapshot(c);
-                    }
                     let should_probe = store.proxies.groups.iter().any(|g| !g.hidden)
                         && store
                             .service_probes
@@ -95,9 +105,17 @@ impl AppStore {
 
     pub fn sync_streams(&mut self, cx: &mut Context<Self>) {
         let plan = StreamPlan::for_mode(self.stream_view_mode());
-        self.stream_epoch = self.stream_epoch.wrapping_add(1);
         self.current_stream_plan = plan;
-        self.active_streams.clear();
+        let level = self.log_level;
+        self.active_streams.retain(|stream| {
+            !stream.producer.is_finished() && match stream.kind {
+                StreamKind::Traffic => plan.traffic_ws,
+                StreamKind::Memory => plan.memory_ws,
+                StreamKind::HomePoll => plan.home_connections_poll_3s,
+                StreamKind::Connections => plan.connections_ws,
+                StreamKind::Logs(l) => plan.logs_ws && l == level,
+            }
+        });
 
         let Some(backend) = self.backend.clone() else {
             return;
@@ -108,7 +126,7 @@ impl AppStore {
 
         if plan.traffic_ws {
             let b = backend.clone();
-            self.forward_stream(&bridge, cx, move || b.subscribe_traffic(), |store, sample, cx| {
+            self.forward_stream(StreamKind::Traffic, &bridge, cx, move || b.subscribe_traffic(), |store, sample, cx| {
                 store.latest_traffic = sample;
                 store.peak_up_bps = store.peak_up_bps.max(sample.up);
                 store.peak_down_bps = store.peak_down_bps.max(sample.down);
@@ -124,14 +142,15 @@ impl AppStore {
         }
         if plan.memory_ws {
             let b = backend.clone();
-            self.forward_stream(&bridge, cx, move || b.subscribe_memory(), |store, sample, _| {
+            self.forward_stream(StreamKind::Memory, &bridge, cx, move || b.subscribe_memory(), |store, sample, _| {
                 store.latest_memory = sample;
                 store.app_memory_bytes = crate::platform::current_process_rss_bytes();
             });
         }
         if plan.connections_ws || plan.home_connections_poll_3s {
             let b = backend.clone();
-            self.forward_stream(&bridge, cx, move || {
+            let kind = if plan.connections_ws { StreamKind::Connections } else { StreamKind::HomePoll };
+            self.forward_stream(kind, &bridge, cx, move || {
                 if plan.connections_ws {
                     let initial = futures::stream::once(async move {
                         let snap = b.get_connections().await;
@@ -150,22 +169,24 @@ impl AppStore {
             }, |store, snap, _| store.ingest_connections_snapshot(snap));
         }
         if plan.logs_ws {
-            let level = self.log_level;
-            self.forward_stream(&bridge, cx, move || batch_logs_stream(backend.subscribe_logs(level)),
+            self.forward_stream(StreamKind::Logs(level), &bridge, cx, move || batch_logs_stream(backend.subscribe_logs(level)),
                 |store, batch, _| store.ingest_log_batch(batch));
         }
     }
 
     fn forward_stream<T: Send + 'static>(
         &mut self,
+        kind: StreamKind,
         bridge: &TokioBridge,
         cx: &mut Context<Self>,
         subscribe: impl FnOnce() -> futures::stream::BoxStream<'static, Result<T, CoreError>> + Send + 'static,
         apply: impl Fn(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
-        let epoch = self.stream_epoch;
+        if self.active_streams.iter().any(|stream| stream.kind == kind) {
+            return;
+        }
         let (tx, rx) = async_channel::bounded(2);
-        self.active_streams.push(bridge.spawn_cancellable(async move {
+        let producer = bridge.spawn_cancellable(async move {
             let mut stream = subscribe();
             while let Some(item) = stream.next().await {
                 if let Ok(value) = item {
@@ -174,23 +195,20 @@ impl AppStore {
                     }
                 }
             }
-        }));
-        cx.spawn(async move |this, cx| {
+        });
+        let consumer = cx.spawn(async move |this, cx| {
             while let Ok(value) = rx.recv().await {
-                let current = this.update(cx, |store, cx| {
-                    if store.stream_epoch != epoch || store.active_streams.is_empty() {
-                        return false;
-                    }
+                let result = this.update(cx, |store, cx| {
                     apply(store, value, cx);
                     if store.window_open {
                         cx.notify();
                     }
-                    true
                 });
-                if !matches!(current, Ok(true)) {
+                if result.is_err() {
                     break;
                 }
             }
-        }).detach();
+        });
+        self.active_streams.push(ActiveStream { kind, producer, _consumer: consumer });
     }
 }

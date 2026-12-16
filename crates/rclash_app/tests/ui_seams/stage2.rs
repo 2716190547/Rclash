@@ -288,6 +288,14 @@ fn shell_store_navigation_and_window_close_stream_suspension(cx: &mut TestAppCon
         assert!(store_entity.read(cx).current_stream_plan.traffic_ws);
         assert!(store_entity.read(cx).current_stream_plan.memory_ws);
 
+        store_entity.update(cx, |store, cx| {
+            store.open_proxy_group("Proxy".into(), cx);
+            assert_eq!(store.nav_page, NavPage::Proxies);
+            let plan = store.current_stream_plan;
+            assert!(plan.traffic_ws);
+            assert!(!plan.memory_ws && !plan.home_connections_poll_3s);
+        });
+
         // Selecting a proxy updates store and calls FakeCoreBackend
         store_entity.update(cx, |store, cx| {
             store.select_proxy("Proxy".into(), "US-West-01".into(), cx);
