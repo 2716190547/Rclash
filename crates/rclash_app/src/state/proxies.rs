@@ -25,6 +25,11 @@ impl AppStore {
         indices
     }
 
+    fn notify_proxy_nodes(cx: &mut Context<Self>) {
+        cx.emit(ProxyNodesUpdated);
+        cx.notify();
+    }
+
     pub fn set_proxy_view_mode(&mut self, mode: ProxyViewMode, cx: &mut Context<Self>) {
         self.preferences.proxy_view_mode = mode;
         self.save_preferences();
@@ -80,6 +85,34 @@ impl AppStore {
             )
         });
         groups
+    }
+
+    pub(crate) fn home_selector_groups(&self) -> Vec<&ProxyGroup> {
+        let mut groups = self.ordered_proxy_groups();
+        groups.retain(|g| g.is_selector());
+        // ordered_proxy_groups always places GLOBAL last.
+        if groups.last().is_some_and(|g| g.name == "GLOBAL") {
+            if self.core_config.mode == RoutingMode::Global {
+                groups.rotate_right(1);
+            } else if groups.len() > 1 {
+                groups.pop();
+            }
+        }
+        groups
+    }
+
+    pub(crate) fn home_selector_group(&self) -> Option<&ProxyGroup> {
+        // A valid explicit selection doesn't need the ordered menu on every frame.
+        if let Some(name) = &self.selected_proxy_group {
+            if name != "GLOBAL" || self.core_config.mode == RoutingMode::Global {
+                if let Some(group) = self.proxies.groups.iter().find(|g| {
+                    &g.name == name && !g.hidden && g.is_selector()
+                }) {
+                    return Some(group);
+                }
+            }
+        }
+        self.home_selector_groups().into_iter().next()
     }
 
     pub fn reorder_proxy_group(
@@ -138,7 +171,7 @@ impl AppStore {
         self.save_preferences();
         self.proxies.recompute_group_delays();
         self.notify_tray(cx);
-        cx.notify();
+        Self::notify_proxy_nodes(cx);
 
         let g_c = group.clone();
         let n_c = node.clone();
@@ -279,7 +312,7 @@ impl AppStore {
                 return;
             }
             self.streaming_testing_groups.insert(group.clone());
-            cx.notify();
+            Self::notify_proxy_nodes(cx);
 
             let (tx, rx) = async_channel::bounded::<(String, Result<u32, CoreError>)>(GROUP_DELAY_TEST_CONCURRENCY * 2);
             bridge.spawn(async move {
@@ -345,7 +378,7 @@ impl AppStore {
                                 }
                             }
                             store.proxies.recompute_group_delays();
-                            cx.notify();
+                            Self::notify_proxy_nodes(cx);
                             true
                         })
                         .unwrap_or(false);
@@ -368,14 +401,14 @@ impl AppStore {
                     }
                     let gen = store.group_delay_gen.entry(group.clone()).or_insert(0);
                     *gen = gen.wrapping_add(1);
-                    cx.notify();
+                    Self::notify_proxy_nodes(cx);
                 });
             })
             .detach();
             return;
         }
 
-        cx.notify();
+        Self::notify_proxy_nodes(cx);
         let clash_rs =
             self.capabilities.is_managed && self.preferences.core_engine == CoreEngine::ClashRs;
         let group_name = group.clone();
@@ -437,7 +470,7 @@ impl AppStore {
                     }
                     let gen = store.group_delay_gen.entry(group.clone()).or_insert(0);
                     *gen = gen.wrapping_add(1);
-                    cx.notify();
+                    Self::notify_proxy_nodes(cx);
                 });
             }
         })
@@ -457,7 +490,7 @@ impl AppStore {
         if !self.testing_nodes.insert(node_name.clone()) {
             return;
         }
-        cx.notify();
+        Self::notify_proxy_nodes(cx);
 
         let is_group = self.proxies.groups.iter().any(|g| g.name == node_name);
         let leaf_fallback = if is_group {
@@ -507,7 +540,7 @@ impl AppStore {
                     };
                     store.apply_single_node_delay(&node_name, delay, None);
                     store.proxies.recompute_group_delays();
-                    cx.notify();
+                    Self::notify_proxy_nodes(cx);
                 });
             }
         })
@@ -603,5 +636,42 @@ impl AppStore {
             }
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store_with_selectors() -> AppStore {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = AppStore::new(Preferences::default(), AppPaths {
+            config_dir: dir.path().join("cfg"),
+            data_dir: dir.path().join("data"),
+        });
+        store.proxies.groups = ["A", "B", "GLOBAL"].into_iter().map(|name| ProxyGroup {
+            name: name.into(),
+            group_type: "Selector".into(),
+            ..Default::default()
+        }).collect();
+        store
+    }
+
+    #[test]
+    fn home_selection_respects_visibility_mode_and_menu_order() {
+        let mut store = store_with_selectors();
+        store.preferences.proxy_group_order = vec!["B".into(), "A".into()];
+        store.selected_proxy_group = Some("GLOBAL".into());
+        store.core_config.mode = RoutingMode::Rule;
+        assert_eq!(store.home_selector_group().unwrap().name, "B");
+        store.core_config.mode = RoutingMode::Global;
+        assert_eq!(store.home_selector_group().unwrap().name, "GLOBAL");
+        store.selected_proxy_group = Some("A".into());
+        assert_eq!(store.home_selector_group().unwrap().name, "A");
+        store.proxies.groups[0].hidden = true;
+        assert_eq!(store.home_selector_group().unwrap().name, "GLOBAL");
+        store.core_config.mode = RoutingMode::Rule;
+        store.proxies.groups[1].group_type = "URLTest".into();
+        assert_eq!(store.home_selector_group().unwrap().name, "GLOBAL");
     }
 }

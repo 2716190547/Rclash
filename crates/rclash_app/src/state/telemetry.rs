@@ -70,6 +70,7 @@ impl AppStore {
                     }
                     if let Ok(p) = proxies {
                         store.replace_proxies(p);
+                        cx.emit(ProxyNodesUpdated);
                         if store
                             .selected_proxy_group
                             .as_ref()

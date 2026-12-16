@@ -1,3 +1,5 @@
+mod quick_nodes;
+
 use gpui::prelude::*;
 use gpui::*;
 use gpui_component::button::{Button, ButtonVariants};
@@ -14,7 +16,7 @@ use crate::state::{AppStore, NavPage, ServiceProbeEntry, ServiceProbeStatus};
 use crate::theme::ThemeColors;
 use crate::tokens as tk;
 use crate::views::components::{
-    render_delay_label, render_header_refresh_button, render_icon_button_sized, render_install_update_button,
+    render_header_refresh_button, render_icon_button_sized, render_install_update_button,
     render_ios_toggle,
     render_loading_primary_button, render_loading_secondary_button, render_node_label,
     render_page_header_sized, render_pending_toggle, render_play_pause_button,
@@ -33,10 +35,6 @@ pub fn render_home(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let group_key = gpui::hash(&store_entity.read(cx).selected_proxy_group);
-    let grid_scroll =
-        window.use_keyed_state(("quick-scroll", group_key), cx, |_, _| UniformListScrollHandle::new());
-    let grid_scroll = grid_scroll.read(cx).clone();
     let orbit = window.use_keyed_state("home-connection-orbit", cx, |_, cx| {
         ConnectionOrbit::new(cx.background_executor().now())
     });
@@ -126,29 +124,7 @@ pub fn render_home(
     let is_refreshing = store.refreshing_snapshot || exit_ip_loading;
     let exit_ip_tip = i18n.home_exit_ip_refresh_tip;
 
-    // Compact Strategy Group & Node Switcher candidates
-    let mut selector_groups: Vec<_> = store
-        .ordered_proxy_groups()
-        .into_iter()
-        .filter(|group| group.is_selector())
-        .collect();
-    if let Some(global) = selector_groups
-        .iter()
-        .position(|group| group.name == "GLOBAL")
-    {
-        if mode == RoutingMode::Global {
-            selector_groups.rotate_right(1);
-        } else if selector_groups.len() > 1 {
-            selector_groups.remove(global);
-        }
-    }
-    let active_selector_group = store
-        .selected_proxy_group
-        .as_ref()
-        .and_then(|sel| selector_groups.iter().find(|g| &g.name == sel))
-        .or_else(|| selector_groups.first())
-        .copied();
-
+    let active_selector_group = is_connected.then(|| store.home_selector_group()).flatten();
     let store_hdr_refresh = store_entity.clone();
     let store_power = store_entity.clone();
     let store_ip = store_entity.clone();
@@ -630,301 +606,75 @@ pub fn render_home(
             .into_any_element()
     };
 
-    let nodes_card = if is_connected {
-        active_selector_group.map(|active_group| {
-            let active_group_name = active_group.name.clone();
-            let g_hash = gpui::hash(&active_group_name);
-            let nodes = store.quick_node_indices(active_group);
-            let store_nav = store_entity.clone();
-            let g_nav = active_group_name.clone();
-            let current_group = active_group_name.clone();
+    let nodes_card = active_selector_group.map(|active_group| {
+        let active_group_name = &active_group.name;
+        let g_hash = gpui::hash(active_group_name);
+        let store_nav = store_entity.clone();
+        let g_nav = active_group_name.clone();
+        let current_group = active_group_name.clone();
 
-            let node_bg = theme.canvas_bg();
-            let selected_bg = theme.control_selection_bg();
-            let node_hover = node_bg.blend(theme.hover_bg());
-            let delay_bg = [node_bg, node_hover, node_hover.blend(theme.control_bg()),
-                selected_bg, selected_bg.blend(theme.control_bg())];
-            let node_theme = ThemeColors {
-                text_primary: ThemeColors::readable_on(theme.text_primary, [node_bg, node_hover]),
-                text_muted: ThemeColors::readable_on(theme.text_muted, delay_bg),
-                delay_fast: ThemeColors::readable_on(theme.delay_fast, delay_bg),
-                delay_medium: ThemeColors::readable_on(theme.delay_medium, delay_bg),
-                delay_slow: ThemeColors::readable_on(theme.delay_slow, delay_bg),
-                delay_timeout: ThemeColors::readable_on(theme.delay_timeout, delay_bg),
-                ..theme.clone()
-            };
-            let row_count = nodes.len().div_ceil(max_node_cols);
-
-            let nodes_body = {
-                // Balance short groups without increasing their number of rows.
-                let quick_node_cols = if (1..=tk::QUICK_NODE_ROWS).contains(&row_count) {
-                    nodes.len().div_ceil(row_count)
-                } else {
-                    max_node_cols
-                };
-                if row_count == 0 {
-                    div()
-                        .h(ui_rem(tk::QUICK_NODE_H))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(ui_rem(tk::TEXT_BODY))
-                        .text_color(theme.text_muted)
-                        .child(i18n.home_no_data)
-                        .into_any_element()
-                } else {
-                    let store_entity = store_entity.clone();
-                    let group_name = active_group_name.clone();
-                    let render_node = move |store: &AppStore, group: &rclash_core::models::ProxyGroup, node_name: &String| {
-                        let selected = node_name == &group.now;
-                        let nested =
-                            store.proxies.groups.iter().any(|g| &g.name == node_name);
-                        let delay = store.proxies.resolve_node_delay(node_name);
-                        let node_testing =
-                            store.is_node_testing(&group.name, node_name);
-                        let node_gen =
-                            store.node_delay_gen.get(node_name).copied().unwrap_or(0);
-                        let node_type = store
-                            .proxies
-                            .nodes
-                            .get(node_name)
-                            .map_or("Proxy", |n| n.node_type.as_str());
-                        let testable = AppStore::is_proxy_delay_testable(node_name);
-                        let g = group.name.clone();
-                        let n = node_name.clone();
-                        let n_test = node_name.clone();
-                        let s_c = store_entity.clone();
-                        let s_node_test = store_entity.clone();
-                        let pair_hash = gpui::hash(&(&g, &n));
-                        let tip = i18n.proxies_test_single_tip;
-                        let card_sub =
-                            format!("{node_type} · {}", i18n.proxies_click_select_tip);
-                        with_tooltip(
-                            div()
-                                .id(("home-quick-node", pair_hash))
-                                .group("quick-node")
-                                .min_w_0()
-                                .h(ui_rem(tk::QUICK_NODE_H))
-                                .rounded(ui_rem(tk::RADIUS))
-                                .border_1()
-                                .border_color(transparent_black())
-                                .focusable()
-                                .tab_stop(true)
-                                .focus_visible(|s| s.border_color(selection_text))
-                                .overflow_hidden()
-                                .flex()
-                                .items_center()
-                                .cursor_pointer()
-                                .bg(if selected { selected_bg } else { node_bg })
-                                .when(!selected, |el| el.hover(|s| s.bg(node_hover)))
-                                .active(|s| s.opacity(0.84))
-                                .on_click(move |_, _, cx| {
-                                    s_c.update(cx, |s, cx| {
-                                        s.select_proxy(g.clone(), n.clone(), cx);
-                                    });
-                                })
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .px(ui_rem(tk::CONTROL_PX))
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap(ui_rem(6.0))
-                                        .child(quick_node_label(node_name, nested, selected, &node_theme, selection_text))
-                                        .when(selected && !testable, |el| {
-                                            el.child(svg_icon("icons/check.svg", tk::TEXT_SECTION, selection_text))
-                                        })
-                                        .when(testable, |el| {
-                                            el.child(
-                                                div()
-                                                    .id(("home-node-delay-btn", pair_hash))
-                                                    .w(ui_rem(
-                                                        if delay.is_some() || node_testing {
-                                                            tk::QUICK_NODE_DELAY_W
-                                                        } else {
-                                                            tk::CONTROL_H
-                                                        },
-                                                    ))
-                                                    .h(ui_rem(tk::CONTROL_H))
-                                                    .flex_shrink_0()
-                                                    .px(ui_rem(4.0))
-                                                    .py(ui_rem(2.0))
-                                                    .rounded(ui_rem(tk::RADIUS_INNER))
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_end()
-                                                    .hover(|s| s.bg(node_theme.control_bg()))
-                                                    .tooltip(move |_w, cx| {
-                                                        let t = tip.to_string();
-                                                        cx.new(|_| {
-                                                            TooltipView::new(
-                                                                t,
-                                                                tooltip_colors,
-                                                            )
-                                                        })
-                                                        .into()
-                                                    })
-                                                    .on_mouse_down(
-                                                        MouseButton::Left,
-                                                        |_, _, cx| {
-                                                            cx.stop_propagation();
-                                                        },
-                                                    )
-                                                    .on_click(move |_, _, cx| {
-                                                        cx.stop_propagation();
-                                                        s_node_test.update(cx, |s, cx| {
-                                                            s.test_single_proxy_delay(
-                                                                n_test.clone(),
-                                                                cx,
-                                                            );
-                                                        });
-                                                    })
-                                                    .child(
-                                                        if node_testing || delay.is_some() {
-                                                            render_delay_label(
-                                                                format!(
-                                                                    "home-node-{pair_hash}"
-                                                                ),
-                                                                delay,
-                                                                node_testing,
-                                                                node_gen,
-                                                                reduce_motion,
-                                                                node_theme.delay_color(delay),
-                                                                tk::TEXT_BODY,
-                                                                node_theme.accent,
-                                                            )
-                                                        } else {
-                                                            div()
-                                                                .relative()
-                                                                .when(selected, |el| el.child(div().absolute().inset_0().group_hover("quick-node", |st| st.opacity(0.)).child(svg_icon("icons/check.svg", tk::TEXT_NAV, selection_text))))
-                                                                .child(div().opacity(0.)
-                                                                .group_hover(
-                                                                    "quick-node",
-                                                                    |st| st.opacity(1.),
-                                                                )
-                                                                .child(svg_icon(
-                                                                    "icons/gauge.svg",
-                                                                    tk::TEXT_SUBTITLE,
-                                                                    node_theme.text_muted,
-                                                                )))
-                                                                .into_any_element()
-                                                        },
-                                                    ),
-                                            )
-                                        }),
-                                ),
-                            node_name.clone(),
-                            Some(card_sub),
-                            tooltip_colors,
-                        )
-                    };
-                    let grid = move || div().w_full().grid().grid_cols(quick_node_cols as u16)
-                        .gap_x(ui_rem(tk::GAP_TOOLBAR));
-                    let content = if row_count <= tk::QUICK_NODE_ROWS {
-                        grid().gap_y(ui_rem(tk::GAP_COMPACT))
-                            .children(nodes.iter().map(|&i| render_node(store, active_group, &active_group.all[i])))
-                            .into_any_element()
-                    } else {
-                        let scroll = grid_scroll.0.borrow().base_handle.clone();
-                        let store_nodes = store_nav.clone();
-                        uniform_list(("home-proxy-nodes-scroll", g_hash), row_count, move |range, _, cx| {
-                            let store = store_nodes.read(cx);
-                            let Some(group) = store.proxies.groups.iter().find(|g| g.name == group_name) else {
-                                return Vec::new();
-                            };
-                            range.map(|row| {
-                                let start = row * quick_node_cols;
-                                let end = (start + quick_node_cols).min(nodes.len());
-                                grid().h(ui_rem(tk::QUICK_NODE_H + tk::GAP_COMPACT))
-                                    .pb(ui_rem(tk::GAP_COMPACT))
-                                    .children(nodes[start..end].iter().filter_map(|&i| {
-                                        Some(render_node(store, group, group.all.get(i)?))
-                                    }))
-                            }).collect()
-                        })
-                        .track_scroll(&grid_scroll)
-                        .w_full().h(ui_rem(tk::QUICK_GRID_H))
-                        .on_scroll(move |event, window, cx| {
-                            let dy = event.delta.pixel_delta(window.line_height()).y;
-                            let offset = scroll.offset().y;
-                            if (dy < px(0.) && offset > -scroll.max_offset().y)
-                                || (dy > px(0.) && offset < px(0.))
-                            {
-                                cx.stop_propagation();
-                            }
-                        })
-                        .into_any_element()
-                    };
-                    motion::animated(
-                        div().w_full().flex_shrink_0().child(content),
-                        reduce_motion,
-                        format!("home-nodes-grid-{g_hash}"),
-                        150,
-                        |el, d| el.opacity(0.45 + 0.55 * d),
-                    )
+        let rows = store.quick_node_indices(active_group).len().div_ceil(max_node_cols);
+        let grid_key = gpui::hash(&(
+            g_hash, theme, max_node_cols, reduce_motion, zoom.to_bits(),
+            store.preferences.effective_locale(), store.telemetry_epoch,
+        ));
+        let all_proxies = i18n.home_all_proxies;
+        let group_store = store_entity.clone();
+        let group_title = Button::new("home-group-selector")
+            .ghost()
+            .small()
+            .pl_0()
+            .h(ui_rem(tk::CONTROL_H))
+            .max_w(ui_rem((detail_w - tk::QUICK_NODE_MIN_W).max(tk::CONTROL_H)))
+            .child(render_node_label(active_group_name, tk::TEXT_SECTION,
+                FontWeight::SEMIBOLD, theme.text_primary, theme.accent))
+            .dropdown_caret(true)
+            .dropdown_menu(move |menu, window, cx| {
+                let mut menu = menu.min_w(ui_px(tk::QUICK_NODE_MIN_W, window))
+                    .max_w(ui_px(tk::HOME_STATUS_W, window))
+                    .max_h(ui_px(tk::QUICK_GRID_H, window))
+                    .scrollable(true);
+                for group in group_store.read(cx).home_selector_groups() {
+                    let name = &group.name;
+                    let store = group_store.clone();
+                    let target = name.clone();
+                    menu = menu.item(PopupMenuItem::new(name.clone())
+                        .checked(name == &current_group)
+                        .on_click(move |_, _, cx| {
+                            store.update(cx, |s, cx| s.select_proxy_group(target.clone(), cx));
+                        }));
                 }
-            };
-
-            let all_proxies = i18n.home_all_proxies;
-            let group_names: Vec<_> = selector_groups.iter().map(|g| g.name.clone()).collect();
-            let group_store = store_entity.clone();
-            let group_title = Button::new("home-group-selector")
-                .ghost()
-                .small()
-                .pl_0()
-                .h(ui_rem(tk::CONTROL_H))
-                .max_w(ui_rem((detail_w - tk::QUICK_NODE_MIN_W).max(tk::CONTROL_H)))
-                .child(render_node_label(&active_group_name, tk::TEXT_SECTION,
-                    FontWeight::SEMIBOLD, theme.text_primary, theme.accent))
-                .dropdown_caret(true)
-                .dropdown_menu(move |menu, window, _| {
-                    let mut menu = menu.min_w(ui_px(tk::QUICK_NODE_MIN_W, window))
-                        .max_w(ui_px(tk::HOME_STATUS_W, window))
-                        .max_h(ui_px(tk::QUICK_GRID_H, window))
-                        .scrollable(true);
-                    for name in &group_names {
-                        let store = group_store.clone();
-                        let target = name.clone();
-                        menu = menu.item(PopupMenuItem::new(name.clone())
-                            .checked(name == &current_group)
-                            .on_click(move |_, _, cx| {
-                                store.update(cx, |s, cx| s.select_proxy_group(target.clone(), cx));
-                            }));
-                    }
-                    menu
-                });
-            let testing = store.testing_groups.contains(&active_group_name);
-            let test_store = store_entity.clone();
-            let view_all = render_text_button("home-all-proxies-btn", all_proxies, theme, move |_, _, cx| {
-                store_nav.update(cx, |s, cx| s.open_proxy_group(g_nav.clone(), cx));
-            })
-            .text_size(ui_rem(tk::TEXT_LABEL))
-            .text_color(accent_text)
-            .px(ui_rem(tk::GAP_INLINE))
-            .gap(ui_rem(tk::GAP_INLINE))
-            .child(svg_icon("icons/arrow-right.svg", tk::TEXT_NAV, accent_text));
-            let actions = div().flex().items_center().gap(ui_rem(tk::GAP_COMPACT))
-                .child(with_tooltip(render_loading_secondary_button(
-                    format!("home-test-group-{g_hash}"), "icons/gauge.svg",
-                    if testing { i18n.proxies_testing } else { i18n.home_test_group },
-                    testing, reduce_motion, theme, move |_, _, cx| {
-                        if !testing {
-                            test_store.update(cx, |s, cx| s.test_group_delay(active_group_name.clone(), cx));
-                        }
-                    }).bg(transparent_black()).text_color(accent_text).text_size(ui_rem(tk::TEXT_LABEL)).px(ui_rem(tk::GAP_INLINE)),
-                    i18n.proxies_test_group_tip, None, tooltip_colors))
-                .child(with_tooltip(view_all, i18n.home_all_proxies_tip, None, tooltip_colors));
-            let toolbar = home_toolbar().child(group_title).child(actions);
-            card(theme).min_w_0().flex().flex_col().gap(ui_rem(tk::CARD_PX))
-                .when(lower_split, |el| el.flex_1())
-                .when(!lower_split, |el| el.w_full())
-                .child(toolbar).child(nodes_body)
+                menu
+            });
+        let testing = store.testing_groups.contains(active_group_name);
+        let test_store = store_entity.clone();
+        let test_group = active_group_name.clone();
+        let view_all = render_text_button("home-all-proxies-btn", all_proxies, theme, move |_, _, cx| {
+            store_nav.update(cx, |s, cx| s.open_proxy_group(g_nav.clone(), cx));
         })
-    } else {
-        None
-    };
+        .text_size(ui_rem(tk::TEXT_LABEL))
+        .text_color(accent_text)
+        .px(ui_rem(tk::GAP_INLINE))
+        .gap(ui_rem(tk::GAP_INLINE))
+        .child(svg_icon("icons/arrow-right.svg", tk::TEXT_NAV, accent_text));
+        let actions = div().flex().items_center().gap(ui_rem(tk::GAP_COMPACT))
+            .child(with_tooltip(render_loading_secondary_button(
+                format!("home-test-group-{g_hash}"), "icons/gauge.svg",
+                if testing { i18n.proxies_testing } else { i18n.home_test_group },
+                testing, reduce_motion, theme, move |_, _, cx| {
+                    if !testing {
+                        test_store.update(cx, |s, cx| s.test_group_delay(test_group.clone(), cx));
+                    }
+                }).bg(transparent_black()).text_color(accent_text).text_size(ui_rem(tk::TEXT_LABEL)).px(ui_rem(tk::GAP_INLINE)),
+                i18n.proxies_test_group_tip, None, tooltip_colors))
+            .child(with_tooltip(view_all, i18n.home_all_proxies_tip, None, tooltip_colors));
+        let toolbar = home_toolbar().child(group_title).child(actions);
+        let panel = card(theme).min_w_0().flex().flex_col().gap(ui_rem(tk::CARD_PX))
+            .when(lower_split, |el| el.flex_1())
+            .when(!lower_split, |el| el.w_full())
+            .child(toolbar);
+        (panel, active_group_name.clone(), grid_key, rows)
+    });
 
     let services = is_connected.then(|| {
         let retest_tip = i18n.home_service_test_retest_tip;
@@ -1176,6 +926,21 @@ pub fn render_home(
             cx.notify();
         }).detach();
         HomeChart { store: store_entity.clone(), theme: theme.clone(), i18n, zoom, download_color }
+    });
+    let nodes_card = nodes_card.map(|(panel, group_name, key, rows)| {
+        // Keep the scroll offset when the same group changes theme or column count.
+        let scroll = window.use_keyed_state(("quick-scroll", gpui::hash(&group_name)), cx, |_, _| {
+            UniformListScrollHandle::new()
+        });
+        let grid = window.use_keyed_state(("home-quick-grid", key), cx, |_, cx| {
+            let scroll = scroll.read(cx).clone();
+            quick_nodes::QuickNodes::new(
+                store_entity, group_name, max_node_cols, theme, i18n, reduce_motion, scroll, cx,
+            )
+        });
+        let rows = rows.clamp(1, tk::QUICK_NODE_ROWS);
+        let height = rows as f32 * (tk::QUICK_NODE_H + tk::GAP_COMPACT) - tk::GAP_COMPACT;
+        panel.child(grid.cached(StyleRefinement::default().w_full().flex_shrink_0().h(ui_rem(height))))
     });
     let logo = mark.update(cx, |mark, cx| {
         mark.render(region.as_deref(), mark_w, theme, reduce_motion, window, cx)
@@ -1725,76 +1490,4 @@ fn home_toolbar() -> Div {
         .justify_between()
         .min_h(ui_rem(tk::CONTROL_H))
         .gap(ui_rem(tk::GAP_COMPACT))
-}
-
-// Keep location suffixes (e.g. 美国LA) and distinguish otherwise identical protocols.
-fn quick_node_parts(name: &str) -> Option<(&str, &str)> {
-    let (place, protocol) = name.strip_prefix("自定义-")?.rsplit_once('-')?;
-    (!place.trim().is_empty()
-        && matches!(
-            protocol,
-            "HY2" | "Reality" | "VMess" | "VLESS" | "Trojan" | "SS" | "TUIC" | "Hysteria2"
-        ))
-    .then_some((place, protocol))
-}
-
-fn quick_node_label(
-    name: &str,
-    nested: bool,
-    selected: bool,
-    theme: &ThemeColors,
-    selection_text: Hsla,
-) -> Div {
-    let color = if selected {
-        selection_text
-    } else {
-        theme.text_primary
-    };
-    let muted = theme.text_muted;
-    let weight = if selected {
-        FontWeight::SEMIBOLD
-    } else {
-        FontWeight::NORMAL
-    };
-    let row = div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .items_center()
-        .gap(ui_rem(tk::GAP_COMPACT));
-    if let Some((place, protocol)) = quick_node_parts(name).filter(|_| !nested) {
-        return row
-            .child(render_node_label(
-                place,
-                tk::TEXT_LABEL,
-                weight,
-                color,
-                muted,
-            ))
-            .child(
-                div()
-                    .text_size(ui_rem(tk::TEXT_SMALL))
-                    .text_color(muted)
-                    .flex_shrink_0()
-                    .child(protocol.to_owned()),
-            );
-    }
-    row.when(nested || name == "DIRECT", |el| {
-        el.child(svg_icon(
-            if nested {
-                "icons/layers.svg"
-            } else {
-                "icons/arrow-up-right.svg"
-            },
-            tk::TEXT_SECTION,
-            muted,
-        ))
-    })
-    .child(render_node_label(
-        name,
-        tk::TEXT_LABEL,
-        weight,
-        color,
-        muted,
-    ))
 }

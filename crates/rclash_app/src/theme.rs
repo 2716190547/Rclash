@@ -15,7 +15,7 @@ fn hsla_to_rgb(c: Hsla) -> RgbColor {
 
 pub use mark_ui::tooltip::TooltipColors;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Hash)]
 pub struct ThemeColors {
     pub id: &'static str,
     pub name: &'static str,

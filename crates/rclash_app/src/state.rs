@@ -203,6 +203,9 @@ pub enum SubscriptionTask {
     Refresh(String),
 }
 
+pub(crate) struct ProxyNodesUpdated;
+impl EventEmitter<ProxyNodesUpdated> for AppStore {}
+
 pub(crate) struct TrafficUpdated;
 impl EventEmitter<TrafficUpdated> for AppStore {}
 
