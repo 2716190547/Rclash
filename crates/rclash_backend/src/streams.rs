@@ -5,8 +5,8 @@ use rclash_core::models::{
 };
 use rclash_core::CoreError;
 use std::cmp::Ordering;
-use std::sync::Arc;
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const CONNECTIONS_THROTTLE_MS: u64 = 500;
@@ -47,12 +47,12 @@ impl ConnectionsTracker {
     }
 
     /// Releases transient active/closed connection buffers while preserving cumulative totals.
-    pub fn clear_and_shrink(&mut self) {
-        self.last_sample = None;
-        self.active.clear();
-        self.active.shrink_to_fit();
-        self.closed.clear();
-        self.closed.shrink_to_fit();
+    pub fn totals_only(&self) -> Self {
+        Self {
+            upload_total: self.upload_total,
+            download_total: self.download_total,
+            ..Self::default()
+        }
     }
 
     pub fn ingest(&mut self, snap: ConnectionSnapshot, now_secs: u64) {
@@ -140,7 +140,6 @@ impl ConnectionsTracker {
 
         rows
     }
-
 }
 
 fn compare_connection_rows(

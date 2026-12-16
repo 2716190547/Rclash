@@ -172,10 +172,7 @@ impl AppStore {
                         Some((b.get_connections().await, (b, false)))
                     }).boxed()
                 }
-            }, |store, snap, cx| {
-                store.ingest_connections_snapshot(snap);
-                store.recompute_connection_rows(cx);
-            });
+            }, AppStore::apply_connection_snapshot);
         }
         if plan.logs_ws {
             self.forward_stream(StreamKind::Logs(level), &bridge, cx, move || batch_logs_stream(backend.subscribe_logs(level)),

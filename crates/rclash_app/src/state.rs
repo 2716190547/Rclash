@@ -610,7 +610,7 @@ impl AppStore {
         self.last_pipeline_outcome = None;
 
         self.quick_nodes.get_mut().take();
-        Arc::make_mut(&mut self.connections_tracker).clear_and_shrink();
+        self.connections_tracker = Arc::new(self.connections_tracker.totals_only());
         self.connections_rows = Vec::new();
         self.selected_connection_id = None;
 

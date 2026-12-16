@@ -9,21 +9,33 @@ impl AppStore {
         Arc::make_mut(&mut self.connections_tracker).ingest(snap, now_secs);
     }
 
+    pub(super) fn apply_connection_snapshot(&mut self, snap: ConnectionSnapshot, cx: &mut Context<Self>) {
+        self.ingest_connections_snapshot(snap);
+        // Finish the current sort even if samples arrive faster than we can display them.
+        if self.connection_query.is_none() {
+            self.recompute_connection_rows(cx);
+        }
+    }
+
     pub(super) fn recompute_connection_rows(&mut self, cx: &mut Context<Self>) {
         if !self.window_open || self.nav_page != NavPage::Connections {
             return;
         }
-        let tracker = self.connections_tracker.clone();
         let status = self.connections_status_filter;
         let query = self.connections_search.clone();
         let sort = self.connections_sort.clone();
-        // Replacing the task also cancels delivery of a previous query or snapshot.
+        let tracker = self.connections_tracker.clone();
+        let source = Arc::downgrade(&tracker);
+        let task = cx.background_spawn(async move { tracker.filter_and_sort(status, &query, &sort) });
+        // Changing the query or leaving the page drops the old result receiver.
         self.connection_query = Some(cx.spawn(async move |this, cx| {
-            let rows = cx.background_spawn(async move {
-                tracker.filter_and_sort(status, &query, &sort)
-            }).await;
+            let rows = task.await;
             let _ = this.update(cx, |store, cx| {
+                store.connection_query = None;
                 store.connections_rows = rows;
+                if source.as_ptr() != Arc::as_ptr(&store.connections_tracker) {
+                    store.recompute_connection_rows(cx);
+                }
                 cx.notify();
             });
         }));
@@ -102,10 +114,7 @@ impl AppStore {
             let _ = this.update(cx, |store, cx| {
                 if epoch == (store.telemetry_epoch, store.window_epoch) && store.window_open {
                     match result {
-                        Ok(snapshot) => {
-                            store.ingest_connections_snapshot(snapshot);
-                            store.recompute_connection_rows(cx);
-                        }
+                        Ok(snapshot) => store.apply_connection_snapshot(snapshot, cx),
                         Err(err) => store.last_error = Some(err.to_string()),
                     }
                     cx.notify();
