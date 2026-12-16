@@ -2,11 +2,8 @@ use super::*;
 
 impl AppStore {
     pub fn set_rules(&mut self, rules: Vec<RuleEntry>, cx: &mut Context<Self>) {
-        let filtered = filter_rules_indices(&rules, &self.rules_search);
-        self.rules_debounce_handle = None;
         self.rules = Arc::new(rules);
-        self.filtered_rule_indices = Arc::new(filtered);
-        cx.notify();
+        self.filter_rules(false, cx);
     }
 
     pub fn refresh_rules_and_providers(&mut self, cx: &mut Context<Self>) {
@@ -82,37 +79,40 @@ impl AppStore {
     }
 
     pub fn set_rules_search(&mut self, query: String, cx: &mut Context<Self>) {
-        if self.rules_search == query {
+        let changed = !self.rules_search.trim().eq_ignore_ascii_case(query.trim());
+        self.rules_search = query;
+        if changed {
+            self.filter_rules(true, cx);
+        }
+    }
+
+    fn filter_rules(&mut self, debounce: bool, cx: &mut Context<Self>) {
+        // Dropping the previous task also cancels its timer and result delivery.
+        self.rules_query = None;
+        if self.rules_search.trim().is_empty() || self.rules.is_empty() {
+            self.filtered_rule_indices = None;
+            cx.notify();
             return;
         }
-        self.rules_search = query.clone();
-        let rules = self.rules.clone();
-        if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
-            let source = Arc::downgrade(&rules);
-            let expected_query = query.clone();
-            let (tx, rx) = async_channel::bounded::<Vec<usize>>(1);
-            self.rules_debounce_handle = Some(bridge.spawn_cancellable(async move {
-                tokio::time::sleep(Duration::from_millis(SEARCH_DEBOUNCE_MS)).await;
-                let indices = tokio::task::spawn_blocking(move || filter_rules_indices(&rules, &query))
-                    .await
-                    .unwrap_or_default();
-                let _ = tx.send(indices).await;
-            }));
-            cx.spawn(async move |this, cx| {
-                if let Ok(indices) = rx.recv().await {
-                    let _ = this.update(cx, |store, cx| {
-                        if source.as_ptr() != Arc::as_ptr(&store.rules) || store.rules_search != expected_query {
-                            return;
-                        }
-                        store.filtered_rule_indices = Arc::new(indices);
-                        cx.notify();
-                    });
-                }
-            })
-            .detach();
-        } else {
-            self.filtered_rule_indices = Arc::new(filter_rules_indices(&rules, &query));
+        if !debounce {
+            // Old indices belong to a different snapshot.
+            self.filtered_rule_indices = Some(Arc::default());
             cx.notify();
         }
+        let rules = self.rules.clone();
+        let query = self.rules_search.clone();
+        self.rules_query = Some(cx.spawn(async move |this, cx| {
+            if debounce {
+                cx.background_executor().timer(Duration::from_millis(SEARCH_DEBOUNCE_MS)).await;
+            }
+            let indices = cx.background_spawn(async move {
+                filter_rules_indices(&rules, &query)
+            }).await;
+            let _ = this.update(cx, |store, cx| {
+                store.rules_query = None;
+                store.filtered_rule_indices = Some(Arc::new(indices));
+                cx.notify();
+            });
+        }));
     }
 }

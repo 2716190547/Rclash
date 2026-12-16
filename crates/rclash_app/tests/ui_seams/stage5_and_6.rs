@@ -484,7 +484,7 @@ fn disconnect_and_stop_reset_all_runtime_telemetry_and_render_home(cx: &mut Test
             proxy: "Proxy".into(),
             size: None,
         }]);
-        store.filtered_rule_indices = Arc::new(vec![0]);
+        store.filtered_rule_indices = Some(Arc::new(vec![0]));
         store.ingest_connections_snapshot(ConnectionSnapshot {
             download_total: 4096,
             upload_total: 1024,
@@ -526,7 +526,7 @@ fn disconnect_and_stop_reset_all_runtime_telemetry_and_render_home(cx: &mut Test
         assert!(store.connections_rows.is_empty());
         assert!(store.proxies.groups.is_empty());
         assert!(store.rules.is_empty());
-        assert!(store.filtered_rule_indices.is_empty());
+        assert!(store.filtered_rule_indices.is_none());
         assert!(store
             .service_probes
             .iter()

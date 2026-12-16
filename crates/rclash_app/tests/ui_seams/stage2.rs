@@ -379,7 +379,7 @@ fn shell_store_navigation_and_window_close_stream_suspension(cx: &mut TestAppCon
                 proxy: "DIRECT".into(),
                 size: Some(0),
             }]);
-            store.filtered_rule_indices = Arc::new(vec![0]);
+            store.filtered_rule_indices = Some(Arc::new(vec![0]));
             store.rule_providers.push(RuleProvider::default());
         });
         assert_eq!(store_entity.read(cx).log_buffer.len(), 1);
@@ -392,6 +392,7 @@ fn shell_store_navigation_and_window_close_stream_suspension(cx: &mut TestAppCon
         assert_eq!(store_entity.read(cx).current_stream_plan.active_ws_count(), 0);
         assert!(store_entity.read(cx).log_buffer.is_empty());
         assert!(store_entity.read(cx).rules.is_empty());
+        assert!(store_entity.read(cx).filtered_rule_indices.is_none());
         assert!(store_entity.read(cx).rule_providers.is_empty());
         assert!(store_entity.read(cx).connections_rows.is_empty());
     });

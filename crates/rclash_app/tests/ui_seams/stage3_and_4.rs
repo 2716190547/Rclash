@@ -126,6 +126,52 @@ impl CoreBackend for Stage34FakeBackend {
 }
 
 #[gpui::test]
+fn rule_filters_follow_the_latest_input_and_snapshot(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths {
+        config_dir: dir.path().join("cfg"),
+        data_dir: dir.path().join("data"),
+    };
+    let store = cx.new(|_| AppStore::new(Preferences::default(), paths));
+    let rule = |payload: &str| RuleEntry { payload: payload.into(), ..Default::default() };
+    let debounce = std::time::Duration::from_millis(rclash_backend::SEARCH_DEBOUNCE_MS);
+    store.update(cx, |s, cx| {
+        s.set_rules(vec![rule("one"), rule("two")], cx);
+        assert!(s.filtered_rule_indices.is_none());
+        s.set_rules_search("one".into(), cx);
+        s.set_rules_search("TWO".into(), cx);
+    });
+    cx.dispatcher.advance_clock(debounce);
+    cx.run_until_parked();
+    store.update(cx, |s, cx| {
+        assert_eq!(s.filtered_rule_indices.as_ref().unwrap().as_slice(), &[1]);
+        s.set_rules_search("one".into(), cx);
+        s.set_rules(vec![rule("two")], cx);
+    });
+    cx.dispatcher.advance_clock(debounce);
+    cx.run_until_parked();
+    store.update(cx, |s, cx| {
+        assert!(s.filtered_rule_indices.as_ref().unwrap().is_empty());
+        s.set_rules_search("two".into(), cx);
+        s.set_rules_search(" ".into(), cx);
+        assert!(s.filtered_rule_indices.is_none());
+    });
+    cx.dispatcher.advance_clock(debounce);
+    cx.run_until_parked();
+    store.update(cx, |s, cx| {
+        assert!(s.filtered_rule_indices.is_none());
+        s.set_rules_search("two".into(), cx);
+        s.trim_caches_for_lightweight_mode();
+    });
+    cx.dispatcher.advance_clock(debounce);
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(store.read(cx).filtered_rule_indices.is_none());
+        assert!(store.read(cx).rules_search.is_empty());
+    });
+}
+
+#[gpui::test]
 fn stage3_high_load_connections_rules_logs_and_custom_theme(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths {
@@ -238,7 +284,8 @@ fn stage3_high_load_connections_rules_logs_and_custom_theme(cx: &mut TestAppCont
     cx.update(|cx| {
         let store = store_entity.read(cx);
         assert_eq!(store.connections_tracker.active_count(), 1_000);
-        assert_eq!(store.filtered_rule_indices.len(), 20_000);
+        assert_eq!(store.rules.len(), 20_000);
+        assert!(store.filtered_rule_indices.is_none());
         assert_eq!(store.log_buffer.len(), 5_000);
         let redacted = store.redacted_visible_logs();
         assert!(!redacted.contains("secret_tok_"));

@@ -254,13 +254,14 @@ pub struct AppStore {
     connection_query: Option<Task<()>>,
     connection_revision: u64,
     pub rules: Arc<Vec<RuleEntry>>,
-    pub filtered_rule_indices: Arc<Vec<usize>>,
+    /// None means the virtual list can address the original rules directly.
+    pub filtered_rule_indices: Option<Arc<Vec<usize>>>,
     pub rules_search: String,
     pub rule_providers: Vec<RuleProvider>,
     pub refreshing_rule_providers: HashSet<String>,
     pub refreshing_rules: bool,
     pub rules_providers_expanded: bool,
-    pub rules_debounce_handle: Option<AbortOnDropHandle>,
+    rules_query: Option<Task<()>>,
     pub log_buffer: LogBuffer,
     pub log_level: LogLevel,
     pub log_search: String,
@@ -391,13 +392,13 @@ impl AppStore {
             connection_query: None,
             connection_revision: 0,
             rules: Arc::new(Vec::new()),
-            filtered_rule_indices: Arc::new(Vec::new()),
+            filtered_rule_indices: None,
             rules_search: String::new(),
             rule_providers: Vec::new(),
             refreshing_rule_providers: HashSet::new(),
             refreshing_rules: false,
             rules_providers_expanded: true,
-            rules_debounce_handle: None,
+            rules_query: None,
             log_buffer: LogBuffer::default(),
             log_level,
             log_search: String::new(),
@@ -616,7 +617,9 @@ impl AppStore {
     /// Releases transient UI-only buffers (connections, rules, logs, diff previews) when the window closes.
     pub fn trim_caches_for_lightweight_mode(&mut self) {
         self.connection_query = None;
-        self.rules_debounce_handle = None;
+        // The next window starts with a new, empty search input.
+        self.rules_search = String::new();
+        self.rules_query = None;
         self.refreshing_rules = false;
         self.refreshing_rule_providers.clear();
         self.last_diff_preview = None;
@@ -633,7 +636,7 @@ impl AppStore {
 
         self.rule_providers = Vec::new();
         self.rules = Arc::new(Vec::new());
-        self.filtered_rule_indices = Arc::new(Vec::new());
+        self.filtered_rule_indices = None;
 
         self.log_view.take();
         self.log_paused = false;
@@ -857,7 +860,7 @@ impl AppStore {
     pub fn reset_runtime_telemetry(&mut self) {
         self.telemetry_epoch = self.telemetry_epoch.wrapping_add(1);
         self.cancel_telemetry_tasks();
-        self.rules_debounce_handle = None;
+        self.rules_query = None;
         self.reload_running = false;
         self.reload_pending = false;
         self.version = None;
@@ -887,7 +890,7 @@ impl AppStore {
         self.testing_nodes = HashSet::new();
         self.refreshing_proxy_providers.clear();
         self.rules = Arc::new(Vec::new());
-        self.filtered_rule_indices = Arc::new(Vec::new());
+        self.filtered_rule_indices = None;
         self.rule_providers.clear();
         self.refreshing_rule_providers.clear();
         self.refreshing_rules = false;

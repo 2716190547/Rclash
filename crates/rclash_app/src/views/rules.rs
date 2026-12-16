@@ -25,9 +25,9 @@ pub fn render_rules(
     let rules = store.rules.clone();
     let indices = store.filtered_rule_indices.clone();
     let total_count = rules.len();
-    let matched_count = indices.len();
-    let providers = store.rule_providers.clone();
-    let refreshing = store.refreshing_rule_providers.clone();
+    let matched_count = indices.as_ref().map_or(total_count, |rows| rows.len());
+    let providers = &store.rule_providers;
+    let refreshing = &store.refreshing_rule_providers;
     let refreshing_rules = store.refreshing_rules;
     let providers_expanded = store.rules_providers_expanded;
     let reduce_motion = store.preferences.reduce_motion;
@@ -98,7 +98,10 @@ pub fn render_rules(
                 move |range: Range<usize>, _window, _cx| {
                     range
                         .filter_map(|row_ix| {
-                            let orig_ix = *indices.get(row_ix)?;
+                            let orig_ix = match &indices {
+                                Some(rows) => *rows.get(row_ix)?,
+                                None => row_ix,
+                            };
                             let rule = rules.get(orig_ix)?;
                             let (p_bg, p_fg) = if rule.proxy.eq_ignore_ascii_case("DIRECT") {
                                 (
@@ -221,7 +224,7 @@ pub fn render_rules(
                         .grid()
                         .grid_cols(prov_cols)
                         .gap(ui_rem(8.0))
-                        .children(providers.into_iter().map(|prov| {
+                        .children(providers.iter().map(|prov| {
                             let is_ref = refreshing.contains(&prov.name);
                             let p_name = prov.name.clone();
                             let s_c = store_entity.clone();
