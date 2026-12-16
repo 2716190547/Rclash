@@ -278,10 +278,21 @@ a {
 	flex-shrink: 0;
 }
 
-.rc-brand svg {
+.rc-brand::before {
+	content: '';
 	width: 26px;
 	height: 26px;
-	display: block;
+	background: url('../assets/logo-light.svg') center / contain no-repeat;
+}
+
+:root[data-theme='dark'] .rc-brand::before {
+	background-image: url('../assets/logo-dark.svg');
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme='light']) .rc-brand::before {
+		background-image: url('../assets/logo-dark.svg');
+	}
 }
 
 .rc-nav-links {
