@@ -1,15 +1,19 @@
 use super::*;
 
 impl AppStore {
-    pub fn ingest_log_batch(&mut self, batch: Vec<LogEntry>) {
+    /// Paused and filtered views still display the live buffer count.
+    pub fn ingest_log_batch(&mut self, batch: Vec<LogEntry>) -> bool {
+        let before = self.log_buffer.len();
+        let mut changed = !batch.is_empty() && !self.log_paused && self.log_view.get().is_none();
         for entry in batch {
-            self.append_log(entry);
+            changed |= self.append_log(entry);
         }
+        changed || before != self.log_buffer.len()
     }
 
-    fn append_log(&mut self, entry: LogEntry) {
+    fn append_log(&mut self, entry: LogEntry) -> bool {
         let view = if self.log_paused { None } else { self.log_view.get_mut() };
-        self.log_buffer.push_filtered(entry, view, self.log_level, &self.log_search);
+        self.log_buffer.push_filtered(entry, view, self.log_level, &self.log_search)
     }
 
     pub fn push_app_log(&mut self, level: LogLevel, message: impl Into<String>) {

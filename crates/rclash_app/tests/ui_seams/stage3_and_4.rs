@@ -172,6 +172,31 @@ fn rule_filters_follow_the_latest_input_and_snapshot(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn log_refresh_follows_visible_changes_and_live_count(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = cx.new(|_| AppStore::new(Preferences::default(), AppPaths {
+        config_dir: dir.path().join("cfg"),
+        data_dir: dir.path().join("data"),
+    }));
+    let log = |text: &str| LogEntry { level: LogLevel::Info, payload: text.into(), timestamp_secs: 0 };
+    store.update(cx, |s, cx| {
+        s.log_buffer = rclash_core::buffers::LogBuffer::new(2);
+        s.set_log_search("hit".into(), cx);
+        assert!(s.visible_logs().is_empty());
+        assert!(s.ingest_log_batch(vec![log("skip"), log("skip")]));
+        assert!(!s.ingest_log_batch(vec![log("skip")]));
+        assert!(s.ingest_log_batch(vec![log("hit"), log("skip")]));
+        assert!(s.ingest_log_batch(vec![log("skip")])); // evicts the only match
+        assert!(s.visible_logs().is_empty());
+        s.toggle_log_pause(cx);
+        assert!(!s.ingest_log_batch(vec![log("hit")]));
+        assert!(s.visible_logs().is_empty());
+        s.toggle_log_pause(cx);
+        assert_eq!(s.visible_logs().len(), 1);
+    });
+}
+
+#[gpui::test]
 fn stage3_high_load_connections_rules_logs_and_custom_theme(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths {

@@ -284,8 +284,9 @@ impl AppStore {
                 StreamKind::Logs(level), &bridge, cx,
                 move || batch_logs_stream(backend.subscribe_logs(level)),
                 |store, batch, cx| {
-                    store.ingest_log_batch(batch);
-                    cx.notify();
+                    if store.ingest_log_batch(batch) {
+                        cx.notify();
+                    }
                 },
             );
         }

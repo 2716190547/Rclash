@@ -93,18 +93,21 @@ impl LogBuffer {
         self.push_filtered(entry, None, LogLevel::Debug, "");
     }
 
+    /// Returns whether an existing filtered view gained or lost a row.
     pub fn push_filtered(
         &mut self,
         entry: LogEntry,
         mut view: Option<&mut Arc<VecDeque<Arc<LogEntry>>>>,
         level: LogLevel,
         query: &str,
-    ) {
+    ) -> bool {
+        let mut changed = false;
         if self.items.len() == self.capacity {
             let oldest = self.items.pop_front().unwrap();
             if let Some(rows) = view.as_deref_mut() {
                 if rows.front().is_some_and(|row| Arc::ptr_eq(row, &oldest)) {
                     Arc::make_mut(rows).pop_front();
+                    changed = true;
                 }
             }
         }
@@ -112,9 +115,11 @@ impl LogBuffer {
         if let Some(rows) = view {
             if matches_log(&entry, level, query) {
                 Arc::make_mut(rows).push_back(entry.clone());
+                changed = true;
             }
         }
         self.items.push_back(entry);
+        changed
     }
 
     pub fn len(&self) -> usize {
@@ -263,7 +268,8 @@ mod tests {
                 payload: payload.to_string(),
                 timestamp_secs: i as u64,
             };
-            logs.push_filtered(entry, Some(&mut view), LogLevel::Info, " HeL ");
+            let changed = logs.push_filtered(entry, Some(&mut view), LogLevel::Info, " HeL ");
+            assert_eq!(changed, matches!(i, 0 | 3 | 6));
             assert_eq!(*view, logs.filtered(LogLevel::Info, "hel"));
         }
         assert!(view.is_empty());
