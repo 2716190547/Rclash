@@ -627,55 +627,23 @@ impl AppStore {
         .detach();
     }
 
-    pub fn primary_outbound_group_name(&self) -> Option<String> {
-        match self.core_config.mode {
+    pub fn primary_outbound_group_name(&self) -> Option<&str> {
+        let groups = &self.proxies.groups;
+        let first_visible = || groups.iter().find(|g| !g.hidden);
+        let named = |name: &str| groups.iter().find(|g| g.name == name);
+        let group = match self.core_config.mode {
             RoutingMode::Direct => None,
-            RoutingMode::Global => self
-                .proxies
-                .groups
-                .iter()
-                .find(|g| g.name == "GLOBAL")
-                .or_else(|| self.proxies.groups.iter().find(|g| !g.hidden))
-                .map(|g| g.name.clone()),
-            RoutingMode::Rule => {
-                if let Some(match_target) = self
-                    .rules
-                    .iter()
-                    .find(|r| {
-                        r.rule_type.eq_ignore_ascii_case("Match")
-                            || r.rule_type.eq_ignore_ascii_case("Final")
-                    })
-                    .map(|r| r.proxy.as_str())
-                    .filter(|proxy| self.proxies.groups.iter().any(|g| g.name == *proxy))
-                {
-                    return Some(match_target.to_string());
-                }
-                if let Some(pinned) = self
-                    .preferences
-                    .pinned_proxy_groups
-                    .iter()
-                    .find(|pin| self.proxies.groups.iter().any(|g| &g.name == *pin))
-                {
-                    return Some(pinned.clone());
-                }
-                self.proxies
-                    .groups
-                    .iter()
-                    .find(|g| !g.hidden && g.is_selector() && g.name != "GLOBAL")
-                    .or_else(|| self.proxies.groups.iter().find(|g| !g.hidden))
-                    .map(|g| g.name.clone())
-            }
-        }
+            RoutingMode::Global => named("GLOBAL").or_else(first_visible),
+            RoutingMode::Rule => self.rules.catch_all_target().and_then(named)
+                .or_else(|| self.preferences.pinned_proxy_groups.iter().find_map(|pin| named(pin)))
+                .or_else(|| groups.iter().find(|g| !g.hidden && g.is_selector() && g.name != "GLOBAL"))
+                .or_else(first_visible),
+        };
+        group.map(|g| g.name.as_str())
     }
 
-    pub fn active_outbound_chain(&self) -> (Option<String>, Vec<String>, Option<u32>) {
-        let Some(group) = self.primary_outbound_group_name() else {
-            return (None, Vec::new(), None);
-        };
-        let resolved = self.proxies.resolve_proxy(&group);
-        let chain = resolved.chain().iter().map(|&name| name.to_owned()).collect();
-        let delay = resolved.delay;
-        (Some(group), chain, delay)
+    pub fn active_outbound(&self) -> Option<rclash_core::models::ResolvedProxy<'_>> {
+        Some(self.proxies.resolve_proxy(self.primary_outbound_group_name()?))
     }
 
     pub fn select_proxy_group(&mut self, group_name: String, cx: &mut Context<Self>) {
@@ -693,7 +661,7 @@ impl AppStore {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppPaths, AppStore, Arc, Preferences, ProxyGroup, ProxySortMode, RoutingMode};
+    use super::{AppPaths, AppStore, Arc, Preferences, ProxyGroup, ProxySortMode, RoutingMode, RuleEntry};
 
     fn store_with_selectors() -> AppStore {
         let dir = tempfile::tempdir().unwrap();
@@ -707,6 +675,24 @@ mod tests {
             ..Default::default()
         }).collect();
         store
+    }
+
+    #[test]
+    fn first_catch_all_tracks_rule_replacement_and_live_group_availability() {
+        let mut store = store_with_selectors();
+        store.core_config.mode = RoutingMode::Rule;
+        store.preferences.pinned_proxy_groups = vec!["GLOBAL".into()];
+        let rule = |kind: &str, proxy: &str| RuleEntry {
+            rule_type: kind.into(), proxy: proxy.into(), ..Default::default()
+        };
+        store.rules = Arc::new(vec![rule("domain", "A"), rule("fINal", "B"), rule("MATCH", "A")].into());
+        assert_eq!(store.primary_outbound_group_name(), Some("B"));
+        store.proxies.groups.remove(1);
+        assert_eq!(store.primary_outbound_group_name(), Some("GLOBAL"));
+        store.rules = Arc::new(vec![rule("match", "A")].into());
+        assert_eq!(store.primary_outbound_group_name(), Some("A"));
+        store.trim_caches_for_lightweight_mode();
+        assert_eq!(store.primary_outbound_group_name(), Some("GLOBAL"));
     }
 
     #[test]

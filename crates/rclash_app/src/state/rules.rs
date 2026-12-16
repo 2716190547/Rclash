@@ -1,9 +1,39 @@
 use super::*;
 use super::telemetry::SnapshotRefresh;
 
+/// Keep the catch-all index with its immutable rows, including when the table is reset.
+#[derive(Default)]
+pub struct RuleSnapshot {
+    rows: Box<[RuleEntry]>,
+    catch_all: Option<usize>,
+}
+
+impl From<Vec<RuleEntry>> for RuleSnapshot {
+    fn from(rows: Vec<RuleEntry>) -> Self {
+        let catch_all = rows.iter().position(|rule| {
+            rule.rule_type.eq_ignore_ascii_case("Match") || rule.rule_type.eq_ignore_ascii_case("Final")
+        });
+        Self { rows: rows.into_boxed_slice(), catch_all }
+    }
+}
+
+impl std::ops::Deref for RuleSnapshot {
+    type Target = [RuleEntry];
+
+    fn deref(&self) -> &Self::Target {
+        &self.rows
+    }
+}
+
+impl RuleSnapshot {
+    pub(super) fn catch_all_target(&self) -> Option<&str> {
+        Some(self.rows[self.catch_all?].proxy.as_str())
+    }
+}
+
 impl AppStore {
-    pub fn set_rules(&mut self, rules: Vec<RuleEntry>, cx: &mut Context<Self>) {
-        self.rules = Arc::new(rules);
+    pub fn set_rules(&mut self, rules: impl Into<RuleSnapshot>, cx: &mut Context<Self>) {
+        self.rules = Arc::new(rules.into());
         self.filter_rules(false, cx);
     }
 
@@ -23,7 +53,8 @@ impl AppStore {
         };
         let source = backend.clone();
         let request = bridge.spawn_cancellable(async move {
-            tokio::join!(source.get_rules(), source.get_rule_providers())
+            let (rules, providers) = tokio::join!(source.get_rules(), source.get_rule_providers());
+            (rules.map(RuleSnapshot::from), providers)
         });
         let task = cx.spawn(async move |this, cx| {
             let result = request.join().await;

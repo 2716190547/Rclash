@@ -6,6 +6,7 @@ mod subscriptions;
 mod profiles;
 mod logs;
 mod rules;
+pub use rules::RuleSnapshot;
 mod connections;
 mod telemetry;
 use futures::{future::Shared, FutureExt, StreamExt};
@@ -253,7 +254,7 @@ pub struct AppStore {
     pub selected_connection_id: Option<String>,
     connection_query: Option<Task<()>>,
     connection_revision: u64,
-    pub rules: Arc<Vec<RuleEntry>>,
+    pub rules: Arc<RuleSnapshot>,
     /// None means the virtual list can address the original rules directly.
     pub filtered_rule_indices: Option<Arc<Vec<usize>>>,
     pub rules_search: String,
@@ -391,7 +392,7 @@ impl AppStore {
             selected_connection_id: None,
             connection_query: None,
             connection_revision: 0,
-            rules: Arc::new(Vec::new()),
+            rules: Arc::default(),
             filtered_rule_indices: None,
             rules_search: String::new(),
             rule_providers: Vec::new(),
@@ -521,12 +522,14 @@ impl AppStore {
             .collect();
         let connected = matches!(self.health, EndpointHealth::Connected);
         let active_outbound = if connected {
-            let (_, chain, _) = self.active_outbound_chain();
-            match chain.as_slice() {
-                [] => None,
-                [single] => Some(single.clone()),
-                [first, .., last] => Some(format!("{first} → {last}")),
-            }
+            self.active_outbound().map(|resolved| {
+                let group = resolved.chain()[0];
+                if resolved.chain().len() == 1 {
+                    group.to_owned()
+                } else {
+                    format!("{group} → {}", resolved.leaf())
+                }
+            })
         } else {
             None
         };
@@ -635,7 +638,7 @@ impl AppStore {
         self.selected_connection_id = None;
 
         self.rule_providers = Vec::new();
-        self.rules = Arc::new(Vec::new());
+        self.rules = Arc::default();
         self.filtered_rule_indices = None;
 
         self.log_view.take();
@@ -888,7 +891,7 @@ impl AppStore {
         self.testing_groups = HashSet::new();
         self.streaming_testing_groups = HashSet::new();
         self.testing_nodes = HashSet::new();
-        self.rules = Arc::new(Vec::new());
+        self.rules = Arc::default();
         self.filtered_rule_indices = None;
         self.rule_providers.clear();
         for probe in &mut self.service_probes {
@@ -1290,12 +1293,7 @@ impl AppStore {
         cx.notify();
 
         let local_proxy = self.local_proxy_addr();
-        let target_node = self
-            .active_outbound_chain()
-            .1
-            .last()
-            .cloned()
-            .unwrap_or_else(|| "DIRECT".to_string());
+        let target_node = self.active_outbound().map_or("DIRECT", |resolved| resolved.leaf());
         let timeout_ms = self.preferences.delay_test_timeout_ms.clamp(1000, 8000);
         let epoch = self.telemetry_epoch;
 
@@ -1304,7 +1302,7 @@ impl AppStore {
             let tx_c = tx.clone();
             let backend_c = backend.clone();
             let local_proxy_c = local_proxy.clone();
-            let target_node_c = target_node.clone();
+            let target_node_c = target_node.to_owned();
             bridge.spawn(async move {
                 let status = if let Some(proxy_addr) = local_proxy_c.as_deref() {
                     match probe_url_via_proxy(url, proxy_addr, timeout_ms).await {

@@ -459,7 +459,7 @@ fn shell_store_navigation_and_window_close_stream_suspension(cx: &mut TestAppCon
                 payload: "example.com".into(),
                 proxy: "DIRECT".into(),
                 size: Some(0),
-            }]);
+            }].into());
             store.filtered_rule_indices = Some(Arc::new(vec![0]));
             store.rule_providers.push(RuleProvider::default());
         });

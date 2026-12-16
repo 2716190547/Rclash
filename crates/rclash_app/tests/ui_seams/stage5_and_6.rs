@@ -483,7 +483,7 @@ fn disconnect_and_stop_reset_all_runtime_telemetry_and_render_home(cx: &mut Test
             payload: Default::default(),
             proxy: "Proxy".into(),
             size: None,
-        }]);
+        }].into());
         store.filtered_rule_indices = Some(Arc::new(vec![0]));
         store.ingest_connections_snapshot(ConnectionSnapshot {
             download_total: 4096,
@@ -1178,25 +1178,20 @@ async fn outbound_chain_default_probes_single_node_test_and_motion_render(cx: &m
             s.service_probes.iter().map(|p| p.id).collect::<Vec<_>>(),
             vec!["google", "github", "youtube", "openai"]
         );
-        let (grp, chain, delay) = s.active_outbound_chain();
-        assert_eq!(grp.as_deref(), Some("Sanmao"));
-        assert_eq!(chain, vec!["Sanmao", "Auto", "LeafA"]);
-        assert_eq!(delay, Some(128));
+        let outbound = s.active_outbound().unwrap();
+        assert_eq!(outbound.chain(), ["Sanmao", "Auto", "LeafA"]);
+        assert_eq!(outbound.delay, Some(128));
+        assert_eq!(s.tray_snapshot().active_outbound.as_deref(), Some("Sanmao → LeafA"));
     });
 
     // Global & Direct routing modes
     cx.update(|cx| {
         store_entity.update(cx, |s, _| {
             s.core_config.mode = RoutingMode::Global;
-            let (grp, chain, _) = s.active_outbound_chain();
-            assert_eq!(grp.as_deref(), Some("GLOBAL"));
-            assert_eq!(chain, vec!["GLOBAL", "Sanmao", "Auto", "LeafA"]);
+            assert_eq!(s.active_outbound().unwrap().chain(), ["GLOBAL", "Sanmao", "Auto", "LeafA"]);
 
             s.core_config.mode = RoutingMode::Direct;
-            let (grp, chain, delay) = s.active_outbound_chain();
-            assert!(grp.is_none());
-            assert!(chain.is_empty());
-            assert!(delay.is_none());
+            assert!(s.active_outbound().is_none());
 
             s.core_config.mode = RoutingMode::Rule;
         });
