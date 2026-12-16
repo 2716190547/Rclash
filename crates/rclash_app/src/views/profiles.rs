@@ -277,14 +277,10 @@ fn render_managed_tab(
     cx: &App,
 ) -> AnyElement {
     let store = store_entity.read(cx);
-    let profiles = store.profile_index.profiles.clone();
-    let active_profile_id = store.profile_index.active_profile_id.clone();
-    let selected_profile_id = store.selected_profile_id.clone();
-    let global_overrides = store.profile_index.global_overrides.clone();
-    let selected_profile = selected_profile_id
-        .as_deref()
-        .and_then(|id| profiles.iter().find(|p| p.id == id))
-        .cloned();
+    let profiles = &store.profile_index.profiles;
+    let active_profile_id = store.profile_index.active_profile_id.as_deref();
+    let selected_profile_id = store.selected_profile_id.as_deref();
+    let selected_profile = selected_profile_id.and_then(|id| profiles.iter().find(|p| p.id == id));
     let editing_target = store.editing_target.clone();
     let editing_lang = store.editing_language;
     let show_diff = store.show_diff_preview;
@@ -480,9 +476,9 @@ fn render_managed_tab(
                             .child(i18n.profiles_no_profiles),
                     )
                 })
-                .children(profiles.into_iter().map(|prof| {
-                    let is_active = active_profile_id.as_deref() == Some(&prof.id);
-                    let is_sel = selected_profile_id.as_deref() == Some(&prof.id);
+                .children(profiles.iter().map(|prof| {
+                    let is_active = active_profile_id == Some(prof.id.as_str());
+                    let is_sel = selected_profile_id == Some(prof.id.as_str());
                     let pid_sel = prof.id.clone();
                     let pid_act = prof.id.clone();
                     let pid_ref = prof.id.clone();
@@ -662,7 +658,7 @@ fn render_managed_tab(
                 store_entity,
                 true,
                 i18n.profiles_global_overrides,
-                &global_overrides,
+                &store.profile_index.global_overrides,
                 &editing_target,
                 None,
                 reduce_motion,

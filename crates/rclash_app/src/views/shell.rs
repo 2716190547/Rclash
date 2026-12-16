@@ -51,7 +51,7 @@ pub struct ShellView {
     pub rules_search: Entity<InputState>,
     pub logs_search: Entity<InputState>,
     pub connections_table: Entity<TableState<ConnectionsTableDelegate>>,
-    pub profiles_inputs: ProfilesInputs,
+    profiles_inputs: Option<ProfilesInputs>,
     pub settings_inputs: SettingsInputs,
     pub command_state: Entity<CommandState>,
     pub sidebar_spring: FolderSpring,
@@ -98,7 +98,6 @@ impl ShellView {
                 .multi_sort(true)
                 .row_selectable(true)
         });
-        let profiles_inputs = ProfilesInputs::new(i18n, window, cx);
         let command_state = cx.new(|cx| CommandState::new(window, cx));
 
         let sub = cx.observe(&store, |_this, _store, cx| {
@@ -143,7 +142,7 @@ impl ShellView {
             rules_search,
             logs_search,
             connections_table,
-            profiles_inputs,
+            profiles_inputs: None,
             settings_inputs,
             command_state,
             sidebar_spring,
@@ -482,7 +481,9 @@ impl Render for ShellView {
             ] {
                 input.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
             }
-            self.profiles_inputs.sync_placeholders(i18n, window, cx);
+            if let Some(inputs) = &self.profiles_inputs {
+                inputs.sync_placeholders(i18n, window, cx);
+            }
             self.synced_locale = locale;
         }
 
@@ -566,7 +567,7 @@ impl Render for ShellView {
             }
             NavPage::Profiles => render_profiles(
                 &self.store,
-                &self.profiles_inputs,
+                self.profiles_inputs.get_or_insert_with(|| ProfilesInputs::new(i18n, window, cx)),
                 content_w,
                 &theme,
                 i18n,
