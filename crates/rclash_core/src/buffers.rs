@@ -1,3 +1,4 @@
+use crate::formatting::contains_ignore_ascii_case;
 use crate::models::{LogEntry, LogLevel, TrafficSample};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -139,9 +140,7 @@ impl LogBuffer {
 }
 
 pub fn matches_log(entry: &LogEntry, level: LogLevel, query: &str) -> bool {
-    let query = query.trim().as_bytes();
-    entry.level <= level && (query.is_empty() || entry.payload.as_bytes()
-        .windows(query.len()).any(|part| part.eq_ignore_ascii_case(query)))
+    entry.level <= level && contains_ignore_ascii_case(&entry.payload, query.trim())
 }
 
 /// Redacts bearer tokens, URL query secrets, basic-auth URLs, and password fields before logging or copying.

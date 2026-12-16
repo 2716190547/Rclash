@@ -48,7 +48,7 @@ pub fn render_proxies(
         .unwrap_or(0);
     let active_group = groups[active_group_idx];
 
-    let query = search_input.read(cx).value().to_ascii_lowercase();
+    let query = search_input.read(cx).value();
     let hide_unavailable = store.preferences.hide_unavailable_proxies;
     let sort_mode = store.preferences.proxy_sort_mode;
     let view_mode = store.preferences.proxy_view_mode;

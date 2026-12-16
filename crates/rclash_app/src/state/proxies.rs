@@ -1,4 +1,5 @@
 use super::*;
+use rclash_core::formatting::contains_ignore_ascii_case;
 
 pub(super) struct ProxyList {
     group: String,
@@ -67,7 +68,7 @@ impl AppStore {
             return None;
         }
         if let Some(list) = cache.as_ref() {
-            if list.group == group.name && list.query == query
+            if list.group == group.name && list.query.eq_ignore_ascii_case(query)
                 && list.sort == sort && list.hide_unavailable == hide_unavailable
             {
                 return Some(list.indices.clone());
@@ -75,7 +76,7 @@ impl AppStore {
         }
 
         let mut indices: Vec<_> = group.all.iter().enumerate()
-            .filter(|(_, name)| query.is_empty() || name.to_ascii_lowercase().contains(query))
+            .filter(|(_, name)| contains_ignore_ascii_case(name, query))
             .filter(|(_, name)| {
                 !hide_unavailable
                     || self.proxies.nodes.get(name.as_str()).is_none_or(|n| n.alive)
@@ -768,7 +769,7 @@ mod tests {
         let names = list(&store, "ny").unwrap();
         assert_eq!(&*names, &[1, 0]);
         store.refresh_group_delays();
-        assert!(Arc::ptr_eq(&names, &list(&store, "ny").unwrap()));
+        assert!(Arc::ptr_eq(&names, &list(&store, "NY").unwrap()));
         store.preferences.proxy_sort_mode = ProxySortMode::DelayAsc;
         assert_eq!(&*list(&store, "ny").unwrap(), &[0, 1]);
         store.proxies.nodes.insert("NY-A".into(), ProxyNode {

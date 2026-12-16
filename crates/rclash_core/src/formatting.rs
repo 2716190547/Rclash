@@ -102,6 +102,12 @@ pub fn split_speed_parts(bps: u64) -> (String, &'static str) {
     (val, speed_unit)
 }
 
+/// Case-insensitive for ASCII, exact for other UTF-8 bytes. Callers decide how to trim.
+pub fn contains_ignore_ascii_case(text: &str, query: &str) -> bool {
+    query.is_empty() || text.as_bytes().windows(query.len())
+        .any(|part| part.eq_ignore_ascii_case(query.as_bytes()))
+}
+
 /// Returns true if a proxy entry name is an airport subscription metadata pseudo-node
 /// (e.g., remaining traffic, expiration date, reset countdown, or website notice).
 pub fn is_info_pseudo_node(name: &str) -> bool {

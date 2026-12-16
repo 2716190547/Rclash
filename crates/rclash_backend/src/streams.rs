@@ -1,4 +1,5 @@
 use futures::stream::{self, BoxStream, StreamExt};
+use rclash_core::formatting::contains_ignore_ascii_case;
 use rclash_core::models::{
     ConnectionRecord, ConnectionRow, ConnectionSnapshot, ConnectionSortColumn, ConnectionStatusFilter, LogEntry,
     RuleEntry, SortDirection,
@@ -144,8 +145,7 @@ pub fn filter_and_sort_rows(
     sort: &[(ConnectionSortColumn, SortDirection)],
 ) -> Vec<Arc<ConnectionRow>> {
     let query = query.trim();
-    let matches = |text: &str| text.as_bytes().windows(query.len())
-        .any(|part| part.eq_ignore_ascii_case(query.as_bytes()));
+    let matches = |text: &str| contains_ignore_ascii_case(text, query);
     if !query.is_empty() {
         rows.retain(|row| {
             let record = &row.record;
@@ -277,7 +277,7 @@ pub fn batch_logs_stream(
 
 /// Fast background-safe index filter for 100k-scale rule tables without cloning `RuleEntry`s.
 pub fn filter_rules_indices(rules: &[RuleEntry], query: &str) -> Vec<usize> {
-    let q = query.trim().to_ascii_lowercase();
+    let q = query.trim();
     if q.is_empty() {
         return (0..rules.len()).collect();
     }
@@ -285,9 +285,9 @@ pub fn filter_rules_indices(rules: &[RuleEntry], query: &str) -> Vec<usize> {
         .iter()
         .enumerate()
         .filter(|(_, r)| {
-            r.rule_type.to_ascii_lowercase().contains(&q)
-                || r.payload.to_ascii_lowercase().contains(&q)
-                || r.proxy.to_ascii_lowercase().contains(&q)
+            contains_ignore_ascii_case(&r.rule_type, q)
+                || contains_ignore_ascii_case(&r.payload, q)
+                || contains_ignore_ascii_case(&r.proxy, q)
         })
         .map(|(idx, _)| idx)
         .collect()
@@ -296,6 +296,20 @@ pub fn filter_rules_indices(rules: &[RuleEntry], query: &str) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rule_search_matches_fields_in_original_order_without_folding_non_ascii() {
+        let rules = [
+            RuleEntry { rule_type: "DOMAIN".into(), ..Default::default() },
+            RuleEntry { payload: "sub.domain.例子".into(), ..Default::default() },
+            RuleEntry { proxy: "节点-Domain-Ä".into(), ..Default::default() },
+        ];
+        assert_eq!(filter_rules_indices(&rules, " DoMaIn "), [0, 1, 2]);
+        assert_eq!(filter_rules_indices(&rules, "节点-d"), [2]);
+        assert_eq!(filter_rules_indices(&rules, "例子"), [1]);
+        assert!(filter_rules_indices(&rules, "ä").is_empty());
+        assert_eq!(filter_rules_indices(&rules, " "), [0, 1, 2]);
+    }
 
     #[test]
     fn filtered_rows_share_records_and_preserve_previous_state_on_close() {
