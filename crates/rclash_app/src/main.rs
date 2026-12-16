@@ -32,6 +32,10 @@ fn main() {
                 std::process::exit(1);
             }
         };
+        if report.imported_profiles.is_empty() {
+            eprintln!("No new profiles imported ({} skipped)", report.warnings.len());
+            return;
+        }
         let mut prefs = Preferences::load_or_default(&paths.preferences_file());
         report.imported_settings.apply_to(&mut prefs, had_profiles);
         prefs.managed_mode_enabled = true;

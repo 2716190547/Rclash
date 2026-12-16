@@ -269,6 +269,8 @@ pub struct AppStore {
     pub last_pipeline_outcome: Option<PipelineOutcome>,
     pub last_diff_preview: Option<DiffPreview>,
     pub diff_revision: u64,
+    pub import_sources: Vec<(&'static str, std::path::PathBuf)>,
+    pub importing_profiles: bool,
     pub last_import_report: Option<ImportReport>,
     // Stage 5 & 6: Managed Core, GeoDB, Subscriptions, System Proxy & Dual-Track TUN
     pub sysproxy_enabled: bool,
@@ -330,11 +332,6 @@ impl AppStore {
         let selected_profile_id = profile_index
             .active_profile_or_first()
             .map(|profile| profile.id.clone());
-        let profiles_tab = if profile_index.profiles.is_empty() {
-            ProfilesTab::Endpoints
-        } else {
-            ProfilesTab::Managed
-        };
         let geodb_statuses = GeoDbManager::new(paths.clone()).statuses();
         let mut core_config = CoreConfig::default();
         core_config.mode = initial_routing_mode;
@@ -399,11 +396,16 @@ impl AppStore {
             editing_language: "yaml",
             editing_content: String::new(),
             editing_revision: 0,
-            profiles_tab,
+            profiles_tab: ProfilesTab::Managed,
             show_diff_preview: false,
             last_pipeline_outcome: None,
             last_diff_preview: None,
             diff_revision: 0,
+            import_sources: [
+                ("Clash Verge", ClashVergeImporter::detect_source_dir()),
+                ("FlClash", rclash_backend::importer::detect_flclash_dir()),
+            ].into_iter().filter_map(|(name, dir)| dir.map(|path| (name, path))).collect(),
+            importing_profiles: false,
             last_import_report: None,
             sysproxy_enabled: false,
             sysproxy_recovery_notice: None,
@@ -1866,6 +1868,9 @@ impl AppStore {
     }
 
     pub fn update_geodb(&mut self, cx: &mut Context<Self>) {
+        if self.importing_profiles {
+            return;
+        }
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
             return;
         };

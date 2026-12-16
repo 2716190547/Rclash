@@ -45,15 +45,22 @@ Rclash follows your system language by default. Choose any of the 12 languages u
 
 Bring a subscription URL or Clash YAML configuration. Rclash does not supply proxy nodes.
 
-1. Open **Profiles → Profiles & Overrides**. Add a subscription or import a local profile. Confirm that the profile is marked **Active**.
+1. On first use, click **Import from Clash Verge** or **Import from FlClash** on Home if detected. You can also add a subscription or create a local profile under **Profiles → Profiles & Overrides**.
 2. Click **Start Managed Core**. Once Home shows **Connected**, open **Proxies**, test latency, and select a node.
 3. On Home, select **Rule** mode and enable **System Proxy**. Visit a page in a browser that uses the system proxy. Search for its domain in **Connections** to verify the route.
+
+**Portable installation or missing import button?** Under **Profiles → Profiles & Overrides**, click **Choose folder…** and select the Clash Verge folder containing `profiles.yaml` or the FlClash folder containing `database.sqlite` and `profiles/`. Import starts when you select the folder.
+
+Rclash copies subscriptions and local YAML files while the other client keeps running. On first import, Rclash selects the source’s active profile when available. Later imports preserve the current selection. The import report lists skipped items. Importing leaves the running core, system proxy and TUN untouched.
+
+- **Clash Verge / Rev** also imports Merge, JavaScript and rule overrides. If both versions are installed, automatic discovery prefers Rev. Choose the older folder manually to import from it.
+- **FlClash** imports standard subscription URLs and local profiles. Custom profiles, encrypted subscriptions, extra scripts and app-specific rules are skipped.
 
 **Already running a core?** Add its HTTP or HTTPS controller under **Profiles → Core Endpoints**. Releases ship with [Concord 0b9ec3d](https://github.com/concord-net/concord/tree/0b9ec3d6200428f03647bda4de7a534878021aa7). Use Settings to download Mihomo, meow-rs, or clash-rs, or select a local executable. Supply any GeoDB files required by your routing rules separately.
 
 ## Everyday use
 
-- **Manage profiles** — Import from Clash Verge Rev. Apply YAML merges and JavaScript overrides globally or per profile, and preview the diff before applying changes.
+- **Manage profiles** — Import from Clash Verge, Clash Verge Rev or FlClash. Apply YAML merges and JavaScript overrides globally or per profile, and preview the diff before applying changes.
 - **Switch routes** — Pin groups, test one node or a whole group, then check the outbound IP and service availability on Home.
 - **Inspect connections** — Search by domain and compare matched rules, proxy chains, and live transfer rates. Pause and filter logs for more detail.
 

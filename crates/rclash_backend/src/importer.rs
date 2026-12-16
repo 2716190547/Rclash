@@ -1,7 +1,11 @@
-use crate::storage::{copy_file_secure, sanitize_slug, unix_timestamp_str, ProfileStore};
-use rclash_core::config::{AppPaths, Preferences, DEFAULT_MIXED_PORT};
+mod flclash;
+
+pub use flclash::detect_flclash_dir;
+
+use crate::storage::{copy_file_secure, override_ext, unique_id, unix_timestamp_str, ProfileStore};
+use rclash_core::config::{migrate_profiles_toml, AppPaths, Preferences, ProfileIndex, DEFAULT_MIXED_PORT};
 use rclash_core::models::{
-    LogLevel, Override, OverrideKind, SubscriptionUserinfo,
+    LogLevel, Override, OverrideKind, ProfileKind, SubscriptionUserinfo,
 };
 use rclash_core::CoreError;
 use serde::Deserialize;
@@ -61,28 +65,27 @@ pub struct ImportReport {
 }
 
 #[derive(Debug, Deserialize, Default)]
-struct VergeProfilesYaml {
+struct SourceProfiles {
     current: Option<String>,
+    chain: Option<Vec<String>>,
     #[serde(default)]
-    chain: Vec<String>,
-    #[serde(default)]
-    items: Vec<VergeProfileItem>,
+    items: Vec<SourceItem>,
 }
 
 #[derive(Debug, Deserialize, Default)]
-struct VergeProfileItem {
+struct SourceItem {
     uid: Option<String>,
     #[serde(rename = "type")]
     item_type: Option<String>,
     name: Option<String>,
     file: Option<String>,
     url: Option<String>,
-    extra: Option<VergeExtra>,
-    option: Option<VergeOption>,
+    extra: Option<SourceExtra>,
+    option: Option<SourceOptions>,
 }
 
 #[derive(Debug, Deserialize, Default)]
-struct VergeExtra {
+struct SourceExtra {
     upload: Option<u64>,
     download: Option<u64>,
     total: Option<u64>,
@@ -90,24 +93,34 @@ struct VergeExtra {
 }
 
 #[derive(Debug, Deserialize, Default)]
-struct VergeOption {
+struct SourceOptions {
     update_interval: Option<u64>,
     user_agent: Option<String>,
     merge: Option<String>,
     script: Option<String>,
+    rules: Option<String>,
+    proxies: Option<String>,
+    groups: Option<String>,
 }
 
-/// Returns standard Clash Verge Rev data directories for the current OS.
+/// Standard locations for Clash Verge Rev and the original Clash Verge.
 pub fn default_clash_verge_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(data_dir) = dirs::data_dir() {
-        dirs.push(data_dir.join("io.github.clash-verge-rev.clash-verge-rev"));
-        dirs.push(data_dir.join("clash-verge"));
+    for name in [
+        "io.github.clash-verge-rev.clash-verge-rev",
+        "clash-verge",
+    ] {
+        for base in [dirs::data_dir(), dirs::config_dir()].into_iter().flatten() {
+            let path = base.join(name);
+            if !dirs.contains(&path) {
+                dirs.push(path);
+            }
+        }
     }
-    if let Some(cfg_dir) = dirs::config_dir() {
-        let p = cfg_dir.join("io.github.clash-verge-rev.clash-verge-rev");
-        if !dirs.contains(&p) {
-            dirs.push(p);
+    if let Some(home) = dirs::home_dir() {
+        let legacy = home.join(".config/clash-verge");
+        if !dirs.contains(&legacy) {
+            dirs.push(legacy);
         }
     }
     dirs
@@ -124,234 +137,251 @@ impl ClashVergeImporter {
     }
 
     pub fn import_from_dir(source_dir: &Path, target_paths: &AppPaths) -> Result<ImportReport, CoreError> {
-        if !source_dir.is_dir() {
-            return Err(CoreError::Import(format!(
-                "Clash Verge directory does not exist: {}",
-                source_dir.display()
-            )));
-        }
-
-        let store = ProfileStore::new(target_paths.clone());
-        store.ensure_layout()?;
-
-        let profiles_yaml_path = source_dir.join("profiles.yaml");
-        if !profiles_yaml_path.is_file() {
-            return Err(CoreError::Import(format!(
-                "missing profiles.yaml in {}",
-                source_dir.display()
-            )));
-        }
-
-        let raw_profiles = fs::read_to_string(&profiles_yaml_path)?;
-        let verge_profiles: VergeProfilesYaml = serde_yaml_ng::from_str(&raw_profiles)
-            .map_err(|e| CoreError::Import(format!("failed to parse profiles.yaml: {e}")))?;
-
-        let mut index = store.load_index();
-        let mut report = ImportReport {
-            source_dir: source_dir.to_path_buf(),
-            imported_profiles: Vec::new(),
-            imported_overrides: Vec::new(),
-            imported_geodb: Vec::new(),
-            active_profile_id: None,
-            imported_settings: ImportedCoreSettings::default(),
-            skipped_items: Vec::new(),
-            warnings: Vec::new(),
-        };
-
-        let profiles_sub = source_dir.join("profiles");
-        let item_by_uid: HashMap<String, &VergeProfileItem> = verge_profiles
-            .items
-            .iter()
-            .filter_map(|it| it.uid.as_ref().map(|u| (u.clone(), it)))
-            .collect();
-        let mut imported_override_by_uid: HashMap<String, Override> = HashMap::new();
-        let mut uid_to_rclash_profile_id: HashMap<String, String> = HashMap::new();
-
-        // 1. Import override items (merge / script / rules / proxies / groups)
-        for item in &verge_profiles.items {
-            let kind_str = item.item_type.as_deref().unwrap_or("");
-            let uid = item.uid.clone().unwrap_or_default();
-            let name = item
-                .name
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(uid.as_str())
-                .to_string();
-            let Some(file_rel) = item.file.as_deref() else {
-                continue;
-            };
-            let src_file = resolve_safe_child(&profiles_sub, file_rel).or_else(|| resolve_safe_child(source_dir, file_rel));
-            let Some(src_file) = src_file else {
-                if matches!(kind_str, "merge" | "script" | "rules" | "proxies" | "groups") {
-                    report.warnings.push(format!("missing override file for {name}: {file_rel}"));
-                }
-                continue;
-            };
-
-            let imported_ov = match kind_str {
-                "merge" => {
-                    let content = fs::read_to_string(&src_file)?;
-                    Some(create_imported_override(
-                        &store,
-                        &uid,
-                        &name,
-                        OverrideKind::YamlMerge,
-                        &content,
-                    )?)
-                }
-                "script" => {
-                    let content = fs::read_to_string(&src_file)?;
-                    Some(create_imported_override(
-                        &store,
-                        &uid,
-                        &name,
-                        OverrideKind::JsScript,
-                        &content,
-                    )?)
-                }
-                "rules" | "proxies" | "groups" => {
-                    let raw = fs::read_to_string(&src_file)?;
-                    let converted = convert_chain_list_to_merge(kind_str, &raw)?;
-                    Some(create_imported_override(
-                        &store,
-                        &uid,
-                        &name,
-                        OverrideKind::YamlMerge,
-                        &converted,
-                    )?)
-                }
-                _ => None,
-            };
-
-            if let Some(ov) = imported_ov {
-                report.imported_overrides.push(ov.name.clone());
-                imported_override_by_uid.insert(uid, ov);
-            }
-        }
-
-        // Attach built-in Clash Verge global overrides (Merge, Script) then declared chain overrides
-        for uid in ["Merge", "Script"]
-            .into_iter()
-            .chain(verge_profiles.chain.iter().map(String::as_str))
-        {
-            if let Some(ov) = imported_override_by_uid.get(uid) {
-                if !index.global_overrides.iter().any(|o| o.id == ov.id) {
-                    index.global_overrides.push(ov.clone());
-                }
-            }
-        }
-
-        // 2. Import remote & local profiles
-        for item in &verge_profiles.items {
-            let kind_str = item.item_type.as_deref().unwrap_or("");
-            if !matches!(kind_str, "remote" | "local") {
-                continue;
-            }
-            let uid = item.uid.clone().unwrap_or_else(|| "profile".into());
-            let name = item.name.clone().unwrap_or_else(|| uid.clone());
-            let file_rel = item
-                .file
-                .clone()
-                .unwrap_or_else(|| format!("{uid}.yaml"));
-            let Some(src_file) = resolve_safe_child(&profiles_sub, &file_rel)
-                .or_else(|| resolve_safe_child(source_dir, &file_rel))
-            else {
-                report.warnings.push(format!("missing profile file for {name}: {file_rel}"));
-                continue;
-            };
-            let yaml_content = fs::read_to_string(&src_file)?;
-
-            let mut profile_overrides = Vec::new();
-            if let Some(opt) = &item.option {
-                for ov_uid in opt.merge.iter().chain(opt.script.iter()) {
-                    if let Some(ov) = imported_override_by_uid.get(ov_uid) {
-                        profile_overrides.push(ov.clone());
-                    } else if let Some(ov_item) = item_by_uid.get(ov_uid) {
-                        report.warnings.push(format!(
-                            "referenced override {} for profile {} was not imported",
-                            ov_item.name.as_deref().unwrap_or(ov_uid),
-                            name
-                        ));
-                    }
-                }
-            }
-
-            let mut prof = if kind_str == "remote" {
-                let userinfo = item.extra.as_ref().map(|ex| SubscriptionUserinfo {
-                    upload: ex.upload.unwrap_or(0),
-                    download: ex.download.unwrap_or(0),
-                    total: ex.total.unwrap_or(0),
-                    expire: ex.expire,
-                });
-                store.create_subscription_profile(
-                    &mut index,
-                    name.clone(),
-                    item.url.clone().unwrap_or_default(),
-                    &yaml_content,
-                    userinfo,
-                    item.option.as_ref().and_then(|o| o.update_interval),
-                    item.option.as_ref().and_then(|o| o.user_agent.clone()),
-                )?
-            } else {
-                store.create_local_profile(&mut index, name.clone(), &yaml_content)?
-            };
-
-            if !profile_overrides.is_empty() {
-                if let Some(stored) = index.profiles.iter_mut().find(|p| p.id == prof.id) {
-                    stored.overrides = profile_overrides.clone();
-                }
-                prof.overrides = profile_overrides;
-            }
-
-            uid_to_rclash_profile_id.insert(uid, prof.id.clone());
-            report.imported_profiles.push(name);
-        }
-
-        if let Some(cur_uid) = &verge_profiles.current {
-            if let Some(mapped_id) = uid_to_rclash_profile_id.get(cur_uid) {
-                index.active_profile_id = Some(mapped_id.clone());
-                report.active_profile_id = Some(mapped_id.clone());
-            }
-        } else {
-            report.active_profile_id = index.active_profile_id.clone();
-        }
-
-        // 3. Parse verge.yaml & clash.yaml (core settings + skipped features report)
-        let verge_yaml_path = source_dir.join("verge.yaml");
-        if verge_yaml_path.is_file() {
-            let raw = fs::read_to_string(&verge_yaml_path)?;
-            if let Ok(doc) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&raw) {
-                parse_verge_settings(&doc, &mut report);
-            }
-        }
-        let clash_yaml_path = source_dir.join("clash.yaml");
-        let clash_settings_path = if clash_yaml_path.is_file() {
-            Some(clash_yaml_path)
-        } else {
-            let config_yaml_path = source_dir.join("config.yaml");
-            config_yaml_path.is_file().then_some(config_yaml_path)
-        };
-        if let Some(settings_path) = clash_settings_path {
-            let raw = fs::read_to_string(&settings_path)?;
-            if let Ok(doc) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&raw) {
-                parse_clash_settings(&doc, &mut report.imported_settings);
-            }
-        }
-
-        // 4. Copy GeoDB files read-only into Rclash geodb_dir
-        for geodb_name in ["Country.mmdb", "geoip.dat", "geosite.dat", "ASN.mmdb"] {
-            let src = source_dir.join(geodb_name);
-            if src.is_file() {
-                let dst = target_paths.geodb_dir().join(geodb_name);
-                copy_file_secure(&src, &dst)?;
-                report.imported_geodb.push(geodb_name.to_string());
-            }
-        }
-
-        store.save_index(&index)?;
-        Ok(report)
+        let source = read_verge_profiles(source_dir)?;
+        import_source(source_dir, target_paths, source, true).map(|(report, _)| report)
     }
+}
+
+fn read_verge_profiles(dir: &Path) -> Result<SourceProfiles, CoreError> {
+    let raw = fs::read_to_string(dir.join("profiles.yaml"))?;
+    serde_yaml_ng::from_str(&raw)
+        .map_err(|e| CoreError::Import(format!("failed to parse profiles.yaml: {e}")))
+}
+
+pub fn import_profiles(
+    dir: &Path,
+    target: &AppPaths,
+) -> Result<(ImportReport, ProfileIndex), CoreError> {
+    let verge = dir.join("profiles.yaml").is_file();
+    let source = if verge {
+        read_verge_profiles(dir)?
+    } else {
+        flclash::read_profiles(dir)?
+    };
+    import_source(dir, target, source, verge)
+}
+
+fn import_source(
+    source_dir: &Path,
+    target_paths: &AppPaths,
+    source: SourceProfiles,
+    verge: bool,
+) -> Result<(ImportReport, ProfileIndex), CoreError> {
+    let store = ProfileStore::new(target_paths.clone());
+    store.ensure_layout()?;
+    let mut index = match fs::read_to_string(target_paths.profiles_file()) {
+        Ok(raw) => migrate_profiles_toml(&raw)?,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Default::default(),
+        Err(err) => return Err(err.into()),
+    };
+    let first_import = index.profiles.is_empty();
+    let mut report = ImportReport {
+        source_dir: source_dir.to_path_buf(),
+        imported_profiles: Vec::new(),
+        imported_overrides: Vec::new(),
+        imported_geodb: Vec::new(),
+        active_profile_id: None,
+        imported_settings: ImportedCoreSettings::default(),
+        skipped_items: Vec::new(),
+        warnings: Vec::new(),
+    };
+
+    let profile_path = |file: &str| {
+        resolve_safe_child(source_dir, &format!("profiles/{file}"))
+            .or_else(|| resolve_safe_child(source_dir, file))
+    };
+    let item_by_uid: HashMap<String, &SourceItem> = source
+        .items
+        .iter()
+        .filter_map(|it| it.uid.as_ref().map(|u| (u.clone(), it)))
+        .collect();
+    let mut imported_override_by_uid: HashMap<String, Override> = HashMap::new();
+    // Resolve the profiles before writing any overrides, settings or GeoDB files.
+    let mut pending = Vec::new();
+    for item in &source.items {
+        let remote = match item.item_type.as_deref() {
+            Some("remote") => item.url.as_deref().is_some_and(|url| !url.trim().is_empty()),
+            Some("local") => false,
+            Some("unsupported") => {
+                let name = item.name.as_deref().unwrap_or_default();
+                report.warnings.push(format!("FlClash custom/encrypted profile: {name}"));
+                continue;
+            }
+            _ => continue,
+        };
+        let uid = item.uid.as_deref().unwrap_or("profile");
+        let name = item.name.as_deref().unwrap_or(uid);
+        let file = item.file.clone().unwrap_or_else(|| format!("{uid}.yaml"));
+        let Some(path) = profile_path(&file) else {
+            report.warnings.push(format!("missing profile file for {name}: {file}"));
+            continue;
+        };
+        let yaml = fs::read_to_string(path)?;
+        if yaml.trim().is_empty() {
+            report.warnings.push(format!("empty profile: {name}"));
+            continue;
+        }
+        if serde_yaml_ng::from_str::<serde_yaml_ng::Mapping>(&yaml).is_err() {
+            report.warnings.push(format!("invalid YAML: {name}"));
+            continue;
+        }
+        let duplicate = index.profiles.iter().any(|profile| match &profile.kind {
+            ProfileKind::Subscription { url, .. } => {
+                remote && !url.is_empty() && item.url.as_ref() == Some(url) && profile.name == name
+            }
+            ProfileKind::Local { .. } => {
+                !remote && profile.name == name
+                    && store.read_profile_yaml(profile).is_ok_and(|text| text == yaml)
+            }
+        });
+        if duplicate {
+            report.warnings.push(format!("already imported: {name}"));
+            continue;
+        }
+        pending.push((item, name.to_owned(), remote, yaml));
+    }
+    if pending.is_empty() {
+        if report.warnings.is_empty() {
+            return Err(CoreError::Import("No local or remote profiles found".into()));
+        }
+        report.active_profile_id = index.active_profile_id.clone();
+        return Ok((report, index));
+    }
+
+    // 1. Import override items (merge / script / rules / proxies / groups)
+    for item in &source.items {
+        let kind_str = item.item_type.as_deref().unwrap_or("");
+        let kind = match kind_str {
+            "merge" | "rules" | "proxies" | "groups" => OverrideKind::YamlMerge,
+            "script" => OverrideKind::JsScript,
+            _ => continue,
+        };
+        let Some(uid) = item.uid.as_deref() else { continue };
+        let name = item.name.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(uid);
+        let Some(path) = item.file.as_deref().and_then(profile_path) else {
+            report.warnings.push(format!("missing override file: {name}"));
+            continue;
+        };
+        let mut content = fs::read_to_string(path)?;
+        if matches!(kind_str, "rules" | "proxies" | "groups") {
+            content = convert_chain_list_to_merge(kind_str, &content)?;
+        }
+        let ov = create_imported_override(&store, uid, name, kind, &content)?;
+        report.imported_overrides.push(ov.name.clone());
+        imported_override_by_uid.insert(uid.to_owned(), ov);
+    }
+
+    // On later imports scope the incoming chain to new profiles only.
+    let mut chain = Vec::new();
+    for uid in ["Merge", "Script"]
+        .into_iter()
+        .chain(source.chain.iter().flatten().map(String::as_str))
+    {
+        if let Some(ov) = imported_override_by_uid.get(uid) {
+            if !index.global_overrides.iter().chain(&chain).any(|o| o.id == ov.id) {
+                chain.push(ov.clone());
+            }
+        }
+    }
+    if first_import {
+        index.global_overrides.append(&mut chain);
+    }
+
+    // 2. Import remote & local profiles
+    for (item, name, remote, yaml_content) in pending {
+        let mut profile_overrides = chain.clone();
+        if let Some(opt) = &item.option {
+            for ov_uid in [&opt.merge, &opt.script, &opt.rules, &opt.proxies, &opt.groups]
+                .into_iter().flatten()
+            {
+                if let Some(ov) = imported_override_by_uid.get(ov_uid) {
+                    profile_overrides.push(ov.clone());
+                } else if let Some(ov_item) = item_by_uid.get(ov_uid) {
+                    report.warnings.push(format!(
+                        "referenced override {} for profile {} was not imported",
+                        ov_item.name.as_deref().unwrap_or(ov_uid),
+                        name
+                    ));
+                }
+            }
+        }
+
+        let prof = if remote {
+            let userinfo = item.extra.as_ref().map(|ex| SubscriptionUserinfo {
+                upload: ex.upload.unwrap_or(0),
+                download: ex.download.unwrap_or(0),
+                total: ex.total.unwrap_or(0),
+                expire: ex.expire,
+            });
+            store.stage_subscription_profile(
+                &mut index,
+                name.clone(),
+                item.url.clone().unwrap_or_default(),
+                &yaml_content,
+                userinfo,
+                item.option.as_ref().and_then(|o| o.update_interval),
+                item.option.as_ref().and_then(|o| o.user_agent.clone()),
+            )?
+        } else {
+            store.stage_local_profile(&mut index, name.clone(), &yaml_content)?
+        };
+
+        prof.overrides = profile_overrides;
+        if first_import && item.uid.is_some() && item.uid == source.current {
+            index.active_profile_id = Some(prof.id.clone());
+        }
+        report.imported_profiles.push(name);
+    }
+    report.active_profile_id = index.active_profile_id.clone();
+
+    if verge {
+        read_verge_settings(source_dir, &mut report)?;
+    } else {
+        report.skipped_items.push(SkippedImportItem {
+            feature: "FlClash UI / Scripts / Rules".into(),
+            reason: "Only file and URL profiles are migrated".into(),
+        });
+    }
+
+    // 4. Copy GeoDB files read-only into Rclash geodb_dir
+    for geodb_name in ["Country.mmdb", "geoip.dat", "geosite.dat", "ASN.mmdb"] {
+        if let Some(src) = resolve_safe_child(source_dir, geodb_name) {
+            let dst = target_paths.geodb_dir().join(geodb_name);
+            if dst.exists() {
+                continue;
+            }
+            copy_file_secure(&src, &dst)?;
+            report.imported_geodb.push(geodb_name.to_string());
+        }
+    }
+
+    store.save_index(&index)?;
+    Ok((report, index))
+}
+
+fn read_verge_settings(source_dir: &Path, report: &mut ImportReport) -> Result<(), CoreError> {
+    let verge_yaml_path = source_dir.join("verge.yaml");
+    if verge_yaml_path.is_file() {
+        let raw = fs::read_to_string(&verge_yaml_path)?;
+        if let Ok(doc) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&raw) {
+            parse_verge_settings(&doc, report);
+        }
+    }
+    let clash_yaml_path = source_dir.join("clash.yaml");
+    let clash_settings_path = if clash_yaml_path.is_file() {
+        Some(clash_yaml_path)
+    } else {
+        let config_yaml_path = source_dir.join("config.yaml");
+        config_yaml_path.is_file().then_some(config_yaml_path)
+    };
+    if let Some(settings_path) = clash_settings_path {
+        let raw = fs::read_to_string(&settings_path)?;
+        if let Ok(doc) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&raw) {
+            parse_clash_settings(&doc, &mut report.imported_settings);
+        }
+    }
+
+    Ok(())
 }
 
 fn resolve_safe_child(base: &Path, rel: &str) -> Option<PathBuf> {
@@ -359,7 +389,7 @@ fn resolve_safe_child(base: &Path, rel: &str) -> Option<PathBuf> {
         return None;
     }
     let candidate = base.join(rel);
-    if candidate.is_file() {
+    if candidate.is_file() && candidate.canonicalize().ok()?.starts_with(base.canonicalize().ok()?) {
         Some(candidate)
     } else {
         None
@@ -373,15 +403,17 @@ fn create_imported_override(
     kind: OverrideKind,
     content: &str,
 ) -> Result<Override, CoreError> {
-    let ext = match kind {
-        OverrideKind::YamlMerge => "yaml",
-        OverrideKind::JsScript => "js",
-    };
-    let slug = sanitize_slug(uid);
-    let id = format!("verge_{slug}");
+    let ext = override_ext(kind);
+    let dir = store.paths().overrides_dir();
+    let id = unique_id("verge", uid, |candidate| {
+        let file = dir.join(format!("{candidate}.{ext}"));
+        file.exists() && !fs::read_to_string(file).is_ok_and(|text| text == content)
+    });
     let file_name = format!("{id}.{ext}");
-    let dst = store.paths().overrides_dir().join(&file_name);
-    rclash_core::config::write_atomic_secure(&dst, content.as_bytes())?;
+    let dst = dir.join(&file_name);
+    if !dst.exists() {
+        rclash_core::config::write_atomic_secure(&dst, content.as_bytes())?;
+    }
     Ok(Override {
         id,
         name: if name.trim().is_empty() {

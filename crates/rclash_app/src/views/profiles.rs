@@ -16,7 +16,8 @@ use crate::state::{AppStore, EditorTarget, ProfilesTab, SubscriptionTask};
 use crate::theme::ThemeColors;
 use crate::tokens as tk;
 use crate::views::components::{
-    render_ios_toggle, render_loading_primary_button, render_page_header, render_segment,
+    render_ios_toggle, render_loading_primary_button, render_loading_secondary_button,
+    render_page_header, render_segment,
     render_segmented,
 };
 use crate::views::{card, motion, pill, svg_icon, ui_rem, with_tooltip};
@@ -26,7 +27,6 @@ pub struct ProfilesInputs {
     pub endpoint_url: Entity<InputState>,
     pub endpoint_secret: Entity<InputState>,
     pub unlock_secret: Entity<InputState>,
-    pub portable_verge_path: Entity<InputState>,
     pub sub_url: Entity<InputState>,
     pub sub_name: Entity<InputState>,
     pub yaml_editor: Entity<EditorState>,
@@ -46,8 +46,6 @@ impl ProfilesInputs {
             cx.new(|cx| InputState::new(window, cx).placeholder(i18n.profiles_endpoint_secret));
         let unlock_secret =
             cx.new(|cx| InputState::new(window, cx).placeholder(i18n.profiles_endpoint_secret));
-        let portable_verge_path =
-            cx.new(|cx| InputState::new(window, cx).placeholder(i18n.profiles_portable_path));
         let sub_url =
             cx.new(|cx| InputState::new(window, cx).placeholder(i18n.profiles_sub_url_placeholder));
         let sub_name = cx
@@ -60,7 +58,6 @@ impl ProfilesInputs {
             endpoint_url,
             endpoint_secret,
             unlock_secret,
-            portable_verge_path,
             sub_url,
             sub_name,
             yaml_editor,
@@ -82,13 +79,59 @@ impl ProfilesInputs {
             (&self.endpoint_url, i18n.profiles_endpoint_url),
             (&self.endpoint_secret, i18n.profiles_endpoint_secret),
             (&self.unlock_secret, i18n.profiles_endpoint_secret),
-            (&self.portable_verge_path, i18n.profiles_portable_path),
             (&self.sub_url, i18n.profiles_sub_url_placeholder),
             (&self.sub_name, i18n.profiles_sub_name_placeholder),
         ] {
             input.update(cx, |input, cx| input.set_placeholder(text, window, cx));
         }
     }
+}
+
+pub(super) fn render_import_actions(
+    entity: &Entity<AppStore>,
+    show_picker: bool,
+    theme: &ThemeColors,
+    i18n: &'static I18nStrings,
+    cx: &App,
+) -> Div {
+    let store = entity.read(cx);
+    let reduce_motion = store.preferences.reduce_motion;
+    let mut row = div().flex().flex_wrap().items_center().gap(ui_rem(tk::GAP_COMPACT));
+    if store.importing_profiles {
+        return row.child(render_loading_secondary_button(
+            "profiles-import-busy", "icons/download.svg", i18n.profiles_importing,
+            true, reduce_motion, theme, |_, _, _| {},
+        ).cursor_default());
+    }
+    for (client, dir) in &store.import_sources {
+        let handle = entity.clone();
+        let source = dir.clone();
+        let label = i18n.profiles_import_from.replace("{}", client);
+        let id = format!("import-{client}");
+        let import = move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+            handle.update(cx, |store, cx| store.import_profiles(source.clone(), cx));
+        };
+        let button = if store.profile_index.profiles.is_empty() {
+            render_loading_primary_button(
+                id, "icons/download.svg", label, false, reduce_motion, theme, import,
+            )
+        } else {
+            render_loading_secondary_button(
+                id, "icons/download.svg", label, false, reduce_motion, theme, import,
+            )
+        };
+        row = row.child(with_tooltip(
+            button, dir.display().to_string(), None, theme.tooltip_colors(),
+        ));
+    }
+    if show_picker {
+        let handle = entity.clone();
+        row = row.child(action_btn(
+            "profiles-import-folder", i18n.profiles_import_dir, false, theme,
+            move |_, _, cx| handle.update(cx, |store, cx| store.choose_import_directory(cx)),
+        ));
+    }
+    row.when(!store.can_import_profiles(), |row| row.opacity(0.5))
 }
 
 pub fn render_profiles(
@@ -147,8 +190,6 @@ pub fn render_profiles(
             }),
         );
 
-    let import_menu = window.use_keyed_state("profiles-import-menu", cx, |_, _| false);
-    let show_import = *import_menu.read(cx);
     let store = store_entity.read(cx);
     let next_idx = store.profile_index.profiles.len() + 1;
     let actions = div()
@@ -172,30 +213,7 @@ pub fn render_profiles(
                     });
                 },
             ))
-            .child(
-                action_btn(
-                    "profiles-import-menu-btn",
-                    i18n.profiles_import,
-                    false,
-                    theme,
-                    move |_, _, cx| {
-                        import_menu.update(cx, |open, cx| {
-                            *open = !*open;
-                            cx.notify();
-                        });
-                    },
-                )
-                .gap(ui_rem(tk::GAP_INLINE))
-                .child(svg_icon(
-                    if show_import {
-                        "icons/chevron-up.svg"
-                    } else {
-                        "icons/chevron-down.svg"
-                    },
-                    tk::TEXT_BODY,
-                    theme.text_muted,
-                )),
-            )
+            .child(render_import_actions(store_entity, true, theme, i18n, cx))
             .when(
                 !store.capabilities.is_managed && !store.profile_index.profiles.is_empty(),
                 |row| {
@@ -216,7 +234,6 @@ pub fn render_profiles(
             store_entity,
             inputs,
             content_w,
-            show_import,
             theme,
             i18n,
             cx,
@@ -238,7 +255,11 @@ pub fn render_profiles(
             theme,
         ))
         .child(motion::animated(
-            div().w_full().child(body),
+            div().w_full().child(body)
+                .when(store.importing_profiles && tab == ProfilesTab::Managed, |el| {
+                    el.relative().opacity(0.5)
+                        .child(div().absolute().inset_0().block_mouse_except_scroll())
+                }),
             reduce_motion,
             format!("profiles-tab-body-{tab:?}"),
             150,
@@ -251,7 +272,6 @@ fn render_managed_tab(
     store_entity: &Entity<AppStore>,
     inputs: &ProfilesInputs,
     content_w: f32,
-    show_import: bool,
     theme: &ThemeColors,
     i18n: &'static I18nStrings,
     cx: &App,
@@ -270,7 +290,7 @@ fn render_managed_tab(
     let show_diff = store.show_diff_preview;
     let outcome = store.last_pipeline_outcome.as_ref();
     let diff_preview = store.last_diff_preview.as_ref();
-    let import_report = store.last_import_report.clone();
+    let import_report = store.last_import_report.as_ref();
     let sub_proxy_mode = store.preferences.subscription_proxy_mode;
     let reduce_motion = store.preferences.reduce_motion;
     let subscription_task = store.subscription_task.as_ref();
@@ -284,13 +304,11 @@ fn render_managed_tab(
         SubscriptionProxyMode::ViaProxy => 2,
     };
 
-    let store_import = store_entity.clone();
     let store_sub_add = store_entity.clone();
     let store_run = store_entity.clone();
     let store_diff_btn = store_entity.clone();
     let store_ext = store_entity.clone();
     let store_save = store_entity.clone();
-    let portable_in = inputs.portable_verge_path.clone();
     let sub_url_in = inputs.sub_url.clone();
     let sub_name_in = inputs.sub_name.clone();
     let active_editor = if editing_lang == "javascript" {
@@ -300,46 +318,10 @@ fn render_managed_tab(
     };
     let editor_for_save = active_editor.clone();
 
-    let import_form = show_import.then(|| {
-        card(theme)
-            .w_full()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(ui_rem(tk::GAP_COMPACT))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(ui_rem(180.0))
-                    .child(Input::new(&inputs.portable_verge_path)),
-            )
-            .child(action_btn(
-                "import-verge-btn",
-                i18n.profiles_import_verge,
-                true,
-                theme,
-                move |_, _, cx| {
-                    let custom = portable_in.read(cx).value().to_string();
-                    store_import.update(cx, |s, cx| s.import_clash_verge(Some(custom), cx));
-                },
-            ))
-            .into_any_element()
-    });
     div()
         .flex()
         .flex_col()
         .w_full()
-        .child(
-            motion::collapsible(
-                "profiles-import-form",
-                show_import,
-                content_w,
-                2.0 * tk::CONTENT_PAD,
-                reduce_motion,
-                import_form,
-            )
-            .gap_bottom(tk::GAP_CARD),
-        )
         // Subscription Fetch Bar
         .child(
             card(theme)
@@ -428,7 +410,8 @@ fn render_managed_tab(
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(ui_rem(8.0))
+                            .flex_wrap()
+                            .gap(ui_rem(tk::GAP_COMPACT))
                             .child(
                                 div()
                                     .text_size(ui_rem(tk::TEXT_LABEL))
@@ -447,6 +430,12 @@ fn render_managed_tab(
                                 ),
                             )),
                     )
+                    .children(rep.warnings.iter().map(|warning| {
+                        div()
+                            .text_size(ui_rem(tk::TEXT_SMALL))
+                            .text_color(theme.health_reconnecting)
+                            .child(rclash_core::buffers::redact_secrets(warning))
+                    }))
                     .when(!rep.skipped_items.is_empty(), |el2| {
                         el2.child(
                             div()

@@ -41,7 +41,7 @@ impl AppStore {
         user_agent: String,
         cx: &mut Context<Self>,
     ) {
-        if self.subscription_task.is_some() {
+        if self.importing_profiles || self.subscription_task.is_some() {
             return;
         }
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else { return };

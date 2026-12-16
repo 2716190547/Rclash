@@ -19,6 +19,9 @@ impl AppStore {
     }
 
     fn save_profile_index(&mut self, index: ProfileIndex, cx: &mut Context<Self>) -> bool {
+        if self.importing_profiles {
+            return false;
+        }
         if let Err(err) = ProfileStore::new(self.paths.clone()).save_index(&index) {
             self.last_error = Some(err.to_string());
             cx.notify();
@@ -42,6 +45,9 @@ impl AppStore {
     }
 
     pub fn create_local_profile(&mut self, name: String, cx: &mut Context<Self>) {
+        if self.importing_profiles {
+            return;
+        }
         let store = ProfileStore::new(self.paths.clone());
         let default_yaml = "mixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n";
         match store.create_local_profile(&mut self.profile_index, name, default_yaml) {
@@ -64,6 +70,9 @@ impl AppStore {
         kind: OverrideKind,
         cx: &mut Context<Self>,
     ) {
+        if self.importing_profiles {
+            return;
+        }
         let store = ProfileStore::new(self.paths.clone());
         let template = match kind {
             OverrideKind::YamlMerge => "prepend-rules:\n  - DOMAIN-SUFFIX,example.com,DIRECT\n",
@@ -170,6 +179,9 @@ impl AppStore {
     }
 
     pub fn save_editing_content(&mut self, new_content: String, cx: &mut Context<Self>) {
+        if self.importing_profiles {
+            return;
+        }
         let Some(target) = self.editing_target.clone() else {
             return;
         };
@@ -310,48 +322,77 @@ impl AppStore {
         self.set_nav_page(NavPage::Profiles, cx);
     }
 
-    pub fn import_clash_verge(&mut self, custom_dir: Option<String>, cx: &mut Context<Self>) {
-        let dir = custom_dir
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(std::path::PathBuf::from)
-            .or_else(ClashVergeImporter::detect_source_dir);
+    pub fn can_import_profiles(&self) -> bool {
+        !self.importing_profiles && self.subscription_task.is_none() && !self.geodb_busy
+    }
 
-        let Some(source_dir) = dir else {
-            self.last_error = Some("Clash Verge directory not found".into());
-            cx.notify();
+    pub fn choose_import_directory(&mut self, cx: &mut Context<Self>) {
+        if !self.can_import_profiles() {
             return;
-        };
-
-        match ClashVergeImporter::import_from_dir(&source_dir, &self.paths) {
-            Ok(report) => {
-                report.imported_settings.apply_to(
-                    &mut self.preferences,
-                    !self.profile_index.profiles.is_empty(),
-                );
-                self.save_preferences();
-                self.last_error = None;
-
-                let store = ProfileStore::new(self.paths.clone());
-                self.profile_index = store.load_index();
-                self.selected_profile_id = self
-                    .profile_index
-                    .active_profile_or_first()
-                    .map(|profile| profile.id.clone());
-                self.profiles_tab = ProfilesTab::Managed;
-                self.last_import_report = Some(report);
-                if let Some(pid) = self.selected_profile_id.clone() {
-                    self.open_editor_target(EditorTarget::Profile(pid), cx);
-                } else {
+        }
+        let i18n = I18nStrings::for_locale(self.preferences.effective_locale());
+        let selection = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(i18n.profiles_import.into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(result) = selection.await else { return };
+            let _ = this.update(cx, |store, cx| match result {
+                Ok(Some(mut paths)) => {
+                    if let Some(path) = paths.pop() {
+                        store.import_profiles(path, cx);
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    store.last_error = Some(error.to_string());
                     cx.notify();
                 }
-            }
-            Err(err) => {
-                self.last_error = Some(err.to_string());
-                cx.notify();
-            }
+            });
+        }).detach();
+    }
+
+    pub fn import_profiles(&mut self, dir: std::path::PathBuf, cx: &mut Context<Self>) {
+        if !self.can_import_profiles() {
+            return;
         }
+        self.importing_profiles = true;
+        self.last_import_report = None;
+        self.last_error = None;
+        self.open_managed_profiles(cx);
+        cx.notify();
+
+        let paths = self.paths.clone();
+        let task = cx.background_spawn(async move {
+            rclash_backend::importer::import_profiles(&dir, &paths)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |store, cx| {
+                store.importing_profiles = false;
+                match result {
+                    Ok((report, index)) => {
+                        if !report.imported_profiles.is_empty() {
+                            let initial = store.profile_index.profiles.is_empty();
+                            store.profile_index = index;
+                            if initial {
+                                report.imported_settings.apply_to(&mut store.preferences, false);
+                                store.save_preferences();
+                                if let Some(id) = report.active_profile_id.clone() {
+                                    store.select_profile(id, cx);
+                                }
+                            }
+                            store.refresh_geodb_statuses();
+                        }
+                        store.last_import_report = Some(report);
+                    }
+                    Err(err) => store.last_error = Some(err.to_string()),
+                }
+                cx.notify();
+            });
+        }).detach();
     }
 
     pub fn open_editing_in_external_editor(&self) {

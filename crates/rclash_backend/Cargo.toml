@@ -30,6 +30,7 @@ percent-encoding.workspace = true
 ring.workspace = true
 hex.workspace = true
 flate2.workspace = true
+rusqlite = { version = "0.37", features = ["bundled"] }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

@@ -339,3 +339,48 @@ fn stage4_profiles_view_renders_editor_diff_quota_console_and_import_report(
         assert!(store.show_diff_preview);
     });
 }
+
+#[gpui::test]
+fn import_folder_cancellation_and_first_migration_keep_proxy_switches_unchanged(
+    cx: &mut TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let paths = AppPaths {
+        config_dir: root.path().join("cfg"),
+        data_dir: root.path().join("data"),
+    };
+    let src = root.path().join("portable");
+    std::fs::create_dir_all(src.join("profiles")).unwrap();
+    std::fs::write(src.join("profiles.yaml"), "items: [{ uid: main, type: local }]\n").unwrap();
+    std::fs::write(src.join("profiles/main.yaml"), "mode: rule\n").unwrap();
+    std::fs::write(src.join("verge.yaml"), "enable_tun_mode: true\nenable_system_proxy: true\n").unwrap();
+    let entity = cx.update(|cx| cx.new(|_| AppStore::new(Preferences {
+        tun_enabled: false,
+        sysproxy_enabled: false,
+        managed_mode_enabled: false,
+        ..Default::default()
+    }, paths)));
+    cx.update(|cx| entity.update(cx, |s, cx| s.choose_import_directory(cx)));
+    cx.simulate_path_prompt_response(|options| {
+        assert!(options.directories && !options.files && !options.multiple);
+        None
+    });
+    cx.run_until_parked();
+    cx.update(|cx| entity.update(cx, |s, cx| {
+        assert!(s.last_error.is_none() && s.last_import_report.is_none());
+        s.import_profiles(src.clone(), cx);
+        s.import_profiles(src, cx);
+        assert!(s.importing_profiles);
+    }));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let store = entity.read(cx);
+        assert!(!store.importing_profiles);
+        assert_eq!(store.nav_page, NavPage::Profiles);
+        assert_eq!(store.profiles_tab, ProfilesTab::Managed);
+        assert_eq!(store.last_import_report.as_ref().unwrap().imported_profiles.len(), 1);
+        assert_eq!(store.editing_content, "mode: rule\n");
+        assert!(!store.preferences.tun_enabled && !store.preferences.sysproxy_enabled);
+        assert!(!store.preferences.managed_mode_enabled);
+    });
+}

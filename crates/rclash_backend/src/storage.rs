@@ -59,8 +59,19 @@ impl ProfileStore {
         name: impl Into<String>,
         yaml_content: &str,
     ) -> Result<Profile, CoreError> {
+        let profile = self.stage_local_profile(index, name.into(), yaml_content)?.clone();
+        self.save_index(index)?;
+        Ok(profile)
+    }
+
+    // Batch imports publish the index once, after attaching overrides and selecting a profile.
+    pub(crate) fn stage_local_profile<'a>(
+        &self,
+        index: &'a mut ProfileIndex,
+        name: String,
+        yaml_content: &str,
+    ) -> Result<&'a mut Profile, CoreError> {
         self.ensure_layout()?;
-        let name = name.into();
         let id = unique_id("prof", &name, |cand| {
             index.profiles.iter().any(|p| p.id == cand)
         });
@@ -77,9 +88,8 @@ impl ProfileStore {
         if index.active_profile_id.is_none() {
             index.active_profile_id = Some(id);
         }
-        index.profiles.push(profile.clone());
-        self.save_index(index)?;
-        Ok(profile)
+        index.profiles.push(profile);
+        Ok(index.profiles.last_mut().unwrap())
     }
 
     pub fn create_subscription_profile(
@@ -92,8 +102,24 @@ impl ProfileStore {
         update_interval_mins: Option<u64>,
         user_agent: Option<String>,
     ) -> Result<Profile, CoreError> {
+        let profile = self.stage_subscription_profile(
+            index, name.into(), url.into(), yaml_content, userinfo, update_interval_mins, user_agent,
+        )?.clone();
+        self.save_index(index)?;
+        Ok(profile)
+    }
+
+    pub(crate) fn stage_subscription_profile<'a>(
+        &self,
+        index: &'a mut ProfileIndex,
+        name: String,
+        url: String,
+        yaml_content: &str,
+        userinfo: Option<SubscriptionUserinfo>,
+        update_interval_mins: Option<u64>,
+        user_agent: Option<String>,
+    ) -> Result<&'a mut Profile, CoreError> {
         self.ensure_layout()?;
-        let name = name.into();
         let id = unique_id("sub", &name, |cand| {
             index.profiles.iter().any(|p| p.id == cand)
         });
@@ -103,7 +129,7 @@ impl ProfileStore {
             id: id.clone(),
             name,
             kind: ProfileKind::Subscription {
-                url: url.into(),
+                url,
                 update_interval_mins,
                 user_agent,
                 userinfo,
@@ -114,9 +140,8 @@ impl ProfileStore {
         if index.active_profile_id.is_none() {
             index.active_profile_id = Some(id);
         }
-        index.profiles.push(profile.clone());
-        self.save_index(index)?;
-        Ok(profile)
+        index.profiles.push(profile);
+        Ok(index.profiles.last_mut().unwrap())
     }
 
     pub fn add_global_override(

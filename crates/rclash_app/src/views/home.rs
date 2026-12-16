@@ -199,8 +199,12 @@ pub fn render_home(
     );
     let header_action = div()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap(ui_rem(tk::GAP_COMPACT))
+        .when(!has_profiles && !store.import_sources.is_empty(), |row| {
+            row.child(super::profiles::render_import_actions(store_entity, false, theme, i18n, cx))
+        })
         // Closing without a tray would quit the app instead of keeping the proxy running.
         .when(store.tray_available, |row| {
             row.child(render_icon_button_sized(

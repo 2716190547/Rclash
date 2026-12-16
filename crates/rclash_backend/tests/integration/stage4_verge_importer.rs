@@ -317,3 +317,128 @@ items:
         .collect();
     assert_eq!(global_names, vec!["Merge", "Script"]);
 }
+
+#[test]
+fn legacy_verge_null_chain_and_reimport_preserve_the_existing_selection_and_edits() {
+    let root = tempfile::tempdir().unwrap();
+    let src = root.path().join("clash-verge");
+    let paths = AppPaths {
+        config_dir: root.path().join("cfg"),
+        data_dir: root.path().join("data"),
+    };
+    fs::create_dir_all(src.join("profiles")).unwrap();
+    fs::write(src.join("profiles.yaml"), r#"
+current: sub
+chain: null
+items:
+  - { uid: Merge, type: merge, file: Merge.yaml }
+  - { uid: office, type: local, name: Office }
+  - { uid: sub, type: remote, name: Main, url: 'https://example.org/sub' }
+"#).unwrap();
+    fs::write(src.join("profiles/Merge.yaml"), "ipv6: true\n").unwrap();
+    fs::write(src.join("profiles/office.yaml"), "mode: direct\n").unwrap();
+    fs::write(src.join("profiles/sub.yaml"), "mode: rule\n").unwrap();
+
+    let store = ProfileStore::new(paths.clone());
+    let (_, mut index) = rclash_backend::importer::import_profiles(&src, &paths).unwrap();
+    assert_eq!(index.active_profile_or_first().unwrap().name, "Main");
+    index.active_profile_id = Some(index.profiles[0].id.clone());
+    store.save_index(&index).unwrap();
+    store.write_override_source(&index.global_overrides[0], "ipv6: false\n").unwrap();
+    let before = snapshot_tree(root.path());
+    let report = ClashVergeImporter::import_from_dir(&src, &paths).unwrap();
+    assert!(report.imported_profiles.is_empty());
+    assert_eq!(report.warnings.len(), 2);
+    assert_eq!(store.load_index(), index);
+    assert_eq!(snapshot_tree(root.path()), before);
+}
+
+#[test]
+fn flclash_sqlite_preserves_subscriptions_and_skips_missing_or_custom_profiles() {
+    let root = tempfile::tempdir().unwrap();
+    let src = root.path().join("com.follow.clash");
+    let paths = AppPaths {
+        config_dir: root.path().join("cfg"),
+        data_dir: root.path().join("data"),
+    };
+    fs::create_dir_all(src.join("profiles")).unwrap();
+    let db = rusqlite::Connection::open(src.join("database.sqlite")).unwrap();
+    db.execute_batch(r#"
+        CREATE TABLE profiles (id INTEGER PRIMARY KEY, type TEXT, label TEXT, url TEXT,
+            auto_update_duration_millis INTEGER, subscription_info TEXT);
+        INSERT INTO profiles VALUES
+            (1, 'file', 'Local', '', NULL, NULL),
+            (2, 'url', 'Main', 'https://example.org/sub', 7200000, '{"total":500}'),
+            (3, 'custom', 'Custom', '', NULL, NULL),
+            (4, 'file', 'Missing', '', NULL, NULL);
+    "#).unwrap();
+    fs::write(src.join("shared_preferences.json"), r#"{"flutter.config":"{\"currentProfileId\":2}"}"#).unwrap();
+    fs::write(src.join("profiles/1.yaml"), "mode: direct\n").unwrap();
+    fs::write(src.join("profiles/2.yaml"), "mode: rule\n").unwrap();
+    let before = snapshot_tree(&src);
+    let (report, index) = rclash_backend::importer::import_profiles(&src, &paths).unwrap();
+    assert_eq!(snapshot_tree(&src), before);
+    assert_eq!(report.imported_profiles, ["Local", "Main"]);
+    assert_eq!(report.warnings.len(), 2);
+    let active = index.active_profile_or_first().unwrap();
+    assert_eq!(active.name, "Main");
+    let ProfileKind::Subscription { url, update_interval_mins, userinfo, .. } = &active.kind else {
+        panic!("FlClash URL profile lost its subscription");
+    };
+    assert_eq!(url, "https://example.org/sub");
+    assert_eq!(*update_interval_mins, Some(120));
+    assert_eq!(userinfo.as_ref().unwrap().total, 500);
+    assert_eq!(ProfileStore::new(paths).read_profile_yaml(active).unwrap(), "mode: rule\n");
+}
+
+#[test]
+fn no_usable_profile_does_not_install_an_override_or_seed_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let src = root.path().join("verge");
+    let paths = AppPaths {
+        config_dir: root.path().join("cfg"),
+        data_dir: root.path().join("data"),
+    };
+    fs::create_dir_all(src.join("profiles")).unwrap();
+    fs::write(src.join("profiles.yaml"), r#"
+items:
+  - { uid: Merge, type: merge, file: Merge.yaml }
+  - { uid: missing, type: local }
+"#).unwrap();
+    fs::write(src.join("profiles/Merge.yaml"), "ipv6: true\n").unwrap();
+    fs::write(src.join("config.yaml"), "allow-lan: true\n").unwrap();
+    let report = ClashVergeImporter::import_from_dir(&src, &paths).unwrap();
+    assert!(report.imported_profiles.is_empty());
+    assert_eq!(report.warnings.len(), 1);
+    assert!(report.imported_settings.allow_lan.is_none());
+    assert!(!paths.profiles_file().exists());
+    assert_eq!(fs::read_dir(paths.overrides_dir()).unwrap().count(), 0);
+}
+
+#[test]
+fn legacy_flclash_preferences_keep_string_ids_and_the_selected_subscription() {
+    let root = tempfile::tempdir().unwrap();
+    let src = root.path().join("flclash");
+    let paths = AppPaths {
+        config_dir: root.path().join("cfg"),
+        data_dir: root.path().join("data"),
+    };
+    fs::create_dir_all(src.join("profiles")).unwrap();
+    let config = serde_json::json!({
+        "currentProfileId": "old-sub",
+        "profiles": [
+            {"id": "old-file", "label": "Office"},
+            {"id": "old-sub", "label": "Main", "url": "https://example.org/sub"}
+        ]
+    });
+    let prefs = serde_json::json!({"flutter.config": config.to_string()});
+    fs::write(src.join("shared_preferences.json"), prefs.to_string()).unwrap();
+    fs::write(src.join("profiles/old-file.yaml"), "mode: direct\n").unwrap();
+    fs::write(src.join("profiles/old-sub.yaml"), "mode: rule\n").unwrap();
+
+    let (_, index) = rclash_backend::importer::import_profiles(&src, &paths).unwrap();
+    assert_eq!(index.profiles.len(), 2);
+    let active = index.active_profile_or_first().unwrap();
+    assert_eq!(active.name, "Main");
+    assert!(matches!(&active.kind, ProfileKind::Subscription { .. }));
+}
