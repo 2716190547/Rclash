@@ -277,11 +277,11 @@ pub async fn probe_url_via_proxy(
         .unwrap_or(ProxyProbeOutcome::Failed)
 }
 
-async fn send_once(
+pub(crate) async fn get_response(
     url: &str,
     user_agent: &str,
     proxy_addr: Option<&str>,
-) -> Result<(StatusCode, BTreeMap<String, String>, Vec<u8>), CoreError> {
+) -> Result<hyper::Response<hyper::body::Incoming>, CoreError> {
     let parsed = ParsedUrl::parse(url)?;
     let use_proxy = proxy_addr.map(str::trim).filter(|s| !s.is_empty());
 
@@ -392,11 +392,18 @@ async fn send_once(
         .body(Empty::<Bytes>::new())
         .map_err(|e| CoreError::Transport(e.to_string()))?;
 
-    let resp = sender
+    sender
         .send_request(req)
         .await
-        .map_err(|e| CoreError::Transport(format!("HTTP request failed: {e}")))?;
+        .map_err(|e| CoreError::Transport(format!("HTTP request failed: {e}")))
+}
 
+async fn send_once(
+    url: &str,
+    user_agent: &str,
+    proxy_addr: Option<&str>,
+) -> Result<(StatusCode, BTreeMap<String, String>, Vec<u8>), CoreError> {
+    let resp = get_response(url, user_agent, proxy_addr).await?;
     let status = resp.status();
     let mut headers = BTreeMap::new();
     for (k, v) in resp.headers() {

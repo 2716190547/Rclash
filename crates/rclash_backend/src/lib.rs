@@ -1,3 +1,4 @@
+pub mod app_update;
 pub mod client;
 pub mod core_supervisor;
 pub mod diff;
