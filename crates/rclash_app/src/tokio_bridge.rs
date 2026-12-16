@@ -8,10 +8,6 @@ use tokio::task::JoinHandle;
 pub struct AbortOnDropHandle<T = ()>(JoinHandle<T>);
 
 impl<T> AbortOnDropHandle<T> {
-    pub fn is_finished(&self) -> bool {
-        self.0.is_finished()
-    }
-
     pub fn new(handle: JoinHandle<T>) -> Self {
         Self(handle)
     }

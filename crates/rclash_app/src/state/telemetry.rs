@@ -12,8 +12,8 @@ enum StreamKind {
 // Dropping a subscription cancels both the producer and any queued UI updates.
 pub(super) struct ActiveStream {
     kind: StreamKind,
-    producer: AbortOnDropHandle,
-    _consumer: Task<()>,
+    _producer: AbortOnDropHandle,
+    consumer: Task<()>,
 }
 
 #[derive(Clone, Copy)]
@@ -151,6 +151,10 @@ impl AppStore {
                                 store.last_error = None;
                             }
                             store.health = EndpointHealth::Connected;
+                            // A successful refresh can recover streams that exhausted their retries.
+                            if !pending {
+                                store.sync_streams(cx);
+                            }
                         }
                         Err(CoreError::Unauthorized) => {
                             store.health = EndpointHealth::RequiresSecret;
@@ -211,7 +215,8 @@ impl AppStore {
         self.current_stream_plan = plan;
         let level = self.log_level;
         self.active_streams.retain(|stream| {
-            !stream.producer.is_finished() && match stream.kind {
+            // A finished producer can still have a final batch queued for the UI.
+            !stream.consumer.is_ready() && match stream.kind {
                 StreamKind::Traffic => plan.traffic_ws,
                 StreamKind::Memory => plan.memory_ws,
                 StreamKind::HomePoll => plan.home_connections_poll_3s,
@@ -332,6 +337,6 @@ impl AppStore {
                 }
             }
         });
-        self.active_streams.push(ActiveStream { kind, producer, _consumer: consumer });
+        self.active_streams.push(ActiveStream { kind, _producer: producer, consumer });
     }
 }

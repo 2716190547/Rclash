@@ -33,6 +33,7 @@ struct FakeCoreBackend {
     rule_requests: AtomicUsize,
     proxy_updates: AtomicUsize,
     rule_updates: AtomicUsize,
+    traffic_subscriptions: AtomicUsize,
 }
 
 impl FakeCoreBackend {
@@ -56,6 +57,7 @@ impl FakeCoreBackend {
             rule_requests: AtomicUsize::new(0),
             proxy_updates: AtomicUsize::new(0),
             rule_updates: AtomicUsize::new(0),
+            traffic_subscriptions: AtomicUsize::new(0),
         }
     }
 }
@@ -136,7 +138,11 @@ impl CoreBackend for FakeCoreBackend {
         Box::pin(async { Ok(()) })
     }
     fn subscribe_traffic(&self) -> BoxStream<'static, Result<TrafficSample, CoreError>> {
-        Box::pin(stream::empty())
+        self.traffic_subscriptions.fetch_add(1, Ordering::Relaxed);
+        Box::pin(futures::StreamExt::chain(
+            stream::iter([Ok(TrafficSample { up: 42, ..Default::default() })]),
+            stream::pending(),
+        ))
     }
     fn subscribe_memory(&self) -> BoxStream<'static, Result<MemorySample, CoreError>> {
         Box::pin(stream::empty())
@@ -262,6 +268,22 @@ fn refresh_fixture(cx: &mut TestAppContext) -> (gpui::Entity<AppStore>, Arc<Fake
         s.service_probes.clear();
     });
     (store, backend, dir)
+}
+
+#[gpui::test]
+async fn successful_refresh_restores_missing_streams_without_replacing_live_ones(cx: &mut TestAppContext) {
+    let (store, backend, _dir) = refresh_fixture(cx);
+    store.update(cx, |s, cx| {
+        s.nav_page = NavPage::Home;
+        s.refresh_all_snapshot(cx);
+    });
+    cx.condition(&store, |s, _| !s.refreshing_snapshot() && s.latest_traffic.up == 42).await;
+    store.update(cx, |s, cx| {
+        assert!(s.current_stream_plan.traffic_ws);
+        s.refresh_all_snapshot(cx);
+    });
+    cx.condition(&store, |s, _| !s.refreshing_snapshot()).await;
+    assert_eq!(backend.traffic_subscriptions.load(Ordering::Relaxed), 1);
 }
 
 #[gpui::test]
