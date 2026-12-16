@@ -267,9 +267,8 @@ pub struct AppStore {
     pub log_buffer: LogBuffer,
     pub log_level: LogLevel,
     pub log_search: String,
-    pub log_paused: bool,
-    log_paused_entries: VecDeque<Arc<LogEntry>>,
-    log_view: std::cell::OnceCell<Arc<VecDeque<Arc<LogEntry>>>>,
+    paused_logs: Option<logs::LogRows>,
+    log_view: std::cell::OnceCell<logs::LogRows>,
     pub logs_copied_feedback: bool,
     // Stage 4: Managed Profiles, Overrides, Pipeline, Importer
     pub profile_index: ProfileIndex,
@@ -405,8 +404,7 @@ impl AppStore {
             log_buffer: LogBuffer::default(),
             log_level,
             log_search: String::new(),
-            log_paused: false,
-            log_paused_entries: VecDeque::new(),
+            paused_logs: None,
             log_view: Default::default(),
             logs_copied_feedback: false,
             profile_index,
@@ -648,10 +646,8 @@ impl AppStore {
         self.filtered_rule_indices = None;
 
         self.log_view.take();
-        self.log_paused = false;
+        self.paused_logs = None;
         self.log_buffer.clear_and_shrink();
-        self.log_paused_entries.clear();
-        self.log_paused_entries.shrink_to_fit();
         self.last_proxy_env_check_key = None;
         self.last_logged_proxy_env_warning = None;
 

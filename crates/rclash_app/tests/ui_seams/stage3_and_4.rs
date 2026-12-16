@@ -191,8 +191,15 @@ fn log_refresh_follows_visible_changes_and_live_count(cx: &mut TestAppContext) {
         s.toggle_log_pause(cx);
         assert!(!s.ingest_log_batch(vec![log("hit")]));
         assert!(s.visible_logs().is_empty());
+        s.set_log_search(String::new(), cx);
+        assert!(s.visible_logs().iter().all(|row| row.payload == "skip"));
+        s.set_log_search("hit".into(), cx);
         s.toggle_log_pause(cx);
         assert_eq!(s.visible_logs().len(), 1);
+        s.toggle_log_pause(cx);
+        s.clear_logs(cx);
+        assert!(s.log_paused());
+        assert!(s.visible_logs().is_empty());
     });
 }
 
@@ -279,6 +286,7 @@ fn stage3_high_load_connections_rules_logs_and_custom_theme(cx: &mut TestAppCont
             assert!(Arc::ptr_eq(&logs, &store.visible_logs()));
             store.toggle_log_pause(cx);
             let paused = store.visible_logs();
+            assert!(Arc::ptr_eq(&logs, &paused));
             store.push_app_log(LogLevel::Info, "paused");
             assert!(Arc::ptr_eq(&paused, &store.visible_logs()));
             store.toggle_log_pause(cx);

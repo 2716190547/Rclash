@@ -1,10 +1,12 @@
 use super::*;
 
+pub type LogRows = Arc<VecDeque<Arc<LogEntry>>>;
+
 impl AppStore {
     /// Paused and filtered views still display the live buffer count.
     pub fn ingest_log_batch(&mut self, batch: Vec<LogEntry>) -> bool {
         let before = self.log_buffer.len();
-        let mut changed = !batch.is_empty() && !self.log_paused && self.log_view.get().is_none();
+        let mut changed = !batch.is_empty() && !self.log_paused() && self.log_view.get().is_none();
         for entry in batch {
             changed |= self.append_log(entry);
         }
@@ -12,7 +14,7 @@ impl AppStore {
     }
 
     fn append_log(&mut self, entry: LogEntry) -> bool {
-        let view = if self.log_paused { None } else { self.log_view.get_mut() };
+        let view = if self.log_paused() { None } else { self.log_view.get_mut() };
         self.log_buffer.push_filtered(entry, view, self.log_level, &self.log_search)
     }
 
@@ -89,10 +91,17 @@ impl AppStore {
         .detach();
     }
 
-    pub fn visible_logs(&self) -> Arc<VecDeque<Arc<LogEntry>>> {
+    pub fn log_paused(&self) -> bool {
+        self.paused_logs.is_some()
+    }
+
+    pub fn visible_logs(&self) -> LogRows {
         self.log_view.get_or_init(|| {
-            let entries = if self.log_paused {
-                self.log_paused_entries.iter()
+            let entries = if let Some(paused) = &self.paused_logs {
+                if self.log_search.trim().is_empty() {
+                    return paused.clone();
+                }
+                paused.iter()
                     .filter(|e| rclash_core::buffers::matches_log(e, LogLevel::Debug, &self.log_search))
                     .cloned()
                     .collect()
@@ -126,12 +135,15 @@ impl AppStore {
     }
 
     pub fn toggle_log_pause(&mut self, cx: &mut Context<Self>) {
-        self.log_view.take();
-        self.log_paused = !self.log_paused;
-        if self.log_paused {
-            self.log_paused_entries = self.log_buffer.filtered(self.log_level, "");
+        if self.paused_logs.take().is_some() {
+            self.log_view.take();
         } else {
-            self.log_paused_entries.clear();
+            // A search can change while paused. Freeze all rows at this level once.
+            self.paused_logs = Some(if self.log_search.trim().is_empty() {
+                self.visible_logs()
+            } else {
+                Arc::new(self.log_buffer.filtered(self.log_level, ""))
+            });
         }
         cx.notify();
     }
@@ -139,7 +151,9 @@ impl AppStore {
     pub fn clear_logs(&mut self, cx: &mut Context<Self>) {
         self.log_view.take();
         self.log_buffer.clear();
-        self.log_paused_entries.clear();
+        if let Some(paused) = &mut self.paused_logs {
+            *paused = Arc::default();
+        }
         self.logs_copied_feedback = false;
         self.last_proxy_env_check_key = None;
         self.last_logged_proxy_env_warning = None;

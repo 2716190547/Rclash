@@ -27,7 +27,7 @@ pub fn render_logs(
     let store = store_entity.read(cx);
     let active_level = store.log_level;
     let reduce_motion = store.preferences.reduce_motion;
-    let paused = store.log_paused;
+    let paused = store.log_paused();
     let copied = store.logs_copied_feedback;
     let log_store = store_entity.clone();
     let total_buffered = store.log_buffer.len();
