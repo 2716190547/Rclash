@@ -31,10 +31,12 @@ impl AppStore {
         let epoch = self.telemetry_epoch;
         let (tx, rx) = async_channel::bounded(1);
         bridge.spawn(async move {
-            let ver = backend.get_version().await;
-            let cfg = backend.get_configs().await;
-            let proxies = backend.get_proxies().await;
-            let providers = backend.get_proxy_providers().await;
+            let (ver, cfg, proxies, providers) = tokio::join!(
+                backend.get_version(),
+                backend.get_configs(),
+                backend.get_proxies(),
+                backend.get_proxy_providers(),
+            );
             let _ = tx.send((ver, cfg, proxies, providers)).await;
         });
 
