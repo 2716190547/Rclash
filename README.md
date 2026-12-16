@@ -37,7 +37,7 @@
 | Windows · x86_64 | `windows-x86_64-setup.exe`、`windows-x86_64.zip` | 运行安装器后从开始菜单启动，或完整解压 ZIP 后运行 `rclash_app.exe`。程序未签名，暂不支持 Windows 服务宿主。 |
 | Linux · x86_64 | `linux-x86_64.deb`、`linux-x86_64.tar.gz` | Debian / Ubuntu 可用 `sudo apt install ./Rclash-*.deb` 安装。也可解压 tar.gz 后运行 `Rclash.AppDir/usr/bin/rclash_app`。 |
 
-可用格式以所选版本的附件为准。v0.2.0 提供 macOS DMG、Windows 安装器和 ZIP、Linux tar.gz。
+可用格式以所选版本的附件为准。Windows 和 Linux 用户请使用 v0.2.1 或更新版本，避免 v0.2.0 的启动闪退问题。
 
 App 默认跟随系统语言，支持 12 种界面语言，也可以在「设置 → 界面语言」中单独选择。外观可跟随系统或固定为浅色、深色。
 

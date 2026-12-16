@@ -2,7 +2,14 @@
 title: 更新日志
 description: Rclash 桌面客户端的公开版本与变更记录。
 ---
-import { RELEASE_TAG_URL, RELEASES_URL } from '../../../lib/release';
+import { RELEASES_URL } from '../../../lib/release';
+
+## v0.2.1
+
+- 修复 Windows 和 Linux 启动时因快捷键解析失败而闪退的问题。Windows 用户可用新版安装器覆盖安装，便携版用户请完整解压新版 ZIP。
+- 为 Windows 应用和安装器补齐图标，统一 Linux 桌面、macOS 备用图标和网站标志的底色。
+- 支持从 Clash Verge、Clash Verge Rev 和 FlClash 导入配置，减少大列表刷新时的卡顿。
+- macOS 新增 ZIP，Linux 新增 DEB。内置 Concord 更新至 `0b9ec3d`。
 
 ## v0.2.0 正式版
 
@@ -12,7 +19,7 @@ import { RELEASE_TAG_URL, RELEASES_URL } from '../../../lib/release';
 - 界面支持 12 种语言，默认跟随系统，也可在设置中单独选择。
 - 连接速率按实际采样间隔计算。关闭主窗口时释放临时缓存，托盘和代理服务继续运行。
 
-[下载与安装](../download/) · <a href={RELEASE_TAG_URL}>GitHub 发布详情</a>
+[下载与安装](../download/) · <a href={`${RELEASES_URL}/tag/v0.2.0`}>GitHub 发布详情</a>
 
 ## v0.1.2 预发布版
 

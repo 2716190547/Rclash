@@ -6106,7 +6106,7 @@ dependencies = [
 
 [[package]]
 name = "rclash_app"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-channel",
  "cocoa 0.26.1",
@@ -6143,7 +6143,7 @@ dependencies = [
 
 [[package]]
 name = "rclash_backend"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytes",
  "dirs 6.0.0",
@@ -6177,7 +6177,7 @@ dependencies = [
 
 [[package]]
 name = "rclash_core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dirs 6.0.0",
  "futures",
@@ -6191,7 +6191,7 @@ dependencies = [
 
 [[package]]
 name = "rclash_script_runner"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "boa_engine",
  "boa_gc",
@@ -6202,7 +6202,7 @@ dependencies = [
 
 [[package]]
 name = "rclash_service"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hex",
  "libc",

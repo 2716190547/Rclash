@@ -1,5 +1,15 @@
 # 版本记录
 
+## 0.2.1
+
+- 修复 Windows 和 Linux 启动时因快捷键解析失败而直接退出的问题。命令面板在这两个平台使用 `Ctrl+K`，macOS 继续使用 `⌘K`。
+- 为 Windows 应用、开始菜单、任务栏、安装器和卸载器补齐带底图标。统一 Linux 桌面图标和 macOS 备用图标，并更新官网与文档站的深浅色标志。
+- 首次使用时，可从概览页导入 Clash Verge、Clash Verge Rev 或 FlClash 的配置。
+- 优化概览、代理、连接和日志页的刷新，减少大列表排序和后台采样对界面的影响。
+- 内置 [Concord 0b9ec3d](https://github.com/concord-net/concord/tree/0b9ec3d6200428f03647bda4de7a534878021aa7)。macOS 新增 ZIP，Linux 新增 DEB。
+
+如果 Windows 上的 v0.2.0 双击后没有反应，请运行 `Rclash-v0.2.1-windows-x86_64-setup.exe` 覆盖安装。使用便携版时，请完整解压新 ZIP 后再启动 `rclash_app.exe`。
+
 ## 0.2.0
 
 Rclash 首个正式版，支持 macOS（Apple Silicon）、Windows（x86_64）和 Linux（x86_64）。

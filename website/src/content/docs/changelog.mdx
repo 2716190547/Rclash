@@ -2,7 +2,14 @@
 title: Changelog
 description: Public releases and change notes for the Rclash desktop client.
 ---
-import { RELEASE_TAG_URL, RELEASES_URL } from '../../lib/release';
+import { RELEASES_URL } from '../../lib/release';
+
+## v0.2.1
+
+- Fixed a crash while registering keyboard shortcuts on Windows and Linux. On Windows, run the new installer over your existing installation or extract the entire portable ZIP.
+- Added icons to the Windows app and installer. Updated the Linux desktop icon, macOS fallback icon, and website logos to match.
+- Added profile imports from Clash Verge, Clash Verge Rev, and FlClash. Improved responsiveness when refreshing large lists.
+- Added a macOS ZIP and a Linux DEB. Updated the bundled Concord core to `0b9ec3d`.
 
 ## v0.2.0 Stable
 
@@ -12,7 +19,7 @@ December 15, 2026
 - Choose from 12 interface languages in Settings or follow the system language.
 - Connection rates use the actual time between samples. Closing the window frees temporary caches and keeps the tray and proxy running.
 
-[Download & Install](../download/) · <a href={RELEASE_TAG_URL}>GitHub Release Details</a>
+[Download & Install](../download/) · <a href={`${RELEASES_URL}/tag/v0.2.0`}>GitHub Release Details</a>
 
 ## v0.1.2 Pre-release
 

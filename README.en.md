@@ -37,7 +37,7 @@ Get the package for your platform from [GitHub Releases](https://github.com/2716
 | Windows · x86_64 | `windows-x86_64-setup.exe`, `windows-x86_64.zip` | Run the installer and launch Rclash from Start, or extract the entire ZIP and run `rclash_app.exe`. The app is unsigned. Windows service hosting is unavailable. |
 | Linux · x86_64 | `linux-x86_64.deb`, `linux-x86_64.tar.gz` | On Debian or Ubuntu, run `sudo apt install ./Rclash-*.deb`. Alternatively, extract the tar.gz and run `Rclash.AppDir/usr/bin/rclash_app`. |
 
-Available formats vary by release. v0.2.0 includes the macOS DMG, Windows installer and ZIP, and Linux tar.gz.
+Available formats vary by release. On Windows and Linux, use v0.2.1 or later to avoid the startup crash in v0.2.0.
 
 Rclash follows your system language by default. Choose any of the 12 languages under **Settings → Language**. Appearance can follow the system or stay in light or dark mode.
 
