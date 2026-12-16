@@ -243,64 +243,36 @@ pub fn throttle_connections_stream(
     throttle_frames(upstream)
 }
 
-/// Batches `/logs` stream items to at most 4Hz (250ms cadence) to prevent UI thread flooding.
+/// Start a 250 ms window on the first log, flushing early at the item limit.
+/// The consumer owns both the upstream subscription and the current batch.
 pub fn batch_logs_stream(
-    mut upstream: BoxStream<'static, Result<LogEntry, CoreError>>,
+    upstream: BoxStream<'static, Result<LogEntry, CoreError>>,
 ) -> BoxStream<'static, Result<Vec<LogEntry>, CoreError>> {
-    let flush_interval = Duration::from_millis(LOGS_THROTTLE_MS);
-    let (tx, rx) = tokio::sync::mpsc::channel(8);
-
-    tokio::spawn(async move {
-        let mut buf: Vec<LogEntry> = Vec::with_capacity(64);
-        let mut ticker = tokio::time::interval(flush_interval);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
-        loop {
+    stream::unfold(Some(Ok(upstream.fuse())), |state| async move {
+        let mut upstream = match state? {
+            Ok(stream) => stream,
+            Err(error) => return Some((Err(error), None)),
+        };
+        let mut batch = match upstream.next().await? {
+            Ok(first) => vec![first],
+            Err(error) => return Some((Err(error), None)),
+        };
+        let timer = tokio::time::sleep(Duration::from_millis(LOGS_THROTTLE_MS));
+        tokio::pin!(timer);
+        while batch.len() < MAX_LOG_BATCH_ITEMS {
             tokio::select! {
-                _ = tx.closed() => break,
-                item = upstream.next() => {
-                    match item {
-                        Some(Ok(entry)) => {
-                            buf.push(entry);
-                            if buf.len() >= MAX_LOG_BATCH_ITEMS {
-                                let batch = std::mem::take(&mut buf);
-                                if tx.send(Ok(batch)).await.is_err() {
-                                    break;
-                                }
-                            }
-                        }
-                        Some(Err(err)) => {
-                            if !buf.is_empty() {
-                                let batch = std::mem::take(&mut buf);
-                                let _ = tx.send(Ok(batch)).await;
-                            }
-                            let _ = tx.send(Err(err)).await;
-                            break;
-                        }
-                        None => {
-                            if !buf.is_empty() {
-                                let batch = std::mem::take(&mut buf);
-                                let _ = tx.send(Ok(batch)).await;
-                            }
-                            break;
-                        }
-                    }
-                }
-                _ = ticker.tick() => {
-                    if !buf.is_empty() {
-                        let batch = std::mem::take(&mut buf);
-                        if tx.send(Ok(batch)).await.is_err() {
-                            break;
-                        }
-                    }
-                }
+                biased;
+                _ = &mut timer => break,
+                item = upstream.next() => match item {
+                    Some(Ok(entry)) => batch.push(entry),
+                    // Deliver all buffered entries before reporting the terminal error.
+                    Some(Err(error)) => return Some((Ok(batch), Some(Err(error)))),
+                    None => return Some((Ok(batch), None)),
+                },
             }
         }
-    });
-
-    Box::pin(stream::unfold(rx, |mut rx| async move {
-        rx.recv().await.map(|item| (item, rx))
-    }))
+        Some((Ok(batch), Some(Ok(upstream))))
+    }).boxed()
 }
 
 /// Fast background-safe index filter for 100k-scale rule tables without cloning `RuleEntry`s.
@@ -374,6 +346,23 @@ mod tests {
         assert_eq!(frames.next().await.unwrap().unwrap(), 1);
         assert_eq!(frames.next().await.unwrap().unwrap(), 3);
         assert!(frames.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn logs_flush_full_and_partial_batches_before_terminal_error() {
+        let logs = (0..=MAX_LOG_BATCH_ITEMS).map(|i| Ok(LogEntry {
+            timestamp_secs: i as u64,
+            ..Default::default()
+        }));
+        let input = stream::iter(logs.chain([Err(CoreError::Unauthorized), Ok(LogEntry::default())]));
+        let mut batches = batch_logs_stream(input.boxed());
+        let first = batches.next().await.unwrap().unwrap();
+        assert_eq!(first.len(), MAX_LOG_BATCH_ITEMS);
+        let last = batches.next().await.unwrap().unwrap();
+        assert_eq!(last.len(), 1);
+        assert_eq!(last[0].timestamp_secs, MAX_LOG_BATCH_ITEMS as u64);
+        assert!(matches!(batches.next().await, Some(Err(CoreError::Unauthorized))));
+        assert!(batches.next().await.is_none());
     }
 
     #[tokio::test]
