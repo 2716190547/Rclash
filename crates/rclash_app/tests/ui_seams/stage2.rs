@@ -449,6 +449,11 @@ fn shell_store_navigation_and_window_close_stream_suspension(cx: &mut TestAppCon
     cx.update(|cx| {
         // Seed transient UI caches to verify lightweight close mode trims them.
         store_entity.update(cx, |store, _| {
+            use rclash_core::models::{ConnectionSortColumn, SortDirection};
+            store.connections_search = "test".into();
+            store.connections_sort = vec![(ConnectionSortColumn::Host, SortDirection::Ascending)];
+            store.log_search = "warn".into();
+            store.logs_copied_feedback = true;
             store.log_buffer.push(LogEntry {
                 level: LogLevel::Info,
                 payload: "transient log".into(),
@@ -476,6 +481,10 @@ fn shell_store_navigation_and_window_close_stream_suspension(cx: &mut TestAppCon
         assert!(store_entity.read(cx).filtered_rule_indices.is_none());
         assert!(store_entity.read(cx).rule_providers.is_empty());
         assert!(store_entity.read(cx).connections_rows.is_empty());
+        assert!(store_entity.read(cx).connections_search.is_empty());
+        assert!(store_entity.read(cx).connections_sort.is_empty());
+        assert!(store_entity.read(cx).log_search.is_empty());
+        assert!(!store_entity.read(cx).logs_copied_feedback);
     });
 }
 

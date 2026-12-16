@@ -622,7 +622,11 @@ impl AppStore {
     /// Releases transient UI-only buffers (connections, rules, logs, diff previews) when the window closes.
     pub fn trim_caches_for_lightweight_mode(&mut self) {
         self.connection_query = None;
-        // The next window starts with a new, empty search input.
+        // Search inputs and sort indicators belong to the destroyed window.
+        self.connections_search = String::new();
+        self.connections_sort = Vec::new();
+        self.log_search = String::new();
+        self.logs_copied_feedback = false;
         self.rules_search = String::new();
         self.rules_query = None;
         self.rules_refresh = None;
