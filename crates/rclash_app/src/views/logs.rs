@@ -19,7 +19,7 @@ use crate::views::{card, motion, pill, ui_rem, with_tooltip};
 pub fn render_logs(
     store_entity: &Entity<AppStore>,
     search_input: &Entity<InputState>,
-    content_w: f32,
+    layout: super::PageLayout,
     theme: &ThemeColors,
     i18n: &'static I18nStrings,
     cx: &App,
@@ -46,7 +46,7 @@ pub fn render_logs(
         LogLevel::Debug => 4,
     };
 
-    let stacked = content_w / store.preferences.clamped_zoom() < 480.0;
+    let stacked = layout.narrow;
     let actions = div()
         .flex()
         .flex_wrap()
@@ -133,7 +133,7 @@ pub fn render_logs(
     div()
         .flex_1()
         .min_h_0()
-        .p(ui_rem(tk::CONTENT_PAD))
+        .p(ui_rem(layout.pad))
         .flex()
         .flex_col()
         .gap(ui_rem(tk::GAP_TOOLBAR))
@@ -164,7 +164,7 @@ pub fn render_logs(
                             .map(|(lvl, label)| {
                                 let active = active_level == lvl;
                                 let s_c = store_entity.clone();
-                                render_segment(
+                                let segment = render_segment(
                                     format!("log-level-{}", lvl as usize),
                                     label,
                                     active,
@@ -172,7 +172,8 @@ pub fn render_logs(
                                     move |_, _, cx| {
                                         s_c.update(cx, |s, cx| s.set_log_level(lvl, cx));
                                     },
-                                )
+                                );
+                                layout.fit_segment(segment, label, theme)
                             }),
                         ),
                 )

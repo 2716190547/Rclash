@@ -13,12 +13,12 @@ use crate::views::components::{
     render_segmented, render_selection_bar, reorderable_proxy_group,
 };
 use crate::views::slide_thumb::{SlideThumb, SlotLayout};
-use crate::views::{card, motion, pill, ui_rem, with_tooltip};
+use crate::views::{motion, pill, ui_rem, with_tooltip};
 
 pub fn render_proxies(
     store_entity: &Entity<AppStore>,
     search_input: &Entity<InputState>,
-    content_width: f32,
+    layout: super::PageLayout,
     theme: &ThemeColors,
     i18n: &'static I18nStrings,
     cx: &App,
@@ -29,13 +29,13 @@ pub fn render_proxies(
     let reduce_motion = store.preferences.reduce_motion;
     if groups.is_empty() {
         return div()
-            .p(ui_rem(tk::CONTENT_PAD))
+            .p(ui_rem(layout.pad))
             .flex()
             .flex_col()
-            .gap(ui_rem(tk::SECTION_GAP))
+            .gap(ui_rem(layout.section_gap))
             .w_full()
             .child(render_page_header(i18n.nav_proxies, None, theme))
-            .child(card(theme).child(render_empty_state(
+            .child(layout.card(theme).child(render_empty_state(
                 "icons/globe.svg",
                 i18n.proxies_empty,
                 theme,
@@ -63,7 +63,7 @@ pub fn render_proxies(
     let resolver = store.proxies.batch_resolver();
     let indices = store.proxy_list_indices(active_group, &query, &resolver);
     let node_count = indices.as_ref().map_or(active_group.all.len(), |list| list.len());
-    let layout_w = content_width / store.preferences.clamped_zoom();
+    let layout_w = layout.width;
     let is_split = layout_w >= tk::PROXIES_SPLIT_BREAKPOINT;
     let can_reorder = groups.iter().filter(|group| group.name != "GLOBAL").count() > 1;
 
@@ -73,7 +73,7 @@ pub fn render_proxies(
         let store_prov = store_entity.clone();
         let prov_count = providers.len();
         Some(
-            card(theme)
+            layout.card(theme)
                 .w_full()
                 .flex()
                 .flex_col()
@@ -169,7 +169,7 @@ pub fn render_proxies(
             .flex_col()
             .gap(ui_rem(tk::GAP_CARD))
             .child(
-                card(theme).w_full().p(ui_rem(6.0)).child(
+                layout.card(theme).w_full().p(ui_rem(6.0)).child(
                     div()
                         .relative()
                         .w_full()
@@ -337,7 +337,11 @@ pub fn render_proxies(
             .into_any_element()
     } else {
         div()
+            .id("proxy-groups-scroll")
             .w_full()
+            .flex_shrink_0()
+            .max_h(relative(0.25))
+            .overflow_y_scroll()
             .flex()
             .flex_wrap()
             .gap(ui_rem(6.0))
@@ -357,6 +361,8 @@ pub fn render_proxies(
                 with_tooltip(
                     div()
                         .id(("proxy-group", g_hash))
+                        .max_w_full()
+                        .flex_shrink_0()
                         .px(ui_rem(10.0))
                         .py(ui_rem(6.0))
                         .rounded(ui_rem(tk::RADIUS))
@@ -453,11 +459,13 @@ pub fn render_proxies(
     };
 
     let nodes_w = if is_split {
-        layout_w - tk::PROXIES_GROUP_COL_W - tk::GAP_CARD - 2.0 * tk::CONTENT_PAD
+        layout_w - tk::PROXIES_GROUP_COL_W - tk::GAP_CARD - 2.0 * layout.pad
     } else {
-        layout_w - 2.0 * tk::CONTENT_PAD
+        layout_w - 2.0 * layout.pad
     };
-    let grid_cols = if nodes_w >= 860.0 {
+    let grid_cols = if layout.narrow {
+        1
+    } else if nodes_w >= 860.0 {
         4
     } else if nodes_w >= 580.0 {
         3
@@ -754,7 +762,7 @@ pub fn render_proxies(
     div()
         .flex_1()
         .min_h_0()
-        .p(ui_rem(tk::CONTENT_PAD))
+        .p(ui_rem(layout.pad))
         .w_full()
         .flex()
         .flex_col()

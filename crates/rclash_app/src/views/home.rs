@@ -25,11 +25,11 @@ use crate::views::components::{
 use crate::views::connection_mark::ConnectionMark;
 use crate::views::connection_orbit::{ConnectionOrbit, Phase};
 use crate::views::traffic_chart::TrafficChart;
-use crate::views::{card, motion, pill, svg_icon, ui_px, ui_rem, with_tooltip, TooltipView};
+use crate::views::{motion, pill, svg_icon, ui_px, ui_rem, with_tooltip, TooltipView};
 
 pub fn render_home(
     store_entity: &Entity<AppStore>,
-    content_w: f32,
+    layout: super::PageLayout,
     theme: &ThemeColors,
     i18n: &'static I18nStrings,
     window: &mut Window,
@@ -154,7 +154,7 @@ pub fn render_home(
             });
         },
     );
-    let layout_w = content_w / zoom;
+    let layout_w = layout.width;
     let show_imports = !has_profiles && !store.import_sources.is_empty();
     let header_action = div()
         .flex()
@@ -192,7 +192,7 @@ pub fn render_home(
         RoutingMode::Direct => 2,
     };
 
-    let card_inner_w = (layout_w - 2.0 * (tk::CONTENT_PAD + tk::CARD_PX)).max(240.0);
+    let card_inner_w = layout_w - 2.0 * (layout.pad + layout.card_px);
     let split = card_inner_w >= tk::HOME_SPLIT_W;
     let lower_split = card_inner_w
         >= tk::HOME_STATUS_W + tk::GAP_CARD + 2. * tk::QUICK_NODE_MIN_W + tk::GAP_COMPACT + 2.;
@@ -201,15 +201,17 @@ pub fn render_home(
     } else {
         card_inner_w
     };
-    let max_node_cols = ((detail_w + tk::GAP_COMPACT) / (tk::QUICK_NODE_MIN_W + tk::GAP_COMPACT))
-        .floor()
-        .clamp(1.0, 2.0) as usize;
+    let max_node_cols = if !layout.narrow && detail_w >= 2. * tk::QUICK_NODE_MIN_W + tk::GAP_COMPACT {
+        2
+    } else {
+        1
+    };
     let can_control_any = caps.can_control_sysproxy || caps.can_control_tun;
 
     let tun_guidance_card = tun_guidance.map(|guidance| {
         let s_inst = store_entity.clone();
         let s_dismiss = store_entity.clone();
-        card(theme)
+        layout.card(theme)
             .w_full()
             .flex()
             .flex_wrap()
@@ -298,7 +300,7 @@ pub fn render_home(
     let hero_gap = if compact_mark {
         tk::GAP_TOOLBAR
     } else {
-        tk::CONTENT_PAD
+        layout.pad
     };
     let compact = card_inner_w < 475. || (side_by_side && card_inner_w < 810.);
     let status_stack = || {
@@ -547,7 +549,7 @@ pub fn render_home(
                     )
                     .child(motion::pulsing_bar(
                         "home-starting-ip-skeleton",
-                        148.,
+                        if compact_mark { tk::HERO_ACTION_SIZE } else { 148. },
                         16.,
                         theme.control_hover_bg(),
                         reduce_motion,
@@ -625,13 +627,17 @@ pub fn render_home(
             .small()
             .pl_0()
             .h(ui_rem(tk::CONTROL_H))
-            .max_w(ui_rem((detail_w - tk::QUICK_NODE_MIN_W).max(tk::CONTROL_H)))
+            .max_w(ui_rem(if layout.narrow {
+                detail_w
+            } else {
+                (detail_w - tk::QUICK_NODE_MIN_W).max(tk::CONTROL_H)
+            }))
             .child(render_node_label(active_group_name, tk::TEXT_SECTION,
                 FontWeight::SEMIBOLD, theme.text_primary, theme.accent))
             .dropdown_caret(true)
             .dropdown_menu(move |menu, window, cx| {
                 let mut menu = menu.min_w(ui_px(tk::QUICK_NODE_MIN_W, window))
-                    .max_w(ui_px(tk::HOME_STATUS_W, window))
+                    .max_w(ui_px(tk::HOME_STATUS_W.min(detail_w), window))
                     .max_h(ui_px(tk::QUICK_GRID_H, window))
                     .scrollable(true);
                 for group in group_store.read(cx).home_selector_groups() {
@@ -657,7 +663,7 @@ pub fn render_home(
         .px(ui_rem(tk::GAP_INLINE))
         .gap(ui_rem(tk::GAP_INLINE))
         .child(svg_icon("icons/arrow-right.svg", tk::TEXT_NAV, accent_text));
-        let actions = div().flex().items_center().gap(ui_rem(tk::GAP_COMPACT))
+        let actions = div().flex().flex_wrap().items_center().gap(ui_rem(tk::GAP_COMPACT))
             .child(with_tooltip(render_loading_secondary_button(
                 format!("home-test-group-{g_hash}"), "icons/gauge.svg",
                 if testing { i18n.proxies_testing } else { i18n.home_test_group },
@@ -669,7 +675,7 @@ pub fn render_home(
                 i18n.proxies_test_group_tip, None, tooltip_colors))
             .child(with_tooltip(view_all, i18n.home_all_proxies_tip, None, tooltip_colors));
         let toolbar = home_toolbar().child(group_title).child(actions);
-        let panel = card(theme).min_w_0().flex().flex_col().gap(ui_rem(tk::CARD_PX))
+        let panel = layout.card(theme).min_w_0().flex().flex_col().gap(ui_rem(layout.card_px))
             .when(lower_split, |el| el.flex_1())
             .when(!lower_split, |el| el.w_full())
             .child(toolbar);
@@ -688,7 +694,7 @@ pub fn render_home(
                     entry,
                     store_entity,
                     retest_tip,
-                    !lower_split && card_inner_w < tk::HOME_STATUS_W - 2. * tk::CARD_PX,
+                    !lower_split && card_inner_w < tk::HOME_STATUS_W - 2. * layout.card_px,
                     reduce_motion,
                     theme,
                     i18n,
@@ -713,7 +719,7 @@ pub fn render_home(
         .text_color(accent_text)
         .text_size(ui_rem(tk::TEXT_LABEL))
         .px(ui_rem(tk::GAP_INLINE));
-        card(theme)
+        layout.card(theme)
             .w_full()
             .flex()
             .flex_col()
@@ -981,7 +987,7 @@ pub fn render_home(
             .w_full()
             .flex()
             .items_center()
-            .gap(ui_rem(tk::CARD_PX))
+            .gap(ui_rem(layout.card_px))
     };
     let phase = if is_connected {
         Phase::Running
@@ -1000,12 +1006,12 @@ pub fn render_home(
         .gap(ui_rem(hero_gap))
         .when(side_by_side, |el| el.pl(ui_rem(tk::CONTROL_PX)))
         .pr(ui_rem(tk::HOME_ACTION_INSET))
-        .child(logo)
+        .when(card_inner_w >= tk::HOME_MODE_W, |el| el.child(logo))
         .child(status);
     let status_body = if side_by_side {
         status_row
             .child(controls)
-            .child(div().ml(ui_rem(tk::CARD_PX)).child(power_btn))
+            .child(div().ml(ui_rem(layout.card_px)).child(power_btn))
     } else {
         row()
             .flex_col()
@@ -1065,6 +1071,7 @@ pub fn render_home(
                 div()
                     .flex()
                     .items_baseline()
+                    .when(layout.narrow, |el| el.flex_wrap())
                     .gap(ui_rem(tk::GAP_INLINE))
                     .child(
                         metric_digits()
@@ -1088,7 +1095,7 @@ pub fn render_home(
                     }),
             )
     };
-    let runtime = card(theme)
+    let runtime = layout.card(theme)
         .w_full()
         .flex()
         .flex_col()
@@ -1161,7 +1168,7 @@ pub fn render_home(
         .child(traffic_chart.cached(StyleRefinement::default().w_full().h(ui_rem(tk::TRAFFIC_CHART_H))));
 
     div()
-        .p(ui_rem(tk::CONTENT_PAD))
+        .p(ui_rem(layout.pad))
         .text_size(ui_rem(tk::TEXT_LABEL))
         .line_height(relative(tk::HOME_LINE_HEIGHT))
         .flex()
@@ -1179,29 +1186,29 @@ pub fn render_home(
             motion::collapsible(
                 "home-tun-guidance-collapse",
                 tun_guidance_card.is_some(),
-                content_w,
-                2.0 * tk::CONTENT_PAD,
+                layout.content_w,
+                2.0 * layout.pad,
                 reduce_motion,
                 tun_guidance_card,
             )
             .gap_top(tk::GAP_CARD),
         )
         .child(
-            card(theme)
+            layout.card(theme)
                 .w_full()
                 .overflow_hidden()
                 .when(side_by_side, |el| el.py(ui_rem(tk::HOME_HERO_PAD_Y)))
                 .mt(ui_rem(tk::GAP_CARD))
                 .child(motion::smooth_height(
                     "home-status-h",
-                    content_w,
-                    2.0 * (tk::CONTENT_PAD + tk::CARD_PX),
+                    layout.content_w,
+                    2.0 * (layout.pad + layout.card_px),
                     reduce_motion,
                     status_body,
                 )),
         )
         .child(
-            card(theme)
+            layout.card(theme)
                 .w_full()
                 .mt(ui_rem(tk::GAP_CARD))
                 .child(home_columns(metrics, trend, split, theme)),

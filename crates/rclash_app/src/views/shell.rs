@@ -73,7 +73,7 @@ impl ShellView {
             let s = store.read(cx);
             let theme = ThemeColors::from_preferences(&s.preferences, false);
             let i18n = I18nStrings::for_locale(s.preferences.effective_locale());
-            (theme, i18n, s.preferences.clone(), s.sidebar_collapsed)
+            (theme, i18n, s.preferences.clone(), s.sidebar_collapsed())
         };
         let mut sidebar_spring = FolderSpring::default();
         sidebar_spring.seed_position(
@@ -424,9 +424,19 @@ impl ShellView {
 impl Render for ShellView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let system_dark = matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
+        // Navigation depends on the viewport, never on the animated sidebar width.
+        let viewport_w: f32 = window.viewport_size().width.into();
+        let zoom = self.store.read(cx).preferences.clamped_zoom();
+        let viewport_layout_w = viewport_w / zoom;
+        let bottom_nav = viewport_layout_w < tk::BOTTOM_NAV_BREAKPOINT;
+        let compact_sidebar = !bottom_nav && viewport_layout_w < tk::DESKTOP_BREAKPOINT;
+        if compact_sidebar != self.store.read(cx).compact_sidebar_collapsed.is_some() {
+            self.store.update(cx, |store, _| {
+                store.compact_sidebar_collapsed = compact_sidebar.then_some(true);
+            });
+        }
         let (
             theme,
-            zoom,
             reduce_motion,
             i18n,
             locale,
@@ -443,7 +453,6 @@ impl Render for ShellView {
         ) = {
             let store = self.store.read(cx);
             let theme = ThemeColors::from_preferences(&store.preferences, system_dark);
-            let zoom = store.preferences.clamped_zoom();
             let reduce_motion = store.preferences.reduce_motion;
             let i18n = I18nStrings::for_locale(store.preferences.effective_locale());
             let endpoint_label = store
@@ -453,11 +462,10 @@ impl Render for ShellView {
                 .unwrap_or_else(|| i18n.status_disconnected.to_string());
             (
                 theme,
-                zoom,
                 reduce_motion,
                 i18n,
                 store.preferences.effective_locale(),
-                store.sidebar_collapsed,
+                store.sidebar_collapsed(),
                 store.nav_page,
                 store.health.clone(),
                 store.core_config.mode,
@@ -499,7 +507,9 @@ impl Render for ShellView {
         } else {
             tk::SIDEBAR_COLLAPSE_THRESHOLD
         };
-        let expanded_w = self.store.read(cx).preferences.clamped_sidebar_width();
+        let sidebar_limit = (viewport_w - tk::WINDOW_MIN_W * zoom)
+            .clamp(tk::SIDEBAR_MIN_EXPANDED_W, tk::SIDEBAR_MAX_W);
+        let expanded_w = self.store.read(cx).preferences.clamped_sidebar_width().min(sidebar_limit);
 
         let (sidebar_w, label_opacity, show_expanded_chrome) = if self.sidebar_resizing {
             if let Some(drag_w) = self.sidebar_drag_width {
@@ -536,13 +546,16 @@ impl Render for ShellView {
             0.0
         };
 
-        let viewport_w: f32 = window.viewport_size().width.into();
-        // Decide from the viewport, independent of the animated sidebar width.
-        let bottom_nav = viewport_w / zoom < tk::BOTTOM_NAV_BREAKPOINT;
+        let sidebar_w = if bottom_nav {
+            0.0
+        } else {
+            sidebar_w.min(sidebar_limit)
+        };
         let show_expanded_chrome = !bottom_nav && show_expanded_chrome;
         let tight_sidebar = show_expanded_chrome && sidebar_w / zoom < tk::SIDEBAR_MIN_EXPANDED_W;
         let sidebar_inset = if tight_sidebar { tk::TITLE_GAP } else { 10.0 };
-        let content_w = if bottom_nav { viewport_w } else { viewport_w - sidebar_w };
+        let content_w = viewport_w - sidebar_w;
+        let layout = super::PageLayout::new(content_w, zoom);
         let show_client_controls = platform::window_uses_client_controls(window);
 
         let health_label = match &health {
@@ -559,14 +572,14 @@ impl Render for ShellView {
         );
         let has_top_banners = last_error.is_some() || collision_report.is_some();
         let main_body = match page {
-            NavPage::Home => render_home(&self.store, content_w, &theme, i18n, window, cx),
+            NavPage::Home => render_home(&self.store, layout, &theme, i18n, window, cx),
             NavPage::Proxies => {
-                render_proxies(&self.store, &self.proxy_search, content_w, &theme, i18n, cx)
+                render_proxies(&self.store, &self.proxy_search, layout, &theme, i18n, cx)
             }
             NavPage::Profiles => render_profiles(
                 &self.store,
                 self.profiles_inputs.get_or_insert_with(|| ProfilesInputs::new(i18n, window, cx)),
-                content_w,
+                layout,
                 &theme,
                 i18n,
                 window,
@@ -576,19 +589,19 @@ impl Render for ShellView {
                 &self.store,
                 &self.connections_search,
                 &self.connections_table,
-                content_w,
+                layout,
                 &theme,
                 i18n,
                 cx,
             ),
             NavPage::Rules => {
-                render_rules(&self.store, &self.rules_search, content_w, &theme, i18n, cx)
+                render_rules(&self.store, &self.rules_search, layout, &theme, i18n, cx)
             }
-            NavPage::Logs => render_logs(&self.store, &self.logs_search, content_w, &theme, i18n, cx),
+            NavPage::Logs => render_logs(&self.store, &self.logs_search, layout, &theme, i18n, cx),
             NavPage::Settings => render_settings(
                 &self.store,
                 &self.settings_inputs,
-                content_w,
+                layout,
                 &theme,
                 i18n,
                 cx,
@@ -909,7 +922,7 @@ impl Render for ShellView {
                     return;
                 }
                 let x: f32 = ev.position.x.into();
-                let is_collapsed = this.store.read(cx).sidebar_collapsed;
+                let is_collapsed = this.store.read(cx).sidebar_collapsed();
                 if !is_collapsed {
                     if x < collapse_threshold {
                         this.sidebar_resizing = false;
@@ -924,13 +937,13 @@ impl Render for ShellView {
                             .update(cx, |s, cx| s.set_sidebar_collapsed(true, cx));
                     } else {
                         this.sidebar_drag_width =
-                            Some(x.clamp(collapse_threshold, tk::SIDEBAR_MAX_W));
+                            Some(x.clamp(collapse_threshold, sidebar_limit));
                     }
                 } else if x > 128.0 {
                     this.store
                         .update(cx, |s, cx| s.set_sidebar_collapsed(false, cx));
                     this.sidebar_drag_width =
-                        Some(x.clamp(tk::SIDEBAR_MIN_EXPANDED_W, tk::SIDEBAR_MAX_W));
+                        Some(x.clamp(tk::SIDEBAR_MIN_EXPANDED_W, sidebar_limit));
                 } else {
                     this.sidebar_drag_width = Some(x.clamp(collapsed_w, 128.0));
                 }
@@ -1183,7 +1196,7 @@ impl Render for ShellView {
                     .child({
                         let s_err_dismiss = self.store.clone();
                         let error_banner = last_error.clone().map(|err_msg| {
-                            card(&theme)
+                            layout.card(&theme)
                                 .id("global-error-banner")
                                 .w_full()
                                 .border_color(theme.health_error.opacity(0.35))
@@ -1259,7 +1272,7 @@ impl Render for ShellView {
                             let s_retry_tun = self.store.clone();
                             let s_ext = self.store.clone();
                             let s_dismiss = self.store.clone();
-                            card(&theme)
+                            layout.card(&theme)
                                 .w_full()
                                 .flex()
                                 .flex_wrap()
@@ -1351,7 +1364,7 @@ impl Render for ShellView {
                                 .into_any_element()
                         });
                         div()
-                            .px(ui_rem(tk::CONTENT_PAD))
+                            .px(ui_rem(layout.pad))
                             .when(show_client_controls && has_top_banners, |el| el.pt(px(36.0)))
                             .when(!show_client_controls && has_top_banners, |el| el.pt(ui_rem(10.0)))
                             .flex()
@@ -1361,7 +1374,7 @@ impl Render for ShellView {
                                     "global-error-banner-collapse",
                                     last_error.is_some(),
                                     content_w,
-                                    2.0 * tk::CONTENT_PAD,
+                                    2.0 * layout.pad,
                                     reduce_motion,
                                     error_banner,
                                 )
@@ -1372,7 +1385,7 @@ impl Render for ShellView {
                                     "home-collision-banner-collapse",
                                     collision_report.is_some(),
                                     content_w,
-                                    2.0 * tk::CONTENT_PAD,
+                                    2.0 * layout.pad,
                                     reduce_motion,
                                     collision_banner,
                                 )
@@ -1383,7 +1396,7 @@ impl Render for ShellView {
                         el.child(
                             div()
                                 .flex_shrink_0()
-                                .px(ui_rem(tk::CONTENT_PAD))
+                                .px(ui_rem(layout.pad))
                                 .pt(ui_rem(tk::GAP_TOOLBAR))
                                 .child(tabs),
                         )

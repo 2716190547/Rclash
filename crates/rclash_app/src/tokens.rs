@@ -1,6 +1,11 @@
 pub use mark_ui::tokens::*;
 
-pub const WINDOW_MIN_W: f32 = 540.0;
+pub const WINDOW_MIN_W: f32 = 400.0;
+pub const NARROW_PAGE_W: f32 = 480.0;
+pub const NARROW_CONTENT_PAD: f32 = 16.0;
+pub const NARROW_CARD_PX: f32 = 12.0;
+pub const NARROW_SECTION_GAP: f32 = 16.0;
+pub const RULE_STACKED_ROW_H: f32 = 56.0;
 pub const SIDEBAR_COLLAPSED_W_MACOS: f32 = 80.0;
 pub const MACOS_TRAFFIC_LIGHT_GAP: f32 = 5.0;
 pub const MACOS_TRAFFIC_LIGHT_SAFE_W: f32 = SIDEBAR_COLLAPSED_W_MACOS;
@@ -36,6 +41,7 @@ pub const TEXT_METRIC_HERO: f32 = 24.0;
 
 pub const LOG_LEVEL_W: f32 = 64.0;
 pub const BOTTOM_NAV_BREAKPOINT: f32 = 640.0;
+pub const DESKTOP_BREAKPOINT: f32 = 840.0;
 pub const HOME_HERO_INLINE_W: f32 = 774.0;
 pub const HOME_CONTROLS_INLINE_W: f32 = 560.0;
 pub const SERVICE_ICON_SIZE: f32 = 17.0;

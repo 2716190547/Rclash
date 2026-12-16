@@ -21,10 +21,10 @@ use crate::views::components::{
     palette_preview_theme, render_icon_button, render_install_update_button, render_ios_toggle, render_loading_primary_button,
     render_loading_secondary_button, render_page_header, render_palette_card,
     render_primary_button, render_secondary_button, render_section, render_section_title,
-    render_segment, render_segmented, render_setting_group, render_setting_row,
+    render_segment, render_segmented, render_setting_group_with_padding, render_setting_row,
     render_zoom_stepper,
 };
-use crate::views::{card, motion, ui_px, ui_rem, with_tooltip};
+use crate::views::{motion, ui_px, ui_rem, with_tooltip};
 
 pub struct SettingsInputs {
     pub delay_url: Entity<InputState>,
@@ -93,7 +93,7 @@ impl SettingsInputs {
 pub fn render_settings(
     store_entity: &Entity<AppStore>,
     inputs: &SettingsInputs,
-    content_w: f32,
+    layout: super::PageLayout,
     theme: &ThemeColors,
     i18n: &'static I18nStrings,
     cx: &App,
@@ -132,12 +132,12 @@ pub fn render_settings(
     let core_download_status = store.core_download_status.clone();
     let geodb_busy = store.geodb_busy;
     let service_busy = store.service_busy;
-    let layout_w = content_w / prefs.clamped_zoom();
+    let layout_w = layout.width;
     let palette_cols = if layout_w >= 920.0 {
         5
     } else if layout_w >= 680.0 {
         4
-    } else if layout_w >= 480.0 {
+    } else if !layout.narrow {
         3
     } else {
         2
@@ -230,22 +230,22 @@ pub fn render_settings(
         });
 
     div()
-        .p(ui_rem(tk::CONTENT_PAD))
+        .p(ui_rem(layout.pad))
         .flex()
         .flex_col()
-        .gap(ui_rem(tk::SECTION_GAP))
+        .gap(ui_rem(layout.section_gap))
         .w_full()
         .child(render_page_header(i18n.nav_settings, None, theme))
         // Linux missing StatusNotifierWatcher notice
         .when(!store.tray_available, |el| {
             el.child(
-                card(theme)
+                layout.card(theme)
                     .text_size(ui_rem(tk::TEXT_BODY))
                     .text_color(theme.health_reconnecting)
                     .child(i18n.settings_linux_no_watcher_notice),
             )
         })
-        .child(render_setting_group(
+        .child(render_setting_group_with_padding(
             Some(i18n.settings_appearance.into()),
             vec![
                 render_setting_row(
@@ -253,9 +253,10 @@ pub fn render_settings(
                     None,
                     render_segmented("seg-theme", mode_idx, modes.len(), reduce_motion, theme)
                         .w(ui_rem(tk::SETTINGS_THEME_W))
+                        .max_w_full()
                         .children(modes.into_iter().map(|(mode, id, label)| {
                             let store = store_entity.clone();
-                            render_segment(
+                            let segment = render_segment(
                                 id,
                                 label,
                                 prefs.theme_mode == mode,
@@ -263,7 +264,8 @@ pub fn render_settings(
                                 move |_, _, cx| {
                                     store.update(cx, |s, cx| s.set_theme_mode(mode, cx));
                                 },
-                            )
+                            );
+                            layout.fit_segment(segment, label, theme)
                         })),
                     theme,
                 )
@@ -323,6 +325,7 @@ pub fn render_settings(
                 .into_any_element(),
             ],
             theme,
+            layout.card_px,
         ))
         // Keep the conditional section's spacing inside its animation.
         .child(
@@ -349,7 +352,7 @@ pub fn render_settings(
                         Some(
                             render_section(
                                 Some(i18n.settings_custom_theme.into()),
-                                card(theme)
+                                layout.card(theme)
                                     .flex()
                                     .flex_col()
                                     .gap(ui_rem(10.0))
@@ -459,16 +462,16 @@ pub fn render_settings(
                     motion::collapsible(
                         "settings-custom-theme-collapse",
                         custom_section.is_some(),
-                        content_w,
-                        2.0 * tk::CONTENT_PAD,
+                        layout.content_w,
+                        2.0 * layout.pad,
                         reduce_motion,
                         custom_section,
                     )
-                    .gap_top(tk::SECTION_GAP)
+                    .gap_top(layout.section_gap)
                 }),
         )
         // Latency Test & Endpoints section
-        .child(render_setting_group(
+        .child(render_setting_group_with_padding(
             Some(i18n.settings_delay_test.into()),
             vec![
                 render_setting_row(
@@ -579,9 +582,10 @@ pub fn render_settings(
                 .into_any_element(),
             ],
             theme,
+            layout.card_px,
         ))
         // Tray & Window section
-        .child(render_setting_group(
+        .child(render_setting_group_with_padding(
             Some(i18n.settings_tray_section.into()),
             vec![
                 render_setting_row(
@@ -668,9 +672,10 @@ pub fn render_settings(
                 .into_any_element(),
             ],
             theme,
+            layout.card_px,
         ))
         // Managed Mihomo Core section
-        .child(render_setting_group(
+        .child(render_setting_group_with_padding(
             Some(i18n.settings_managed_core.into()),
             vec![
                 render_setting_row(
@@ -734,7 +739,7 @@ pub fn render_settings(
                         .map(|(eng, label)| {
                             let active = prefs.core_engine == eng;
                             let s_c = store_entity.clone();
-                            render_segment(
+                            let segment = render_segment(
                                 format!("core-engine-{}", eng as usize),
                                 label,
                                 active,
@@ -744,7 +749,8 @@ pub fn render_settings(
                                         s.set_core_engine(eng, cx);
                                     });
                                 },
-                            )
+                            );
+                            layout.fit_segment(segment, label, theme)
                         }),
                     ),
                     theme,
@@ -761,6 +767,7 @@ pub fn render_settings(
                         theme,
                     )
                     .w(ui_rem(240.0))
+                    .max_w_full()
                     .children(
                         [
                             (CoreChannel::Stable, i18n.settings_channel_stable),
@@ -772,7 +779,7 @@ pub fn render_settings(
                             let active = active_core_channel == ch;
                             let s_c = store_entity.clone();
                             let c_in = custom_core_in.clone();
-                            render_segment(
+                            let segment = render_segment(
                                 format!("core-channel-{}", ch as usize),
                                 label,
                                 active,
@@ -783,7 +790,8 @@ pub fn render_settings(
                                         s.set_core_channel(ch, Some(custom), cx);
                                     });
                                 },
-                            )
+                            );
+                            layout.fit_segment(segment, label, theme)
                         }),
                     ),
                     theme,
@@ -919,11 +927,12 @@ pub fn render_settings(
                 .into_any_element(),
             ],
             theme,
+            layout.card_px,
         ))
         // GeoDB Assets section
         .child(render_section(
             Some(i18n.settings_geodb_section.into()),
-            card(theme)
+            layout.card(theme)
                 .flex()
                 .flex_col()
                 .gap(ui_rem(10.0))
@@ -993,7 +1002,7 @@ pub fn render_settings(
         // Privileged Service & TUN section
         .child(render_section(
             Some(i18n.settings_service_section.into()),
-            card(theme)
+            layout.card(theme)
                 .flex()
                 .flex_col()
                 .gap(ui_rem(10.0))
@@ -1094,7 +1103,7 @@ pub fn render_settings(
                 }),
             theme,
         ))
-        .child(about_settings(store_entity, store, core_ver_label, wide_settings, theme, i18n))
+        .child(about_settings(store_entity, store, core_ver_label, wide_settings, layout, theme, i18n))
         .into_any_element()
 }
 
@@ -1143,6 +1152,7 @@ fn about_settings(
     store: &AppStore,
     core_version: String,
     wide: bool,
+    layout: super::PageLayout,
     theme: &ThemeColors,
     t: &'static I18nStrings,
 ) -> AnyElement {
@@ -1254,5 +1264,6 @@ fn about_settings(
             ))
             .into_any_element(),
     );
-    render_setting_group(Some(t.settings_about.into()), rows, theme).into_any_element()
+    render_setting_group_with_padding(Some(t.settings_about.into()), rows, theme, layout.card_px)
+        .into_any_element()
 }

@@ -20,7 +20,7 @@ use crate::views::components::{
     render_page_header, render_segment,
     render_segmented,
 };
-use crate::views::{card, motion, pill, svg_icon, ui_rem, with_tooltip};
+use crate::views::{motion, pill, svg_icon, ui_rem, with_tooltip};
 
 pub struct ProfilesInputs {
     pub endpoint_name: Entity<InputState>,
@@ -137,7 +137,7 @@ pub(super) fn render_import_actions(
 pub fn render_profiles(
     store_entity: &Entity<AppStore>,
     inputs: &ProfilesInputs,
-    content_w: f32,
+    layout: super::PageLayout,
     theme: &ThemeColors,
     i18n: &'static I18nStrings,
     window: &mut Window,
@@ -169,6 +169,7 @@ pub fn render_profiles(
         ProfilesTab::Endpoints => 1,
     };
     let tab_bar = render_segmented("seg-profiles-tab", Some(tab_idx), 2, reduce_motion, theme)
+        .when(layout.narrow, |el| el.w_full())
         .children(
             [
                 (ProfilesTab::Managed, i18n.profiles_tab_managed),
@@ -178,7 +179,7 @@ pub fn render_profiles(
             .map(|(t, label)| {
                 let active = tab == t;
                 let s_c = store_entity.clone();
-                render_segment(
+                let segment = render_segment(
                     format!("profiles-tab-{}", t as usize),
                     label,
                     active,
@@ -186,7 +187,8 @@ pub fn render_profiles(
                     move |_, _, cx| {
                         s_c.update(cx, |s, cx| s.set_profiles_tab(t, cx));
                     },
-                )
+                );
+                layout.fit_segment(segment, label, theme)
             }),
         );
 
@@ -196,7 +198,8 @@ pub fn render_profiles(
         .flex()
         .flex_wrap()
         .items_center()
-        .justify_end()
+        .when(layout.narrow, |el| el.w_full())
+        .when(!layout.narrow, |el| el.justify_end())
         .gap(ui_rem(tk::GAP_COMPACT))
         .child(tab_bar)
         .when(tab == ProfilesTab::Managed, |row| {
@@ -233,21 +236,21 @@ pub fn render_profiles(
         ProfilesTab::Managed => render_managed_tab(
             store_entity,
             inputs,
-            content_w,
+            layout,
             theme,
             i18n,
             cx,
         ),
         ProfilesTab::Endpoints => {
-            render_endpoints_tab(store_entity, inputs, content_w, theme, i18n, cx)
+            render_endpoints_tab(store_entity, inputs, layout, theme, i18n, cx)
         }
     };
 
     div()
-        .p(ui_rem(tk::CONTENT_PAD))
+        .p(ui_rem(layout.pad))
         .flex()
         .flex_col()
-        .gap(ui_rem(tk::SECTION_GAP))
+        .gap(ui_rem(layout.section_gap))
         .w_full()
         .child(render_page_header(
             i18n.nav_profiles,
@@ -271,7 +274,7 @@ pub fn render_profiles(
 fn render_managed_tab(
     store_entity: &Entity<AppStore>,
     inputs: &ProfilesInputs,
-    content_w: f32,
+    layout: super::PageLayout,
     theme: &ThemeColors,
     i18n: &'static I18nStrings,
     cx: &App,
@@ -292,7 +295,7 @@ fn render_managed_tab(
     let subscription_task = store.subscription_task.as_ref();
     let adding = matches!(subscription_task, Some(SubscriptionTask::Add(_)));
     let zoom = store.preferences.clamped_zoom();
-    let layout_w = content_w / zoom;
+    let layout_w = layout.width;
     let split_workspace = layout_w >= 780.0;
     let sub_mode_idx = match sub_proxy_mode {
         SubscriptionProxyMode::AutoFallback => 0,
@@ -320,7 +323,7 @@ fn render_managed_tab(
         .w_full()
         // Subscription Fetch Bar
         .child(
-            card(theme)
+            layout.card(theme)
                 .w_full()
                 .flex()
                 .flex_wrap()
@@ -360,7 +363,7 @@ fn render_managed_tab(
                         .map(|(mode_opt, lbl)| {
                             let active = sub_proxy_mode == mode_opt;
                             let s_c = store_entity.clone();
-                            render_segment(
+                            let segment = render_segment(
                                 format!("sub-proxy-mode-{}", mode_opt as usize),
                                 lbl,
                                 active,
@@ -372,7 +375,8 @@ fn render_managed_tab(
                                         cx.notify();
                                     });
                                 },
-                            )
+                            );
+                            layout.fit_segment(segment, lbl, theme)
                         }),
                     ),
                 )
@@ -397,7 +401,7 @@ fn render_managed_tab(
         // Import Report banner (collapsible)
         .child({
             let import_card = import_report.map(|rep| {
-                card(theme)
+                layout.card(theme)
                     .flex()
                     .flex_col()
                     .gap(ui_rem(6.0))
@@ -453,8 +457,8 @@ fn render_managed_tab(
             motion::collapsible(
                 "profiles-import-report-collapse",
                 import_card.is_some(),
-                content_w,
-                2.0 * tk::CONTENT_PAD,
+                layout.content_w,
+                2.0 * layout.pad,
                 reduce_motion,
                 import_card,
             )
@@ -462,7 +466,7 @@ fn render_managed_tab(
         })
         // Responsive Workspace: Profiles & Overrides + Editor / Diff / Console
         .child({
-            let profiles_list_card = card(theme)
+            let profiles_list_card = layout.card(theme)
                 .p(ui_rem(tk::GAP_COMPACT))
                 .w_full()
                 .flex()
@@ -533,7 +537,7 @@ fn render_managed_tab(
                                     svg_icon("icons/refresh-cw.svg", tk::TEXT_LABEL, theme.accent)
                                         .into_any_element()
                                 })
-                                .when(!split_workspace && layout_w >= 480.0, |el| {
+                                .when(!split_workspace && !layout.narrow, |el| {
                                     el.child(i18n.profiles_sub_refresh)
                                 }),
                             format!("{} · {}", i18n.profiles_sub_refresh, prof.name),
@@ -655,6 +659,7 @@ fn render_managed_tab(
                 }));
 
             let global_ov_card = render_override_group(
+                layout,
                 store_entity,
                 true,
                 i18n.profiles_global_overrides,
@@ -667,6 +672,7 @@ fn render_managed_tab(
             );
             let profile_ov_card = selected_profile.map(|prof| {
                 render_override_group(
+                    layout,
                     store_entity,
                     false,
                     i18n.profiles_profile_overrides,
@@ -717,14 +723,14 @@ fn render_managed_tab(
             };
 
             let right_w = if split_workspace {
-                (content_w - (2.0 * tk::CONTENT_PAD + 272.0 + tk::GAP_CARD) * zoom).max(240.0)
+                (layout.content_w - (2.0 * layout.pad + 272.0 + tk::GAP_CARD) * zoom).max(240.0)
             } else {
-                (content_w - 2.0 * tk::CONTENT_PAD * zoom).max(240.0)
+                (layout.content_w - 2.0 * layout.pad * zoom).max(240.0)
             };
             let diff_card = if show_diff {
                 let trunc = diff_preview.as_ref().is_some_and(|d| d.truncated);
                 Some(
-                    card(theme)
+                    layout.card(theme)
                         .w_full()
                         .flex()
                         .flex_col()
@@ -744,7 +750,7 @@ fn render_managed_tab(
                 None
             };
             let outcome_card = outcome.map(|out| {
-                card(theme)
+                layout.card(theme)
                     .w_full()
                     .flex()
                     .flex_col()
@@ -793,7 +799,7 @@ fn render_managed_tab(
             } else {
                 "YAML"
             };
-            let editor_card = card(theme)
+            let editor_card = layout.card(theme)
                 .w_full()
                 .min_h(ui_rem(340.0))
                 .when(split_workspace, |el| el.flex_grow(1.0).max_h(ui_rem(640.0)))
@@ -934,6 +940,7 @@ fn render_managed_tab(
 
 #[allow(clippy::too_many_arguments)]
 fn render_override_group(
+    layout: super::PageLayout,
     store_entity: &Entity<AppStore>,
     global: bool,
     title: &'static str,
@@ -949,7 +956,7 @@ fn render_override_group(
     let next_n = overrides.len() + 1;
     let prefix = if global { "global" } else { "prof" };
 
-    card(theme)
+    layout.card(theme)
         .w_full()
         .flex()
         .flex_col()
@@ -1107,7 +1114,7 @@ fn action_btn(
 fn render_endpoints_tab(
     store_entity: &Entity<AppStore>,
     inputs: &ProfilesInputs,
-    content_w: f32,
+    layout: super::PageLayout,
     theme: &ThemeColors,
     i18n: &'static I18nStrings,
     cx: &App,
@@ -1115,7 +1122,7 @@ fn render_endpoints_tab(
     let store = store_entity.read(cx);
     let reduce_motion = store.preferences.reduce_motion;
     let active_id = store.active_endpoint.as_ref().map(|e| e.id.clone());
-    let layout_w = content_w / store.preferences.clamped_zoom();
+    let layout_w = layout.width;
 
     let mut all_endpoints: Vec<(CoreEndpoint, &'static str)> = store
         .discovered_endpoints
@@ -1148,7 +1155,7 @@ fn render_endpoints_tab(
     let secret_prompt_card = if store.health == EndpointHealth::RequiresSecret {
         let active_ep = store.active_endpoint.clone();
         Some(
-            card(theme)
+            layout.card(theme)
                 .flex()
                 .flex_col()
                 .gap(ui_rem(10.0))
@@ -1197,14 +1204,14 @@ fn render_endpoints_tab(
     div()
         .flex()
         .flex_col()
-        .gap(ui_rem(tk::SECTION_GAP))
+        .gap(ui_rem(layout.section_gap))
         .w_full()
         // 401 Requires Secret prompt (collapsible)
         .child(motion::collapsible(
             "profiles-secret-prompt-collapse",
             secret_prompt_card.is_some(),
-            content_w,
-            2.0 * tk::CONTENT_PAD,
+            layout.content_w,
+            2.0 * layout.pad,
             reduce_motion,
             secret_prompt_card,
         ))
@@ -1238,7 +1245,7 @@ fn render_endpoints_tab(
                 )
                 .child({
                     let ep_count = all_endpoints.len();
-                    card(theme)
+                    layout.card(theme)
                         .w_full()
                         .flex()
                         .flex_col()
@@ -1390,7 +1397,7 @@ fn render_endpoints_tab(
                         .child(i18n.profiles_add_endpoint),
                 )
                 .child(
-                    card(theme)
+                    layout.card(theme)
                         .w_full()
                         .flex()
                         .flex_wrap()
@@ -1461,7 +1468,7 @@ fn render_endpoints_tab(
                         .child(i18n.profiles_runtime_config),
                 )
                 .child(
-                    card(theme)
+                    layout.card(theme)
                         .w_full()
                         .grid()
                         .grid_cols(if layout_w >= 640.0 { 4 } else { 2 })

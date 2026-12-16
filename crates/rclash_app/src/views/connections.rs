@@ -311,7 +311,7 @@ pub fn render_connections(
     store_entity: &Entity<AppStore>,
     search_input: &Entity<InputState>,
     table_state: &Entity<TableState<ConnectionsTableDelegate>>,
-    content_w: f32,
+    layout: super::PageLayout,
     theme: &ThemeColors,
     i18n: &'static I18nStrings,
     cx: &mut App,
@@ -319,12 +319,13 @@ pub fn render_connections(
     let store = store_entity.read(cx);
     let filter = store.connections_status_filter;
     let reduce_motion = store.preferences.reduce_motion;
-    let layout_w = content_w / store.preferences.clamped_zoom();
+    let layout_w = layout.width;
     let inline_drawer = layout_w >= 760.0;
     let drawer_w = if inline_drawer {
         (layout_w * 0.34).clamp(260.0, 320.0)
     } else {
-        (content_w - 64.0).clamp(240.0, 320.0)
+        ((layout_w - 2.0 * (layout.pad + tk::GAP_COMPACT)) * store.preferences.clamped_zoom())
+            .min(320.0)
     };
     let active_count = store.connections_tracker.active_count();
     let closed_count = store.connections_tracker.closed_count();
@@ -355,7 +356,7 @@ pub fn render_connections(
     div()
         .flex_1()
         .min_h_0()
-        .p(ui_rem(tk::CONTENT_PAD))
+        .p(ui_rem(layout.pad))
         .flex()
         .flex_col()
         .gap(ui_rem(tk::GAP_TOOLBAR))
@@ -385,6 +386,7 @@ pub fn render_connections(
                                 reduce_motion,
                                 theme,
                             )
+                            .when(layout.narrow, |el| el.w_full())
                             .children(
                                 [
                                     (
@@ -404,9 +406,9 @@ pub fn render_connections(
                                 .map(|(f, label)| {
                                     let active = filter == f;
                                     let s_c = store_entity.clone();
-                                    render_segment(
+                                    let segment = render_segment(
                                         format!("conn-filter-{}", f as usize),
-                                        label,
+                                        label.clone(),
                                         active,
                                         theme,
                                         move |_, _, cx| {
@@ -414,7 +416,8 @@ pub fn render_connections(
                                                 s.set_connections_filter(f, cx);
                                             });
                                         },
-                                    )
+                                    );
+                                    layout.fit_segment(segment, label, theme)
                                 }),
                             ),
                         )
@@ -423,7 +426,7 @@ pub fn render_connections(
                             div()
                                 .flex_1()
                                 .min_w(ui_rem(140.0))
-                                .max_w(ui_rem(280.0))
+                                .when(!layout.narrow, |el| el.max_w(ui_rem(280.0)))
                                 .child(Input::new(search_input)),
                         ),
                 )
@@ -463,7 +466,7 @@ pub fn render_connections(
         .child({
             let drawer = selected_row
                 .as_ref()
-                .map(|row| render_detail_drawer(store_entity, row, theme, i18n).into_any_element());
+                .map(|row| render_detail_drawer(store_entity, row, layout, theme, i18n).into_any_element());
             let table_card = card(theme)
                 .flex_1()
                 .min_w_0()
@@ -512,7 +515,7 @@ pub fn render_connections(
                                 .bg(black().opacity(0.18))
                                 .flex()
                                 .justify_end()
-                                .p(ui_rem(8.0))
+                                .p(ui_rem(tk::GAP_COMPACT))
                                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                                     s_backdrop.update(cx, |s, cx| {
                                         s.select_connection(None, cx);
@@ -539,6 +542,7 @@ pub fn render_connections(
 fn render_detail_drawer(
     store_entity: &Entity<AppStore>,
     row: &ConnectionRow,
+    layout: super::PageLayout,
     theme: &ThemeColors,
     i18n: &'static I18nStrings,
 ) -> Div {
@@ -571,7 +575,7 @@ fn render_detail_drawer(
         )
     };
 
-    card(theme)
+    layout.card(theme)
         .w_full()
         .h_full()
         .flex()

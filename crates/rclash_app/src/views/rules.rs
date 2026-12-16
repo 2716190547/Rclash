@@ -16,7 +16,7 @@ use crate::views::{card, motion, pill, svg_icon, ui_rem, with_tooltip};
 pub fn render_rules(
     store_entity: &Entity<AppStore>,
     search_input: &Entity<InputState>,
-    content_w: f32,
+    layout: super::PageLayout,
     theme: &ThemeColors,
     i18n: &'static I18nStrings,
     cx: &App,
@@ -31,7 +31,7 @@ pub fn render_rules(
     let refreshing_rules = store.refreshing_rules();
     let providers_expanded = store.rules_providers_expanded;
     let reduce_motion = store.preferences.reduce_motion;
-    let layout_w = content_w / store.preferences.clamped_zoom();
+    let layout_w = layout.width;
     let compact = layout_w < 640.0;
     let show_size_col = layout_w >= 620.0;
     let col_idx_w = if compact { 36.0 } else { 42.0 };
@@ -50,8 +50,8 @@ pub fn render_rules(
         .overflow_hidden()
         .flex()
         .flex_col()
-        // Sticky header
-        .child(
+        // Stacked rows carry their own metadata.
+        .children((!layout.narrow).then(|| {
             div()
                 .w_full()
                 .h(ui_rem(tk::TABLE_ROW_H))
@@ -86,8 +86,8 @@ pub fn render_rules(
                             .text_right()
                             .child(i18n.rules_col_size),
                     )
-                }),
-        )
+                })
+        }))
         .child(if matched_count == 0 {
             render_empty_state("icons/list-filter.svg", i18n.rules_empty, theme)
                 .into_any_element()
@@ -119,59 +119,62 @@ pub fn render_rules(
                                     theme_clone.route_proxy,
                                 )
                             };
-                            Some(div()
+                            let index = div()
+                                .flex_shrink_0()
+                                .font_family(platform::DEFAULT_MONO_FONT)
+                                .text_size(ui_rem(tk::TEXT_SMALL))
+                                .text_color(theme_clone.text_muted)
+                                .child((orig_ix + 1).to_string());
+                            let kind = pill(
+                                theme_clone.control_bg(),
+                                theme_clone.text_primary,
+                                rule.rule_type.as_str(),
+                            ).max_w_full().truncate();
+                            let proxy = pill(p_bg, p_fg, rule.proxy.as_str()).max_w_full().truncate();
+                            let payload = div()
+                                .min_w_0()
+                                .font_family(platform::DEFAULT_MONO_FONT)
+                                .text_size(ui_rem(tk::TEXT_BODY))
+                                .text_color(theme_clone.text_primary)
+                                .truncate()
+                                .child(SharedString::from(rule.payload.as_str()));
+                            let row = div()
                                 .w_full()
-                                .h(ui_rem(tk::TABLE_ROW_H))
-                                .px(ui_rem(14.0))
                                 .border_b_1()
                                 .border_color(theme_clone.hairline())
-                                .flex()
+                                .flex();
+                            if layout.narrow {
+                                let meta = div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap(ui_rem(tk::GAP_COMPACT))
+                                    .child(index)
+                                    .child(kind.max_w(relative(0.45)))
+                                    .child(div().flex_1().min_w_0().flex().justify_end().child(proxy));
+                                return Some(with_tooltip(
+                                    row.id(("rule-detail", orig_ix))
+                                        .h(ui_rem(tk::RULE_STACKED_ROW_H))
+                                        .px(ui_rem(layout.card_px))
+                                        .flex_col()
+                                        .justify_center()
+                                        .gap(ui_rem(tk::GAP_INLINE))
+                                        .child(meta)
+                                        .child(payload.w_full()),
+                                    rule.payload.as_str(),
+                                    Some(format!("{} → {}", rule.rule_type, rule.proxy)),
+                                    theme_clone.tooltip_colors(),
+                                ).into_any_element());
+                            }
+                            Some(row
+                                .h(ui_rem(tk::TABLE_ROW_H))
+                                .px(ui_rem(14.0))
                                 .items_center()
                                 .gap(ui_rem(tk::GAP_COMPACT))
-                                .child(
-                                    div()
-                                        .w(ui_rem(col_idx_w))
-                                        .flex_shrink_0()
-                                        .font_family(platform::DEFAULT_MONO_FONT)
-                                        .text_size(ui_rem(tk::TEXT_SMALL))
-                                        .text_color(theme_clone.text_muted)
-                                        .child(format!("{}", orig_ix + 1)),
-                                )
-                                .child(
-                                    div()
-                                        .w(ui_rem(col_type_w))
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .items_center()
-                                        .child(pill(
-                                            theme_clone.control_bg(),
-                                            theme_clone.text_primary,
-                                            rule.rule_type.as_str(),
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .font_family(platform::DEFAULT_MONO_FONT)
-                                        .text_size(ui_rem(tk::TEXT_BODY))
-                                        .text_color(theme_clone.text_primary)
-                                        .truncate()
-                                        .child(SharedString::from(rule.payload.as_str())),
-                                )
-                                .child(
-                                    div()
-                                        .w(ui_rem(col_proxy_w))
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .items_center()
-                                        .overflow_hidden()
-                                        .child(
-                                            pill(p_bg, p_fg, rule.proxy.as_str())
-                                                .max_w_full()
-                                                .truncate(),
-                                        ),
-                                )
+                                .child(index.w(ui_rem(col_idx_w)))
+                                .child(div().w(ui_rem(col_type_w)).flex_shrink_0().flex().child(kind))
+                                .child(payload.flex_1())
+                                .child(div().w(ui_rem(col_proxy_w)).flex_shrink_0().flex().child(proxy))
                                 .when(show_size_col, |el| {
                                     el.child(
                                         div()
@@ -216,8 +219,8 @@ pub fn render_rules(
                 .p(ui_rem(10.0))
                 .child(motion::smooth_height(
                     "rules-providers-grid-h",
-                    content_w,
-                    2.0 * (tk::CONTENT_PAD + 10.0),
+                    layout.content_w,
+                    2.0 * (layout.pad + 10.0),
                     reduce_motion,
                     div()
                         .w_full()
@@ -319,7 +322,7 @@ pub fn render_rules(
     div()
         .flex_1()
         .min_h_0()
-        .p(ui_rem(tk::CONTENT_PAD))
+        .p(ui_rem(layout.pad))
         .flex()
         .flex_col()
         .child(render_page_header(i18n.nav_rules, None, theme))
@@ -430,8 +433,8 @@ pub fn render_rules(
             motion::collapsible(
                 "rules-providers-strip-collapse",
                 prov_count > 0 && providers_expanded,
-                content_w,
-                2.0 * tk::CONTENT_PAD,
+                layout.content_w,
+                2.0 * layout.pad,
                 reduce_motion,
                 providers_strip,
             )

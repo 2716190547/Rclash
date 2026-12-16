@@ -81,18 +81,24 @@ pub fn render_setting_group(
     rows: Vec<AnyElement>,
     theme: &impl Theme,
 ) -> impl IntoElement {
+    render_setting_group_with_padding(title, rows, theme, tk::CARD_PX)
+}
+
+/// A settings group with the same horizontal inset as the surrounding page cards.
+pub fn render_setting_group_with_padding(
+    title: Option<SharedString>,
+    rows: Vec<AnyElement>,
+    theme: &impl Theme,
+    padding_x: f32,
+) -> impl IntoElement {
     let count = rows.len();
     render_section(
         title,
-        div()
+        card(theme)
+            .py_0()
+            .px(ui_rem(padding_x))
             .flex()
             .flex_col()
-            .px(ui_rem(tk::CARD_PX))
-            .rounded(ui_rem(tk::RADIUS_CARD))
-            .bg(theme.card_bg())
-            .border_1()
-            .border_color(theme.card_border())
-            .shadow(theme.card_shadow())
             .children(rows.into_iter().enumerate().map(|(i, row)| {
                 div()
                     .when(i + 1 < count, |el| {

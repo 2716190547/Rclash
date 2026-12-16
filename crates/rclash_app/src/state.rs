@@ -238,7 +238,8 @@ pub struct AppStore {
     saved_revision: Arc<Mutex<u64>>,
     pub paths: AppPaths,
     pub nav_page: NavPage,
-    pub sidebar_collapsed: bool,
+    // Temporary override while a compact sidebar is on screen.
+    pub compact_sidebar_collapsed: Option<bool>,
     pub command_palette_open: bool,
     pub window_open: bool,
     pub tray_available: bool,
@@ -338,7 +339,6 @@ pub struct AppStore {
 
 impl AppStore {
     pub fn new(preferences: Preferences, paths: AppPaths) -> Self {
-        let sidebar_collapsed = preferences.sidebar_collapsed;
         let log_level = preferences.managed_log_level;
         let initial_routing_mode = preferences.routing_mode;
         let selected_proxy_group = preferences.selected_proxy_group.clone();
@@ -377,7 +377,7 @@ impl AppStore {
             saved_revision: Default::default(),
             paths,
             nav_page: NavPage::Home,
-            sidebar_collapsed,
+            compact_sidebar_collapsed: None,
             command_palette_open: false,
             window_open: false,
             tray_available: true,
@@ -701,17 +701,24 @@ impl AppStore {
         cx.notify();
     }
 
+    pub fn sidebar_collapsed(&self) -> bool {
+        self.compact_sidebar_collapsed.unwrap_or(self.preferences.sidebar_collapsed)
+    }
+
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.set_sidebar_collapsed(!self.sidebar_collapsed, cx);
+        self.set_sidebar_collapsed(!self.sidebar_collapsed(), cx);
     }
 
     pub fn set_sidebar_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
-        if self.sidebar_collapsed == collapsed {
+        if self.sidebar_collapsed() == collapsed {
             return;
         }
-        self.sidebar_collapsed = collapsed;
-        self.preferences.sidebar_collapsed = collapsed;
-        self.save_preferences();
+        if let Some(temporary) = &mut self.compact_sidebar_collapsed {
+            *temporary = collapsed;
+        } else {
+            self.preferences.sidebar_collapsed = collapsed;
+            self.save_preferences();
+        }
         cx.notify();
     }
 
