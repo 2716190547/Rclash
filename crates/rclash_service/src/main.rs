@@ -27,6 +27,20 @@ fn main() {
     let mut trusted_dirs = default_trusted_binary_dirs();
     let mut print_unit = false;
     let mut foreground = false;
+    #[cfg(windows)]
+    let mut install_service = false;
+    #[cfg(windows)]
+    let mut uninstall_service = false;
+    #[cfg(windows)]
+    let mut sync_core = false;
+    #[cfg(windows)]
+    let mut service_src: Option<PathBuf> = None;
+    #[cfg(windows)]
+    let mut core_src: Option<PathBuf> = None;
+    #[cfg(windows)]
+    let mut core_dst: Option<PathBuf> = None;
+    #[cfg(windows)]
+    let mut error_file: Option<PathBuf> = None;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -57,8 +71,71 @@ fn main() {
             "--foreground" => {
                 foreground = true;
             }
+            #[cfg(windows)]
+            "--install-service" => {
+                install_service = true;
+            }
+            #[cfg(windows)]
+            "--uninstall-service" => {
+                uninstall_service = true;
+            }
+            #[cfg(windows)]
+            "--sync-core" => {
+                sync_core = true;
+            }
+            #[cfg(windows)]
+            "--service-src" => {
+                if let Some(v) = args.next() {
+                    service_src = Some(PathBuf::from(v));
+                }
+            }
+            #[cfg(windows)]
+            "--core-src" => {
+                if let Some(v) = args.next() {
+                    core_src = Some(PathBuf::from(v));
+                }
+            }
+            #[cfg(windows)]
+            "--core-dst" => {
+                if let Some(v) = args.next() {
+                    core_dst = Some(PathBuf::from(v));
+                }
+            }
+            #[cfg(windows)]
+            "--error-file" => {
+                if let Some(v) = args.next() {
+                    error_file = Some(PathBuf::from(v));
+                }
+            }
             _ => {}
         }
+    }
+
+    #[cfg(windows)]
+    if install_service || uninstall_service || sync_core {
+        let res = if install_service {
+            let svc_src = service_src
+                .or_else(|| std::env::current_exe().ok())
+                .ok_or_else(|| "Unable to locate rclash_service.exe".to_string());
+            svc_src.and_then(|src| {
+                rclash_service::install_windows_service(&src, core_src.as_deref(), core_dst.as_deref())
+            })
+        } else if uninstall_service {
+            rclash_service::uninstall_windows_service()
+        } else {
+            match (core_src.as_deref(), core_dst.as_deref()) {
+                (Some(src), Some(dst)) => rclash_service::sync_windows_core_binary(src, dst),
+                _ => Err("Missing --core-src or --core-dst for --sync-core".into()),
+            }
+        };
+        if let Err(err) = res {
+            if let Some(path) = error_file {
+                let _ = std::fs::write(path, err.as_bytes());
+            }
+            eprintln!("rclash_service manage failed: {err}");
+            std::process::exit(1);
+        }
+        return;
     }
 
     if print_unit {
@@ -226,24 +303,34 @@ mod windows_scm {
             .build()
         {
             Ok(rt) => {
-                set_status(
-                    status_handle,
-                    SERVICE_RUNNING,
-                    SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN,
-                    0,
-                    0,
-                );
-                match rt.block_on(cfg.daemon.clone().serve_windows_pipe(&cfg.pipe_name, shutdown_rx))
-                {
+                let ready_handle = status_handle;
+                let on_ready: Box<dyn FnOnce() + Send> = Box::new(move || {
+                    set_status(
+                        ready_handle,
+                        SERVICE_RUNNING,
+                        SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN,
+                        0,
+                        0,
+                    );
+                });
+                match rt.block_on(cfg.daemon.clone().serve_windows_pipe_with_ready(
+                    &cfg.pipe_name,
+                    shutdown_rx,
+                    Some(on_ready),
+                )) {
                     Ok(()) => 0,
                     Err(err) => {
-                        eprintln!("rclash_service pipe loop failed: {err}");
+                        let msg = format!("rclash_service pipe loop failed: {err}");
+                        eprintln!("{msg}");
+                        log_service_fatal(&msg);
                         1
                     }
                 }
             }
             Err(err) => {
-                eprintln!("rclash_service runtime init failed: {err}");
+                let msg = format!("rclash_service runtime init failed: {err}");
+                eprintln!("{msg}");
+                log_service_fatal(&msg);
                 1
             }
         };
@@ -251,6 +338,17 @@ mod windows_scm {
         set_status(status_handle, SERVICE_STOPPED, 0, exit_code, 0);
         unsafe {
             drop(Box::from_raw(ctx_ptr));
+        }
+    }
+
+    fn log_service_fatal(message: &str) {
+        use std::io::Write;
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(r"C:\ProgramData\Rclash\service.log")
+        {
+            let _ = writeln!(file, "{message}");
         }
     }
 

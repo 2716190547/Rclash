@@ -97,12 +97,28 @@ impl ServiceIpcClient {
     #[cfg(windows)]
     pub async fn connect_pipe(pipe_name: &str) -> Result<Self, CoreError> {
         use tokio::net::windows::named_pipe::ClientOptions;
-        let client = ClientOptions::new().open(pipe_name).map_err(|e| {
-            CoreError::Transport(format!("failed to open pipe {pipe_name}: {e}"))
-        })?;
-        Ok(Self {
-            stream: Box::new(client),
-        })
+        const ERROR_PIPE_BUSY: i32 = 231;
+
+        for attempt in 0..10 {
+            match ClientOptions::new().open(pipe_name) {
+                Ok(client) => {
+                    return Ok(Self {
+                        stream: Box::new(client),
+                    });
+                }
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && attempt < 9 => {
+                    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+                }
+                Err(e) => {
+                    return Err(CoreError::Transport(format!(
+                        "failed to open pipe {pipe_name}: {e}"
+                    )));
+                }
+            }
+        }
+        Err(CoreError::Transport(format!(
+            "failed to open pipe {pipe_name}: pipe busy"
+        )))
     }
 
     pub async fn connect_default() -> Result<Self, CoreError> {
@@ -455,37 +471,20 @@ pub fn service_install_command_for_engine(
     }
     #[cfg(target_os = "windows")]
     {
-        let program_data_root = r"C:\ProgramData\Rclash";
-        let bin_dir = r"C:\ProgramData\Rclash\bin";
-        let runtime_dir = r"C:\ProgramData\Rclash\runtime";
-        let installed_svc = r"C:\ProgramData\Rclash\bin\rclash_service.exe";
-        let mut lines = vec![
-            format!("if not exist \"{bin_dir}\" mkdir \"{bin_dir}\""),
-            format!("if not exist \"{runtime_dir}\" mkdir \"{runtime_dir}\""),
-            format!(
-                "icacls \"{program_data_root}\" /inheritance:r /grant:r \"*S-1-5-18:(OI)(CI)F\" \"*S-1-5-32-544:(OI)(CI)F\" \"*S-1-5-11:(OI)(CI)RX\" >nul"
-            ),
-            format!(
-                "icacls \"{runtime_dir}\" /inheritance:r /grant:r \"*S-1-5-18:(OI)(CI)F\" \"*S-1-5-32-544:(OI)(CI)F\" >nul"
-            ),
-            "sc.exe stop RclashService >nul 2>&1".into(),
-            "ping -n 2 127.0.0.1 >nul".into(),
-            format!("copy /Y \"{}\" \"{installed_svc}\" >nul", service_bin.display()),
+        let mut cmd = vec![
+            service_bin.display().to_string(),
+            "--install-service".into(),
+            "--service-src".into(),
+            service_bin.display().to_string(),
         ];
         if let Some(m_bin) = core_bin {
             let installed_core = trusted_service_core_path(engine);
-            lines.push(format!(
-                "copy /Y \"{}\" \"{}\" >nul",
-                m_bin.display(),
-                installed_core.display()
-            ));
+            cmd.push("--core-src".into());
+            cmd.push(m_bin.display().to_string());
+            cmd.push("--core-dst".into());
+            cmd.push(installed_core.display().to_string());
         }
-        lines.push("sc.exe delete RclashService >nul 2>&1".into());
-        lines.push(format!(
-            "sc.exe create RclashService binPath= \"\\\"{installed_svc}\\\"\" start= auto DisplayName= \"Rclash Privileged Service\""
-        ));
-        lines.push("sc.exe start RclashService".into());
-        vec!["cmd".into(), "/C".into(), lines.join(" && ")]
+        cmd
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
@@ -552,14 +551,24 @@ pub fn service_sync_core_slot_command(engine: CoreEngine, core_bin: &Path, alter
     }
     #[cfg(target_os = "windows")]
     {
+        let _ = directory;
+        let installed_svc = Path::new(r"C:\ProgramData\Rclash\bin\rclash_service.exe");
+        let svc_exe = if installed_svc.is_file() {
+            installed_svc.to_path_buf()
+        } else {
+            std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.join("rclash_service.exe")))
+                .filter(|p| p.is_file())
+                .unwrap_or_else(|| installed_svc.to_path_buf())
+        };
         vec![
-            "cmd".into(),
-            "/C".into(),
-            format!(
-                "if not exist \"{directory}\" mkdir \"{directory}\" & copy /Y \"{}\" \"{}\"",
-                core_bin.display(),
-                installed_core_path.display()
-            ),
+            svc_exe.display().to_string(),
+            "--sync-core".into(),
+            "--core-src".into(),
+            core_bin.display().to_string(),
+            "--core-dst".into(),
+            installed_core_path.display().to_string(),
         ]
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
@@ -592,10 +601,27 @@ pub fn service_uninstall_command() -> Vec<String> {
     }
     #[cfg(target_os = "windows")]
     {
+        let installed_svc = Path::new(r"C:\ProgramData\Rclash\bin\rclash_service.exe");
+        if installed_svc.is_file() {
+            return vec![
+                installed_svc.display().to_string(),
+                "--uninstall-service".into(),
+            ];
+        }
+        if let Some(sibling) = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("rclash_service.exe")))
+            .filter(|p| p.is_file())
+        {
+            return vec![
+                sibling.display().to_string(),
+                "--uninstall-service".into(),
+            ];
+        }
         vec![
             "cmd".into(),
             "/C".into(),
-            "sc.exe stop RclashService >nul 2>&1 & sc.exe delete RclashService".into(),
+            "sc.exe stop RclashService >nul 2>&1 & sc.exe delete RclashService >nul 2>&1 & exit /b 0".into(),
         ]
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]

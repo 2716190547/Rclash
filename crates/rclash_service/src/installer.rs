@@ -65,3 +65,366 @@ pub fn windows_sc_create_args(service_bin: &Path) -> Vec<String> {
         "DisplayName= Rclash Privileged Service".into(),
     ]
 }
+
+#[cfg(windows)]
+pub mod windows_manage {
+    use super::WINDOWS_SERVICE_NAME;
+    use std::ffi::OsStr;
+    use std::fs;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::process::CommandExt;
+    use std::path::{Component, Path, PathBuf};
+    use std::process::Command;
+    use std::ptr;
+    use std::thread;
+    use std::time::Duration;
+    use windows_sys::Win32::Foundation::{
+        GetLastError, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_DOES_NOT_EXIST,
+        ERROR_SERVICE_MARKED_FOR_DELETE, ERROR_SERVICE_NOT_ACTIVE,
+    };
+    use windows_sys::Win32::System::Services::{
+        ChangeServiceConfigW, CloseServiceHandle, ControlService, CreateServiceW, DeleteService,
+        OpenSCManagerW, OpenServiceW, QueryServiceStatus, StartServiceW, SC_HANDLE,
+        SC_MANAGER_ALL_ACCESS, SERVICE_ALL_ACCESS, SERVICE_AUTO_START, SERVICE_CONTROL_STOP,
+        SERVICE_ERROR_NORMAL, SERVICE_RUNNING, SERVICE_STATUS, SERVICE_STOPPED,
+        SERVICE_WIN32_OWN_PROCESS,
+    };
+
+    pub const WINDOWS_PROGRAM_DATA_ROOT: &str = r"C:\ProgramData\Rclash";
+    pub const WINDOWS_TRUSTED_BIN_DIR: &str = r"C:\ProgramData\Rclash\bin";
+    pub const WINDOWS_RUNTIME_DIR: &str = r"C:\ProgramData\Rclash\runtime";
+    pub const WINDOWS_INSTALLED_SERVICE: &str = r"C:\ProgramData\Rclash\bin\rclash_service.exe";
+    pub const WINDOWS_SERVICE_DISPLAY_NAME: &str = "Rclash Privileged Service";
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(Some(0)).collect()
+    }
+
+    struct ScHandleGuard(SC_HANDLE);
+    impl Drop for ScHandleGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    let _ = CloseServiceHandle(self.0);
+                }
+            }
+        }
+    }
+
+    fn copy_with_retry(src: &Path, dst: &Path) -> Result<(), String> {
+        if !src.is_file() {
+            return Err(format!("Source binary not found: {}", src.display()));
+        }
+        if let (Ok(c_src), Ok(c_dst)) = (fs::canonicalize(src), fs::canonicalize(dst)) {
+            if c_src == c_dst {
+                return Ok(());
+            }
+        }
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| {
+                format!("Failed to create directory {}: {e}", parent.display())
+            })?;
+        }
+        let mut last_err = None;
+        for attempt in 0..20 {
+            match fs::copy(src, dst) {
+                Ok(_) => return Ok(()),
+                Err(err) => {
+                    last_err = Some(err);
+                    if attempt < 19 {
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                }
+            }
+        }
+        Err(format!(
+            "Failed to copy {} to {}: {}",
+            src.display(),
+            dst.display(),
+            last_err
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "unknown error".into())
+        ))
+    }
+
+    fn apply_acl(path: &str, grants: &[&str]) -> Result<(), String> {
+        let mut args = vec![path, "/inheritance:r", "/grant:r"];
+        args.extend_from_slice(grants);
+        let out = Command::new("icacls")
+            .args(&args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("Failed to run icacls on {path}: {e}"))?;
+        if !out.status.success() {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let detail = format!("{stdout}\n{stderr}").trim().to_string();
+            return Err(format!(
+                "icacls failed for {path} ({}): {detail}",
+                out.status
+            ));
+        }
+        Ok(())
+    }
+
+    fn wait_for_service_stopped(svc: SC_HANDLE, max_polls: usize) -> Result<(), String> {
+        let mut status = unsafe { std::mem::zeroed::<SERVICE_STATUS>() };
+        for _ in 0..max_polls {
+            if unsafe { QueryServiceStatus(svc, &mut status) } == 0 {
+                let code = unsafe { GetLastError() };
+                return Err(format!("QueryServiceStatus failed (error {code})"));
+            }
+            if status.dwCurrentState == SERVICE_STOPPED {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        Err("Timed out waiting for existing RclashService to stop".into())
+    }
+
+    fn stop_service_if_running(svc: SC_HANDLE, max_polls: usize) -> Result<(), String> {
+        let mut status = unsafe { std::mem::zeroed::<SERVICE_STATUS>() };
+        if unsafe { ControlService(svc, SERVICE_CONTROL_STOP, &mut status) } == 0 {
+            let code = unsafe { GetLastError() };
+            if code != ERROR_SERVICE_NOT_ACTIVE {
+                return Err(format!("ControlService(STOP) failed (error {code})"));
+            }
+            return Ok(());
+        }
+        wait_for_service_stopped(svc, max_polls)
+    }
+
+    pub fn install_windows_service(
+        service_src: &Path,
+        core_src: Option<&Path>,
+        core_dst: Option<&Path>,
+    ) -> Result<(), String> {
+        fs::create_dir_all(WINDOWS_TRUSTED_BIN_DIR).map_err(|e| {
+            format!("Failed to create {WINDOWS_TRUSTED_BIN_DIR}: {e}")
+        })?;
+        fs::create_dir_all(WINDOWS_RUNTIME_DIR).map_err(|e| {
+            format!("Failed to create {WINDOWS_RUNTIME_DIR}: {e}")
+        })?;
+
+        apply_acl(
+            WINDOWS_PROGRAM_DATA_ROOT,
+            &[
+                "*S-1-5-18:(OI)(CI)F",
+                "*S-1-5-32-544:(OI)(CI)F",
+                "*S-1-5-11:(OI)(CI)RX",
+            ],
+        )?;
+        apply_acl(
+            WINDOWS_RUNTIME_DIR,
+            &["*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"],
+        )?;
+
+        let scm_raw = unsafe {
+            OpenSCManagerW(ptr::null(), ptr::null(), SC_MANAGER_ALL_ACCESS)
+        };
+        if scm_raw.is_null() {
+            let code = unsafe { GetLastError() };
+            return Err(format!("OpenSCManagerW failed (error {code})"));
+        }
+        let scm = ScHandleGuard(scm_raw);
+
+        let svc_w = to_wide(WINDOWS_SERVICE_NAME);
+        let disp_w = to_wide(WINDOWS_SERVICE_DISPLAY_NAME);
+        let bin_cmd = format!("\"{WINDOWS_INSTALLED_SERVICE}\"");
+        let bin_w = to_wide(&bin_cmd);
+
+        let existing_raw = unsafe { OpenServiceW(scm.0, svc_w.as_ptr(), SERVICE_ALL_ACCESS) };
+        let mut existing = if existing_raw.is_null() {
+            let code = unsafe { GetLastError() };
+            if code != ERROR_SERVICE_DOES_NOT_EXIST {
+                return Err(format!("OpenServiceW failed (error {code})"));
+            }
+            None
+        } else {
+            Some(ScHandleGuard(existing_raw))
+        };
+
+        if let Some(svc) = existing.as_ref() {
+            stop_service_if_running(svc.0, 80)?;
+        }
+
+        copy_with_retry(service_src, Path::new(WINDOWS_INSTALLED_SERVICE))?;
+        if let (Some(c_src), Some(c_dst)) = (core_src, core_dst) {
+            copy_with_retry(c_src, c_dst)?;
+        }
+
+        let svc_handle = if let Some(svc) = existing.take() {
+            let changed = unsafe {
+                ChangeServiceConfigW(
+                    svc.0,
+                    SERVICE_WIN32_OWN_PROCESS,
+                    SERVICE_AUTO_START,
+                    SERVICE_ERROR_NORMAL,
+                    bin_w.as_ptr(),
+                    ptr::null(),
+                    ptr::null_mut(),
+                    ptr::null(),
+                    ptr::null(),
+                    ptr::null(),
+                    disp_w.as_ptr(),
+                )
+            };
+            if changed != 0 {
+                svc
+            } else {
+                let code = unsafe { GetLastError() };
+                if code != ERROR_SERVICE_MARKED_FOR_DELETE {
+                    return Err(format!("ChangeServiceConfigW failed (error {code})"));
+                }
+                drop(svc);
+                let mut created = None;
+                let mut last_code = code;
+                for _ in 0..30 {
+                    thread::sleep(Duration::from_millis(100));
+                    let handle = unsafe {
+                        CreateServiceW(
+                            scm.0,
+                            svc_w.as_ptr(),
+                            disp_w.as_ptr(),
+                            SERVICE_ALL_ACCESS,
+                            SERVICE_WIN32_OWN_PROCESS,
+                            SERVICE_AUTO_START,
+                            SERVICE_ERROR_NORMAL,
+                            bin_w.as_ptr(),
+                            ptr::null(),
+                            ptr::null_mut(),
+                            ptr::null(),
+                            ptr::null(),
+                            ptr::null(),
+                        )
+                    };
+                    if !handle.is_null() {
+                        created = Some(ScHandleGuard(handle));
+                        break;
+                    }
+                    last_code = unsafe { GetLastError() };
+                    if last_code != ERROR_SERVICE_MARKED_FOR_DELETE {
+                        break;
+                    }
+                }
+                created.ok_or_else(|| {
+                    format!("CreateServiceW failed after deletion wait (error {last_code})")
+                })?
+            }
+        } else {
+            let handle = unsafe {
+                CreateServiceW(
+                    scm.0,
+                    svc_w.as_ptr(),
+                    disp_w.as_ptr(),
+                    SERVICE_ALL_ACCESS,
+                    SERVICE_WIN32_OWN_PROCESS,
+                    SERVICE_AUTO_START,
+                    SERVICE_ERROR_NORMAL,
+                    bin_w.as_ptr(),
+                    ptr::null(),
+                    ptr::null_mut(),
+                    ptr::null(),
+                    ptr::null(),
+                    ptr::null(),
+                )
+            };
+            if handle.is_null() {
+                let code = unsafe { GetLastError() };
+                return Err(format!("CreateServiceW failed (error {code})"));
+            }
+            ScHandleGuard(handle)
+        };
+
+        if unsafe { StartServiceW(svc_handle.0, 0, ptr::null()) } == 0 {
+            let code = unsafe { GetLastError() };
+            if code != ERROR_SERVICE_ALREADY_RUNNING {
+                return Err(format!("StartServiceW failed (error {code})"));
+            }
+        }
+
+        let mut status = unsafe { std::mem::zeroed::<SERVICE_STATUS>() };
+        for _ in 0..80 {
+            if unsafe { QueryServiceStatus(svc_handle.0, &mut status) } == 0 {
+                let code = unsafe { GetLastError() };
+                return Err(format!("QueryServiceStatus after start failed (error {code})"));
+            }
+            if status.dwCurrentState == SERVICE_RUNNING {
+                return Ok(());
+            }
+            if status.dwCurrentState == SERVICE_STOPPED {
+                return Err(format!(
+                    "RclashService stopped unexpectedly during startup (win32_exit={}, service_exit={})",
+                    status.dwWin32ExitCode, status.dwServiceSpecificExitCode
+                ));
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+
+        Err("Timed out waiting for RclashService to enter SERVICE_RUNNING".into())
+    }
+
+    pub fn uninstall_windows_service() -> Result<(), String> {
+        let scm_raw = unsafe {
+            OpenSCManagerW(ptr::null(), ptr::null(), SC_MANAGER_ALL_ACCESS)
+        };
+        if scm_raw.is_null() {
+            let code = unsafe { GetLastError() };
+            return Err(format!("OpenSCManagerW failed (error {code})"));
+        }
+        let scm = ScHandleGuard(scm_raw);
+
+        let svc_w = to_wide(WINDOWS_SERVICE_NAME);
+        let svc_raw = unsafe { OpenServiceW(scm.0, svc_w.as_ptr(), SERVICE_ALL_ACCESS) };
+        if svc_raw.is_null() {
+            let code = unsafe { GetLastError() };
+            if code == ERROR_SERVICE_DOES_NOT_EXIST {
+                return Ok(());
+            }
+            return Err(format!("OpenServiceW failed (error {code})"));
+        }
+        let svc = ScHandleGuard(svc_raw);
+
+        stop_service_if_running(svc.0, 60)?;
+
+        if unsafe { DeleteService(svc.0) } == 0 {
+            let code = unsafe { GetLastError() };
+            if code != ERROR_SERVICE_MARKED_FOR_DELETE {
+                return Err(format!("DeleteService failed (error {code})"));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn sync_windows_core_binary(src: &Path, dst: &Path) -> Result<(), String> {
+        if dst.components().any(|c| matches!(c, Component::ParentDir)) {
+            return Err(format!(
+                "Destination path must not contain '..': {}",
+                dst.display()
+            ));
+        }
+        fs::create_dir_all(WINDOWS_TRUSTED_BIN_DIR).map_err(|e| {
+            format!("Failed to create {WINDOWS_TRUSTED_BIN_DIR}: {e}")
+        })?;
+        let canonical_trusted = fs::canonicalize(WINDOWS_TRUSTED_BIN_DIR)
+            .unwrap_or_else(|_| PathBuf::from(WINDOWS_TRUSTED_BIN_DIR));
+        let target_parent = dst
+            .parent()
+            .ok_or_else(|| format!("Invalid destination path: {}", dst.display()))?;
+        fs::create_dir_all(target_parent).map_err(|e| {
+            format!("Failed to create {}: {e}", target_parent.display())
+        })?;
+        let canonical_parent = fs::canonicalize(target_parent)
+            .map_err(|e| format!("Cannot canonicalize {}: {e}", target_parent.display()))?;
+        if !canonical_parent.starts_with(&canonical_trusted) {
+            return Err(format!(
+                "Destination {} is outside trusted directory {}",
+                dst.display(),
+                WINDOWS_TRUSTED_BIN_DIR
+            ));
+        }
+        copy_with_retry(src, dst)
+    }
+}

@@ -234,12 +234,28 @@ impl ServiceDaemon {
 
     pub async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin>(
         &self,
+        stream: S,
+        peer: PeerIdentity,
+    ) {
+        self.handle_connection_inner(stream, peer, None).await;
+    }
+
+    async fn handle_connection_inner<S: AsyncRead + AsyncWrite + Unpin>(
+        &self,
         mut stream: S,
         peer: PeerIdentity,
+        mut first_frame: Option<Vec<u8>>,
     ) {
         let mut owned_session_id: Option<u64> = None;
 
-        while let Ok(Some(frame)) = read_frame(&mut stream).await {
+        loop {
+            let frame = match first_frame.take() {
+                Some(f) => f,
+                None => match read_frame(&mut stream).await {
+                    Ok(Some(f)) => f,
+                    _ => break,
+                },
+            };
             let (resp, should_reclaim) = match serde_json::from_slice::<ServiceRequest>(&frame) {
                 Ok(req) => {
                     let should_reclaim = matches!(
@@ -598,7 +614,19 @@ impl ServiceDaemon {
     pub async fn serve_windows_pipe(
         self: Arc<Self>,
         pipe_name: &str,
+        shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    ) -> Result<(), CoreError> {
+        self.serve_windows_pipe_with_ready(pipe_name, shutdown_rx, None)
+            .await
+    }
+
+    /// Runs the Windows Named Pipe listener loop and invokes `on_ready` once the first pipe instance is bound.
+    #[cfg(windows)]
+    pub async fn serve_windows_pipe_with_ready(
+        self: Arc<Self>,
+        pipe_name: &str,
         mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+        on_ready: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), CoreError> {
         use std::ffi::OsStr;
         use std::os::windows::ffi::OsStrExt;
@@ -660,6 +688,9 @@ impl ServiceDaemon {
         let sd = OwnedSd(raw_sd);
 
         let mut server = create_pipe_instance(pipe_name, true, sd.0)?;
+        if let Some(ready) = on_ready {
+            ready();
+        }
         loop {
             tokio::select! {
                 res = shutdown_rx.changed() => {
@@ -669,17 +700,44 @@ impl ServiceDaemon {
                 }
                 res = server.connect() => {
                     res?;
-                    let connected = server;
+                    let mut connected = server;
                     server = create_pipe_instance(pipe_name, false, sd.0)?;
-                    match extract_windows_pipe_peer_identity(&connected) {
+                    let daemon = self.clone();
+                    match extract_windows_pipe_peer_identity_by_pid(&connected) {
                         Ok(peer) => {
-                            let daemon = self.clone();
                             tokio::spawn(async move {
                                 daemon.handle_connection(connected, peer).await;
                             });
                         }
-                        Err(err) => {
-                            eprintln!("[rclash_service] rejected pipe client: {err}");
+                        Err(pid_err) => {
+                            tokio::spawn(async move {
+                                match read_frame(&mut connected).await {
+                                    Ok(Some(first_frame)) => {
+                                        match extract_windows_pipe_peer_identity_impersonate(&connected) {
+                                            Ok(peer) => {
+                                                daemon
+                                                    .handle_connection_inner(
+                                                        connected,
+                                                        peer,
+                                                        Some(first_frame),
+                                                    )
+                                                    .await;
+                                            }
+                                            Err(imp_err) => {
+                                                eprintln!(
+                                                    "[rclash_service] rejected pipe client (pid={pid_err}; impersonate={imp_err})"
+                                                );
+                                            }
+                                        }
+                                    }
+                                    Ok(None) => {}
+                                    Err(err) => {
+                                        eprintln!(
+                                            "[rclash_service] pipe client read before auth failed (pid={pid_err}; read={err})"
+                                        );
+                                    }
+                                }
+                            });
                         }
                     }
                 }
@@ -691,55 +749,23 @@ impl ServiceDaemon {
 }
 
 #[cfg(windows)]
-fn extract_windows_pipe_peer_identity(
-    pipe: &tokio::net::windows::named_pipe::NamedPipeServer,
-) -> Result<PeerIdentity, CoreError> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
-    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
-    use windows_sys::Win32::Security::{
-        GetTokenInformation, RevertToSelf, TokenUser, TOKEN_QUERY, TOKEN_USER,
-    };
-    use windows_sys::Win32::System::Pipes::{
-        GetNamedPipeClientProcessId, ImpersonateNamedPipeClient,
-    };
-    use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
-
-    let handle = pipe.as_raw_handle() as HANDLE;
-    let mut pid = 0u32;
-    unsafe {
-        let _ = GetNamedPipeClientProcessId(handle, &mut pid);
-    }
-
-    if unsafe { ImpersonateNamedPipeClient(handle) } == 0 {
-        return Err(CoreError::Privilege(format!(
-            "ImpersonateNamedPipeClient failed: {}",
-            std::io::Error::last_os_error()
-        )));
-    }
-    let mut token: HANDLE = std::ptr::null_mut();
-    let open_ok = unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token) };
-    unsafe {
-        let _ = RevertToSelf();
-    }
-    if open_ok == 0 || token.is_null() {
-        return Err(CoreError::Privilege(format!(
-            "OpenThreadToken failed: {}",
-            std::io::Error::last_os_error()
-        )));
-    }
-
-    struct OwnedHandle(HANDLE);
-    impl Drop for OwnedHandle {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                unsafe {
-                    CloseHandle(self.0);
-                }
+struct OwnedWinHandle(windows_sys::Win32::Foundation::HANDLE);
+#[cfg(windows)]
+impl Drop for OwnedWinHandle {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.0);
             }
         }
     }
-    let _token_guard = OwnedHandle(token);
+}
+
+#[cfg(windows)]
+fn extract_sid_from_token(token: windows_sys::Win32::Foundation::HANDLE) -> Result<String, CoreError> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_USER};
 
     let mut needed = 0u32;
     unsafe {
@@ -786,6 +812,94 @@ fn extract_windows_pipe_peer_identity(
         LocalFree(sid_wstr.cast());
         s
     };
+    Ok(sid)
+}
+
+#[cfg(windows)]
+fn extract_windows_pipe_peer_identity_by_pid(
+    pipe: &tokio::net::windows::named_pipe::NamedPipeServer,
+) -> Result<PeerIdentity, CoreError> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::Security::TOKEN_QUERY;
+    use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    let handle = pipe.as_raw_handle() as HANDLE;
+    let mut pid = 0u32;
+    if unsafe { GetNamedPipeClientProcessId(handle, &mut pid) } == 0 || pid == 0 {
+        return Err(CoreError::Privilege(format!(
+            "GetNamedPipeClientProcessId failed: {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+
+    let proc_handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if proc_handle.is_null() {
+        return Err(CoreError::Privilege(format!(
+            "OpenProcess({pid}) failed: {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+    let _proc_guard = OwnedWinHandle(proc_handle);
+
+    let mut token: HANDLE = std::ptr::null_mut();
+    if unsafe { OpenProcessToken(proc_handle, TOKEN_QUERY, &mut token) } == 0 || token.is_null() {
+        return Err(CoreError::Privilege(format!(
+            "OpenProcessToken({pid}) failed: {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+    let _token_guard = OwnedWinHandle(token);
+    let sid = extract_sid_from_token(token)?;
+
+    Ok(PeerIdentity {
+        uid: None,
+        gid: None,
+        pid: Some(pid),
+        windows_sid: Some(sid),
+    })
+}
+
+#[cfg(windows)]
+fn extract_windows_pipe_peer_identity_impersonate(
+    pipe: &tokio::net::windows::named_pipe::NamedPipeServer,
+) -> Result<PeerIdentity, CoreError> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::Security::{RevertToSelf, TOKEN_QUERY};
+    use windows_sys::Win32::System::Pipes::{
+        GetNamedPipeClientProcessId, ImpersonateNamedPipeClient,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
+
+    let handle = pipe.as_raw_handle() as HANDLE;
+    let mut pid = 0u32;
+    unsafe {
+        let _ = GetNamedPipeClientProcessId(handle, &mut pid);
+    }
+
+    if unsafe { ImpersonateNamedPipeClient(handle) } == 0 {
+        return Err(CoreError::Privilege(format!(
+            "ImpersonateNamedPipeClient failed: {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+    let mut token: HANDLE = std::ptr::null_mut();
+    let open_ok = unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token) };
+    unsafe {
+        let _ = RevertToSelf();
+    }
+    if open_ok == 0 || token.is_null() {
+        return Err(CoreError::Privilege(format!(
+            "OpenThreadToken failed: {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+    let _token_guard = OwnedWinHandle(token);
+    let sid = extract_sid_from_token(token)?;
 
     Ok(PeerIdentity {
         uid: None,

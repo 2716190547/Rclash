@@ -7,6 +7,10 @@ pub use installer::{
     render_launchd_plist, render_systemd_unit, windows_sc_create_args, LINUX_SERVICE_NAME,
     MACOS_SERVICE_LABEL, WINDOWS_SERVICE_NAME,
 };
+#[cfg(windows)]
+pub use installer::windows_manage::{
+    install_windows_service, sync_windows_core_binary, uninstall_windows_service,
+};
 pub use ipc::{
     read_frame, write_frame, ServiceDaemon, ServiceRequest, ServiceResponse, DEFAULT_UNIX_SOCKET,
     DEFAULT_WINDOWS_PIPE, IPC_PROTOCOL_VERSION, MAX_FRAME_BYTES,
