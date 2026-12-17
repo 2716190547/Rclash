@@ -145,10 +145,17 @@ def publish_gitee_release(release, tag, source):
 def download_and_verify(tag, names, assets, dest_dir):
     if not names:
         return
-    args = ["gh", "release", "download", tag, "--repo", SOURCE, "--dir", str(dest_dir)]
+    args = ["gh", "release", "download", tag, "--repo", SOURCE, "--dir", str(dest_dir), "--clobber"]
     for name in names:
         args.extend(["--pattern", name])
-    subprocess.run(args, check=True)
+    for attempt in range(1, 4):
+        try:
+            subprocess.run(args, check=True)
+            break
+        except subprocess.CalledProcessError:
+            if attempt == 3:
+                raise
+            time.sleep(2 * attempt)
     for name in names:
         with (Path(dest_dir) / name).open("rb") as f:
             digest = hashlib.sha256()
