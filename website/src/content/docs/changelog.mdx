@@ -4,6 +4,14 @@ description: Public releases and change notes for the Rclash desktop client.
 ---
 import { RELEASES_URL } from '../../lib/release';
 
+## v0.2.5
+
+- In-app updates: Added a "Check for Updates" entry to the application menu and command palette that navigates directly to Settings → About & Diagnostics and surfaces ready-to-install version details; embedded the default update verification public key so local builds can check official releases directly.
+- Tray icons: Switched the color System Proxy tray icon to a transparent background with dedicated light/dark taskbar variants (Off / System Proxy / TUN), and added Windows taskbar theme detection plus live `WM_SETTINGCHANGE` / `WM_THEMECHANGED` synchronization (#5).
+- Reliability: Deduplicated Windows tray thread cleanup paths and fixed a GPUI/Tokio test scheduler race in `ui_seams`.
+
+Apple Silicon Macs and existing v0.2.4 Windows installer users can upgrade in-app; older or portable builds can [install v0.2.5 manually](../download/).
+
 ## v0.2.4
 
 - Windows: Replaced `.cmd` batch scripts with native Win32 SCM management subcommands in `rclash_service.exe` for TUN service installation, core sync, and uninstallation—resolving `sc.exe` short-circuit failures on fresh installs, non-ASCII/special-character path encoding issues, file-lock races, and Named Pipe peer identity verification timing.
