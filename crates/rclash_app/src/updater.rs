@@ -8,18 +8,13 @@ use rclash_core::{
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
 const PREFIX: &str = ".rclash-update-";
-const ROOT: &str = if cfg!(windows) {
-    "Rclash"
-} else {
-    "Rclash.app"
-};
 const EXE: &str = if cfg!(windows) {
     "rclash_app.exe"
 } else {
@@ -36,20 +31,31 @@ pub(crate) fn can_install() -> bool {
     *SUPPORTED.get_or_init(|| installation().is_some())
 }
 
+fn valid_root_name(name: &str) -> bool {
+    let mut comps = Path::new(name).components();
+    matches!(comps.next(), Some(Component::Normal(_)))
+        && comps.next().is_none()
+        && !name.contains(['/', '\\'])
+}
+
 fn installation() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let root = exe.ancestors().nth(EXE.split('/').count())?;
-    if !root.ends_with(ROOT) || exe != root.join(EXE) {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let root = exe.ancestors().nth(EXE.split('/').count())?;
+        if root.ends_with("Rclash.app") && exe == root.join(EXE) {
+            return Some(root.to_owned());
+        }
         return None;
     }
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        return Some(root.to_owned());
-    }
-    if cfg!(all(windows, target_arch = "x86_64"))
-        && root == dirs::data_local_dir()?.join("Programs/Rclash")
-        && root.join("Uninstall.exe").is_file()
-    {
-        return Some(root.to_owned());
+    if cfg!(all(windows, target_arch = "x86_64")) {
+        let root = exe.parent()?;
+        if exe == root.join(EXE)
+            && root.join("Uninstall.exe").is_file()
+            && root.parent().is_some()
+            && root.file_name().and_then(|n| n.to_str()).is_some_and(valid_root_name)
+        {
+            return Some(root.to_owned());
+        }
     }
     None
 }
@@ -76,6 +82,11 @@ fn ensure(ok: bool, message: &str) -> io::Result<()> {
 
 pub(crate) fn prepare(package: Package) -> Result<Stage, CoreError> {
     let live = installation().ok_or_else(|| CoreError::Unsupported("Manual install".into()))?;
+    let root_name = live
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| valid_root_name(n))
+        .ok_or_else(|| CoreError::Unsupported("Invalid install directory".into()))?;
     let parent = live.parent().unwrap();
     let dir = tempfile::Builder::new().prefix(PREFIX).tempdir_in(parent)?;
     #[cfg(unix)]
@@ -83,7 +94,7 @@ pub(crate) fn prepare(package: Package) -> Result<Stage, CoreError> {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700))?;
     }
-    let bundle = dir.path().join(ROOT);
+    let bundle = dir.path().join(root_name);
     let archive = package.verified_copy(dir.path())?;
     #[cfg(windows)]
     {
@@ -119,6 +130,13 @@ pub(crate) fn prepare(package: Package) -> Result<Stage, CoreError> {
 
 impl Stage {
     pub fn arm(self, version: &str, prefs: &Preferences) -> io::Result<Handoff> {
+        let live_name = self
+            .live
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| valid_root_name(n))
+            .ok_or_else(|| io::Error::other("Invalid install directory"))?
+            .to_owned();
         let dir = self.dir;
         let helper = dir.path().join(HELPER);
         fs::copy(std::env::current_exe()?, &helper)?;
@@ -130,7 +148,7 @@ impl Stage {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
-        let data = serde_json::to_vec(&(version, prefs)).map_err(io::Error::other)?;
+        let data = serde_json::to_vec(&(version, prefs, live_name)).map_err(io::Error::other)?;
         child.stdin.as_mut().unwrap().write_all(&data)?;
         child.stdin.as_mut().unwrap().write_all(b"\n")?;
         let mut ready = [0];
@@ -158,19 +176,21 @@ pub fn run_helper() -> io::Result<()> {
         helper.ends_with(HELPER) && valid_stage(dir),
         "Invalid update location",
     )?;
-    let live = dir.parent().unwrap().join(ROOT);
+    let mut data = String::new();
+    io::stdin().read_line(&mut data)?;
+    let (version, prefs, live_name): (String, Preferences, String) =
+        serde_json::from_str(&data).map_err(io::Error::other)?;
+    ensure(valid_root_name(&live_name), "Invalid install directory")?;
+    let live = dir.parent().unwrap().join(&live_name);
+    let staged = dir.join(&live_name);
     let lock = File::options()
         .read(true)
         .write(true)
         .open(dir.join("parent"))?;
     ensure(
-        live.join(EXE).is_file() && dir.join(ROOT).join(EXE).is_file(),
+        live.join(EXE).is_file() && staged.join(EXE).is_file(),
         "Missing executable",
     )?;
-    let mut data = String::new();
-    io::stdin().read_line(&mut data)?;
-    let (version, prefs): (String, Preferences) =
-        serde_json::from_str(&data).map_err(io::Error::other)?;
     std::io::stdout().write_all(&[1])?;
     std::io::stdout().flush()?;
     let mut commit = [0];
@@ -179,7 +199,6 @@ pub fn run_helper() -> io::Result<()> {
     lock.lock()?;
     drop(lock);
     let backup = dir.join("previous");
-    let staged = dir.join(ROOT);
     let result = swap(&live, &staged, &backup, || {
         launch(&live, dir, &version, &prefs, false)
     });
@@ -407,5 +426,16 @@ mod tests {
         assert!(live.join("old").exists() && staged.join("new").exists());
         swap(&live, &staged, &backup, || Ok(())).unwrap();
         assert!(live.join("new").exists() && backup.join("old").exists());
+    }
+
+    #[test]
+    fn valid_root_name_rejects_traversal_and_accepts_custom_names() {
+        assert!(valid_root_name("Rclash"));
+        assert!(valid_root_name("My Rclash"));
+        assert!(!valid_root_name(""));
+        assert!(!valid_root_name(".."));
+        assert!(!valid_root_name("."));
+        assert!(!valid_root_name("a/b"));
+        assert!(!valid_root_name(r"a\b"));
     }
 }

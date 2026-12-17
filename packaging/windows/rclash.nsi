@@ -8,10 +8,12 @@ SetCompressor /SOLID lzma
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Rclash"
 !define MUI_ICON "rclash.ico"
 !define MUI_UNICON "rclash.ico"
+InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "FileFunc.nsh"
 !insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\rclash_app.exe"
 !define MUI_FINISHPAGE_RUN_NOTCHECKED
