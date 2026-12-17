@@ -57,6 +57,24 @@ struct ThreadState {
     current_theme: TrayIconTheme,
 }
 
+impl ThreadState {
+    fn apply_icon(&self) {
+        let (rgba, w, h) =
+            tray_icon_rgba_for_mode_and_theme(self.current_mode, self.current_theme);
+        if let Ok(icon) = Icon::from_rgba(rgba, w, h) {
+            let _ = self.tray.set_icon(Some(icon));
+        }
+    }
+}
+
+unsafe fn cleanup_tray_thread(hwnd: HWND, theme_hwnd: HWND) {
+    if !theme_hwnd.is_null() {
+        let _ = DestroyWindow(theme_hwnd);
+    }
+    let _ = DestroyWindow(hwnd);
+    CoUninitialize();
+}
+
 thread_local! {
     static THREAD_STATE: std::cell::RefCell<Option<ThreadState>> = const { std::cell::RefCell::new(None) };
 }
@@ -81,13 +99,7 @@ unsafe extern "system" fn wnd_proc(
                         TrayCommand::UpdateIcon(mode) => {
                             state.current_mode = mode;
                             state.current_theme = detect_windows_taskbar_theme();
-                            let (rgba, w, h) = tray_icon_rgba_for_mode_and_theme(
-                                state.current_mode,
-                                state.current_theme,
-                            );
-                            if let Ok(icon) = Icon::from_rgba(rgba, w, h) {
-                                let _ = state.tray.set_icon(Some(icon));
-                            }
+                            state.apply_icon();
                         }
                         TrayCommand::UpdateTooltip(tooltip) => {
                             let _ = state.tray.set_tooltip(Some(tooltip));
@@ -128,11 +140,7 @@ unsafe extern "system" fn theme_wnd_proc(
                 let next_theme = detect_windows_taskbar_theme();
                 if next_theme != state.current_theme {
                     state.current_theme = next_theme;
-                    let (rgba, w, h) =
-                        tray_icon_rgba_for_mode_and_theme(state.current_mode, next_theme);
-                    if let Ok(icon) = Icon::from_rgba(rgba, w, h) {
-                        let _ = state.tray.set_icon(Some(icon));
-                    }
+                    state.apply_icon();
                 }
             }
         });
@@ -224,11 +232,7 @@ impl WindowsTray {
                     Ok(i) => i,
                     Err(e) => {
                         let _ = init_tx.send(Err(e.to_string()));
-                        if !theme_hwnd.is_null() {
-                            let _ = DestroyWindow(theme_hwnd);
-                        }
-                        let _ = DestroyWindow(hwnd);
-                        CoUninitialize();
+                        cleanup_tray_thread(hwnd, theme_hwnd);
                         return;
                     }
                 };
@@ -237,11 +241,7 @@ impl WindowsTray {
                     Ok(v) => v,
                     Err(e) => {
                         let _ = init_tx.send(Err(e));
-                        if !theme_hwnd.is_null() {
-                            let _ = DestroyWindow(theme_hwnd);
-                        }
-                        let _ = DestroyWindow(hwnd);
-                        CoUninitialize();
+                        cleanup_tray_thread(hwnd, theme_hwnd);
                         return;
                     }
                 };
@@ -257,11 +257,7 @@ impl WindowsTray {
                     Ok(t) => t,
                     Err(e) => {
                         let _ = init_tx.send(Err(e.to_string()));
-                        if !theme_hwnd.is_null() {
-                            let _ = DestroyWindow(theme_hwnd);
-                        }
-                        let _ = DestroyWindow(hwnd);
-                        CoUninitialize();
+                        cleanup_tray_thread(hwnd, theme_hwnd);
                         return;
                     }
                 };
@@ -336,11 +332,7 @@ impl WindowsTray {
                 THREAD_STATE.with(|cell| {
                     *cell.borrow_mut() = None;
                 });
-                if !theme_hwnd.is_null() {
-                    let _ = DestroyWindow(theme_hwnd);
-                }
-                let _ = DestroyWindow(hwnd);
-                CoUninitialize();
+                cleanup_tray_thread(hwnd, theme_hwnd);
             })
             .map_err(|e| e.to_string())?;
 
