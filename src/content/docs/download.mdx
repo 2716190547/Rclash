@@ -1,0 +1,24 @@
+---
+title: Download & Install
+description: Choose an Rclash package for macOS, Windows, or Linux.
+tableOfContents: false
+---
+import DownloadTable from '../../components/DownloadTable.astro';
+
+<DownloadTable />
+
+Stable releases are also available on [Gitee](https://gitee.com/zeng_sc/rclash-releases/releases). Previous releases and release notes are available on [GitHub Releases](https://github.com/2716190547/Rclash/releases). Prepare a valid subscription URL or local YAML configuration before first launch.
+
+| Platform | Installation |
+| --- | --- |
+| macOS | Apple Silicon. Open the DMG or extract the ZIP and drag `Rclash.app` into `/Applications`. |
+| Windows | x86_64. Run `setup.exe` when available and launch Rclash from Start. For the ZIP, extract the entire archive into a dedicated folder and run `rclash_app.exe` there. |
+| Linux | x86_64. On Debian or Ubuntu, install the DEB with `sudo apt install ./Rclash-*.deb` when available. Alternatively, extract the `.tar.gz` and run `Rclash.AppDir/usr/bin/rclash_app`. |
+
+:::note
+The macOS build is not notarized by Apple. On first launch, right-click `Rclash.app` and choose **Open** if Gatekeeper blocks it. The Windows build is unsigned. Enabling TUN mode on Windows installs the bundled `rclash_service` Windows service via UAC elevation.
+:::
+
+## First Run
+
+Follow the [Quickstart](../guide/quickstart/) guide to import a profile and start the core. To switch or attach external cores, see [Cores & Endpoints](../guide/cores/).
