@@ -306,6 +306,7 @@ pub struct AppStore {
     pub managed_backend: Option<Arc<ManagedCoreBackend>>,
     pub managed_exit_watcher: Option<AbortOnDropHandle>,
     managed_collision_probe: bool,
+    managed_start_generation: u64,
     pub(crate) app_update: AppUpdate,
     resuming_update: bool,
     pub core_download_busy: bool,
@@ -443,6 +444,7 @@ impl AppStore {
             managed_backend: None,
             managed_exit_watcher: None,
             managed_collision_probe: false,
+            managed_start_generation: 0,
             app_update: AppUpdate::Idle,
             resuming_update: false,
             core_download_busy: false,
@@ -1792,7 +1794,10 @@ impl AppStore {
             });
             let _ = this.update(cx, |store, cx| {
                 store.tun_busy = false;
-                if !matches!(&outcome, TunTransitionOutcome::PreparationFailed(_)) {
+                if matches!(
+                    &outcome,
+                    TunTransitionOutcome::Switched { .. } | TunTransitionOutcome::RolledBack { .. }
+                ) {
                     store.cancel_telemetry_tasks();
                 }
                 match outcome {
@@ -2001,28 +2006,12 @@ impl AppStore {
 
         let (tx, rx) = async_channel::bounded::<Result<rclash_backend::TunTrackStatus, String>>(1);
         bridge.spawn(async move {
-            let install_res = if let Some((prog, args)) = cmd_args.split_first() {
-                let prog = prog.clone();
-                let args = args.to_vec();
-                tokio::task::spawn_blocking(move || {
-                    match std::process::Command::new(&prog).args(&args).output() {
-                        Ok(out) if out.status.success() => Ok(()),
-                        Ok(out) => {
-                            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                            if stderr.is_empty() {
-                                Err(format!("service install exited with {}", out.status))
-                            } else {
-                                Err(format!("service install failed ({}): {stderr}", out.status))
-                            }
-                        }
-                        Err(err) => Err(err.to_string()),
-                    }
-                })
-                .await
-                .unwrap_or_else(|e| Err(format!("service install task failed: {e}")))
-            } else {
-                Err("empty service install command".into())
-            };
+            let install_res = tokio::task::spawn_blocking(move || {
+                crate::platform::run_elevated_command(&cmd_args)
+            })
+            .await
+            .unwrap_or_else(|e| Err(format!("service install task failed: {e}")))
+            .map_err(|err| format!("service install failed: {err}"));
 
             let res = match install_res {
                 Ok(()) => {
@@ -2072,10 +2061,12 @@ impl AppStore {
                                         .into(),
                                 );
                             } else {
-                                store.last_error = Some(
+                                store.last_error = Some(if cfg!(target_os = "windows") {
+                                    "Service installation finished, but rclash_service pipe is not reachable yet. Check Windows Services (RclashService) or Event Viewer."
+                                } else {
                                     "Service installation finished, but rclash_service socket is not reachable yet. Check /var/log/rclash-service.err.log."
-                                        .into(),
-                                );
+                                }
+                                .into());
                             }
                         }
                         Err(err) => {
@@ -2102,22 +2093,8 @@ impl AppStore {
 
         let (tx, rx) = async_channel::bounded::<Result<(), String>>(1);
         bridge.spawn_blocking(move || {
-            let res = if let Some((prog, args)) = cmd_args.split_first() {
-                match std::process::Command::new(prog).args(args).output() {
-                    Ok(out) if out.status.success() => Ok(()),
-                    Ok(out) => {
-                        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                        if stderr.is_empty() {
-                            Err(format!("service uninstall exited with {}", out.status))
-                        } else {
-                            Err(format!("service uninstall failed ({}): {stderr}", out.status))
-                        }
-                    }
-                    Err(err) => Err(err.to_string()),
-                }
-            } else {
-                Err("empty service uninstall command".into())
-            };
+            let res = crate::platform::run_elevated_command(&cmd_args)
+                .map_err(|err| format!("service uninstall failed: {err}"));
             let _ = tx.send_blocking(res);
         });
 
@@ -2150,14 +2127,23 @@ impl AppStore {
     }
 }
 
+static MAIN_WINDOW_OPENING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Enters lightweight background mode (or quits when no tray is available) after main window close.
 pub fn handle_main_window_closed(cx: &mut App) {
+    MAIN_WINDOW_OPENING.store(false, std::sync::atomic::Ordering::SeqCst);
     if let Some(win_slot) = cx.try_global::<GlobalMainWindow>() {
         if let Ok(mut guard) = win_slot.0.lock() {
             *guard = None;
         }
     }
+    if MAIN_WINDOW_OPENING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+
     let Some(store_entity) = cx.try_global::<GlobalAppStore>().map(|g| g.0.clone()) else {
+        MAIN_WINDOW_OPENING.store(false, std::sync::atomic::Ordering::SeqCst);
         return;
     };
     let (was_open, tray_ok, hide_dock) = store_entity.update(cx, |store, cx| {
@@ -2215,7 +2201,12 @@ pub fn open_or_focus_main_window(cx: &mut App) {
         }
     }
 
+    if MAIN_WINDOW_OPENING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+
     let Some(store_entity) = cx.try_global::<GlobalAppStore>().map(|g| g.0.clone()) else {
+        MAIN_WINDOW_OPENING.store(false, std::sync::atomic::Ordering::SeqCst);
         return;
     };
 
@@ -2251,7 +2242,9 @@ pub fn open_or_focus_main_window(cx: &mut App) {
     });
 
     cx.spawn(async move |cx| {
-        if let Ok(handle) = opening.await {
+        let res = opening.await;
+        MAIN_WINDOW_OPENING.store(false, std::sync::atomic::Ordering::SeqCst);
+        if let Ok(handle) = res {
             let _ = cx.update(|cx| {
                 if let Some(win_slot) = cx.try_global::<GlobalMainWindow>() {
                     if let Ok(mut guard) = win_slot.0.lock() {
@@ -2403,15 +2396,12 @@ async fn resolve_trusted_core(
     let alternate = running == Some(trusted_core_slot(engine, false).as_path());
     let trusted = trusted_core_slot(engine, alternate);
     let command = service_sync_core_slot_command(engine, binary, alternate);
-    let status = tokio::task::spawn_blocking(move || {
-        let (program, args) = command
-            .split_first()
-            .expect("service sync command is nonempty");
-        std::process::Command::new(program).args(args).status()
+    let sync_res = tokio::task::spawn_blocking(move || {
+        crate::platform::run_elevated_command(&command)
     })
     .await
-    .map_err(|err| CoreError::Privilege(err.to_string()))??;
-    if !status.success() || !sha256_file(&trusted).is_ok_and(|sha| sha == expected) {
+    .map_err(|err| CoreError::Privilege(err.to_string()))?;
+    if sync_res.is_err() || !sha256_file(&trusted).is_ok_and(|sha| sha == expected) {
         return Err(CoreError::Privilege(format!(
             "Administrator authorization cancelled or failed while syncing {} to trusted service directory.",
             engine.display_name()

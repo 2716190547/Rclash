@@ -455,14 +455,37 @@ pub fn service_install_command_for_engine(
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = (engine, core_bin);
-        vec![
-            "sc.exe".into(),
-            "create".into(),
-            "RclashService".into(),
-            format!("binPath= \"{}\"", service_bin.display()),
-            "start= auto".into(),
-        ]
+        let program_data_root = r"C:\ProgramData\Rclash";
+        let bin_dir = r"C:\ProgramData\Rclash\bin";
+        let runtime_dir = r"C:\ProgramData\Rclash\runtime";
+        let installed_svc = r"C:\ProgramData\Rclash\bin\rclash_service.exe";
+        let mut lines = vec![
+            format!("if not exist \"{bin_dir}\" mkdir \"{bin_dir}\""),
+            format!("if not exist \"{runtime_dir}\" mkdir \"{runtime_dir}\""),
+            format!(
+                "icacls \"{program_data_root}\" /inheritance:r /grant:r \"*S-1-5-18:(OI)(CI)F\" \"*S-1-5-32-544:(OI)(CI)F\" \"*S-1-5-11:(OI)(CI)RX\" >nul"
+            ),
+            format!(
+                "icacls \"{runtime_dir}\" /inheritance:r /grant:r \"*S-1-5-18:(OI)(CI)F\" \"*S-1-5-32-544:(OI)(CI)F\" >nul"
+            ),
+            "sc.exe stop RclashService >nul 2>&1".into(),
+            "ping -n 2 127.0.0.1 >nul".into(),
+            format!("copy /Y \"{}\" \"{installed_svc}\" >nul", service_bin.display()),
+        ];
+        if let Some(m_bin) = core_bin {
+            let installed_core = trusted_service_core_path(engine);
+            lines.push(format!(
+                "copy /Y \"{}\" \"{}\" >nul",
+                m_bin.display(),
+                installed_core.display()
+            ));
+        }
+        lines.push("sc.exe delete RclashService >nul 2>&1".into());
+        lines.push(format!(
+            "sc.exe create RclashService binPath= \"\\\"{installed_svc}\\\"\" start= auto DisplayName= \"Rclash Privileged Service\""
+        ));
+        lines.push("sc.exe start RclashService".into());
+        vec!["cmd".into(), "/C".into(), lines.join(" && ")]
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
@@ -569,7 +592,11 @@ pub fn service_uninstall_command() -> Vec<String> {
     }
     #[cfg(target_os = "windows")]
     {
-        vec!["sc.exe".into(), "delete".into(), "RclashService".into()]
+        vec![
+            "cmd".into(),
+            "/C".into(),
+            "sc.exe stop RclashService >nul 2>&1 & sc.exe delete RclashService".into(),
+        ]
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {

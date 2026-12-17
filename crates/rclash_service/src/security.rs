@@ -246,19 +246,25 @@ pub fn spawn_verified_core(
     #[cfg(not(target_os = "linux"))]
     let exec_target = &verified.path;
 
-    tokio::process::Command::new(exec_target)
-        .args(
-            verified
-                .engine()
-                .run_args(isolated_runtime_dir, config_file),
-        )
-        .env("CLASH_RS_COMPATIBILITY_MODE", "1")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| CoreError::Privilege(format!("failed to spawn verified core: {e}")))
+    let mut cmd = tokio::process::Command::new(exec_target);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.args(
+        verified
+            .engine()
+            .run_args(isolated_runtime_dir, config_file),
+    )
+    .env("CLASH_RS_COMPATIBILITY_MODE", "1")
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::piped())
+    .kill_on_drop(true)
+    .spawn()
+    .map_err(|e| CoreError::Privilege(format!("failed to spawn verified core: {e}")))
 }
 
 /// Prepares a root/SYSTEM-owned isolated per-user `-d` runtime directory and copies

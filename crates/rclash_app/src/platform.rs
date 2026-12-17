@@ -114,6 +114,58 @@ pub fn window_uses_client_controls(window: &Window) -> bool {
     )
 }
 
+pub fn window_uses_linux_csd(window: &Window) -> bool {
+    !cfg!(target_os = "macos")
+        && !cfg!(target_os = "windows")
+        && matches!(window.window_decorations(), Decorations::Client { .. })
+}
+
+#[cfg(target_os = "windows")]
+pub struct SingleInstanceGuard(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(target_os = "windows")]
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn acquire_single_instance_lock() -> Option<SingleInstanceGuard> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+
+    let name: Vec<u16> = OsStr::new("Local\\RclashSingleInstanceMutex")
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    if handle.is_null() {
+        return Some(SingleInstanceGuard(std::ptr::null_mut()));
+    }
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        unsafe {
+            CloseHandle(handle);
+        }
+        return None;
+    }
+    Some(SingleInstanceGuard(handle))
+}
+
+#[cfg(not(target_os = "windows"))]
+pub struct SingleInstanceGuard;
+
+#[cfg(not(target_os = "windows"))]
+pub fn acquire_single_instance_lock() -> Option<SingleInstanceGuard> {
+    Some(SingleInstanceGuard)
+}
+
 static SCREEN_ASLEEP: AtomicBool = AtomicBool::new(false);
 
 pub fn is_screen_asleep() -> bool {
@@ -210,6 +262,112 @@ pub fn install_screen_sleep_observer() {
 
 #[cfg(not(target_os = "macos"))]
 pub fn install_screen_sleep_observer() {}
+
+#[cfg(target_os = "windows")]
+pub fn run_elevated_command(command: &[String]) -> Result<(), String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, WaitForSingleObject, INFINITE,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
+
+    const ERROR_CANCELLED: u32 = 1223;
+
+    let (program, args) = command
+        .split_first()
+        .ok_or_else(|| "empty elevated command".to_string())?;
+    let body = if program.eq_ignore_ascii_case("cmd")
+        && args.len() == 2
+        && args[0].eq_ignore_ascii_case("/C")
+    {
+        args[1].clone()
+    } else {
+        let mut parts = Vec::with_capacity(command.len());
+        for part in command {
+            if part.contains([' ', '\t', '"']) {
+                parts.push(format!("\"{}\"", part.replace('"', "\\\"")));
+            } else {
+                parts.push(part.clone());
+            }
+        }
+        parts.join(" ")
+    };
+
+    let temp_dir = tempfile::tempdir().map_err(|e| format!("failed to create temp dir: {e}"))?;
+    let script_path = temp_dir.path().join("rclash_elevated.cmd");
+    let script = format!("@echo off\r\nsetlocal\r\n{body}\r\nexit /b %ERRORLEVEL%\r\n");
+    std::fs::write(&script_path, script.as_bytes())
+        .map_err(|e| format!("failed to write elevated script: {e}"))?;
+
+    let to_wide = |s: &str| -> Vec<u16> { OsStr::new(s).encode_wide().chain(Some(0)).collect() };
+    let verb = to_wide("runas");
+    let file = to_wide("cmd.exe");
+    let params = to_wide(&format!("/D /C \"{}\"", script_path.display()));
+
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: verb.as_ptr(),
+        lpFile: file.as_ptr(),
+        lpParameters: params.as_ptr(),
+        nShow: SW_HIDE,
+        ..Default::default()
+    };
+
+    let ok = unsafe { ShellExecuteExW(&mut sei) };
+    if ok == 0 {
+        let code = unsafe { GetLastError() };
+        if code == ERROR_CANCELLED {
+            return Err("Administrator authorization was cancelled.".to_string());
+        }
+        return Err(format!("UAC elevation failed (error {code})"));
+    }
+
+    if sei.hProcess.is_null() {
+        return Err("UAC elevation did not return a process handle.".to_string());
+    }
+
+    unsafe {
+        WaitForSingleObject(sei.hProcess, INFINITE);
+    }
+    let mut exit_code = 1u32;
+    let got_code = unsafe { GetExitCodeProcess(sei.hProcess, &mut exit_code) };
+    unsafe {
+        CloseHandle(sei.hProcess);
+    }
+
+    if got_code == 0 {
+        return Err("failed to read elevated command exit status".to_string());
+    }
+    if exit_code != 0 {
+        return Err(format!("elevated command exited with status {exit_code}"));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn run_elevated_command(command: &[String]) -> Result<(), String> {
+    let Some((prog, args)) = command.split_first() else {
+        return Err("empty elevated command".to_string());
+    };
+    match std::process::Command::new(prog).args(args).output() {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if stderr.is_empty() {
+                Err(format!("command exited with {}", out.status))
+            } else {
+                Err(format!("command failed ({}): {stderr}", out.status))
+            }
+        }
+        Err(err) => Err(err.to_string()),
+    }
+}
 
 /// Opens a directory or file in the OS file manager, creating the directory if needed.
 pub fn open_path_in_file_manager(path: &std::path::Path) {

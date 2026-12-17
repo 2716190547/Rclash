@@ -561,6 +561,13 @@ impl ServiceDaemon {
         }
     }
 
+    pub async fn shutdown_all(&self) {
+        let mut guard = self.active.lock().await;
+        if let Some(mut sess) = guard.take() {
+            sess.stop().await;
+        }
+    }
+
     /// Runs the Unix Domain Socket listener loop until cancelled.
     #[cfg(unix)]
     pub async fn serve_unix(self: Arc<Self>, socket_path: &Path) -> Result<(), CoreError> {
@@ -585,6 +592,207 @@ impl ServiceDaemon {
             });
         }
     }
+
+    /// Runs the Windows Named Pipe listener loop until `shutdown_rx` signals stop.
+    #[cfg(windows)]
+    pub async fn serve_windows_pipe(
+        self: Arc<Self>,
+        pipe_name: &str,
+        mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    ) -> Result<(), CoreError> {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+        use windows_sys::Win32::Foundation::LocalFree;
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        };
+        use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+
+        struct OwnedSd(PSECURITY_DESCRIPTOR);
+        impl Drop for OwnedSd {
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    unsafe {
+                        LocalFree(self.0.cast());
+                    }
+                }
+            }
+        }
+
+        fn create_pipe_instance(
+            pipe_name: &str,
+            first: bool,
+            sd: PSECURITY_DESCRIPTOR,
+        ) -> Result<NamedPipeServer, CoreError> {
+            let mut sa = SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: sd,
+                bInheritHandle: 0,
+            };
+            let mut opts = ServerOptions::new();
+            opts.first_pipe_instance(first).reject_remote_clients(true);
+            unsafe {
+                opts.create_with_security_attributes_raw(
+                    pipe_name,
+                    (&mut sa as *mut SECURITY_ATTRIBUTES).cast(),
+                )
+            }
+            .map_err(CoreError::Io)
+        }
+
+        let sddl: Vec<u16> = OsStr::new("D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)")
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let mut raw_sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        if unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut raw_sd,
+                std::ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(CoreError::Io(std::io::Error::last_os_error()));
+        }
+        let sd = OwnedSd(raw_sd);
+
+        let mut server = create_pipe_instance(pipe_name, true, sd.0)?;
+        loop {
+            tokio::select! {
+                res = shutdown_rx.changed() => {
+                    if res.is_err() || *shutdown_rx.borrow() {
+                        break;
+                    }
+                }
+                res = server.connect() => {
+                    res?;
+                    let connected = server;
+                    server = create_pipe_instance(pipe_name, false, sd.0)?;
+                    match extract_windows_pipe_peer_identity(&connected) {
+                        Ok(peer) => {
+                            let daemon = self.clone();
+                            tokio::spawn(async move {
+                                daemon.handle_connection(connected, peer).await;
+                            });
+                        }
+                        Err(err) => {
+                            eprintln!("[rclash_service] rejected pipe client: {err}");
+                        }
+                    }
+                }
+            }
+        }
+        self.shutdown_all().await;
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn extract_windows_pipe_peer_identity(
+    pipe: &tokio::net::windows::named_pipe::NamedPipeServer,
+) -> Result<PeerIdentity, CoreError> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, RevertToSelf, TokenUser, TOKEN_QUERY, TOKEN_USER,
+    };
+    use windows_sys::Win32::System::Pipes::{
+        GetNamedPipeClientProcessId, ImpersonateNamedPipeClient,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
+
+    let handle = pipe.as_raw_handle() as HANDLE;
+    let mut pid = 0u32;
+    unsafe {
+        let _ = GetNamedPipeClientProcessId(handle, &mut pid);
+    }
+
+    if unsafe { ImpersonateNamedPipeClient(handle) } == 0 {
+        return Err(CoreError::Privilege(format!(
+            "ImpersonateNamedPipeClient failed: {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+    let mut token: HANDLE = std::ptr::null_mut();
+    let open_ok = unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token) };
+    unsafe {
+        let _ = RevertToSelf();
+    }
+    if open_ok == 0 || token.is_null() {
+        return Err(CoreError::Privilege(format!(
+            "OpenThreadToken failed: {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+
+    struct OwnedHandle(HANDLE);
+    impl Drop for OwnedHandle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    CloseHandle(self.0);
+                }
+            }
+        }
+    }
+    let _token_guard = OwnedHandle(token);
+
+    let mut needed = 0u32;
+    unsafe {
+        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed);
+    }
+    if needed == 0 {
+        return Err(CoreError::Privilege(format!(
+            "GetTokenInformation size failed: {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+    let mut buf = vec![0u8; needed as usize];
+    if unsafe {
+        GetTokenInformation(
+            token,
+            TokenUser,
+            buf.as_mut_ptr().cast(),
+            needed,
+            &mut needed,
+        )
+    } == 0
+    {
+        return Err(CoreError::Privilege(format!(
+            "GetTokenInformation failed: {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+    let token_user = unsafe { &*(buf.as_ptr().cast::<TOKEN_USER>()) };
+    let mut sid_wstr: windows_sys::core::PWSTR = std::ptr::null_mut();
+    if unsafe { ConvertSidToStringSidW(token_user.User.Sid, &mut sid_wstr) } == 0
+        || sid_wstr.is_null()
+    {
+        return Err(CoreError::Privilege(format!(
+            "ConvertSidToStringSidW failed: {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+    let sid = unsafe {
+        let mut len = 0usize;
+        while *sid_wstr.add(len) != 0 {
+            len += 1;
+        }
+        let s = String::from_utf16_lossy(std::slice::from_raw_parts(sid_wstr, len));
+        LocalFree(sid_wstr.cast());
+        s
+    };
+
+    Ok(PeerIdentity {
+        uid: None,
+        gid: None,
+        pid: (pid > 0).then_some(pid),
+        windows_sid: Some(sid),
+    })
 }
 
 #[cfg(unix)]
