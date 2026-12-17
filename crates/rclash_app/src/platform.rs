@@ -141,7 +141,7 @@ pub fn acquire_single_instance_lock() -> Option<SingleInstanceGuard> {
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
     use windows_sys::Win32::System::Threading::CreateMutexW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AllowSetForegroundWindow, FindWindowW, PostMessageW, ASFW_ANY, WM_APP,
+        AllowSetForegroundWindow, FindWindowExW, PostMessageW, ASFW_ANY, HWND_MESSAGE, WM_APP,
     };
 
     const WM_TRAY_SHOW_WINDOW: u32 = WM_APP + 2;
@@ -160,7 +160,12 @@ pub fn acquire_single_instance_lock() -> Option<SingleInstanceGuard> {
             .chain(Some(0))
             .collect();
         unsafe {
-            let tray_hwnd = FindWindowW(class_name.as_ptr(), std::ptr::null());
+            let tray_hwnd = FindWindowExW(
+                HWND_MESSAGE,
+                std::ptr::null_mut(),
+                class_name.as_ptr(),
+                std::ptr::null(),
+            );
             if !tray_hwnd.is_null() {
                 let _ = AllowSetForegroundWindow(ASFW_ANY);
                 let _ = PostMessageW(tray_hwnd, WM_TRAY_SHOW_WINDOW, 0, 0);

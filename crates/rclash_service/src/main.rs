@@ -303,10 +303,10 @@ mod windows_scm {
             .build()
         {
             Ok(rt) => {
-                let ready_handle = status_handle;
+                let ready_handle = status_handle as usize;
                 let on_ready: Box<dyn FnOnce() + Send> = Box::new(move || {
                     set_status(
-                        ready_handle,
+                        ready_handle as SERVICE_STATUS_HANDLE,
                         SERVICE_RUNNING,
                         SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN,
                         0,

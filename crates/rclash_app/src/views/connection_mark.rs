@@ -103,9 +103,9 @@ impl ConnectionMark {
             None
         };
 
-        let render_letters = |svg_data: String, opacity: f32, s: f32, y_px: f32| {
+        let render_letters = |svg_data: &str, opacity: f32, s: f32, y_px: f32| {
             svg()
-                .data(svg_data.into_bytes())
+                .data(svg_data.as_bytes())
                 .absolute()
                 .left(ui_rem(26.5 * ratio))
                 .top(ui_rem(19. * ratio))
@@ -141,10 +141,10 @@ impl ConnectionMark {
                     let in_scale = scale * (0.94 + 0.06 * swap_t);
                     let in_rise = 2. * (1. - a) * ratio + 4. * (1. - swap_t) * ratio;
                     el.when(out_alpha > 0.01, |el| {
-                        el.child(render_letters(prev.clone(), out_alpha, out_scale, out_rise))
+                        el.child(render_letters(prev.as_str(), out_alpha, out_scale, out_rise))
                     })
                     .child(render_letters(
-                        self.letters.clone(),
+                        self.letters.as_str(),
                         in_alpha,
                         in_scale,
                         in_rise,
