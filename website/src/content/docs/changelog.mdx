@@ -4,6 +4,16 @@ description: Public releases and change notes for the Rclash desktop client.
 ---
 import { RELEASES_URL } from '../../lib/release';
 
+## v0.2.3
+
+- Windows: Fixed blank CMD console windows appearing when starting or switching profiles and scripts, allowed cancelling in-flight proxy startup, and refreshed WinINet system proxy settings.
+- Windows: Implemented the `rclash_service` SCM service host, Named Pipe IPC, and UAC-elevated service install/uninstall flow to fix TUN error code 5, and kept traffic telemetry running if TUN switching fails.
+- Windows: Fixed frameless titlebar dragging, minimize/maximize/restore caption buttons and icon sync, off-state tray icon rendering, right-click tray menu behavior, and duplicate window creation from the tray or desktop shortcut.
+- Windows: Added a custom installation directory page to the NSIS installer and updated the desktop silent updater to support custom install paths.
+- UI & Performance: Adapted Rclash to 400px narrow windows with compact navigation and responsive page layouts; optimized connection, rule, proxy delay, and log refreshes and released temporary search/sort caches when closing the main window.
+
+Apple Silicon Macs and existing v0.2.2 Windows installer users can upgrade in-app; older or portable builds can [install v0.2.3 manually](../download/).
+
 ## v0.2.2
 
 - On Apple Silicon Macs and default Windows installations, Rclash silently downloads and verifies updates. When ready, select **Install update** on Home or in **Settings → About & Diagnostics** to install and restart. Portable Windows and Linux builds provide a download link.
