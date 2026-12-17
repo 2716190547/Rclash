@@ -24,7 +24,7 @@ use crate::views::components::{
     render_segment, render_segmented, render_setting_group_with_padding, render_setting_row,
     render_zoom_stepper,
 };
-use crate::views::{motion, ui_px, ui_rem, with_tooltip};
+use crate::views::{motion, svg_icon, ui_px, ui_rem, with_tooltip};
 
 pub struct SettingsInputs {
     pub delay_url: Entity<InputState>,
@@ -1246,6 +1246,43 @@ fn about_settings(
             .into_any_element(),
         );
     }
+    let website_url = rclash_backend::app_update::website_url(store.preferences.effective_locale());
+    rows.push(
+        render_setting_row(
+            t.settings_website,
+            Some("2716190547.github.io/Rclash".into()),
+            render_secondary_button(
+                "settings-open-website",
+                t.menu_help_open_website,
+                theme,
+                move |_, _, cx| {
+                    cx.open_url(website_url);
+                },
+            )
+            .gap(ui_rem(6.0))
+            .child(svg_icon("icons/arrow-up-right.svg", 13.5, theme.text_muted)),
+            theme,
+        )
+        .into_any_element(),
+    );
+    rows.push(
+        render_setting_row(
+            "GitHub",
+            Some("github.com/2716190547/Rclash".into()),
+            render_secondary_button(
+                "settings-open-github",
+                t.menu_help_open_github,
+                theme,
+                |_, _, cx| {
+                    cx.open_url(rclash_backend::app_update::GITHUB_REPO);
+                },
+            )
+            .gap(ui_rem(6.0))
+            .child(svg_icon("icons/arrow-up-right.svg", 13.5, theme.text_muted)),
+            theme,
+        )
+        .into_any_element(),
+    );
     rows.push(
         div()
             .grid()

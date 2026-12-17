@@ -33,6 +33,8 @@ actions!(
         ZoomWindow,
         OpenConfigDir,
         OpenDataDir,
+        OpenWebsite,
+        OpenGitHub,
         QuitApp,
         CloseWindow,
     ]

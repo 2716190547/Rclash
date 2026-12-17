@@ -42,6 +42,8 @@ enum PaletteDispatch {
     RefreshProxies,
     ToggleSidebar,
     CheckForUpdates,
+    OpenWebsite,
+    OpenGitHub,
 }
 
 pub struct ShellView {
@@ -349,12 +351,16 @@ impl ShellView {
                 .label(i18n.command_group_actions)
                 .item(CommandItem::new().label(i18n.command_action_refresh_proxies))
                 .item(CommandItem::new().label(i18n.command_action_toggle_sidebar))
-                .item(CommandItem::new().label(i18n.update_check)),
+                .item(CommandItem::new().label(i18n.update_check))
+                .item(CommandItem::new().label(i18n.menu_help_open_website))
+                .item(CommandItem::new().label(i18n.menu_help_open_github)),
         );
         dispatches.push(vec![
             PaletteDispatch::RefreshProxies,
             PaletteDispatch::ToggleSidebar,
             PaletteDispatch::CheckForUpdates,
+            PaletteDispatch::OpenWebsite,
+            PaletteDispatch::OpenGitHub,
         ]);
 
         let store_sel = self.store.clone();
@@ -381,6 +387,13 @@ impl ShellView {
                             PaletteDispatch::RefreshProxies => s.refresh_all_snapshot(cx),
                             PaletteDispatch::ToggleSidebar => s.toggle_sidebar(cx),
                             PaletteDispatch::CheckForUpdates => s.open_update_check(cx),
+                            PaletteDispatch::OpenWebsite => {
+                                let locale = s.preferences.effective_locale();
+                                cx.open_url(rclash_backend::app_update::website_url(locale));
+                            }
+                            PaletteDispatch::OpenGitHub => {
+                                cx.open_url(rclash_backend::app_update::GITHUB_REPO);
+                            }
                         }
                         s.set_command_palette_open(false, cx);
                     });

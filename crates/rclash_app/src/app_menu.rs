@@ -123,6 +123,9 @@ pub fn build_app_menus(snapshot: &AppMenuSnapshot) -> Vec<Menu> {
     ]);
 
     let help_menu = Menu::new(i18n.menu_help).items([
+        MenuItem::action(i18n.menu_help_open_website, OpenWebsite),
+        MenuItem::action(i18n.menu_help_open_github, OpenGitHub),
+        MenuItem::separator(),
         MenuItem::action(i18n.menu_help_open_config_dir, OpenConfigDir),
         MenuItem::action(i18n.menu_help_open_data_dir, OpenDataDir),
     ]);
@@ -371,6 +374,16 @@ pub fn register_global_menu_actions(store: Entity<AppStore>, cx: &mut App) {
             platform::open_path_in_file_manager(&dir);
         });
     }
+    {
+        let s = store.clone();
+        cx.on_action(move |_: &OpenWebsite, cx| {
+            let locale = s.read(cx).preferences.effective_locale();
+            cx.open_url(rclash_backend::app_update::website_url(locale));
+        });
+    }
+    cx.on_action(|_: &OpenGitHub, cx| {
+        cx.open_url(rclash_backend::app_update::GITHUB_REPO);
+    });
 }
 
 #[cfg(test)]

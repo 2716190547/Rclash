@@ -15,7 +15,17 @@ use std::{
     time::Duration,
 };
 
+pub const GITHUB_REPO: &str = "https://github.com/2716190547/Rclash";
+pub const WEBSITE_EN: &str = "https://2716190547.github.io/Rclash/";
+pub const WEBSITE_ZH_CN: &str = "https://2716190547.github.io/Rclash/zh-cn/";
 pub const RELEASES: &str = "https://github.com/2716190547/Rclash/releases";
+
+pub fn website_url(locale: rclash_core::config::SupportedLocale) -> &'static str {
+    match locale {
+        rclash_core::config::SupportedLocale::ZhCn => WEBSITE_ZH_CN,
+        _ => WEBSITE_EN,
+    }
+}
 const MIRROR: &str = "https://gitee.com/zeng_sc/rclash-releases/releases";
 const MIRROR_LATEST: &str = "https://gitee.com/api/v5/repos/zeng_sc/rclash-releases/releases/latest";
 const DEFAULT_KEY: &str = "0794bc82b29f1995b064583dbd751183236df558e6579f226193527f4c252a24";

@@ -395,6 +395,9 @@ pub struct I18nStrings {
     pub menu_help: &'static str,
     pub menu_help_open_config_dir: &'static str,
     pub menu_help_open_data_dir: &'static str,
+    pub settings_website: &'static str,
+    pub menu_help_open_website: &'static str,
+    pub menu_help_open_github: &'static str,
 
     // Tray tooltip & Startup / Autostart & UI Hover Tooltips
     pub tray_tip_takeover: &'static str,
@@ -827,6 +830,9 @@ pub const EN: I18nStrings = I18nStrings {
     menu_help: "Help",
     menu_help_open_config_dir: "Open Config Folder",
     menu_help_open_data_dir: "Open Data Folder",
+    settings_website: "Official Website",
+    menu_help_open_website: "Visit Website",
+    menu_help_open_github: "View on GitHub",
 
     tray_tip_takeover: "Mode",
     tray_tip_off: "Off",
@@ -1258,6 +1264,9 @@ pub const ZH_CN: I18nStrings = I18nStrings {
     menu_help: "帮助",
     menu_help_open_config_dir: "打开配置目录",
     menu_help_open_data_dir: "打开数据目录",
+    settings_website: "官方网站",
+    menu_help_open_website: "查看官网",
+    menu_help_open_github: "查看 GitHub",
 
     tray_tip_takeover: "接管",
     tray_tip_off: "未开启",
@@ -1720,6 +1729,9 @@ mod tests {
                 table.menu_help,
                 table.menu_help_open_config_dir,
                 table.menu_help_open_data_dir,
+                table.settings_website,
+                table.menu_help_open_website,
+                table.menu_help_open_github,
                 table.tray_tip_takeover,
                 table.tray_tip_off,
                 table.tray_tip_tun_and_sysproxy,
