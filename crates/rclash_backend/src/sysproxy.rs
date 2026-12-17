@@ -629,6 +629,9 @@ mod os_impl {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::Networking::WinInet::{
+        InternetSetOptionW, INTERNET_OPTION_REFRESH, INTERNET_OPTION_SETTINGS_CHANGED,
+    };
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
         KEY_READ, KEY_WRITE, REG_DWORD, REG_SZ,
@@ -703,6 +706,23 @@ mod os_impl {
             )));
         }
         Ok(())
+    }
+
+    fn notify_wininet_proxy_changed() {
+        unsafe {
+            let _ = InternetSetOptionW(
+                std::ptr::null(),
+                INTERNET_OPTION_SETTINGS_CHANGED,
+                std::ptr::null(),
+                0,
+            );
+            let _ = InternetSetOptionW(
+                std::ptr::null(),
+                INTERNET_OPTION_REFRESH,
+                std::ptr::null(),
+                0,
+            );
+        }
     }
 
     fn write_sz(hkey: HKEY, name: &str, val: &str) -> Result<(), CoreError> {
@@ -781,6 +801,9 @@ mod os_impl {
                 Ok(())
             })();
             unsafe { RegCloseKey(hkey) };
+            if res.is_ok() {
+                notify_wininet_proxy_changed();
+            }
             res
         }
 
@@ -804,6 +827,9 @@ mod os_impl {
                 write_dword(hkey, "ProxyEnable", 0)
             };
             unsafe { RegCloseKey(hkey) };
+            if res.is_ok() {
+                notify_wininet_proxy_changed();
+            }
             res
         }
 

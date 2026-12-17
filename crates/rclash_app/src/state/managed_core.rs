@@ -525,6 +525,9 @@ impl AppStore {
 
         self.managed_core_status = Some("Starting...".into());
         self.health = EndpointHealth::Reconnecting;
+        self.last_error = None;
+        self.managed_start_generation = self.managed_start_generation.wrapping_add(1);
+        let start_gen = self.managed_start_generation;
         cx.notify();
 
         let (tx, rx) = async_channel::bounded(1);
@@ -679,66 +682,78 @@ impl AppStore {
 
         cx.spawn(async move |this, cx| {
             if let Ok((res, fallback, tun_guidance)) = rx.recv().await {
-                let _ = this.update(cx, |store, cx| {
-                    match res {
-                        Ok(managed) => {
-                            store.preferences.core_engine = engine;
-                            store.preferences.core_channel = channel;
-                            store.preferences.custom_core_path = selected_custom_path;
-                            store.preferences.managed_mixed_port = mixed_port;
-                            store.attach_running_managed_backend(managed, cx);
-                            store.tun_guidance = tun_guidance;
-                            store.collision_report = None;
-                            store.last_error = None;
-                            bridge.spawn_blocking(store.preference_write());
-                            store.push_app_log(
-                                LogLevel::Info,
-                                format!(
-                                    "Managed core started (engine={}, port={}, tun={}).",
-                                    engine.display_name(),
-                                    store.preferences.managed_mixed_port,
-                                    store.tun_enabled
-                                ),
-                            );
-                            if store.preferences.sysproxy_enabled {
-                                if !store.sysproxy_enabled {
-                                    store.toggle_system_proxy(cx);
-                                } else {
-                                    store.sync_system_proxy_if_enabled(cx);
-                                }
-                            }
-                            store.check_and_log_proxy_env_conflicts(true, cx);
+                let stale_managed = this
+                    .update(cx, |store, cx| {
+                        if store.managed_start_generation != start_gen {
+                            return res.ok().or(fallback);
                         }
-                        Err(err) => {
-                            eprintln!("[rclash] start_managed_core failed: {err}");
-                            if let Some(previous) = fallback {
-                                if store
-                                    .managed_backend
-                                    .as_ref()
-                                    .is_some_and(|m| Arc::ptr_eq(m, &previous))
-                                {
-                                    store.health = EndpointHealth::Connected;
-                                    store.managed_core_status = Some("Running".into());
-                                } else {
-                                    store.attach_running_managed_backend(previous, cx);
+                        match res {
+                            Ok(managed) => {
+                                store.preferences.core_engine = engine;
+                                store.preferences.core_channel = channel;
+                                store.preferences.custom_core_path = selected_custom_path;
+                                store.preferences.managed_mixed_port = mixed_port;
+                                store.attach_running_managed_backend(managed, cx);
+                                store.tun_guidance = tun_guidance;
+                                store.collision_report = None;
+                                store.last_error = None;
+                                bridge.spawn_blocking(store.preference_write());
+                                store.push_app_log(
+                                    LogLevel::Info,
+                                    format!(
+                                        "Managed core started (engine={}, port={}, tun={}).",
+                                        engine.display_name(),
+                                        store.preferences.managed_mixed_port,
+                                        store.tun_enabled
+                                    ),
+                                );
+                                if store.preferences.sysproxy_enabled {
+                                    if !store.sysproxy_enabled {
+                                        store.toggle_system_proxy(cx);
+                                    } else {
+                                        store.sync_system_proxy_if_enabled(cx);
+                                    }
                                 }
-                            } else {
-                                store.managed_exit_watcher = None;
-                                if store.managed_backend.take().is_some() {
-                                    store.cancel_telemetry_tasks();
-                                    store.backend = None;
-                                    store.active_endpoint = None;
-                                    store.capabilities = BackendCapabilities::default();
-                                }
-                                store.health = EndpointHealth::Error(err.to_string());
-                                store.managed_core_status = None;
+                                store.check_and_log_proxy_env_conflicts(true, cx);
                             }
-                            store.last_error = Some(err.to_string());
+                            Err(err) => {
+                                eprintln!("[rclash] start_managed_core failed: {err}");
+                                if let Some(previous) = fallback {
+                                    if store
+                                        .managed_backend
+                                        .as_ref()
+                                        .is_some_and(|m| Arc::ptr_eq(m, &previous))
+                                    {
+                                        store.health = EndpointHealth::Connected;
+                                        store.managed_core_status = Some("Running".into());
+                                    } else {
+                                        store.attach_running_managed_backend(previous, cx);
+                                    }
+                                } else {
+                                    store.managed_exit_watcher = None;
+                                    if store.managed_backend.take().is_some() {
+                                        store.cancel_telemetry_tasks();
+                                        store.backend = None;
+                                        store.active_endpoint = None;
+                                        store.capabilities = BackendCapabilities::default();
+                                    }
+                                    store.health = EndpointHealth::Error(err.to_string());
+                                    store.managed_core_status = None;
+                                }
+                                store.last_error = Some(err.to_string());
+                            }
                         }
-                    }
-                    store.notify_tray(cx);
-                    cx.notify();
-                });
+                        store.notify_tray(cx);
+                        cx.notify();
+                        None
+                    })
+                    .ok()
+                    .flatten();
+                if let Some(orphan) = stale_managed {
+                    bridge.spawn(async move {
+                        let _ = orphan.stop_managed().await;
+                    });
+                }
             }
         })
         .detach();
@@ -769,12 +784,15 @@ impl AppStore {
     }
 
     pub fn stop_managed_core(&mut self, cx: &mut Context<Self>) {
-        if self.sysproxy_busy
-            || self.tun_busy
-            || self.managed_core_status.as_deref() == Some("Starting...")
-        {
+        if self.sysproxy_busy || self.tun_busy {
             return;
         }
+        self.managed_start_generation = self.managed_start_generation.wrapping_add(1);
+        self.collision_recheck_generation = self.collision_recheck_generation.wrapping_add(1);
+        self.managed_collision_probe = false;
+        self.collision_recheck_running = false;
+        self.collision_report = None;
+        self.last_error = None;
         self.managed_exit_watcher = None;
         self.reset_runtime_telemetry();
         if let Some(managed) = self.managed_backend.take() {
@@ -839,7 +857,9 @@ impl AppStore {
     }
 
     pub fn toggle_proxy_power(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.health, EndpointHealth::Connected) {
+        if self.managed_core_status.as_deref() == Some("Starting...") {
+            self.stop_managed_core(cx);
+        } else if matches!(self.health, EndpointHealth::Connected) {
             if self.capabilities.is_managed {
                 self.stop_managed_core(cx);
             } else {

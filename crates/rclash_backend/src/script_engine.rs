@@ -109,11 +109,18 @@ impl SubprocessScriptEngine {
         .map_err(|e| (CoreError::Serialization(e.to_string()), Vec::new()))?;
 
         let mut cmd = Command::new(&self.binary_path);
+        crate::hide_console_window(&mut cmd);
         cmd.env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        #[cfg(windows)]
+        for key in ["SYSTEMROOT", "WINDIR"] {
+            if let Some(val) = std::env::var_os(key) {
+                cmd.env(key, val);
+            }
+        }
         if let Some(mb) = self.heap_limit_mb {
             cmd.env("RCLASH_SCRIPT_HEAP_LIMIT_MB", mb.to_string());
         }

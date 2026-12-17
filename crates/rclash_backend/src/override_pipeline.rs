@@ -32,7 +32,9 @@ impl ConfigValidator for MihomoCliValidator {
         candidate_file: &'a Path,
     ) -> BoxFuture<'a, Result<(), CoreError>> {
         Box::pin(async move {
-            let output = Command::new(&self.mihomo_bin)
+            let mut cmd = Command::new(&self.mihomo_bin);
+            crate::hide_console_window(&mut cmd);
+            let output = cmd
                 .arg("-t")
                 .arg("-d")
                 .arg(runtime_dir)
@@ -70,7 +72,9 @@ impl ConfigValidator for ConcordCliValidator {
         candidate_file: &'a Path,
     ) -> BoxFuture<'a, Result<(), CoreError>> {
         Box::pin(async move {
-            let output = Command::new(&self.binary_path)
+            let mut cmd = Command::new(&self.binary_path);
+            crate::hide_console_window(&mut cmd);
+            let output = cmd
                 .args(["-t", "-c"])
                 .arg(candidate_file)
                 .kill_on_drop(true)

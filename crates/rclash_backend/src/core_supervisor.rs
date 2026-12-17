@@ -1177,6 +1177,7 @@ impl CoreSupervisor {
         let client = Arc::new(MihomoClient::new(config.controller_endpoint.clone())?);
 
         let mut cmd = Command::new(&config.binary_path);
+        crate::hide_console_window(&mut cmd);
         cmd.args(
             config
                 .engine

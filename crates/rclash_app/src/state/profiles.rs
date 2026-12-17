@@ -428,10 +428,15 @@ impl AppStore {
         #[cfg(target_os = "macos")]
         let _ = std::process::Command::new("open").arg(&path).spawn();
         #[cfg(target_os = "windows")]
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", ""])
-            .arg(&path)
-            .spawn();
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let _ = std::process::Command::new("cmd")
+                .args(["/C", "start", ""])
+                .arg(&path)
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
+        }
         #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
         let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
     }

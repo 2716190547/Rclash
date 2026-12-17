@@ -70,3 +70,13 @@ pub use tun_service::{
     ServiceClientRequest, ServiceClientResponse, ServiceIpcClient, ServiceStartedSession,
     TunTrackStatus, DEFAULT_SERVICE_UNIX_SOCKET, DEFAULT_SERVICE_WINDOWS_PIPE, LINUX_MIHOMO_CAPS,
 };
+
+#[cfg(windows)]
+pub(crate) fn hide_console_window(cmd: &mut tokio::process::Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+pub(crate) fn hide_console_window(_cmd: &mut tokio::process::Command) {}
