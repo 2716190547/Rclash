@@ -163,6 +163,10 @@ impl ShellView {
                 cx.observe_window_bounds(window, |_, window, _| {
                     window.on_next_frame(|window, _| platform::compact_traffic_lights(window));
                 }),
+                #[cfg(not(target_os = "macos"))]
+                cx.observe_window_bounds(window, |_, _, cx| {
+                    cx.notify();
+                }),
             ],
         }
     }
@@ -986,51 +990,54 @@ impl Render for ShellView {
                                     // Top drag area for macOS traffic lights + sidebar toggle / logo
                                     .child(
                                         div()
-                                            .pt(top_safe_pt)
-                                            .min_h(top_safe_pt + ui_px(tk::NAV_ITEM_H + 4.0, window))
-                                            .when(show_expanded_chrome, |el| {
-                                                el.pl(ui_rem(16.0)).pr(ui_rem(8.0))
-                                            })
-                                            .when(!show_expanded_chrome, |el| el.px(ui_rem(8.0)))
-                                            .pb(ui_rem(4.0))
                                             .flex()
-                                            .items_center()
-                                            .when(show_expanded_chrome, |el| {
-                                                let s_tog = store_toggle.clone();
-                                                let tip = toggle_tip.clone();
-                                                el.justify_between()
-                                                    .child(
-                                                        div()
-                                                            .id("sidebar-brand-drag")
-                                                            .flex_1()
-                                                            .min_w_0()
-                                                            .opacity(label_opacity)
-                                                            .flex()
-                                                            .items_center()
-                                                            .gap(ui_rem(7.5))
-                                                            .on_mouse_down(
-                                                                MouseButton::Left,
-                                                                |_, window, _| {
-                                                                    window.start_window_move();
-                                                                },
-                                                            )
-                                                            .child(render_brand_symbol(
-                                                                tk::SIDEBAR_BRAND_ICON,
-                                                                &theme,
-                                                            ))
-                                                            .child(
+                                            .flex_col()
+                                            .child(attach_titlebar_drag(
+                                                div()
+                                                    .id("sidebar-top-drag")
+                                                    .w_full()
+                                                    .h(top_safe_pt),
+                                            ))
+                                            .child(
+                                                div()
+                                                    .min_h(ui_px(tk::NAV_ITEM_H + 4.0, window))
+                                                    .when(show_expanded_chrome, |el| {
+                                                        el.pl(ui_rem(16.0)).pr(ui_rem(8.0))
+                                                    })
+                                                    .when(!show_expanded_chrome, |el| el.px(ui_rem(8.0)))
+                                                    .pb(ui_rem(4.0))
+                                                    .flex()
+                                                    .items_center()
+                                                    .when(show_expanded_chrome, |el| {
+                                                        let s_tog = store_toggle.clone();
+                                                        let tip = toggle_tip.clone();
+                                                        el.justify_between()
+                                                            .child(attach_titlebar_drag(
                                                                 div()
-                                                                    .text_size(ui_rem(
-                                                                        tk::SIDEBAR_BRAND_TEXT,
+                                                                    .id("sidebar-brand-drag")
+                                                                    .flex_1()
+                                                                    .min_w_0()
+                                                                    .opacity(label_opacity)
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .gap(ui_rem(7.5))
+                                                                    .child(render_brand_symbol(
+                                                                        tk::SIDEBAR_BRAND_ICON,
+                                                                        &theme,
                                                                     ))
-                                                                    .font_weight(
-                                                                        FontWeight::SEMIBOLD,
-                                                                    )
-                                                                    .text_color(theme.text_primary)
-                                                                    .truncate()
-                                                                    .child("Rclash"),
-                                                            ),
-                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .text_size(ui_rem(
+                                                                                tk::SIDEBAR_BRAND_TEXT,
+                                                                            ))
+                                                                            .font_weight(
+                                                                                FontWeight::SEMIBOLD,
+                                                                            )
+                                                                            .text_color(theme.text_primary)
+                                                                            .truncate()
+                                                                            .child("Rclash"),
+                                                                    ),
+                                                            ))
                                                     .child(render_icon_button_sized(
                                                         "toggle-sidebar-btn",
                                                         "icons/panel-left-close.svg",
@@ -1109,9 +1116,10 @@ impl Render for ShellView {
                                                                     tk::SIDEBAR_TOGGLE_ICON,
                                                                     theme.text_primary,
                                                                 )),
-                                                        ),
-                                                )
-                                            }),
+                                                            ),
+                                                    )
+                                                })
+                                            ),
                                     )
                             .child(div().px(ui_rem(tk::GAP_COMPACT)).flex().justify_center().child(navigation()))
                     )
@@ -1176,8 +1184,9 @@ impl Render for ShellView {
             .when(bottom_nav && cfg!(target_os = "macos"), |root| root.child(
                 div().id("compact-titlebar").w_full().h(top_safe_pt).flex_shrink_0()
                     .flex().items_center().pr(ui_rem(tk::GAP_COMPACT))
-                    .child(div().id("compact-drag").flex_1().h_full()
-                        .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move()))
+                    .child(attach_titlebar_drag(
+                        div().id("compact-drag").flex_1().h_full(),
+                    ))
                     .child(div().w(ui_rem(tk::SIDEBAR_MIN_EXPANDED_W)).child(status_anchor(true)))
             ))
             // Main content
@@ -1444,16 +1453,13 @@ impl Render for ShellView {
                                 .border_color(theme.border)
                                 .flex()
                                 .items_center()
-                                .child(
+                                .child(attach_titlebar_drag(
                                     div()
                                         .id("client-caption-drag")
                                         .flex_1()
-                                        .h_full()
-                                        .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                            window.start_window_move();
-                                        }),
-                                )
-                                .child(render_caption_buttons(&theme, i18n)),
+                                        .h_full(),
+                                ))
+                                .child(render_caption_buttons(window, &theme, i18n)),
                         )
                     }),
             )
@@ -1516,61 +1522,127 @@ impl Render for ShellView {
     }
 }
 
-fn render_caption_buttons(theme: &ThemeColors, i18n: &'static I18nStrings) -> Div {
+fn attach_titlebar_drag(el: Stateful<Div>) -> Stateful<Div> {
+    let el = el.occlude().window_control_area(WindowControlArea::Drag);
+    if cfg!(target_os = "windows") {
+        return el;
+    }
+    el.on_mouse_down(MouseButton::Left, |event, window, _| {
+        if event.click_count == 2 && platform::window_uses_linux_csd(window) {
+            window.zoom_window();
+        } else {
+            window.start_window_move();
+        }
+    })
+    .on_mouse_down(MouseButton::Right, |event, window, _| {
+        if platform::window_uses_linux_csd(window) && window.window_controls().window_menu {
+            window.show_window_menu(event.position);
+        }
+    })
+}
+
+fn render_window_control_button(
+    id: &'static str,
+    area: WindowControlArea,
+    icon: impl IntoElement + 'static,
+    hover: Hsla,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .w(px(tk::WIN_CAPTION_BTN_W))
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .occlude()
+        .window_control_area(area)
+        .child(icon)
+}
+
+fn render_caption_buttons(
+    window: &Window,
+    theme: &ThemeColors,
+    i18n: &'static I18nStrings,
+) -> impl IntoElement {
+    const CLOSE_BUTTON: &str = "win-close";
+    const CLOSE_HOVER_BG: u32 = 0xC42B1C;
+
+    let is_maximized = window.is_maximized();
+    let controls = window.window_controls();
+    let use_native_hit_test = cfg!(target_os = "windows");
     let tooltip_colors = theme.tooltip_colors();
+    let hover = theme.hover_bg();
+    let maximize_icon = if is_maximized {
+        "icons/window-restore.svg"
+    } else {
+        "icons/window-maximize.svg"
+    };
+
+    let min_btn = render_window_control_button(
+        "win-minimize",
+        WindowControlArea::Min,
+        svg_icon("icons/window-minimize.svg", 12.0, theme.text_primary),
+        hover,
+    )
+    .when(!use_native_hit_test, |btn| {
+        btn.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, window, _| window.minimize_window())
+    });
+
+    let max_btn = render_window_control_button(
+        "win-maximize",
+        WindowControlArea::Max,
+        svg_icon(maximize_icon, 12.0, theme.text_primary),
+        hover,
+    )
+    .when(!use_native_hit_test, |btn| {
+        btn.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, window, _| window.zoom_window())
+    });
+
+    let close_btn = render_window_control_button(
+        CLOSE_BUTTON,
+        WindowControlArea::Close,
+        svg()
+            .path("icons/x.svg")
+            .id("win-close-glyph")
+            .size(px(14.0))
+            .text_color(theme.text_primary)
+            .group_hover(CLOSE_BUTTON, |s| s.text_color(white())),
+        rgb(CLOSE_HOVER_BG).into(),
+    )
+    .group(CLOSE_BUTTON)
+    .when(!use_native_hit_test, |btn| {
+        btn.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, window, cx| {
+                window.remove_window();
+                crate::state::handle_main_window_closed(cx);
+            })
+    });
+
     div()
         .flex()
         .items_center()
         .h_full()
-        .child(with_tooltip(
-            div()
-                .id("win-minimize")
-                .w(px(tk::WIN_CAPTION_BTN_W))
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(|s| s.bg(theme.hover_bg()))
-                .on_click(|_, window, _| window.minimize_window())
-                .child(svg_icon("icons/minus.svg", 14.0, theme.text_primary)),
-            i18n.menu_window_minimize,
-            None,
-            tooltip_colors,
-        ))
-        .child(with_tooltip(
-            div()
-                .id("win-maximize")
-                .w(px(tk::WIN_CAPTION_BTN_W))
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(|s| s.bg(theme.hover_bg()))
-                .on_click(|_, window, _| window.zoom_window())
-                .child(svg_icon("icons/square.svg", 12.0, theme.text_primary)),
-            i18n.menu_window_zoom,
-            None,
-            tooltip_colors,
-        ))
-        .child(with_tooltip(
-            div()
-                .id("win-close")
-                .w(px(tk::WIN_CAPTION_BTN_W))
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(0xc84b42).opacity(0.85)))
-                .on_click(|_, window, cx| {
-                    window.remove_window();
-                    crate::state::handle_main_window_closed(cx);
-                })
-                .child(svg_icon("icons/x.svg", 14.0, theme.text_primary)),
-            i18n.menu_window_close,
-            None,
-            tooltip_colors,
-        ))
+        .when(use_native_hit_test || controls.minimize, |el| {
+            if use_native_hit_test {
+                el.child(min_btn)
+            } else {
+                el.child(with_tooltip(min_btn, i18n.menu_window_minimize, None, tooltip_colors))
+            }
+        })
+        .when(use_native_hit_test || controls.maximize, |el| {
+            if use_native_hit_test {
+                el.child(max_btn)
+            } else {
+                el.child(with_tooltip(max_btn, i18n.menu_window_zoom, None, tooltip_colors))
+            }
+        })
+        .child(if use_native_hit_test {
+            close_btn.into_any_element()
+        } else {
+            with_tooltip(close_btn, i18n.menu_window_close, None, tooltip_colors).into_any_element()
+        })
 }

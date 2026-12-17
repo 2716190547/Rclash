@@ -138,6 +138,8 @@ impl WindowsTray {
                     .with_menu(Box::new(menu))
                     .with_tooltip(tooltip)
                     .with_icon(icon)
+                    .with_menu_on_left_click(false)
+                    .with_menu_on_right_click(true)
                     .build()
                 {
                     Ok(t) => t,
@@ -163,7 +165,14 @@ impl WindowsTray {
                         while let Ok(ev) = icon_rx.try_recv() {
                             if matches!(
                                 ev,
-                                TrayIconEvent::Click { .. } | TrayIconEvent::DoubleClick { .. }
+                                TrayIconEvent::Click {
+                                    button: tray_icon::MouseButton::Left,
+                                    button_state: tray_icon::MouseButtonState::Up,
+                                    ..
+                                } | TrayIconEvent::DoubleClick {
+                                    button: tray_icon::MouseButton::Left,
+                                    ..
+                                }
                             ) {
                                 let _ = event_tx.send_blocking(TrayEvent::ShowMainWindow);
                             }

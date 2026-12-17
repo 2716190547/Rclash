@@ -62,6 +62,20 @@ fn main() {
         );
         return;
     }
+    let resuming = std::env::args_os().nth(1).is_some_and(|a| a == "--update-resume");
+    let mut instance_guard = platform::acquire_single_instance_lock();
+    if instance_guard.is_none() && resuming {
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            instance_guard = platform::acquire_single_instance_lock();
+            if instance_guard.is_some() {
+                break;
+            }
+        }
+    }
+    let Some(_instance_guard) = instance_guard else {
+        return;
+    };
     let launched_via_autostart = std::env::args().any(|a| a == "--autostart");
     let (preferences, migrated) =
         Preferences::load_or_default_with_migrated(&paths.preferences_file());
