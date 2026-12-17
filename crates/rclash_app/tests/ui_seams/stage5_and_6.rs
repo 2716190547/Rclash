@@ -680,6 +680,7 @@ fn proxy_group_drag_sets_default_and_persists_order(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn toggle_tun_missing_or_outdated_service_shows_guidance(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
     use rclash_backend::ProfileStore;
     use rclash_core::config::ProfileIndex;
     use std::fs;
@@ -1425,6 +1426,7 @@ async fn group_delay_streams_fast_nodes_before_slow_nodes_finish(cx: &mut TestAp
 fn single_node_test_supports_nested_group_fallback_and_skips_non_testable(
     cx: &mut TestAppContext,
 ) {
+    cx.executor().allow_parking();
     struct NestedGroupFallbackBackend {
         endpoint: CoreEndpoint,
     }
@@ -1589,6 +1591,7 @@ fn single_node_test_supports_nested_group_fallback_and_skips_non_testable(
 
 #[gpui::test]
 fn startup_restores_remembered_routing_mode_and_selections(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths {
         config_dir: dir.path().join("cfg"),
