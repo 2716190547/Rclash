@@ -523,7 +523,7 @@ fn sidebar_and_home_render_cleanly_across_zooms_and_collapse(cx: &mut TestAppCon
         for collapsed in [false, true] {
             window.update(|_, cx| {
                 store_entity.update(cx, |s, cx| {
-                    if s.sidebar_collapsed != collapsed {
+                    if s.sidebar_collapsed() != collapsed {
                         s.toggle_sidebar(cx);
                     }
                     s.set_nav_page(NavPage::Home, cx);

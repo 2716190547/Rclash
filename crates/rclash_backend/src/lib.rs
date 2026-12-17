@@ -73,7 +73,6 @@ pub use tun_service::{
 
 #[cfg(windows)]
 pub(crate) fn hide_console_window(cmd: &mut tokio::process::Command) {
-    use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     cmd.creation_flags(CREATE_NO_WINDOW);
 }

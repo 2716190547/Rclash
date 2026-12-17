@@ -256,7 +256,7 @@ mod windows_scm {
 
     pub fn run(daemon: Arc<ServiceDaemon>, pipe_name: String) {
         let _ = CONFIG.set(WinServiceConfig { daemon, pipe_name });
-        let svc_name: Vec<u16> = OsStr::new(WINDOWS_SERVICE_NAME)
+        let mut svc_name: Vec<u16> = OsStr::new(WINDOWS_SERVICE_NAME)
             .encode_wide()
             .chain(Some(0))
             .collect();

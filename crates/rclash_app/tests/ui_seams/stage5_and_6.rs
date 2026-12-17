@@ -404,7 +404,7 @@ fn home_dashboard_bento_tabs_responsive_and_motion_seams(cx: &mut TestAppContext
 
     cx.update(|cx| {
         let store = store_entity.read(cx);
-        assert!(store.sidebar_collapsed);
+        assert!(store.sidebar_collapsed());
         assert_eq!(store.health, EndpointHealth::Disconnected);
         assert!(store.preferences.reduce_motion);
     });
@@ -1782,7 +1782,7 @@ fn compact_navigation_uses_window_zoom_and_preserves_sidebar(cx: &mut TestAppCon
         window.update(|_, cx| {
             let s = store.read(cx);
             assert_eq!(s.nav_page, NavPage::Logs);
-            assert!(!s.sidebar_collapsed);
+            assert!(!s.sidebar_collapsed());
             assert_eq!(s.preferences.sidebar_width, 180.);
         });
     }
