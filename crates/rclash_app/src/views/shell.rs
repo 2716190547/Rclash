@@ -41,6 +41,7 @@ enum PaletteDispatch {
     ConnectEndpoint(CoreEndpoint),
     RefreshProxies,
     ToggleSidebar,
+    CheckForUpdates,
 }
 
 pub struct ShellView {
@@ -54,6 +55,7 @@ pub struct ShellView {
     profiles_inputs: Option<ProfilesInputs>,
     pub settings_inputs: SettingsInputs,
     pub command_state: Entity<CommandState>,
+    pub main_scroll: ScrollHandle,
     pub sidebar_spring: FolderSpring,
     pub sidebar_logo_hovered: bool,
     pub sidebar_logo_spring: FolderSpring,
@@ -145,6 +147,7 @@ impl ShellView {
             profiles_inputs: None,
             settings_inputs,
             command_state,
+            main_scroll: ScrollHandle::new(),
             sidebar_spring,
             sidebar_logo_hovered: false,
             sidebar_logo_spring,
@@ -345,11 +348,13 @@ impl ShellView {
             CommandGroup::new()
                 .label(i18n.command_group_actions)
                 .item(CommandItem::new().label(i18n.command_action_refresh_proxies))
-                .item(CommandItem::new().label(i18n.command_action_toggle_sidebar)),
+                .item(CommandItem::new().label(i18n.command_action_toggle_sidebar))
+                .item(CommandItem::new().label(i18n.update_check)),
         );
         dispatches.push(vec![
             PaletteDispatch::RefreshProxies,
             PaletteDispatch::ToggleSidebar,
+            PaletteDispatch::CheckForUpdates,
         ]);
 
         let store_sel = self.store.clone();
@@ -375,6 +380,7 @@ impl ShellView {
                             PaletteDispatch::ConnectEndpoint(ep) => s.connect_endpoint(ep, cx),
                             PaletteDispatch::RefreshProxies => s.refresh_all_snapshot(cx),
                             PaletteDispatch::ToggleSidebar => s.toggle_sidebar(cx),
+                            PaletteDispatch::CheckForUpdates => s.open_update_check(cx),
                         }
                         s.set_command_palette_open(false, cx);
                     });
@@ -1410,7 +1416,11 @@ impl Render for ShellView {
                                 .child(tabs),
                         )
                     })
-                    .child(
+                    .child({
+                        if page == NavPage::Settings && self.store.read(cx).settings_scroll_to_about {
+                            self.store.update(cx, |s, _| s.settings_scroll_to_about = false);
+                            self.main_scroll.scroll_to_bottom();
+                        }
                         div()
                             .id("main-scroll-area")
                             .debug_selector(|| "main-scroll-area".to_owned())
@@ -1419,7 +1429,9 @@ impl Render for ShellView {
                             .when(full_height_virtualized, |el| {
                                 el.flex().flex_col().overflow_hidden()
                             })
-                            .when(!full_height_virtualized, |el| el.overflow_y_scroll())
+                            .when(!full_height_virtualized, |el| {
+                                el.overflow_y_scroll().track_scroll(&self.main_scroll)
+                            })
                             .child(motion::animated(
                                 div()
                                     .w_full()
@@ -1438,8 +1450,8 @@ impl Render for ShellView {
                                         el.pt(px(3.0 * (1.0 - d)))
                                     }
                                 },
-                            )),
-                    )
+                            ))
+                    })
                     .when(show_client_controls, |el| {
                         el.child(
                             div()

@@ -200,6 +200,13 @@ impl AppStore {
         }
     }
 
+    pub(crate) fn open_update_check(&mut self, cx: &mut Context<Self>) {
+        self.set_nav_page(NavPage::Settings, cx);
+        self.settings_scroll_to_about = true;
+        self.request_update_check(cx);
+        cx.notify();
+    }
+
     fn update_error(&mut self, err: impl std::fmt::Display, cx: &mut Context<Self>) {
         if matches!(self.app_update, AppUpdate::Installing) {
             let t = I18nStrings::for_locale(self.preferences.effective_locale());

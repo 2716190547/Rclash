@@ -1160,6 +1160,7 @@ fn about_settings(
     let reduce = store.preferences.reduce_motion;
     let status = match &store.app_update {
         AppUpdate::Current => Some(t.update_current.into()),
+        AppUpdate::Ready(version, _) => Some(t.update_install_tip.replace("{}", version).into()),
         AppUpdate::Manual(version) => Some(format!("v{version}").into()),
         AppUpdate::Failed => Some(t.update_failed.into()),
         AppUpdate::RolledBack => Some(t.update_rollback.into()),

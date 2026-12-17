@@ -42,6 +42,7 @@ pub fn build_app_menus(snapshot: &AppMenuSnapshot) -> Vec<Menu> {
     let app_menu = Menu::new("Rclash").items([
         MenuItem::action(i18n.menu_app_open_window, OpenMainWindow),
         MenuItem::action(i18n.menu_app_settings, OpenSettings),
+        MenuItem::action(i18n.update_check, CheckForUpdates),
         MenuItem::separator(),
         MenuItem::os_submenu(i18n.menu_app_services, SystemMenuType::Services),
         MenuItem::separator(),
@@ -194,6 +195,14 @@ pub fn register_global_menu_actions(store: Entity<AppStore>, cx: &mut App) {
         let s = store.clone();
         cx.on_action(move |_: &OpenSettings, cx| {
             s.update(cx, |st, cx| st.set_nav_page(NavPage::Settings, cx));
+            open_or_focus_main_window(cx);
+        });
+    }
+
+    {
+        let s = store.clone();
+        cx.on_action(move |_: &CheckForUpdates, cx| {
+            s.update(cx, |st, cx| st.open_update_check(cx));
             open_or_focus_main_window(cx);
         });
     }

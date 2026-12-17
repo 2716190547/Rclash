@@ -18,7 +18,11 @@ use std::{
 pub const RELEASES: &str = "https://github.com/2716190547/Rclash/releases";
 const MIRROR: &str = "https://gitee.com/zeng_sc/rclash-releases/releases";
 const MIRROR_LATEST: &str = "https://gitee.com/api/v5/repos/zeng_sc/rclash-releases/releases/latest";
-const KEY: Option<&str> = option_env!("RCLASH_UPDATE_PUBLIC_KEY");
+const DEFAULT_KEY: &str = "0794bc82b29f1995b064583dbd751183236df558e6579f226193527f4c252a24";
+const KEY: Option<&str> = match option_env!("RCLASH_UPDATE_PUBLIC_KEY") {
+    Some(key) if !key.is_empty() => Some(key),
+    _ => Some(DEFAULT_KEY),
+};
 const PACKAGE_NAME: &str = if cfg!(windows) {
     "setup.exe"
 } else {

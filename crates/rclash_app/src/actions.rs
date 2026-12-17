@@ -14,6 +14,7 @@ actions!(
         NavigateSettings,
         OpenMainWindow,
         OpenSettings,
+        CheckForUpdates,
         ToggleProxyPower,
         SetModeRule,
         SetModeGlobal,
