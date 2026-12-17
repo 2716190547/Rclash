@@ -2269,8 +2269,8 @@ pub fn handle_main_window_closed(cx: &mut App) {
 
 /// Opens the main window or focuses it if already open (`QuitMode::Explicit` destroy-on-close).
 pub fn open_or_focus_main_window(cx: &mut App) {
-    if let Some(win_slot) = cx.try_global::<GlobalMainWindow>() {
-        let existing = win_slot.0.lock().ok().and_then(|l| *l);
+    if let Some(win_arc) = cx.try_global::<GlobalMainWindow>().map(|g| g.0.clone()) {
+        let existing = win_arc.lock().ok().and_then(|l| *l);
         if let Some(existing) = existing {
             crate::platform::set_dock_policy(false);
             cx.activate(true);
@@ -2282,7 +2282,7 @@ pub fn open_or_focus_main_window(cx: &mut App) {
             {
                 return;
             }
-            if let Ok(mut guard) = win_slot.0.lock() {
+            if let Ok(mut guard) = win_arc.lock() {
                 *guard = None;
             }
         }
