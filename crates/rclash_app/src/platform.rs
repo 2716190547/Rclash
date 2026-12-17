@@ -140,6 +140,11 @@ pub fn acquire_single_instance_lock() -> Option<SingleInstanceGuard> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
     use windows_sys::Win32::System::Threading::CreateMutexW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, FindWindowW, PostMessageW, ASFW_ANY, WM_APP,
+    };
+
+    const WM_TRAY_SHOW_WINDOW: u32 = WM_APP + 2;
 
     let name: Vec<u16> = OsStr::new("Local\\RclashSingleInstanceMutex")
         .encode_wide()
@@ -150,7 +155,16 @@ pub fn acquire_single_instance_lock() -> Option<SingleInstanceGuard> {
         return Some(SingleInstanceGuard(std::ptr::null_mut()));
     }
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        let class_name: Vec<u16> = OsStr::new("RclashTrayMsgClass")
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
         unsafe {
+            let tray_hwnd = FindWindowW(class_name.as_ptr(), std::ptr::null());
+            if !tray_hwnd.is_null() {
+                let _ = AllowSetForegroundWindow(ASFW_ANY);
+                let _ = PostMessageW(tray_hwnd, WM_TRAY_SHOW_WINDOW, 0, 0);
+            }
             CloseHandle(handle);
         }
         return None;
@@ -264,6 +278,37 @@ pub fn install_screen_sleep_observer() {
 pub fn install_screen_sleep_observer() {}
 
 #[cfg(target_os = "windows")]
+fn quote_windows_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+        return arg.to_string();
+    }
+    let mut out = String::from("\"");
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        match ch {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.push_str(&"\\".repeat(backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                if backslashes > 0 {
+                    out.push_str(&"\\".repeat(backslashes));
+                    backslashes = 0;
+                }
+                out.push(ch);
+            }
+        }
+    }
+    if backslashes > 0 {
+        out.push_str(&"\\".repeat(backslashes * 2));
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(target_os = "windows")]
 pub fn run_elevated_command(command: &[String]) -> Result<(), String> {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
@@ -281,33 +326,49 @@ pub fn run_elevated_command(command: &[String]) -> Result<(), String> {
     let (program, args) = command
         .split_first()
         .ok_or_else(|| "empty elevated command".to_string())?;
-    let body = if program.eq_ignore_ascii_case("cmd")
+
+    let temp_dir = tempfile::tempdir().map_err(|e| format!("failed to create temp dir: {e}"))?;
+    let error_log = temp_dir.path().join("rclash_elevated_error.txt");
+
+    let (target_exe, params_str) = if program.eq_ignore_ascii_case("cmd")
         && args.len() == 2
         && args[0].eq_ignore_ascii_case("/C")
     {
-        args[1].clone()
+        let script_path = temp_dir.path().join("rclash_elevated.cmd");
+        let body = &args[1];
+        let script = format!(
+            "@echo off\r\nchcp 65001 >nul\r\nsetlocal\r\n({body}) >\"{}\" 2>&1\r\nexit /b %ERRORLEVEL%\r\n",
+            error_log.display()
+        );
+        std::fs::write(&script_path, script.as_bytes())
+            .map_err(|e| format!("failed to write elevated script: {e}"))?;
+        (
+            "cmd.exe".to_string(),
+            format!("/D /C \"{}\"", script_path.display()),
+        )
     } else {
-        let mut parts = Vec::with_capacity(command.len());
-        for part in command {
-            if part.contains([' ', '\t', '"']) {
-                parts.push(format!("\"{}\"", part.replace('"', "\\\"")));
-            } else {
-                parts.push(part.clone());
-            }
+        let mut final_args: Vec<String> = args.to_vec();
+        if final_args.iter().any(|a| {
+            matches!(
+                a.as_str(),
+                "--install-service" | "--uninstall-service" | "--sync-core"
+            )
+        }) {
+            final_args.push("--error-file".into());
+            final_args.push(error_log.display().to_string());
         }
-        parts.join(" ")
+        let joined = final_args
+            .iter()
+            .map(|a| quote_windows_arg(a))
+            .collect::<Vec<_>>()
+            .join(" ");
+        (program.clone(), joined)
     };
-
-    let temp_dir = tempfile::tempdir().map_err(|e| format!("failed to create temp dir: {e}"))?;
-    let script_path = temp_dir.path().join("rclash_elevated.cmd");
-    let script = format!("@echo off\r\nsetlocal\r\n{body}\r\nexit /b %ERRORLEVEL%\r\n");
-    std::fs::write(&script_path, script.as_bytes())
-        .map_err(|e| format!("failed to write elevated script: {e}"))?;
 
     let to_wide = |s: &str| -> Vec<u16> { OsStr::new(s).encode_wide().chain(Some(0)).collect() };
     let verb = to_wide("runas");
-    let file = to_wide("cmd.exe");
-    let params = to_wide(&format!("/D /C \"{}\"", script_path.display()));
+    let file = to_wide(&target_exe);
+    let params = to_wide(&params_str);
 
     let mut sei = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -345,6 +406,12 @@ pub fn run_elevated_command(command: &[String]) -> Result<(), String> {
         return Err("failed to read elevated command exit status".to_string());
     }
     if exit_code != 0 {
+        if let Ok(detail) = std::fs::read_to_string(&error_log) {
+            let trimmed = detail.trim();
+            if !trimmed.is_empty() {
+                return Err(trimmed.to_string());
+            }
+        }
         return Err(format!("elevated command exited with status {exit_code}"));
     }
     Ok(())

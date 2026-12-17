@@ -5,22 +5,26 @@ use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 use tray_icon::{Icon, TrayIconBuilder, TrayIconEvent};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, PostMessageW,
-    PostQuitMessage, RegisterClassW, TranslateMessage, HWND_MESSAGE, MSG, WM_APP, WM_QUIT,
-    WNDCLASSW,
+    AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+    GetMessageW, PostMessageW, PostQuitMessage, RegisterClassW, TranslateMessage, ASFW_ANY,
+    HWND_MESSAGE, MSG, WM_APP, WM_QUIT, WNDCLASSW,
 };
 
+pub(crate) const TRAY_MSG_WINDOW_CLASS: &str = "RclashTrayMsgClass";
 const WM_TRAY_WAKE: u32 = WM_APP + 1;
+pub(crate) const WM_TRAY_SHOW_WINDOW: u32 = WM_APP + 2;
 
 struct ThreadState {
     cmd_rx: Receiver<TrayCommand>,
     tray: tray_icon::TrayIcon,
     menu_map: Arc<Mutex<HashMap<MenuId, TrayEvent>>>,
+    event_tx: async_channel::Sender<TrayEvent>,
 }
 
 thread_local! {
@@ -63,6 +67,17 @@ unsafe extern "system" fn wnd_proc(
         });
         return 0;
     }
+    if msg == WM_TRAY_SHOW_WINDOW {
+        unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
+        THREAD_STATE.with(|cell| {
+            if let Some(state) = cell.borrow().as_ref() {
+                let _ = state.event_tx.try_send(TrayEvent::ShowMainWindow);
+            }
+        });
+        return 0;
+    }
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
@@ -85,7 +100,9 @@ impl WindowsTray {
             .spawn(move || unsafe {
                 let _ = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
                 let hinstance = GetModuleHandleW(std::ptr::null());
-                let class_name: Vec<u16> = "RclashTrayMsgClass\0".encode_utf16().collect();
+                let class_name: Vec<u16> = format!("{TRAY_MSG_WINDOW_CLASS}\0")
+                    .encode_utf16()
+                    .collect();
                 let wc = WNDCLASSW {
                     lpfnWndProc: Some(wnd_proc),
                     hInstance: hinstance,
@@ -152,40 +169,59 @@ impl WindowsTray {
                 };
 
                 let map_ref = menu_map.clone();
-                std::thread::spawn(move || {
-                    let menu_rx = MenuEvent::receiver();
-                    let icon_rx = TrayIconEvent::receiver();
-                    loop {
-                        while let Ok(ev) = menu_rx.try_recv() {
-                            let mapped = map_ref.lock().unwrap().get(&ev.id).cloned();
-                            if let Some(action) = mapped {
-                                let _ = event_tx.send_blocking(action);
+                let tx_for_menu = event_tx.clone();
+                MenuEvent::set_event_handler(Some(Arc::new(move |ev: MenuEvent| {
+                    let mapped = map_ref
+                        .lock()
+                        .ok()
+                        .and_then(|guard| guard.get(&ev.id).cloned());
+                    if let Some(action) = mapped {
+                        if matches!(action, TrayEvent::ShowMainWindow) {
+                            unsafe {
+                                let _ = AllowSetForegroundWindow(ASFW_ANY);
                             }
                         }
-                        while let Ok(ev) = icon_rx.try_recv() {
-                            if matches!(
-                                ev,
-                                TrayIconEvent::Click {
-                                    button: tray_icon::MouseButton::Left,
-                                    button_state: tray_icon::MouseButtonState::Up,
-                                    ..
-                                } | TrayIconEvent::DoubleClick {
-                                    button: tray_icon::MouseButton::Left,
-                                    ..
-                                }
-                            ) {
-                                let _ = event_tx.send_blocking(TrayEvent::ShowMainWindow);
-                            }
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(40));
+                        let _ = tx_for_menu.try_send(action);
                     }
-                });
+                })));
+
+                let last_left_click = Arc::new(Mutex::new(None::<Instant>));
+                let tx_for_icon = event_tx.clone();
+                TrayIconEvent::set_event_handler(Some(move |ev: TrayIconEvent| {
+                    if matches!(
+                        ev,
+                        TrayIconEvent::Click {
+                            button: tray_icon::MouseButton::Left,
+                            button_state: tray_icon::MouseButtonState::Up,
+                            ..
+                        }
+                    ) {
+                        let now = Instant::now();
+                        let allow = if let Ok(mut guard) = last_left_click.lock() {
+                            if guard.is_some_and(|prev| now.duration_since(prev) < Duration::from_millis(150)) {
+                                false
+                            } else {
+                                *guard = Some(now);
+                                true
+                            }
+                        } else {
+                            true
+                        };
+                        if allow {
+                            unsafe {
+                                let _ = AllowSetForegroundWindow(ASFW_ANY);
+                            }
+                            let _ = tx_for_icon.try_send(TrayEvent::ShowMainWindow);
+                        }
+                    }
+                }));
 
                 THREAD_STATE.with(|cell| {
                     *cell.borrow_mut() = Some(ThreadState {
                         cmd_rx,
                         tray,
                         menu_map,
+                        event_tx,
                     });
                 });
 
@@ -243,6 +279,8 @@ impl WindowsTray {
     pub fn update_speed_title(&mut self, _title: Option<String>) {}
 
     pub fn shutdown(&mut self) {
+        MenuEvent::set_event_handler(None);
+        TrayIconEvent::set_event_handler(None::<fn(TrayIconEvent)>);
         let _ = self.cmd_tx.try_send(TrayCommand::Shutdown);
         unsafe {
             PostMessageW(self.hwnd_raw as HWND, WM_QUIT, 0, 0);

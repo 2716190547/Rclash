@@ -329,6 +329,11 @@ pub struct AppStore {
     pub exit_ip: Option<ExitIpInfo>,
     pub exit_ip_loading: bool,
     pub exit_ip_failed: bool,
+    pub exit_ip_revision: u64,
+    exit_ip_generation: u64,
+    exit_ip_stale: bool,
+    exit_ip_debounce: Option<Task<()>>,
+    exit_ip_task: Option<AbortOnDropHandle>,
     pub service_probes: Vec<ServiceProbeEntry>,
     pub telemetry_epoch: u64,
     window_epoch: u64,
@@ -465,6 +470,11 @@ impl AppStore {
             exit_ip: None,
             exit_ip_loading: false,
             exit_ip_failed: false,
+            exit_ip_revision: 0,
+            exit_ip_generation: 0,
+            exit_ip_stale: false,
+            exit_ip_debounce: None,
+            exit_ip_task: None,
             service_probes: ServiceProbeEntry::default_probes(),
             telemetry_epoch: 0,
             window_epoch: 0,
@@ -674,6 +684,10 @@ impl AppStore {
             self.app_memory_bytes = crate::platform::current_process_rss_bytes();
             if self.backend.is_some() && matches!(self.health, EndpointHealth::Connected) {
                 self.refresh_all_snapshot(cx);
+                if self.exit_ip_stale {
+                    self.exit_ip_stale = false;
+                    self.refresh_exit_ip_inner(true, cx);
+                }
                 if self.nav_page == NavPage::Rules && self.rules.is_empty() {
                     self.refresh_rules_and_providers(cx);
                 }
@@ -892,6 +906,10 @@ impl AppStore {
         self.exit_ip = None;
         self.exit_ip_loading = false;
         self.exit_ip_failed = false;
+        self.exit_ip_generation = self.exit_ip_generation.wrapping_add(1);
+        self.exit_ip_stale = false;
+        self.exit_ip_debounce = None;
+        self.exit_ip_task = None;
         self.connection_query = None;
         self.connections_tracker = ConnectionsTracker::new();
         self.connections_rows = Vec::new();
@@ -977,6 +995,7 @@ impl AppStore {
     }
 
     pub fn set_routing_mode(&mut self, mode: RoutingMode, cx: &mut Context<Self>) {
+        let mode_changed = self.core_config.mode != mode;
         self.core_config.mode = mode;
         self.preferences.routing_mode = mode;
         self.save_preferences();
@@ -1002,21 +1021,37 @@ impl AppStore {
                 let _ = tx.send(fut_spawn().await).await;
             });
             cx.spawn(async move |this, cx| {
-                if let Ok(Err(err)) = rx.recv().await {
-                    let _ = this.update(cx, |store, cx| {
-                        store.last_error = Some(err.to_string());
-                        cx.notify();
+                if let Ok(res) = rx.recv().await {
+                    let _ = this.update(cx, |store, cx| match res {
+                        Ok(()) => {
+                            if mode_changed {
+                                store.schedule_exit_ip_refresh_after_route_change(cx);
+                            }
+                        }
+                        Err(err) => {
+                            store.last_error = Some(err.to_string());
+                            cx.notify();
+                        }
                     });
                 }
             })
             .detach();
         } else {
             cx.spawn(async move |this, cx| {
-                if let Err(err) = fut_spawn().await {
-                    let _ = this.update(cx, |store, cx| {
-                        store.last_error = Some(err.to_string());
-                        cx.notify();
-                    });
+                match fut_spawn().await {
+                    Ok(()) => {
+                        if mode_changed {
+                            let _ = this.update(cx, |store, cx| {
+                                store.schedule_exit_ip_refresh_after_route_change(cx);
+                            });
+                        }
+                    }
+                    Err(err) => {
+                        let _ = this.update(cx, |store, cx| {
+                            store.last_error = Some(err.to_string());
+                            cx.notify();
+                        });
+                    }
                 }
             })
             .detach();
@@ -1213,17 +1248,57 @@ impl AppStore {
     }
 
     pub fn refresh_exit_ip(&mut self, cx: &mut Context<Self>) {
+        self.refresh_exit_ip_inner(false, cx);
+    }
+
+    pub(super) fn schedule_exit_ip_refresh_after_route_change(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.health, EndpointHealth::Connected) {
+            return;
+        }
+        if !self.window_open {
+            self.exit_ip_stale = true;
+            return;
+        }
+        self.exit_ip_debounce = None;
+        self.exit_ip_task = None;
+        self.exit_ip_generation = self.exit_ip_generation.wrapping_add(1);
+        self.exit_ip_loading = true;
+        self.exit_ip_failed = false;
+        self.exit_ip_stale = false;
+        let epoch = self.telemetry_epoch;
+        let gen = self.exit_ip_generation;
+        cx.notify();
+
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(180)).await;
+            let _ = this.update(cx, |store, cx| {
+                if store.telemetry_epoch != epoch || store.exit_ip_generation != gen {
+                    return;
+                }
+                store.exit_ip_debounce = None;
+                store.refresh_exit_ip_inner(true, cx);
+            });
+        });
+        self.exit_ip_debounce = Some(task);
+    }
+
+    pub(super) fn refresh_exit_ip_inner(&mut self, force: bool, cx: &mut Context<Self>) {
         if !matches!(self.health, EndpointHealth::Connected) {
             return;
         }
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
             return;
         };
-        if self.exit_ip_loading {
+        if !force && self.exit_ip_loading {
             return;
         }
+        self.exit_ip_debounce = None;
+        self.exit_ip_task = None;
+        self.exit_ip_generation = self.exit_ip_generation.wrapping_add(1);
         self.exit_ip_loading = true;
+        self.exit_ip_stale = false;
         let epoch = self.telemetry_epoch;
+        let gen = self.exit_ip_generation;
         cx.notify();
 
         let proxy_addr = self.local_proxy_addr();
@@ -1234,7 +1309,7 @@ impl AppStore {
         };
 
         let (tx, rx) = async_channel::bounded(1);
-        bridge.spawn(async move {
+        let handle = bridge.spawn_cancellable(async move {
             // Give the fallback its own deadline even if the primary stalls during startup.
             for url in [
                 "http://ip-api.com/json/?fields=status,countryCode,isp,org,hosting,query",
@@ -1254,15 +1329,20 @@ impl AppStore {
             }
             let _ = tx.send(None).await;
         });
+        self.exit_ip_task = Some(handle);
 
         cx.spawn(async move |this, cx| {
             if let Ok(info) = rx.recv().await {
                 let _ = this.update(cx, |store, cx| {
-                    if store.telemetry_epoch != epoch {
+                    if store.telemetry_epoch != epoch || store.exit_ip_generation != gen {
                         return;
                     }
+                    store.exit_ip_task = None;
                     store.exit_ip_loading = false;
                     store.exit_ip_failed = info.is_none();
+                    if store.exit_ip != info || info.is_some() {
+                        store.exit_ip_revision = store.exit_ip_revision.wrapping_add(1);
+                    }
                     store.exit_ip = info;
                     cx.notify();
                 });
@@ -1992,6 +2072,14 @@ impl AppStore {
                 })
             })
             .unwrap_or_else(|| std::path::PathBuf::from("rclash_service"));
+        if !service_bin.is_file() {
+            self.last_error = Some(format!(
+                "Service binary not found: {}",
+                service_bin.display()
+            ));
+            cx.notify();
+            return;
+        }
         let core_bin = self.resolved_core_binary().map(|r| r.path);
         let engine = self.preferences.core_engine;
         let cmd_args = service_install_command_for_engine(
@@ -2138,12 +2226,8 @@ pub fn handle_main_window_closed(cx: &mut App) {
             *guard = None;
         }
     }
-    if MAIN_WINDOW_OPENING.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        return;
-    }
 
     let Some(store_entity) = cx.try_global::<GlobalAppStore>().map(|g| g.0.clone()) else {
-        MAIN_WINDOW_OPENING.store(false, std::sync::atomic::Ordering::SeqCst);
         return;
     };
     let (was_open, tray_ok, hide_dock) = store_entity.update(cx, |store, cx| {
@@ -2185,19 +2269,22 @@ pub fn handle_main_window_closed(cx: &mut App) {
 
 /// Opens the main window or focuses it if already open (`QuitMode::Explicit` destroy-on-close).
 pub fn open_or_focus_main_window(cx: &mut App) {
-    if let Some(existing) = cx
-        .try_global::<GlobalMainWindow>()
-        .and_then(|g| g.0.lock().ok().and_then(|l| *l))
-    {
-        crate::platform::set_dock_policy(false);
-        cx.activate(true);
-        if existing
-            .update(cx, |_, window, _| {
-                window.activate_window();
-            })
-            .is_ok()
-        {
-            return;
+    if let Some(win_slot) = cx.try_global::<GlobalMainWindow>() {
+        let existing = win_slot.0.lock().ok().and_then(|l| *l);
+        if let Some(existing) = existing {
+            crate::platform::set_dock_policy(false);
+            cx.activate(true);
+            if existing
+                .update(cx, |_, window, _| {
+                    window.activate_window();
+                })
+                .is_ok()
+            {
+                return;
+            }
+            if let Ok(mut guard) = win_slot.0.lock() {
+                *guard = None;
+            }
         }
     }
 
@@ -2212,6 +2299,7 @@ pub fn open_or_focus_main_window(cx: &mut App) {
 
     crate::platform::set_dock_policy(false);
     cx.activate(true);
+    let store_for_open = store_entity.clone();
     store_entity.update(cx, |store, cx| {
         store.set_window_open(true, cx);
     });
@@ -2244,18 +2332,33 @@ pub fn open_or_focus_main_window(cx: &mut App) {
     cx.spawn(async move |cx| {
         let res = opening.await;
         MAIN_WINDOW_OPENING.store(false, std::sync::atomic::Ordering::SeqCst);
-        if let Ok(handle) = res {
-            let _ = cx.update(|cx| {
-                if let Some(win_slot) = cx.try_global::<GlobalMainWindow>() {
-                    if let Ok(mut guard) = win_slot.0.lock() {
-                        *guard = Some(handle);
+        match res {
+            Ok(handle) => {
+                let _ = cx.update(|cx| {
+                    if !store_for_open.read(cx).window_open {
+                        let _ = handle.update(cx, |_, window, _| {
+                            window.remove_window();
+                        });
+                        return;
                     }
-                }
-                let _ = handle.update(cx, |_, window, cx| {
-                    window.activate_window();
-                    cx.activate(true);
+                    if let Some(win_slot) = cx.try_global::<GlobalMainWindow>() {
+                        if let Ok(mut guard) = win_slot.0.lock() {
+                            *guard = Some(handle);
+                        }
+                    }
+                    let _ = handle.update(cx, |_, window, cx| {
+                        window.activate_window();
+                        cx.activate(true);
+                    });
                 });
-            });
+            }
+            Err(_) => {
+                let _ = cx.update(|cx| {
+                    store_for_open.update(cx, |store, cx| {
+                        store.set_window_open(false, cx);
+                    });
+                });
+            }
         }
     })
     .detach();
