@@ -4,6 +4,14 @@ description: Public releases and change notes for the Rclash desktop client.
 ---
 import { RELEASES_URL } from '../../lib/release';
 
+## v0.2.4
+
+- Windows: Replaced `.cmd` batch scripts with native Win32 SCM management subcommands in `rclash_service.exe` for TUN service installation, core sync, and uninstallation—resolving `sc.exe` short-circuit failures on fresh installs, non-ASCII/special-character path encoding issues, file-lock races, and Named Pipe peer identity verification timing.
+- Windows: Fixed a lock that prevented reopening the main window by left-clicking the tray icon after closing it; switched Windows tray events to event-driven callbacks with click debouncing and foreground activation, and woke the existing tray window when launching a duplicate instance.
+- Home: Automatically debounces and refreshes exit IP information after switching the active proxy node or routing mode, with subtle transition animations for the exit IP, ISP summary, and region badge lettering (respecting Reduce Motion).
+
+Apple Silicon Macs and existing v0.2.3 Windows installer users can upgrade in-app; older or portable builds can [install v0.2.4 manually](../download/).
+
 ## v0.2.3
 
 - Windows: Fixed blank CMD console windows appearing when starting or switching profiles and scripts, allowed cancelling in-flight proxy startup, and refreshed WinINet system proxy settings.
