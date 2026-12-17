@@ -1,5 +1,5 @@
 use super::{build_menu_from_snapshot, build_tray_tooltip, TrayCommand, TrayEvent, TraySnapshot};
-use crate::assets::{tray_icon_rgba_for_mode, TrayIconMode};
+use crate::assets::{tray_icon_rgba_for_mode_and_theme, TrayIconMode, TrayIconTheme};
 use muda::{MenuEvent, MenuId};
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, SyncSender};
@@ -7,24 +7,54 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tray_icon::{Icon, TrayIconBuilder, TrayIconEvent};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetMessageW, PostMessageW, PostQuitMessage, RegisterClassW, TranslateMessage, ASFW_ANY,
-    HWND_MESSAGE, MSG, WM_APP, WM_QUIT, WNDCLASSW,
+    HWND_MESSAGE, MSG, WM_APP, WM_QUIT, WM_SETTINGCHANGE, WM_THEMECHANGED, WNDCLASSW,
+    WS_OVERLAPPED,
 };
 
 pub(crate) const TRAY_MSG_WINDOW_CLASS: &str = "RclashTrayMsgClass";
+const TRAY_THEME_WINDOW_CLASS: &str = "RclashTrayThemeClass";
 const WM_TRAY_WAKE: u32 = WM_APP + 1;
 pub(crate) const WM_TRAY_SHOW_WINDOW: u32 = WM_APP + 2;
+
+fn detect_windows_taskbar_theme() -> TrayIconTheme {
+    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
+        .encode_utf16()
+        .collect();
+    let value_name: Vec<u16> = "SystemUsesLightTheme\0".encode_utf16().collect();
+    let mut data: u32 = 0;
+    let mut data_size = std::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            value_name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&mut data as *mut u32).cast(),
+            &mut data_size,
+        )
+    };
+    if status == ERROR_SUCCESS && data != 0 {
+        TrayIconTheme::Light
+    } else {
+        TrayIconTheme::Dark
+    }
+}
 
 struct ThreadState {
     cmd_rx: Receiver<TrayCommand>,
     tray: tray_icon::TrayIcon,
     menu_map: Arc<Mutex<HashMap<MenuId, TrayEvent>>>,
     event_tx: async_channel::Sender<TrayEvent>,
+    current_mode: TrayIconMode,
+    current_theme: TrayIconTheme,
 }
 
 thread_local! {
@@ -49,7 +79,12 @@ unsafe extern "system" fn wnd_proc(
                             }
                         }
                         TrayCommand::UpdateIcon(mode) => {
-                            let (rgba, w, h) = tray_icon_rgba_for_mode(mode);
+                            state.current_mode = mode;
+                            state.current_theme = detect_windows_taskbar_theme();
+                            let (rgba, w, h) = tray_icon_rgba_for_mode_and_theme(
+                                state.current_mode,
+                                state.current_theme,
+                            );
                             if let Ok(icon) = Icon::from_rgba(rgba, w, h) {
                                 let _ = state.tray.set_icon(Some(icon));
                             }
@@ -74,6 +109,31 @@ unsafe extern "system" fn wnd_proc(
         THREAD_STATE.with(|cell| {
             if let Some(state) = cell.borrow().as_ref() {
                 let _ = state.event_tx.try_send(TrayEvent::ShowMainWindow);
+            }
+        });
+        return 0;
+    }
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+unsafe extern "system" fn theme_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if msg == WM_SETTINGCHANGE || msg == WM_THEMECHANGED {
+        THREAD_STATE.with(|cell| {
+            if let Some(state) = cell.borrow_mut().as_mut() {
+                let next_theme = detect_windows_taskbar_theme();
+                if next_theme != state.current_theme {
+                    state.current_theme = next_theme;
+                    let (rgba, w, h) =
+                        tray_icon_rgba_for_mode_and_theme(state.current_mode, next_theme);
+                    if let Ok(icon) = Icon::from_rgba(rgba, w, h) {
+                        let _ = state.tray.set_icon(Some(icon));
+                    }
+                }
             }
         });
         return 0;
@@ -130,11 +190,43 @@ impl WindowsTray {
                     return;
                 }
 
-                let (rgba, w, h) = tray_icon_rgba_for_mode(initial.icon_mode());
+                let theme_class_name: Vec<u16> = format!("{TRAY_THEME_WINDOW_CLASS}\0")
+                    .encode_utf16()
+                    .collect();
+                let theme_wc = WNDCLASSW {
+                    lpfnWndProc: Some(theme_wnd_proc),
+                    hInstance: hinstance,
+                    lpszClassName: theme_class_name.as_ptr(),
+                    ..std::mem::zeroed()
+                };
+                RegisterClassW(&theme_wc);
+                // Top-level invisible window receives broadcast WM_SETTINGCHANGE / WM_THEMECHANGED
+                // (HWND_MESSAGE windows do not receive system broadcasts).
+                let theme_hwnd = CreateWindowExW(
+                    0,
+                    theme_class_name.as_ptr(),
+                    std::ptr::null(),
+                    WS_OVERLAPPED,
+                    0,
+                    0,
+                    0,
+                    0,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    hinstance,
+                    std::ptr::null(),
+                );
+
+                let initial_mode = initial.icon_mode();
+                let initial_theme = detect_windows_taskbar_theme();
+                let (rgba, w, h) = tray_icon_rgba_for_mode_and_theme(initial_mode, initial_theme);
                 let icon = match Icon::from_rgba(rgba, w, h) {
                     Ok(i) => i,
                     Err(e) => {
                         let _ = init_tx.send(Err(e.to_string()));
+                        if !theme_hwnd.is_null() {
+                            let _ = DestroyWindow(theme_hwnd);
+                        }
                         let _ = DestroyWindow(hwnd);
                         CoUninitialize();
                         return;
@@ -145,6 +237,9 @@ impl WindowsTray {
                     Ok(v) => v,
                     Err(e) => {
                         let _ = init_tx.send(Err(e));
+                        if !theme_hwnd.is_null() {
+                            let _ = DestroyWindow(theme_hwnd);
+                        }
                         let _ = DestroyWindow(hwnd);
                         CoUninitialize();
                         return;
@@ -162,6 +257,9 @@ impl WindowsTray {
                     Ok(t) => t,
                     Err(e) => {
                         let _ = init_tx.send(Err(e.to_string()));
+                        if !theme_hwnd.is_null() {
+                            let _ = DestroyWindow(theme_hwnd);
+                        }
                         let _ = DestroyWindow(hwnd);
                         CoUninitialize();
                         return;
@@ -222,6 +320,8 @@ impl WindowsTray {
                         tray,
                         menu_map,
                         event_tx,
+                        current_mode: initial_mode,
+                        current_theme: initial_theme,
                     });
                 });
 
@@ -236,6 +336,9 @@ impl WindowsTray {
                 THREAD_STATE.with(|cell| {
                     *cell.borrow_mut() = None;
                 });
+                if !theme_hwnd.is_null() {
+                    let _ = DestroyWindow(theme_hwnd);
+                }
                 let _ = DestroyWindow(hwnd);
                 CoUninitialize();
             })
