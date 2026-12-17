@@ -1,15 +1,20 @@
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use gpui::{prelude::*, *};
 
 use super::{motion::Morph, ui_rem};
 use crate::{theme::ThemeColors, tokens as tk};
 
+const CODE_SWAP_DURATION: Duration = Duration::from_millis(220);
+
 #[derive(Default)]
 pub(super) struct ConnectionMark {
     morph: Morph,
     code: [u8; 2],
     letters: String,
+    prev_letters: Option<String>,
+    swap_started_at: Option<Instant>,
 }
 
 // Anton 2.116 (SIL OFL, see assets/brand/Anton-OFL.txt). A–Z outlines in font
@@ -43,22 +48,29 @@ impl ConnectionMark {
         window: &mut Window,
         cx: &App,
     ) -> Div {
+        let now = cx.background_executor().now();
         let code = region
             .and_then(|s| <[u8; 2]>::try_from(s.trim().as_bytes()).ok())
             .filter(|cc| cc.iter().all(u8::is_ascii_alphabetic))
             .map(|cc| cc.map(|c| c.to_ascii_uppercase()));
         if let Some(cc) = code {
             if self.code != cc {
-                self.letters = lettering(cc);
+                let next_letters = lettering(cc);
+                if self.code != [0, 0] && !self.letters.is_empty() && !reduce && window.is_visible() {
+                    self.prev_letters = Some(std::mem::replace(&mut self.letters, next_letters));
+                    self.swap_started_at = Some(now);
+                } else {
+                    self.letters = next_letters;
+                    self.prev_letters = None;
+                    self.swap_started_at = None;
+                }
                 self.code = cc;
             }
+        } else {
+            self.prev_letters = None;
+            self.swap_started_at = None;
         }
-        let t = self.morph.sample(
-            code.is_some(),
-            reduce,
-            cx.background_executor().now(),
-            window,
-        );
+        let t = self.morph.sample(code.is_some(), reduce, now, window);
         let body = theme
             .card_bg()
             .blend(theme.accent.opacity(tk::HOME_MARK_BODY_ALPHA));
@@ -70,6 +82,41 @@ impl ConnectionMark {
         let scale = 0.92 + 0.08 * a;
         let ratio = width / tk::HOME_MARK_W;
         let rise = mark_ui::ui_px(2. * (1. - a) * ratio, window);
+
+        let swap_progress = if reduce || !window.is_visible() {
+            self.prev_letters = None;
+            self.swap_started_at = None;
+            None
+        } else if let Some(started_at) = self.swap_started_at {
+            let elapsed = now.saturating_duration_since(started_at);
+            if elapsed >= CODE_SWAP_DURATION {
+                self.prev_letters = None;
+                self.swap_started_at = None;
+                None
+            } else {
+                window.request_animation_frame();
+                let raw = (elapsed.as_secs_f32() / CODE_SWAP_DURATION.as_secs_f32()).clamp(0., 1.);
+                let eased = 1. - (1. - raw).powi(3);
+                Some(eased)
+            }
+        } else {
+            None
+        };
+
+        let render_letters = |svg_data: String, opacity: f32, s: f32, y_px: f32| {
+            svg()
+                .data(svg_data.into_bytes())
+                .absolute()
+                .left(ui_rem(26.5 * ratio))
+                .top(ui_rem(19. * ratio))
+                .size(ui_rem(40. * ratio))
+                .text_color(theme.accent.opacity(opacity))
+                .with_transformation(
+                    Transformation::scale(size(s, s))
+                        .with_translation(point(px(0.), mark_ui::ui_px(y_px, window))),
+                )
+        };
+
         div()
             .relative()
             .flex_shrink_0()
@@ -86,19 +133,37 @@ impl ConnectionMark {
                 .size_full(),
             )
             .when(a > 0., |el| {
-                el.child(
-                    svg()
-                        .data(self.letters.as_bytes())
-                        .absolute()
-                        .left(ui_rem(26.5 * ratio))
-                        .top(ui_rem(19. * ratio))
-                        .size(ui_rem(40. * ratio))
-                        .text_color(theme.accent.opacity(a))
-                        .with_transformation(
-                            Transformation::scale(size(scale, scale))
-                                .with_translation(point(px(0.), rise)),
-                        ),
-                )
+                if let (Some(swap_t), Some(prev)) = (swap_progress, self.prev_letters.as_ref()) {
+                    let out_alpha = a * (1. - swap_t);
+                    let out_scale = scale * (1. - 0.04 * swap_t);
+                    let out_rise = 2. * (1. - a) * ratio - 3. * swap_t * ratio;
+                    let in_alpha = a * swap_t;
+                    let in_scale = scale * (0.94 + 0.06 * swap_t);
+                    let in_rise = 2. * (1. - a) * ratio + 4. * (1. - swap_t) * ratio;
+                    el.when(out_alpha > 0.01, |el| {
+                        el.child(render_letters(prev.clone(), out_alpha, out_scale, out_rise))
+                    })
+                    .child(render_letters(
+                        self.letters.clone(),
+                        in_alpha,
+                        in_scale,
+                        in_rise,
+                    ))
+                } else {
+                    el.child(
+                        svg()
+                            .data(self.letters.as_bytes())
+                            .absolute()
+                            .left(ui_rem(26.5 * ratio))
+                            .top(ui_rem(19. * ratio))
+                            .size(ui_rem(40. * ratio))
+                            .text_color(theme.accent.opacity(a))
+                            .with_transformation(
+                                Transformation::scale(size(scale, scale))
+                                    .with_translation(point(px(0.), rise)),
+                            ),
+                    )
+                }
             })
     }
 }

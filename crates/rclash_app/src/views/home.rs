@@ -337,17 +337,24 @@ pub fn render_home(
                     .child(div().size(ui_rem(tk::TITLE_GAP)).rounded_full().bg(fg)),
             )
             .when_some(note, |el, note| {
-                el.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .when(is_connected, |el| {
-                            el.font_family(platform::DEFAULT_MONO_FONT)
-                        })
-                        .text_size(ui_rem(tk::TEXT_BODY))
-                        .text_color(theme.text_muted)
-                        .child(note),
-                )
+                let note_el = div()
+                    .min_w_0()
+                    .truncate()
+                    .when(is_connected, |el| {
+                        el.font_family(platform::DEFAULT_MONO_FONT)
+                    })
+                    .text_size(ui_rem(tk::TEXT_BODY))
+                    .text_color(theme.text_muted)
+                    .child(note.clone());
+                if is_connected {
+                    el.child(motion::fade_in_value(
+                        note_el,
+                        format!("home-delay-{}-{note}", store.telemetry_epoch),
+                        reduce_motion,
+                    ))
+                } else {
+                    el.child(note_el)
+                }
             })
     };
     let core_note = || {
@@ -446,10 +453,12 @@ pub fn render_home(
                 .filter(|ms| *ms > 0 && *ms < 65535)
                 .map(|ms| format!("{ms} ms")),
         );
-        let ip = motion::fade_in_value(
-            ip_row,
-            format!("home-ip-{}-{hero_ip_text}", store.telemetry_epoch),
+        let ip = motion::animated(
+            ip_row.relative(),
             reduce_motion,
+            format!("home-ip-{}-{}", store.telemetry_epoch, store.exit_ip_revision),
+            220,
+            |el, d| el.opacity(0.18 + 0.82 * d).top(px(4.0 * (1.0 - d))),
         );
         let summary = if compact_mark && org.is_some() {
             [org, kind]
@@ -460,18 +469,30 @@ pub fn render_home(
         } else {
             details.clone()
         };
-        let org_label = with_tooltip(
+        let org_text = with_tooltip(
             div()
                 .id("home-exit-org")
-                .when(compact_mark, |el| el.flex_1().min_w_0().text_right())
-                .when(!compact_mark, |el| el.w_full())
+                .w_full()
+                .when(compact_mark, |el| el.text_right())
                 .truncate()
                 .text_size(ui_rem(tk::TEXT_LABEL))
                 .text_color(theme.text_muted)
+                .when(exit_ip_loading, |el| el.opacity(0.65))
                 .child(summary),
             details,
             None,
             tooltip_colors,
+        );
+        let org_label = motion::animated(
+            div()
+                .relative()
+                .when(compact_mark, |el| el.flex_1().min_w_0())
+                .when(!compact_mark, |el| el.w_full().min_w_0())
+                .child(org_text),
+            reduce_motion,
+            format!("home-org-{}-{}", store.telemetry_epoch, store.exit_ip_revision),
+            240,
+            |el, d| el.opacity(0.18 + 0.82 * d).top(px(3.0 * (1.0 - d))),
         );
         if compact_mark {
             compact_exit = Some(
