@@ -2675,6 +2675,9 @@ mod tests {
         cx.update(|cx| {
             store.update(cx, |s, cx| {
                 s.toggle_proxy_power(cx);
+                assert_eq!(s.managed_core_status.as_deref(), Some("Starting..."));
+                s.toggle_proxy_power(cx);
+                assert!(s.managed_core_status.is_none());
                 s.toggle_proxy_power(cx);
                 assert_eq!(s.managed_core_status.as_deref(), Some("Starting..."));
                 assert!(s.collision_report.is_none());

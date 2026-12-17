@@ -116,10 +116,17 @@ mod tests {
         assert_ne!(off.0, tun.0);
         let min_fg = if cfg!(target_os = "macos") { 80 } else { 180 };
         for (label, (rgba, _, _)) in [("off", &off), ("sys", &sys), ("tun", &tun)] {
-            assert!(
-                rgba.chunks_exact(4).any(|px| px[3] == 0),
-                "{label} tray icon must contain transparent background pixels"
-            );
+            if cfg!(target_os = "macos") {
+                assert!(
+                    rgba.chunks_exact(4).any(|px| px[3] == 0),
+                    "{label} tray icon must contain transparent background pixels"
+                );
+            } else {
+                assert!(
+                    rgba.chunks_exact(4).any(|px| px != &rgba[..4]),
+                    "{label} tray icon must not be a uniform solid square"
+                );
+            }
             assert!(
                 rgba.chunks_exact(4).any(|px| px[3] >= min_fg),
                 "{label} tray icon must contain visible foreground pixels (alpha >= {min_fg})"

@@ -1722,6 +1722,7 @@ fn compact_navigation_uses_window_zoom_and_preserves_sidebar(cx: &mut TestAppCon
             });
         });
         window.run_until_parked();
+        let compact_sidebar = !bottom && width / zoom < rclash_app::tokens::DESKTOP_BREAKPOINT;
         let home = window.debug_bounds("nav-Home").unwrap();
         let settings = window.debug_bounds("nav-Settings").unwrap();
         let page = window.debug_bounds("main-scroll-area").unwrap();
@@ -1740,7 +1741,16 @@ fn compact_navigation_uses_window_zoom_and_preserves_sidebar(cx: &mut TestAppCon
         } else {
             assert_eq!(home.left(), settings.left());
             assert!(home.bottom() < settings.top());
-            assert_eq!(page.left(), px(180.));
+            let expected_sidebar_w = if compact_sidebar {
+                if cfg!(target_os = "macos") {
+                    rclash_app::tokens::SIDEBAR_COLLAPSED_W_MACOS
+                } else {
+                    rclash_app::tokens::SIDEBAR_COLLAPSED_W
+                }
+            } else {
+                180.
+            };
+            assert_eq!(page.left(), px(expected_sidebar_w));
         }
         let status = window.debug_bounds("home-status-row").unwrap();
         let mark = window.debug_bounds("home-connection-mark").unwrap();
@@ -1782,7 +1792,8 @@ fn compact_navigation_uses_window_zoom_and_preserves_sidebar(cx: &mut TestAppCon
         window.update(|_, cx| {
             let s = store.read(cx);
             assert_eq!(s.nav_page, NavPage::Logs);
-            assert!(!s.sidebar_collapsed());
+            assert_eq!(s.sidebar_collapsed(), compact_sidebar);
+            assert!(!s.preferences.sidebar_collapsed);
             assert_eq!(s.preferences.sidebar_width, 180.);
         });
     }
