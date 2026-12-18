@@ -525,7 +525,7 @@ fn render_managed_tab(
                                     });
                                 }
                             })
-                            .child(svg_icon("icons/trash-2.svg", tk::TEXT_LABEL, theme.destructive_text())),
+                            .child(svg_icon("icons/trash.svg", tk::TEXT_LABEL, theme.destructive_text())),
                         format!("{} · {}", i18n.profiles_delete, prof.name),
                         blocked.map(str::to_owned),
                         theme.tooltip_colors(),
@@ -1053,7 +1053,7 @@ fn render_override_group(
 
             div()
                 .id(("ov-row", gpui::hash(&ov.file_name)))
-                .p(ui_rem(6.0))
+                .p(ui_rem(tk::TITLE_GAP))
                 .rounded(ui_rem(tk::RADIUS_INNER))
                 .bg(if selected {
                     theme.control_selection_bg()
@@ -1062,29 +1062,27 @@ fn render_override_group(
                 })
                 .flex()
                 .items_center()
-                .justify_between()
-                .gap(ui_rem(6.0))
+                .gap(ui_rem(tk::TITLE_GAP))
                 .cursor_pointer()
                 .on_click(move |_, _, cx| {
                     s_open.update(cx, |s, cx| {
                         s.open_editor_target(target.clone(), cx);
                     });
                 })
-                .child(
+                .child(pill(theme.surface, theme.text_muted, badge).flex_shrink_0())
+                .child(with_tooltip(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(ui_rem(6.0))
+                        .id(("ov-name", gpui::hash(&ov.file_name)))
+                        .flex_1()
                         .min_w_0()
-                        .child(pill(theme.surface, theme.text_muted, badge))
-                        .child(
-                            div()
-                                .text_size(ui_rem(tk::TEXT_BODY))
-                                .text_color(theme.text_primary)
-                                .truncate()
-                                .child(ov.name.clone()),
-                        ),
-                )
+                        .text_size(ui_rem(tk::TEXT_BODY))
+                        .text_color(theme.text_primary)
+                        .truncate()
+                        .child(ov.name.clone()),
+                    ov.name.clone(),
+                    None,
+                    theme.tooltip_colors(),
+                ))
                 .child(render_ios_toggle(
                     format!("tog-ov-{}", gpui::hash(&ov.file_name)),
                     ov.enabled,
@@ -1097,7 +1095,7 @@ fn render_override_group(
                             s.toggle_override(global, &oid_tog, cx);
                         });
                     },
-                ))
+                ).flex_shrink_0())
         }))
 }
 

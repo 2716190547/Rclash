@@ -1046,7 +1046,7 @@ pub fn render_settings(
                         .child(with_tooltip(
                             render_loading_secondary_button(
                                 "settings-uninstall-service",
-                                "icons/trash-2.svg",
+                                "icons/trash.svg",
                                 if service_busy {
                                     i18n.settings_service_uninstalling
                                 } else {
