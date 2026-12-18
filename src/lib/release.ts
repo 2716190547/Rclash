@@ -1,7 +1,7 @@
 export const REPO_URL = 'https://github.com/2716190547/Rclash';
 export const RELEASES_URL = `${REPO_URL}/releases`;
 export const RELEASE_API_URL = 'https://api.github.com/repos/2716190547/Rclash/releases/latest';
-export const FALLBACK_RELEASE_TAG = 'v0.2.5';
+export const FALLBACK_RELEASE_TAG = 'v0.2.6';
 
 export type ReleaseAssetKey =
 	| 'macos-dmg'

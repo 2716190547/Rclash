@@ -4,6 +4,15 @@ description: Public releases and change notes for the Rclash desktop client.
 ---
 import { RELEASES_URL } from '../../lib/release';
 
+## v0.2.6
+
+- Click the trash icon next to a local profile or subscription and confirm to delete it (#6). Rclash protects profiles in use and keeps files referenced by other profiles or global overrides.
+- Fixed missing trash icons and prevented switches from shrinking in the overrides list.
+- Added links to the website and GitHub repository in the Help menu, command palette, and Settings → About & Diagnostics.
+- The Gitee mirror now uploads packages in parallel and retries temporary network failures. The website refreshes download links after each stable release.
+
+If you use v0.2.5 on an Apple Silicon Mac or installed it with the Windows installer, you can check for updates in the app. You can also [install v0.2.6 manually](../download/).
+
 ## v0.2.5
 
 - In-app updates: Added a "Check for Updates" entry to the application menu and command palette that navigates directly to Settings → About & Diagnostics and surfaces ready-to-install version details; embedded the default update verification public key so local builds can check official releases directly.
