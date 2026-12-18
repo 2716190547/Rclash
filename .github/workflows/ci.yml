@@ -3,7 +3,6 @@ on:
   push:
     branches: [main]
     paths-ignore: &docs
-      - 'website/**'
       - 'docs/**'
       - '*.md'
   pull_request:

@@ -153,3 +153,12 @@ jobs:
       tag: v${{ needs.version.outputs.number }}
     secrets:
       GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
+  website:
+    needs: [version, publish]
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml
+    with:
+      release_tag: v${{ needs.version.outputs.number }}

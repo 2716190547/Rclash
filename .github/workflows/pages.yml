@@ -1,14 +1,22 @@
 name: Deploy website to GitHub Pages
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'website/**'
-      - 'assets/brand/**'
-      - 'assets/services/**'
-      - '.github/workflows/pages.yml'
+  release:
+    types: [published]
+  workflow_call:
+    inputs:
+      release_tag:
+        description: 'Release tag to embed at build time (e.g. v0.2.5)'
+        type: string
+        required: false
+        default: ''
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional release tag override (e.g. v0.2.5)'
+        type: string
+        required: false
+        default: ''
 
 concurrency:
   group: pages
@@ -16,6 +24,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.event_name != 'release' || (!github.event.release.prerelease && !github.event.release.draft)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -23,23 +32,24 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: website
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: website/package-lock.json
+          cache-dependency-path: package-lock.json
       - uses: actions/configure-pages@v6
         id: pages
       - run: npm ci
-        working-directory: website
       - run: npm run build
-        working-directory: website
         env:
           SITE_URL: ${{ steps.pages.outputs.base_url }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RCLASH_RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name || '' }}
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: website/dist
+          path: dist
 
   deploy:
     needs: build

@@ -1,4 +1,5 @@
-// Run after npm ci in website/. Desktop builds consume the committed icons.
+// Desktop builds consume the committed icons. Generating icons requires `sharp`
+// (either installed locally or pointed to by RCLASH_WEBSITE_DIR).
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -7,7 +8,19 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const sharp = createRequire(join(root, 'website/package.json'))('sharp');
+const require = createRequire(import.meta.url);
+let sharp;
+try {
+  sharp = require('sharp');
+} catch {
+  const websiteDir = process.env.RCLASH_WEBSITE_DIR;
+  if (websiteDir) {
+    sharp = createRequire(join(websiteDir, 'package.json'))('sharp');
+  } else {
+    console.error('Missing `sharp`. Install it or set RCLASH_WEBSITE_DIR to a checkout of the `website` branch.');
+    process.exit(1);
+  }
+}
 const icon = sharp(join(root, 'assets/brand/rclash-app-icon-light.svg'), { density: 288 });
 const png = (size) => icon.clone().resize(size).png().toBuffer();
 
