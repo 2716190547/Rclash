@@ -94,6 +94,13 @@ pub struct I18nStrings {
     pub profiles_no_profiles: &'static str,
     pub profiles_active_badge: &'static str,
     pub profiles_activate: &'static str,
+    pub cancel: &'static str,
+    pub profiles_delete: &'static str,
+    pub profiles_delete_confirm: &'static str,
+    pub profiles_delete_detail: &'static str,
+    pub profiles_delete_in_use: &'static str,
+    pub profiles_delete_busy: &'static str,
+    pub profiles_delete_cleanup_failed: &'static str,
 
     pub profiles_endpoints_title: &'static str,
     pub profiles_add_endpoint: &'static str,
@@ -534,6 +541,13 @@ pub const EN: I18nStrings = I18nStrings {
     profiles_no_profiles: "No profiles yet. Add a subscription or choose a Clash Verge or FlClash data folder.",
     profiles_active_badge: "Active",
     profiles_activate: "Activate",
+    cancel: "Cancel",
+    profiles_delete: "Delete",
+    profiles_delete_confirm: "Delete profile “{name}”?",
+    profiles_delete_detail: "Rclash will permanently delete its copy of this profile and its private overrides. Shared overrides and import sources will be kept.",
+    profiles_delete_in_use: "This profile is in use. Activate another profile or stop the managed core first.",
+    profiles_delete_busy: "Configuration is busy. Try again shortly.",
+    profiles_delete_cleanup_failed: "Profile removed, but some files could not be deleted.",
 
     profiles_endpoints_title: "Core Endpoints",
     profiles_add_endpoint: "Add HTTP/HTTPS Endpoint",
@@ -968,6 +982,13 @@ pub const ZH_CN: I18nStrings = I18nStrings {
     profiles_no_profiles: "暂无配置。可添加订阅，或选择 Clash Verge、FlClash 的数据目录导入。",
     profiles_active_badge: "当前启用",
     profiles_activate: "设为启用",
+    cancel: "取消",
+    profiles_delete: "删除",
+    profiles_delete_confirm: "删除配置“{name}”？",
+    profiles_delete_detail: "将永久删除 Rclash 中的配置文件和专属覆写。共享覆写和原始导入文件会保留。",
+    profiles_delete_in_use: "此配置正在使用。请先启用其他配置或停止托管内核。",
+    profiles_delete_busy: "配置正在更新，请稍后再试。",
+    profiles_delete_cleanup_failed: "配置已移除，但部分文件未能删除。",
 
     profiles_endpoints_title: "内核端点",
     profiles_add_endpoint: "添加 HTTP/HTTPS 端点",
@@ -1456,6 +1477,13 @@ mod tests {
                 table.profiles_no_profiles,
                 table.profiles_active_badge,
                 table.profiles_activate,
+                table.cancel,
+                table.profiles_delete,
+                table.profiles_delete_confirm,
+                table.profiles_delete_detail,
+                table.profiles_delete_in_use,
+                table.profiles_delete_busy,
+                table.profiles_delete_cleanup_failed,
                 table.profiles_endpoints_title,
                 table.profiles_add_endpoint,
                 table.profiles_endpoint_name,
@@ -1785,6 +1813,7 @@ mod tests {
                 table.profiles_sub_refresh_tip,
             ];
             assert_eq!(table.update_install_tip.matches("{}").count(), 1, "{locale:?}");
+            assert_eq!(table.profiles_delete_confirm.matches("{name}").count(), 1, "{locale:?}");
             assert!(fields.iter().all(|s| !s.trim().is_empty()));
         }
     }

@@ -281,7 +281,7 @@ fn render_managed_tab(
 ) -> AnyElement {
     let store = store_entity.read(cx);
     let profiles = &store.profile_index.profiles;
-    let active_profile_id = store.profile_index.active_profile_id.as_deref();
+    let active_profile_id = store.profile_index.active_profile_or_first().map(|p| p.id.as_str());
     let selected_profile_id = store.selected_profile_id.as_deref();
     let selected_profile = selected_profile_id.and_then(|id| profiles.iter().find(|p| p.id == id));
     let editing_target = store.editing_target.clone();
@@ -492,32 +492,56 @@ fn render_managed_tab(
                     let s_sel = store_entity.clone();
                     let s_act = store_entity.clone();
                     let s_ref = store_entity.clone();
+                    let s_delete = store_entity.clone();
+                    let pid_delete = prof.id.clone();
+                    let profile_action = |action: &'static str, enabled: bool| {
+                        div()
+                            .id((action, gpui::hash(&prof.id)))
+                            .debug_selector(|| format!("{action}-{}", prof.id))
+                            .h(ui_rem(tk::CONTROL_H))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(ui_rem(tk::RADIUS))
+                            .when(enabled, |el| {
+                                el.cursor_pointer()
+                                    .focusable()
+                                    .tab_stop(true)
+                                    .focus_visible(|st| st.bg(theme.control_hover_bg()))
+                                    .hover(|st| st.bg(theme.control_hover_bg()))
+                            })
+                    };
+                    let blocked = store.profile_delete_blocker(is_active, i18n);
+                    let delete_button = with_tooltip(
+                        profile_action("delete-profile", blocked.is_none())
+                            .w(ui_rem(tk::CONTROL_H))
+                            .when(blocked.is_some(), |el| el.opacity(0.5).cursor_default())
+                            .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                if blocked.is_none() {
+                                    s_delete.update(cx, |s, cx| {
+                                        s.confirm_delete_profile(&pid_delete, window, cx);
+                                    });
+                                }
+                            })
+                            .child(svg_icon("icons/trash-2.svg", tk::TEXT_LABEL, theme.destructive_text())),
+                        format!("{} · {}", i18n.profiles_delete, prof.name),
+                        blocked.map(str::to_owned),
+                        theme.tooltip_colors(),
+                    );
 
                     let refresh_button = || {
                         with_tooltip(
-                            div()
-                                .id(("refresh-sub", gpui::hash(&pid_ref)))
-                                .debug_selector(|| format!("refresh-sub-{pid_ref}"))
-                                .h(ui_rem(tk::CONTROL_H))
-                                .flex_shrink_0()
+                            profile_action("refresh-sub", subscription_task.is_none())
                                 .px(ui_rem(tk::GAP_COMPACT))
-                                .rounded(ui_rem(tk::RADIUS))
                                 .bg(theme.surface)
                                 .border_1()
                                 .border_color(theme.hairline())
-                                .focusable()
-                                .tab_stop(true)
-                                .focus_visible(|st| st.border_color(theme.accent))
                                 .text_size(ui_rem(tk::TEXT_BODY))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.selection_text())
-                                .flex()
-                                .items_center()
-                                .justify_center()
                                 .gap(ui_rem(tk::TITLE_GAP))
-                                .when(subscription_task.is_none(), |el| {
-                                    el.cursor_pointer().hover(|st| st.bg(theme.control_hover_bg()))
-                                })
                                 .when(subscription_task.is_some() && !refreshing, |el| el.opacity(0.5))
                                 .on_click(move |_, _, cx| {
                                     cx.stop_propagation();
@@ -616,7 +640,8 @@ fn render_managed_tab(
                                         .child(i18n.profiles_activate)
                                         .into_any_element()
                                 })
-                                .when(is_sub, |el| el.child(refresh_button())),
+                                .when(is_sub, |el| el.child(refresh_button()))
+                                .child(delete_button),
                         )
                         .when_some(quota_info, |el, (used, total, pct)| {
                             el.child(

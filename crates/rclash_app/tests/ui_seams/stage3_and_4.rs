@@ -5,14 +5,14 @@ use rclash_backend::{
     compute_yaml_diff, ImportReport, ImportedCoreSettings, PipelineOutcome, ProfileStore,
     SkippedImportItem,
 };
-use rclash_app::state::{AppStore, EditorTarget, NavPage, ProfilesTab};
+use rclash_app::state::{AppStore, EditorTarget, NavPage, ProfilesTab, SubscriptionTask};
 use rclash_app::theme::{self, ThemeColors};
 use rclash_app::views::shell::ShellView;
 use rclash_core::config::{AppPaths, Preferences, CUSTOM_PALETTE_ID};
 use rclash_core::models::{
     ConnectionMetadata, ConnectionRecord, ConnectionSnapshot, CoreConfig, CoreConfigPatch,
     CoreEndpoint, CoreVersion, EndpointTransport, LogEntry, LogLevel, MemorySample,
-    ProxiesSnapshot, ProxyProvider, RoutingMode, RuleEntry, RuleProvider, SubscriptionUserinfo,
+    OverrideKind, ProxiesSnapshot, ProxyProvider, RoutingMode, RuleEntry, RuleProvider, SubscriptionUserinfo,
     TrafficSample,
 };
 use rclash_core::traits::CoreBackend;
@@ -418,6 +418,127 @@ fn stage4_profiles_view_renders_editor_diff_quota_console_and_import_report(
         assert!(store.editing_content.contains("mixed-port: 7890"));
         assert!(store.show_diff_preview);
     });
+}
+
+#[gpui::test]
+fn profile_deletion_requires_confirmation_and_protects_the_running_core(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let paths = AppPaths {
+        config_dir: root.path().join("cfg"),
+        data_dir: root.path().join("data"),
+    };
+    let files = ProfileStore::new(paths.clone());
+    let mut index = files.load_index();
+    let profile = files.create_local_profile(&mut index, "Local", "mode: rule\n").unwrap();
+    let preferences = Preferences::default();
+    let labels = rclash_core::i18n::I18nStrings::for_locale(preferences.effective_locale());
+    let entity = cx.update(|cx| {
+        theme::init_components(cx);
+        cx.new(|_| AppStore::new(preferences, paths))
+    });
+    let (_view, window) = cx.add_window_view(|w, cx| ShellView::new(entity.clone(), w, cx));
+    window.update(|w, cx| entity.update(cx, |s, cx| {
+        s.select_profile(profile.id.clone(), cx);
+        s.managed_core_status = Some("Running".into());
+        s.confirm_delete_profile(&profile.id, w, cx);
+    }));
+    assert!(!window.has_pending_prompt());
+    window.update(|w, cx| entity.update(cx, |s, cx| {
+        s.managed_core_status = None;
+        s.confirm_delete_profile(&profile.id, w, cx);
+    }));
+    assert!(window.pending_prompt().unwrap().0.contains("Local"));
+    window.simulate_prompt_answer(labels.cancel);
+    window.run_until_parked();
+    assert_eq!(files.load_index(), index);
+    assert!(files.profile_file_path(&profile).exists());
+
+    window.update(|w, cx| entity.update(cx, |s, cx| {
+        s.confirm_delete_profile(&profile.id, w, cx);
+    }));
+    window.simulate_prompt_answer(labels.profiles_delete);
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let store = entity.read(cx);
+        assert_eq!(store.profile_index, files.load_index());
+        assert!(store.profile_index.profiles.is_empty());
+        assert!(store.profile_index.active_profile_id.is_none());
+        assert!(store.selected_profile_id.is_none());
+        assert!(store.editing_target.is_none() && store.editing_content.is_empty());
+    });
+    assert!(!files.profile_file_path(&profile).exists());
+}
+
+#[gpui::test]
+fn deleting_a_subscription_keeps_shared_overrides_and_restores_the_editor(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let paths = AppPaths {
+        config_dir: root.path().join("cfg"),
+        data_dir: root.path().join("data"),
+    };
+    let files = ProfileStore::new(paths.clone());
+    let mut index = files.load_index();
+    let local = files.create_local_profile(&mut index, "Local", "mode: rule\n").unwrap();
+    let sub = files.create_subscription_profile(
+        &mut index, "Sub", "https://example.com/sub", "mode: global\n", None, None, None,
+    ).unwrap();
+    let shared = files.add_profile_override(
+        &mut index, &local.id, "Shared", OverrideKind::YamlMerge, "{}",
+    ).unwrap();
+    let global = files.add_global_override(&mut index, "Global", OverrideKind::YamlMerge, "{}").unwrap();
+    index.profiles[1].overrides.extend([shared.clone(), global.clone()]);
+    let private = files.add_profile_override(
+        &mut index, &sub.id, "Private", OverrideKind::JsScript, "function main(c) { return c; }",
+    ).unwrap();
+    let entity = cx.update(|cx| cx.new(|_| AppStore::new(Preferences::default(), paths)));
+    cx.update(|cx| entity.update(cx, |s, cx| {
+        s.select_profile(sub.id.clone(), cx);
+        s.open_editor_target(EditorTarget::ProfileOverride {
+            profile_id: sub.id.clone(),
+            override_id: private.id.clone(),
+        }, cx);
+        s.last_diff_preview = Some(compute_yaml_diff("a", "b"));
+        s.show_diff_preview = true;
+        s.subscription_task = Some(SubscriptionTask::Refresh(sub.id.clone()));
+        s.delete_profile(&sub.id, cx);
+        assert_eq!(files.load_index(), index);
+        s.subscription_task = None;
+        s.delete_profile(&sub.id, cx);
+        assert_eq!(s.profile_index, files.load_index());
+        assert_eq!(s.profile_index.active_profile_id.as_ref(), Some(&local.id));
+        assert_eq!(s.selected_profile_id.as_ref(), Some(&local.id));
+        assert_eq!(s.editing_target, Some(EditorTarget::Profile(local.id.clone())));
+        assert_eq!(s.editing_content, "mode: rule\n");
+        assert!(!s.show_diff_preview && s.last_diff_preview.is_none());
+    }));
+    assert!(!files.profile_file_path(&sub).exists());
+    assert!(!files.override_file_path(&private).exists());
+    assert!(files.override_file_path(&shared).exists());
+    assert!(files.override_file_path(&global).exists());
+}
+
+#[gpui::test]
+fn failed_index_save_preserves_the_profile_and_editor(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let paths = AppPaths {
+        config_dir: root.path().join("cfg"),
+        data_dir: root.path().join("data"),
+    };
+    let files = ProfileStore::new(paths.clone());
+    let mut index = files.load_index();
+    let profile = files.create_local_profile(&mut index, "Local", "mode: rule\n").unwrap();
+    let entity = cx.update(|cx| cx.new(|_| AppStore::new(Preferences::default(), paths.clone())));
+    // A directory at the index path prevents atomic replacement on all platforms.
+    std::fs::rename(paths.profiles_file(), root.path().join("backup.toml")).unwrap();
+    std::fs::create_dir(paths.profiles_file()).unwrap();
+    cx.update(|cx| entity.update(cx, |s, cx| {
+        s.select_profile(profile.id.clone(), cx);
+        s.delete_profile(&profile.id, cx);
+        assert!(s.last_error.is_some());
+        assert_eq!(s.profile_index, index);
+        assert_eq!(s.editing_content, "mode: rule\n");
+        assert_eq!(files.read_profile_yaml(&profile).unwrap(), "mode: rule\n");
+    }));
 }
 
 #[gpui::test]

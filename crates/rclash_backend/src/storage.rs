@@ -53,6 +53,30 @@ impl ProfileStore {
         self.paths.overrides_dir().join(&ov.file_name)
     }
 
+    /// Called only after the updated index has been committed. Imports may share files.
+    pub fn remove_profile_files(
+        &self,
+        removed: &Profile,
+        remaining: &ProfileIndex,
+    ) -> Result<(), CoreError> {
+        let yaml = self.profile_file_path(removed);
+        if !remaining.profiles.iter().any(|p| {
+            self.profile_file_path(p).as_os_str().eq_ignore_ascii_case(yaml.as_os_str())
+        }) {
+            remove_managed_file(&self.paths.profiles_dir(), &yaml)?;
+        }
+        let mut retained = remaining.global_overrides.iter()
+            .chain(remaining.profiles.iter().flat_map(|p| &p.overrides))
+            .map(|ov| ov.file_name.to_ascii_lowercase())
+            .collect::<std::collections::HashSet<_>>();
+        for ov in &removed.overrides {
+            if retained.insert(ov.file_name.to_ascii_lowercase()) {
+                remove_managed_file(&self.paths.overrides_dir(), &self.override_file_path(ov))?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn create_local_profile(
         &self,
         index: &mut ProfileIndex,
@@ -230,6 +254,18 @@ impl ProfileStore {
 
     pub fn read_last_good_config(&self) -> Option<String> {
         fs::read_to_string(self.paths.last_good_config_file()).ok()
+    }
+}
+
+fn remove_managed_file(dir: &Path, path: &Path) -> Result<(), CoreError> {
+    // Never follow a directory link or a path outside the managed directory.
+    if path.parent() != Some(dir) || !fs::symlink_metadata(dir)?.is_dir() {
+        return Err(CoreError::Validation("Invalid managed file path".into()));
+    }
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err.into()),
     }
 }
 

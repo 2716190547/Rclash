@@ -44,6 +44,99 @@ impl AppStore {
         }
     }
 
+    pub fn profile_delete_blocker(&self, active: bool, i18n: &I18nStrings) -> Option<&'static str> {
+        if self.importing_profiles
+            || self.subscription_task.is_some()
+            || self.reload_running
+            || self.tun_busy
+            || self.managed_core_status.as_deref() == Some("Starting...")
+        {
+            return Some(i18n.profiles_delete_busy);
+        }
+        if active && (self.managed_backend.is_some() || self.managed_core_status.is_some()) {
+            return Some(i18n.profiles_delete_in_use);
+        }
+        None
+    }
+
+    pub fn confirm_delete_profile(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let i18n = I18nStrings::for_locale(self.preferences.effective_locale());
+        let active = self.profile_index.active_profile_or_first().is_some_and(|p| p.id == id);
+        if self.profile_delete_blocker(active, i18n).is_some() {
+            return;
+        }
+        let Some(profile) = self.profile_index.profiles.iter().find(|p| p.id == id).cloned() else {
+            return;
+        };
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &i18n.profiles_delete_confirm.replace("{name}", &profile.name),
+            Some(i18n.profiles_delete_detail),
+            &[PromptButton::cancel(i18n.cancel), PromptButton::new(i18n.profiles_delete)],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if let Ok(1) = answer.await {
+                let _ = this.update(cx, |store, cx| {
+                    if store.profile_index.profiles.contains(&profile) {
+                        store.delete_profile(&profile.id, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn delete_profile(&mut self, id: &str, cx: &mut Context<Self>) {
+        let i18n = I18nStrings::for_locale(self.preferences.effective_locale());
+        let active = self.profile_index.active_profile_or_first().is_some_and(|p| p.id == id);
+        if let Some(reason) = self.profile_delete_blocker(active, i18n) {
+            self.last_error = Some(reason.into());
+            cx.notify();
+            return;
+        }
+        let Some(pos) = self.profile_index.profiles.iter().position(|p| p.id == id) else {
+            return;
+        };
+        let Ok(_guard) = self.config_lock.clone().try_lock_owned() else {
+            self.last_error = Some(i18n.profiles_delete_busy.into());
+            cx.notify();
+            return;
+        };
+        let mut index = self.profile_index.clone();
+        let removed = index.profiles.remove(pos);
+        index.active_profile_id = index.active_profile_or_first().map(|p| p.id.clone());
+        if !self.save_profile_index(index, cx) {
+            return;
+        }
+
+        if self.selected_profile_id.as_deref() == Some(id) {
+            self.selected_profile_id = self.profile_index.active_profile_id.clone();
+        }
+        if matches!(&self.editing_target,
+            Some(EditorTarget::Profile(pid) | EditorTarget::ProfileOverride { profile_id: pid, .. })
+                if pid == id
+        ) {
+            self.editing_target = None;
+            self.editing_content.clear();
+            self.editing_language = "yaml";
+            self.editing_revision = self.editing_revision.wrapping_add(1);
+            if let Some(next) = self.selected_profile_id.clone() {
+                self.open_editor_target(EditorTarget::Profile(next), cx);
+            }
+        }
+        self.last_diff_preview = None;
+        self.last_pipeline_outcome = None;
+        self.show_diff_preview = false;
+        self.diff_revision = self.diff_revision.wrapping_add(1);
+
+        let files = ProfileStore::new(self.paths.clone());
+        self.last_error = files.remove_profile_files(&removed, &self.profile_index)
+            .err()
+            .map(|err| format!("{} {err}", i18n.profiles_delete_cleanup_failed));
+        cx.notify();
+    }
+
     pub fn create_local_profile(&mut self, name: String, cx: &mut Context<Self>) {
         if self.importing_profiles {
             return;
@@ -297,13 +390,16 @@ impl AppStore {
             } else {
                 None
             };
-            let _ = tx.send((outcome, diff)).await;
+            let _ = tx.send((prof, outcome, diff)).await;
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok((outcome, diff)) = rx.recv().await {
+            if let Ok((profile, outcome, diff)) = rx.recv().await {
                 let _ = this.update(cx, |store, cx| {
-                    if !store.window_open || epoch != (store.telemetry_epoch, store.window_epoch) {
+                    if !store.window_open
+                        || epoch != (store.telemetry_epoch, store.window_epoch)
+                        || !store.profile_index.profiles.contains(&profile)
+                    {
                         return;
                     }
                     store.last_pipeline_outcome = Some(outcome);
