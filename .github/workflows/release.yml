@@ -14,6 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       number: ${{ steps.version.outputs.number }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
       public_key: ${{ steps.version.outputs.public_key }}
     steps:
       - uses: actions/checkout@v4
@@ -31,7 +32,13 @@ jobs:
             echo "public_key=$PUBLIC_KEY" >> "$GITHUB_OUTPUT"
           fi
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then scripts/version.sh "$GITHUB_REF_NAME"; fi
-          echo "number=$(scripts/version.sh)" >> "$GITHUB_OUTPUT"
+          number="$(scripts/version.sh)"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          if [[ "$number" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
   build:
     needs: version
     strategy:
@@ -125,6 +132,7 @@ jobs:
           merge-multiple: true
           path: output
       - name: Sign update manifest
+        if: needs.version.outputs.prerelease != 'true'
         working-directory: output
         env:
           RCLASH_UPDATE_PUBLIC_KEY: ${{ needs.version.outputs.public_key }}
@@ -132,9 +140,16 @@ jobs:
         run: |
           test "$(find . -type f | wc -l)" -eq 6
           python3 ../scripts/sign-update.py
+      - name: Generate checksums for prerelease
+        if: needs.version.outputs.prerelease == 'true'
+        working-directory: output
+        run: |
+          test "$(find . -type f | wc -l)" -eq 6
+          sha256sum Rclash-* | sort -k2 > SHA256SUMS
       - working-directory: output
         env:
           GH_TOKEN: ${{ github.token }}
+          IS_PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
           awk -v version="${RELEASE_TAG#v}" '
             /^## / { selected = ($2 == version); next }
@@ -144,9 +159,15 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" --silent
           fi
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
-            --title "Rclash $RELEASE_TAG" --notes-file ../release-notes.md Rclash-* SHA256SUMS
+          if [[ "$IS_PRERELEASE" == "true" ]]; then
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+              --title "Rclash $RELEASE_TAG" --notes-file ../release-notes.md Rclash-* SHA256SUMS
+          else
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+              --title "Rclash $RELEASE_TAG" --notes-file ../release-notes.md Rclash-* SHA256SUMS
+          fi
   mirror:
+    if: needs.version.outputs.prerelease != 'true'
     needs: [version, publish]
     uses: ./.github/workflows/mirror-gitee.yml
     with:
@@ -154,6 +175,7 @@ jobs:
     secrets:
       GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
   website:
+    if: needs.version.outputs.prerelease != 'true'
     needs: [version, publish]
     permissions:
       contents: read

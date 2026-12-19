@@ -95,9 +95,10 @@ Description: Desktop proxy client built with Rust and GPUI
 EOF
   deps="$(dpkg-shlibdeps -O pkg/usr/lib/rclash/rclash_* pkg/usr/lib/rclash/sidecar/concord)"
   version="$("${ROOT_DIR}/scripts/version.sh")"
+  deb_version="${version//-/\~}"
   {
     sed -n '/^Package:/,$p' debian/control
-    echo "Version: $version"
+    echo "Version: $deb_version"
     echo "Depends: ${deps#shlibs:Depends=}, libvulkan1"
   } > pkg/DEBIAN/control
   dpkg-deb --root-owner-group -Zxz --build pkg "${DIST_DIR}/Rclash-linux-x86_64.deb"
