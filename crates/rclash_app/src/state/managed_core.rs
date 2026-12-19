@@ -34,7 +34,10 @@ impl AppStore {
                         if generation != store.collision_recheck_generation {
                             return false;
                         }
-                        if store.collision_report.is_none() || store.managed_backend.is_some() {
+                        if store.collision_report.is_none()
+                            || store.managed_backend.is_some()
+                            || store.managed_stopping
+                        {
                             store.collision_recheck_running = false;
                             return false;
                         }
@@ -97,7 +100,10 @@ impl AppStore {
         custom_path: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.managed_core_status.as_deref() == Some("Starting...") || self.tun_busy {
+        if self.managed_core_status.as_deref() == Some("Starting...")
+            || self.managed_stopping
+            || self.tun_busy
+        {
             return;
         }
         let path = custom_path.as_deref().map(str::trim).filter(|path| !path.is_empty());
@@ -126,8 +132,11 @@ impl AppStore {
         port: u16,
         cx: &mut Context<Self>,
     ) {
-        if port == 0 || self.managed_core_status.as_deref() == Some("Starting...")
-            || self.tun_busy || self.sysproxy_busy
+        if port == 0
+            || self.managed_core_status.as_deref() == Some("Starting...")
+            || self.managed_stopping
+            || self.tun_busy
+            || self.sysproxy_busy
         {
             return;
         }
@@ -220,7 +229,7 @@ impl AppStore {
     }
 
     pub fn reload_managed_core_config(&mut self, cx: &mut Context<Self>) {
-        if self.managed_core_status.as_deref() == Some("Starting...") {
+        if self.managed_core_status.as_deref() == Some("Starting...") || self.managed_stopping {
             return;
         }
         let Some(managed) = self.managed_backend.clone() else {
@@ -397,6 +406,7 @@ impl AppStore {
             let _ = this.update(cx, |store, cx| {
                 if generation != store.collision_recheck_generation
                     || !store.managed_collision_probe
+                    || store.managed_stopping
                     || store.managed_core_status.as_deref() != Some("Starting...")
                 {
                     return;
@@ -446,6 +456,7 @@ impl AppStore {
     ) {
         if self.tun_busy
             || self.sysproxy_busy
+            || self.managed_stopping
             || self.managed_core_status.as_deref() == Some("Starting...")
         {
             return;
@@ -532,6 +543,7 @@ impl AppStore {
 
         let (tx, rx) = async_channel::bounded(1);
         let config_lock = self.config_lock.clone();
+        let orphan_config_lock = config_lock.clone();
         bridge.spawn(async move {
             let _guard = config_lock.lock().await;
             let runtime_path = paths.runtime_config_file();
@@ -750,8 +762,11 @@ impl AppStore {
                     .ok()
                     .flatten();
                 if let Some(orphan) = stale_managed {
+                    let config_lock = orphan_config_lock.clone();
                     bridge.spawn(async move {
-                        let _ = orphan.stop_managed().await;
+                        let _guard = config_lock.lock().await;
+                        let _ = tokio::time::timeout(Duration::from_secs(6), orphan.stop_managed())
+                            .await;
                     });
                 }
             }
@@ -784,7 +799,7 @@ impl AppStore {
     }
 
     pub fn stop_managed_core(&mut self, cx: &mut Context<Self>) {
-        if self.sysproxy_busy || self.tun_busy {
+        if self.sysproxy_busy || self.tun_busy || self.managed_stopping {
             return;
         }
         self.managed_start_generation = self.managed_start_generation.wrapping_add(1);
@@ -795,11 +810,32 @@ impl AppStore {
         self.last_error = None;
         self.managed_exit_watcher = None;
         self.reset_runtime_telemetry();
+        let mut waiting_stop = false;
         if let Some(managed) = self.managed_backend.take() {
             if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
+                let config_lock = self.config_lock.clone();
+                let (tx, rx) = async_channel::bounded(1);
+                waiting_stop = true;
+                self.managed_stopping = true;
+                self.managed_core_status = Some("Stopping...".into());
                 bridge.spawn(async move {
-                    let _ = managed.stop_managed().await;
+                    let _guard = config_lock.lock().await;
+                    let _ = tokio::time::timeout(Duration::from_secs(6), managed.stop_managed())
+                        .await;
+                    let _ = tx.send(()).await;
                 });
+                cx.spawn(async move |this, cx| {
+                    let _ = rx.recv().await;
+                    let _ = this.update(cx, |store, cx| {
+                        store.managed_stopping = false;
+                        if store.managed_core_status.as_deref() == Some("Stopping...") {
+                            store.managed_core_status = None;
+                        }
+                        store.notify_tray(cx);
+                        cx.notify();
+                    });
+                })
+                .detach();
             }
         }
         self.backend = None;
@@ -807,7 +843,9 @@ impl AppStore {
         self.capabilities = BackendCapabilities::default();
         self.health = EndpointHealth::Disconnected;
         self.preferences.managed_mode_enabled = false;
-        self.managed_core_status = None;
+        if !waiting_stop {
+            self.managed_core_status = None;
+        }
         if self.sysproxy_enabled {
             self.sysproxy_enabled = false;
             self.preferences.sysproxy_enabled = false;
@@ -856,6 +894,14 @@ impl AppStore {
                     }
                 }
             }
+        } else if self.managed_stopping {
+            if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
+                let config_lock = self.config_lock.clone();
+                let _ = bridge.block_on(async move {
+                    tokio::time::timeout(Duration::from_secs(6), config_lock.lock()).await
+                });
+            }
+            self.managed_stopping = false;
         }
         self.backend = None;
         self.save_preferences();
@@ -872,6 +918,9 @@ impl AppStore {
     }
 
     pub fn toggle_proxy_power(&mut self, cx: &mut Context<Self>) {
+        if self.managed_stopping {
+            return;
+        }
         if self.managed_core_status.as_deref() == Some("Starting...") {
             self.stop_managed_core(cx);
         } else if matches!(self.health, EndpointHealth::Connected) {

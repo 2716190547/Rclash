@@ -49,6 +49,7 @@ impl AppStore {
             || self.subscription_task.is_some()
             || self.reload_running
             || self.tun_busy
+            || self.managed_stopping
             || self.managed_core_status.as_deref() == Some("Starting...")
         {
             return Some(i18n.profiles_delete_busy);
@@ -324,7 +325,7 @@ impl AppStore {
     }
 
     pub fn run_override_pipeline(&mut self, cx: &mut Context<Self>) {
-        if self.managed_core_status.as_deref() == Some("Starting...") {
+        if self.managed_core_status.as_deref() == Some("Starting...") || self.managed_stopping {
             return;
         }
         let Some(prof) = self

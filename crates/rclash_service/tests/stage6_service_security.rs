@@ -516,3 +516,207 @@ async fn start_core_negotiates_controller_secret_and_reload_sends_put_configs() 
     drop(client2);
     t2.await.unwrap();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stale_connection_stop_core_does_not_kill_newer_session() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let trusted = dir.path().join("trusted_bin");
+    let runtime_root = dir.path().join("service_runtime");
+    fs::create_dir_all(&trusted).unwrap();
+    fs::set_permissions(&trusted, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let fake_core = trusted.join("mihomo");
+    fs::write(&fake_core, b"#!/bin/sh\nsleep 30\n").unwrap();
+    fs::set_permissions(&fake_core, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let daemon = Arc::new(ServiceDaemon::new(
+        BinaryPolicy {
+            trusted_dirs: vec![trusted.clone()],
+            require_root_owner: false,
+        },
+        runtime_root,
+        Arc::new(RecordingRecovery::default()),
+    ));
+
+    async fn roundtrip<S: AsyncReadExt + AsyncWriteExt + Unpin>(
+        stream: &mut S,
+        req: &ServiceRequest,
+    ) -> ServiceResponse {
+        let bytes = serde_json::to_vec(req).unwrap();
+        let len = bytes.len() as u32;
+        stream.write_all(&len.to_le_bytes()).await.unwrap();
+        stream.write_all(&bytes).await.unwrap();
+        stream.flush().await.unwrap();
+        let mut lbuf = [0u8; 4];
+        stream.read_exact(&mut lbuf).await.unwrap();
+        let rlen = u32::from_le_bytes(lbuf) as usize;
+        let mut rbuf = vec![0u8; rlen];
+        stream.read_exact(&mut rbuf).await.unwrap();
+        serde_json::from_slice(&rbuf).unwrap()
+    }
+
+    let peer = PeerIdentity {
+        uid: Some(501),
+        gid: Some(20),
+        pid: Some(1111),
+        windows_sid: None,
+    };
+
+    let (mut old_client, old_server) = tokio::io::duplex(64 * 1024);
+    let d_old = daemon.clone();
+    let p_old = peer.clone();
+    let old_task = tokio::spawn(async move { d_old.handle_connection(old_server, p_old).await });
+
+    let started1 = roundtrip(
+        &mut old_client,
+        &ServiceRequest::StartCore {
+            binary_path: fake_core.clone(),
+            expected_sha256: None,
+            config_yaml: "mixed-port: 7890\nmode: rule\n".into(),
+            geodb_sources: Vec::new(),
+            sysproxy_backup_json: None,
+            controller_addr: None,
+        },
+    )
+    .await;
+    assert!(matches!(started1, ServiceResponse::Started { .. }));
+
+    // A newer connection from the same user supersedes the first session.
+    let (mut new_client, new_server) = tokio::io::duplex(64 * 1024);
+    let d_new = daemon.clone();
+    let p_new = peer.clone();
+    let new_task = tokio::spawn(async move { d_new.handle_connection(new_server, p_new).await });
+
+    let started2 = roundtrip(
+        &mut new_client,
+        &ServiceRequest::StartCore {
+            binary_path: fake_core,
+            expected_sha256: None,
+            config_yaml: "mixed-port: 7890\nmode: rule\n".into(),
+            geodb_sources: Vec::new(),
+            sysproxy_backup_json: None,
+            controller_addr: None,
+        },
+    )
+    .await;
+    let pid2 = match started2 {
+        ServiceResponse::Started { pid, .. } => pid,
+        other => panic!("expected Started, got {other:?}"),
+    };
+
+    // Delayed StopCore from the stale connection must be a no-op.
+    let stale_stop = roundtrip(&mut old_client, &ServiceRequest::StopCore).await;
+    assert!(matches!(stale_stop, ServiceResponse::Stopped));
+
+    let st = roundtrip(&mut new_client, &ServiceRequest::Status).await;
+    assert!(
+        matches!(st, ServiceResponse::Status { running: true, pid: Some(p), .. } if p == pid2),
+        "expected newer session (pid {pid2}) to remain running, got {st:?}"
+    );
+
+    let real_stop = roundtrip(&mut new_client, &ServiceRequest::StopCore).await;
+    assert!(matches!(real_stop, ServiceResponse::Stopped));
+    let st_after = roundtrip(&mut new_client, &ServiceRequest::Status).await;
+    assert!(matches!(st_after, ServiceResponse::Status { running: false, .. }));
+
+    drop(old_client);
+    drop(new_client);
+    old_task.await.unwrap();
+    new_task.await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn status_reports_stderr_tail_when_core_exits_early() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let trusted = dir.path().join("trusted_bin");
+    let runtime_root = dir.path().join("service_runtime");
+    fs::create_dir_all(&trusted).unwrap();
+    fs::set_permissions(&trusted, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let fake_core = trusted.join("concord");
+    fs::write(
+        &fake_core,
+        b"#!/bin/sh\necho 'Start TUN listening error: wintun busy' >&2\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(&fake_core, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let daemon = Arc::new(ServiceDaemon::new(
+        BinaryPolicy {
+            trusted_dirs: vec![trusted.clone()],
+            require_root_owner: false,
+        },
+        runtime_root,
+        Arc::new(RecordingRecovery::default()),
+    ));
+
+    async fn roundtrip<S: AsyncReadExt + AsyncWriteExt + Unpin>(
+        stream: &mut S,
+        req: &ServiceRequest,
+    ) -> ServiceResponse {
+        let bytes = serde_json::to_vec(req).unwrap();
+        let len = bytes.len() as u32;
+        stream.write_all(&len.to_le_bytes()).await.unwrap();
+        stream.write_all(&bytes).await.unwrap();
+        stream.flush().await.unwrap();
+        let mut lbuf = [0u8; 4];
+        stream.read_exact(&mut lbuf).await.unwrap();
+        let rlen = u32::from_le_bytes(lbuf) as usize;
+        let mut rbuf = vec![0u8; rlen];
+        stream.read_exact(&mut rbuf).await.unwrap();
+        serde_json::from_slice(&rbuf).unwrap()
+    }
+
+    let (mut client, server) = tokio::io::duplex(64 * 1024);
+    let peer = PeerIdentity {
+        uid: Some(501),
+        gid: Some(20),
+        pid: Some(4444),
+        windows_sid: None,
+    };
+    let d = daemon.clone();
+    let task = tokio::spawn(async move { d.handle_connection(server, peer).await });
+
+    let started = roundtrip(
+        &mut client,
+        &ServiceRequest::StartCore {
+            binary_path: fake_core,
+            expected_sha256: None,
+            config_yaml: "mixed-port: 7890\ntun:\n  enable: true\n".into(),
+            geodb_sources: Vec::new(),
+            sysproxy_backup_json: None,
+            controller_addr: None,
+        },
+    )
+    .await;
+    assert!(matches!(started, ServiceResponse::Started { .. }));
+
+    let mut exit_err = None;
+    for _ in 0..50 {
+        match roundtrip(&mut client, &ServiceRequest::Status).await {
+            ServiceResponse::Status {
+                running: false,
+                last_exit_error,
+                ..
+            } => {
+                exit_err = last_exit_error;
+                break;
+            }
+            ServiceResponse::Status { running: true, .. } => {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            other => panic!("unexpected Status response: {other:?}"),
+        }
+    }
+    let msg = exit_err.expect("expected last_exit_error after early exit");
+    assert!(msg.contains("wintun busy"), "unexpected error: {msg}");
+
+    drop(client);
+    task.await.unwrap();
+}

@@ -7,6 +7,7 @@ use rclash_core::config::{write_atomic_secure, CoreEngine, CONCORD_TUN_SERVICE_P
 use rclash_core::CoreError;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -63,6 +64,8 @@ pub enum ServiceResponse {
         pid: Option<u32>,
         owner_key: Option<String>,
         isolated_runtime_dir: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        last_exit_error: Option<String>,
     },
     Error {
         code: String,
@@ -105,20 +108,126 @@ pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Option<V
     Ok(Some(buf))
 }
 
+const STDERR_TAIL_LIMIT: usize = 4096;
+#[cfg(windows)]
+const WINDOWS_FORCED_TUN_COOLDOWN: Duration = Duration::from_millis(500);
+
+type StderrTail = Arc<std::sync::Mutex<VecDeque<u8>>>;
+
+fn push_stderr_tail(buf: &StderrTail, chunk: &[u8]) {
+    if let Ok(mut guard) = buf.lock() {
+        for &b in chunk {
+            if guard.len() >= STDERR_TAIL_LIMIT {
+                guard.pop_front();
+            }
+            guard.push_back(b);
+        }
+    }
+}
+
+fn read_stderr_tail(buf: &StderrTail) -> String {
+    let Ok(guard) = buf.lock() else {
+        return String::new();
+    };
+    let bytes: Vec<u8> = guard.iter().copied().collect();
+    String::from_utf8_lossy(&bytes).trim().to_string()
+}
+
+fn yaml_tun_enabled(yaml: &str) -> bool {
+    serde_yaml_ng::from_str::<serde_yaml_ng::Value>(yaml)
+        .ok()
+        .and_then(|v| {
+            v.get("tun")
+                .and_then(|tun| tun.get("enable"))
+                .and_then(|en| en.as_bool())
+        })
+        .unwrap_or(false)
+}
+
+async fn drain_exit_error(
+    engine: CoreEngine,
+    status: std::process::ExitStatus,
+    stderr_tail: &StderrTail,
+    stderr_drain_task: Option<tokio::task::JoinHandle<()>>,
+) -> String {
+    if let Some(task) = stderr_drain_task {
+        let _ = tokio::time::timeout(Duration::from_millis(150), task).await;
+    }
+    let tail = read_stderr_tail(stderr_tail);
+    if tail.is_empty() {
+        format!("{} exited prematurely with {status}", engine.display_name())
+    } else {
+        format!(
+            "{} exited prematurely with {status}: {tail}",
+            engine.display_name()
+        )
+    }
+}
+
+#[cfg(any(windows, test))]
+async fn send_controller_disable_tun(addr: &str, secret: &str) -> Result<(), CoreError> {
+    let body = r#"{"tun":{"enable":false}}"#;
+    let req = format!(
+        "PATCH /configs HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {secret}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let mut stream = tokio::time::timeout(
+            Duration::from_millis(300),
+            tokio::net::TcpStream::connect(addr),
+        )
+        .await
+        .map_err(|_| CoreError::Transport(format!("controller connect timed out ({addr})")))?
+        .map_err(|e| CoreError::Transport(format!("controller connect failed ({addr}): {e}")))?;
+        stream.write_all(req.as_bytes()).await?;
+        stream.flush().await?;
+
+        let mut reader = BufReader::new(stream);
+        let mut status_line = String::new();
+        reader.read_line(&mut status_line).await?;
+        let code = status_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(0);
+        if !(200..300).contains(&code) {
+            return Err(CoreError::Transport(format!(
+                "controller disable tun returned HTTP {code}: {}",
+                status_line.trim()
+            )));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| CoreError::Transport("timed out waiting for controller tun disable".into()))?
+}
+
 struct ActiveSession {
     session_id: u64,
     owner: PeerIdentity,
     child: Child,
     engine: CoreEngine,
+    tun_enabled: bool,
     isolated_runtime_dir: PathBuf,
     config_file: PathBuf,
     controller_addr: String,
     controller_secret: String,
     sysproxy_backup_json: Option<String>,
+    stderr_tail: StderrTail,
+    stderr_drain_task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl ActiveSession {
-    async fn stop(&mut self) {
+    /// Stops the child process and returns `true` if a Windows TUN session required a forced kill
+    /// without completing graceful teardown.
+    async fn stop(&mut self) -> bool {
+        if matches!(self.child.try_wait(), Ok(Some(_))) {
+            if let Some(task) = self.stderr_drain_task.take() {
+                task.abort();
+            }
+            return false;
+        }
         #[cfg(unix)]
         if self.engine == CoreEngine::Concord {
             if let Some(pid) = self.child.id() {
@@ -130,12 +239,36 @@ impl ActiveSession {
                         Ok(Ok(_))
                     )
                 {
-                    return;
+                    if let Some(task) = self.stderr_drain_task.take() {
+                        task.abort();
+                    }
+                    return false;
                 }
             }
         }
+        #[cfg(windows)]
+        let forced_tun_kill = if self.tun_enabled {
+            // Ask the controller to close the Wintun adapter and restore routes/DNS synchronously
+            // before TerminateProcess touches the core.
+            let graceful = send_controller_disable_tun(
+                &self.controller_addr,
+                &self.controller_secret,
+            )
+            .await
+            .is_ok();
+            !graceful
+        } else {
+            false
+        };
+        #[cfg(not(windows))]
+        let forced_tun_kill = false;
+
         let _ = self.child.kill().await;
         let _ = self.child.wait().await;
+        if let Some(task) = self.stderr_drain_task.take() {
+            task.abort();
+        }
+        forced_tun_kill
     }
 }
 
@@ -214,6 +347,9 @@ pub struct ServiceDaemon {
     runtime_root: PathBuf,
     recovery_handler: Arc<dyn CrashRecoveryHandler>,
     active: Arc<Mutex<Option<ActiveSession>>>,
+    last_exit_error: Arc<Mutex<Option<(PeerIdentity, String)>>>,
+    #[cfg(windows)]
+    last_forced_tun_stop: Arc<Mutex<Option<tokio::time::Instant>>>,
     next_session_id: Arc<std::sync::atomic::AtomicU64>,
 }
 
@@ -228,9 +364,40 @@ impl ServiceDaemon {
             runtime_root,
             recovery_handler,
             active: Arc::new(Mutex::new(None)),
+            last_exit_error: Arc::new(Mutex::new(None)),
+            #[cfg(windows)]
+            last_forced_tun_stop: Arc::new(Mutex::new(None)),
             next_session_id: Arc::new(std::sync::atomic::AtomicU64::new(1)),
         }
     }
+
+    async fn clear_exit_error_for(&self, peer: &PeerIdentity) {
+        let mut last_exit = self.last_exit_error.lock().await;
+        if last_exit
+            .as_ref()
+            .is_some_and(|(owner, _)| owner.matches_owner(peer))
+        {
+            *last_exit = None;
+        }
+    }
+
+    async fn exit_error_for(&self, peer: &PeerIdentity) -> Option<String> {
+        let last_exit = self.last_exit_error.lock().await;
+        last_exit
+            .as_ref()
+            .filter(|(owner, _)| owner.matches_owner(peer))
+            .map(|(_, msg)| msg.clone())
+    }
+
+    #[cfg(windows)]
+    async fn record_forced_tun_stop(&self, forced: bool) {
+        if forced {
+            *self.last_forced_tun_stop.lock().await = Some(tokio::time::Instant::now());
+        }
+    }
+
+    #[cfg(not(windows))]
+    async fn record_forced_tun_stop(&self, _forced: bool) {}
 
     pub async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin>(
         &self,
@@ -313,22 +480,44 @@ impl ServiceDaemon {
                 protocol_version: IPC_PROTOCOL_VERSION,
             },
             ServiceRequest::Status => {
-                let mut guard = self.active.lock().await;
-                if let Some(sess) = guard.as_mut() {
-                    if let Ok(Some(_)) = sess.child.try_wait() {
-                        *guard = None;
-                        return ServiceResponse::Status {
-                            running: false,
-                            pid: None,
-                            owner_key: None,
-                            isolated_runtime_dir: None,
-                        };
+                let exited = {
+                    let mut guard = self.active.lock().await;
+                    if let Some(sess) = guard.as_mut() {
+                        match sess.child.try_wait() {
+                            Ok(Some(status)) => {
+                                let sess = guard.take().expect("active session present");
+                                Some((sess, status))
+                            }
+                            _ => {
+                                return ServiceResponse::Status {
+                                    running: true,
+                                    pid: sess.child.id(),
+                                    owner_key: Some(sess.owner.owner_key()),
+                                    isolated_runtime_dir: Some(sess.isolated_runtime_dir.clone()),
+                                    last_exit_error: None,
+                                };
+                            }
+                        }
+                    } else {
+                        None
                     }
+                };
+                if let Some((mut sess, status)) = exited {
+                    let msg = drain_exit_error(
+                        sess.engine,
+                        status,
+                        &sess.stderr_tail,
+                        sess.stderr_drain_task.take(),
+                    )
+                    .await;
+                    let visible = sess.owner.matches_owner(peer).then(|| msg.clone());
+                    *self.last_exit_error.lock().await = Some((sess.owner, msg));
                     return ServiceResponse::Status {
-                        running: true,
-                        pid: sess.child.id(),
-                        owner_key: Some(sess.owner.owner_key()),
-                        isolated_runtime_dir: Some(sess.isolated_runtime_dir.clone()),
+                        running: false,
+                        pid: None,
+                        owner_key: None,
+                        isolated_runtime_dir: None,
+                        last_exit_error: visible,
                     };
                 }
                 ServiceResponse::Status {
@@ -336,6 +525,7 @@ impl ServiceDaemon {
                     pid: None,
                     owner_key: None,
                     isolated_runtime_dir: None,
+                    last_exit_error: self.exit_error_for(peer).await,
                 }
             }
             ServiceRequest::StartCore {
@@ -355,10 +545,14 @@ impl ServiceDaemon {
                         };
                     }
                     if matches!(existing.child.try_wait(), Ok(None)) {
-                        existing.stop().await;
+                        let forced = existing.stop().await;
+                        self.record_forced_tun_stop(forced).await;
+                    } else if let Some(task) = existing.stderr_drain_task.take() {
+                        task.abort();
                     }
                     *guard = None;
                 }
+                self.clear_exit_error_for(peer).await;
 
                 let verified = match self
                     .policy
@@ -429,6 +623,20 @@ impl ServiceDaemon {
                     }
                 };
 
+                let tun_enabled = yaml_tun_enabled(&sanitized_yaml);
+                #[cfg(windows)]
+                if tun_enabled {
+                    let wait_for = self
+                        .last_forced_tun_stop
+                        .lock()
+                        .await
+                        .take()
+                        .and_then(|at| WINDOWS_FORCED_TUN_COOLDOWN.checked_sub(at.elapsed()));
+                    if let Some(delay) = wait_for {
+                        tokio::time::sleep(delay).await;
+                    }
+                }
+
                 let mut child = match spawn_verified_core(&verified, &isolated_dir, &config_file) {
                     Ok(c) => c,
                     Err(e) => {
@@ -439,13 +647,17 @@ impl ServiceDaemon {
                     }
                 };
 
-                if let Some(mut stderr) = child.stderr.take() {
+                let stderr_tail: StderrTail =
+                    Arc::new(std::sync::Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LIMIT)));
+                let stderr_drain_task = child.stderr.take().map(|mut stderr| {
+                    let tail = stderr_tail.clone();
                     tokio::spawn(async move {
                         let mut buf = [0u8; 2048];
                         while let Ok(n) = stderr.read(&mut buf).await {
                             if n == 0 {
                                 break;
                             }
+                            push_stderr_tail(&tail, &buf[..n]);
                             let text = String::from_utf8_lossy(&buf[..n]);
                             for line in text.lines() {
                                 if !line.trim().is_empty() {
@@ -453,8 +665,8 @@ impl ServiceDaemon {
                                 }
                             }
                         }
-                    });
-                }
+                    })
+                });
 
                 let pid = child.id().unwrap_or(0);
                 let sid = self
@@ -466,11 +678,14 @@ impl ServiceDaemon {
                     owner: peer.clone(),
                     child,
                     engine: verified.engine(),
+                    tun_enabled,
                     isolated_runtime_dir: isolated_dir.clone(),
                     config_file,
                     controller_addr: resolved_addr.clone(),
                     controller_secret: resolved_secret.clone(),
                     sysproxy_backup_json,
+                    stderr_tail,
+                    stderr_drain_task,
                 });
 
                 ServiceResponse::Started {
@@ -534,6 +749,7 @@ impl ServiceDaemon {
             ServiceRequest::StopCore => {
                 let mut guard = self.active.lock().await;
                 let Some(sess) = guard.as_ref() else {
+                    *owned_session_id = None;
                     return ServiceResponse::Stopped;
                 };
                 if !sess.owner.matches_owner(peer) {
@@ -542,8 +758,14 @@ impl ServiceDaemon {
                         message: "cannot stop another user's core session".into(),
                     };
                 }
+                if *owned_session_id != Some(sess.session_id) {
+                    *owned_session_id = None;
+                    return ServiceResponse::Stopped;
+                }
                 if let Some(mut owned) = guard.take() {
-                    owned.stop().await;
+                    let forced = owned.stop().await;
+                    self.record_forced_tun_stop(forced).await;
+                    self.clear_exit_error_for(peer).await;
                     *owned_session_id = None;
                 }
                 ServiceResponse::Stopped
@@ -563,7 +785,8 @@ impl ServiceDaemon {
 
         let cleaned = {
             if let Some(mut sess) = maybe_session {
-                sess.stop().await;
+                let forced = sess.stop().await;
+                self.record_forced_tun_stop(forced).await;
                 let _ = self
                     .recovery_handler
                     .restore_sysproxy_on_eof(&sess.owner, sess.sysproxy_backup_json.as_deref());
@@ -580,7 +803,8 @@ impl ServiceDaemon {
     pub async fn shutdown_all(&self) {
         let mut guard = self.active.lock().await;
         if let Some(mut sess) = guard.take() {
-            sess.stop().await;
+            let forced = sess.stop().await;
+            self.record_forced_tun_stop(forced).await;
         }
     }
 
@@ -975,5 +1199,43 @@ pub fn extract_unix_peer_identity(stream: &tokio::net::UnixStream) -> Result<Pee
     {
         let _ = fd;
         Ok(PeerIdentity::default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{send_controller_disable_tun, yaml_tun_enabled};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn yaml_tun_enabled_reads_nested_enable_flag() {
+        assert!(yaml_tun_enabled("mixed-port: 7890\ntun:\n  enable: true\n"));
+        assert!(!yaml_tun_enabled("mixed-port: 7890\ntun:\n  enable: false\n"));
+        assert!(!yaml_tun_enabled("mixed-port: 7890\nmode: rule\n"));
+    }
+
+    #[tokio::test]
+    async fn send_controller_disable_tun_patches_configs() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            sock.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            req
+        });
+
+        send_controller_disable_tun(&addr, "test-secret")
+            .await
+            .unwrap();
+        let req = server.await.unwrap();
+        assert!(req.starts_with("PATCH /configs HTTP/1.1"));
+        assert!(req.contains("Authorization: Bearer test-secret"));
+        assert!(req.ends_with(r#"{"tun":{"enable":false}}"#));
     }
 }

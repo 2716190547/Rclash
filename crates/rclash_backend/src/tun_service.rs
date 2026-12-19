@@ -53,6 +53,8 @@ pub enum ServiceClientResponse {
         pid: Option<u32>,
         owner_key: Option<String>,
         isolated_runtime_dir: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        last_exit_error: Option<String>,
     },
     Error {
         code: String,
@@ -62,6 +64,13 @@ pub enum ServiceClientResponse {
 
 trait AsyncIpcStream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> AsyncIpcStream for T {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceStatusInfo {
+    pub running: bool,
+    pub pid: Option<u32>,
+    pub last_exit_error: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceStartedSession {
@@ -175,8 +184,22 @@ impl ServiceIpcClient {
     }
 
     pub async fn status(&mut self) -> Result<(bool, Option<u32>), CoreError> {
+        let info = self.status_detail().await?;
+        Ok((info.running, info.pid))
+    }
+
+    pub async fn status_detail(&mut self) -> Result<ServiceStatusInfo, CoreError> {
         match self.send_request(&ServiceClientRequest::Status).await? {
-            ServiceClientResponse::Status { running, pid, .. } => Ok((running, pid)),
+            ServiceClientResponse::Status {
+                running,
+                pid,
+                last_exit_error,
+                ..
+            } => Ok(ServiceStatusInfo {
+                running,
+                pid,
+                last_exit_error,
+            }),
             ServiceClientResponse::Error { code, message } => {
                 Err(CoreError::Privilege(format!("{code}: {message}")))
             }

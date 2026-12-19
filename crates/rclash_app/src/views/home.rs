@@ -91,6 +91,7 @@ pub fn render_home(
     let tun_busy = store.tun_busy;
     let service_busy = store.service_busy;
     let is_connected = matches!(store.health, EndpointHealth::Connected);
+    let is_stopping = store.managed_stopping;
     let is_starting = store.managed_core_status.as_deref() == Some("Starting...")
         || matches!(store.health, EndpointHealth::Reconnecting);
     let has_profiles = !store.profile_index.profiles.is_empty();
@@ -985,7 +986,7 @@ pub fn render_home(
             "home-hero-power-btn",
             roundness,
             pause,
-            is_starting || sysproxy_busy || tun_busy,
+            is_starting || is_stopping || sysproxy_busy || tun_busy,
             reduce_motion,
             theme,
             move |_, _, cx| {

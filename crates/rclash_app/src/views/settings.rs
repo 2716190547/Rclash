@@ -126,6 +126,7 @@ pub fn render_settings(
     let sysproxy_bypass_in = inputs.sysproxy_bypass.clone();
     let tooltip_colors = theme.tooltip_colors();
     let is_managed_running = store.capabilities.is_managed;
+    let is_managed_stopping = store.managed_stopping;
     let is_managed_starting = store.managed_core_status.as_deref() == Some("Starting...");
     let can_patch_runtime = store.capabilities.allow_runtime_config_patch;
     let core_download_busy = store.core_download_busy;
@@ -702,7 +703,7 @@ pub fn render_settings(
                             } else {
                                 i18n.settings_managed_start
                             },
-                            is_managed_starting,
+                            is_managed_starting || is_managed_stopping,
                             reduce_motion,
                             theme,
                             move |_, _, cx| {

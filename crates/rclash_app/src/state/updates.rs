@@ -328,6 +328,7 @@ impl AppStore {
             && !self.core_download_busy
             && !self.reload_running
             && self.can_import_profiles()
+            && !self.managed_stopping
             && self.managed_core_status.as_deref() != Some("Starting...")
             && self.preferences.managed_mode_enabled == self.managed_backend.is_some()
             && (!self.sysproxy_enabled || self.managed_backend.is_some())

@@ -303,6 +303,7 @@ pub struct AppStore {
     pub subscription_task: Option<SubscriptionTask>,
     pub geodb_busy: bool,
     pub managed_core_status: Option<String>,
+    pub managed_stopping: bool,
     pub managed_backend: Option<Arc<ManagedCoreBackend>>,
     pub managed_exit_watcher: Option<AbortOnDropHandle>,
     managed_collision_probe: bool,
@@ -447,6 +448,7 @@ impl AppStore {
             subscription_task: None,
             geodb_busy: false,
             managed_core_status: None,
+            managed_stopping: false,
             managed_backend: None,
             managed_exit_watcher: None,
             managed_collision_probe: false,
@@ -928,10 +930,15 @@ impl AppStore {
     }
 
     pub fn connect_endpoint(&mut self, endpoint: CoreEndpoint, cx: &mut Context<Self>) {
-        if self.managed_core_status.as_deref() == Some("Starting...")
-            && !self.managed_collision_probe
+        if (self.managed_core_status.as_deref() == Some("Starting...")
+            && !self.managed_collision_probe)
+            || self.managed_stopping
         {
-            self.last_error = Some("Wait for the managed core start to finish before connecting another endpoint.".into());
+            self.last_error = Some(if self.managed_stopping {
+                "Wait for the managed core to finish stopping before connecting another endpoint.".into()
+            } else {
+                "Wait for the managed core start to finish before connecting another endpoint.".into()
+            });
             cx.notify();
             return;
         }
@@ -1443,6 +1450,7 @@ impl AppStore {
         if self.capabilities.can_control_sysproxy
             && !self.sysproxy_busy
             && !self.tun_busy
+            && !self.managed_stopping
             && self.managed_core_status.as_deref() != Some("Starting...")
         {
             self.apply_system_proxy(!self.sysproxy_enabled, cx);
@@ -1550,7 +1558,7 @@ impl AppStore {
     }
 
     pub fn toggle_tun(&mut self, cx: &mut Context<Self>) {
-        if self.managed_core_status.as_deref() == Some("Starting...") {
+        if self.managed_core_status.as_deref() == Some("Starting...") || self.managed_stopping {
             return;
         }
         if !self.capabilities.can_control_tun || self.tun_busy || self.sysproxy_busy || self.service_busy {
@@ -2572,6 +2580,17 @@ async fn start_elevated_backend(
     loop {
         if client.get_version().await.is_ok() {
             break;
+        }
+        if let Ok(status) = ipc.status_detail().await {
+            if !status.running || status.pid.is_some_and(|pid| pid != started.pid) {
+                let detail = status.last_exit_error.unwrap_or_else(|| {
+                    format!(
+                        "elevated {} exited before controller readiness",
+                        engine.display_name()
+                    )
+                });
+                return Err(CoreError::Transport(detail));
+            }
         }
         if Instant::now() >= deadline {
             let _ = ipc.stop_core().await;
