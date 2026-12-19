@@ -1,5 +1,17 @@
 # 版本记录
 
+## 0.2.7-beta.2
+
+测试版：修复 Windows 端开启 TUN 模式时快速关闭并重新打开代理的竞态与 Wintun 清理问题（#7），并将「自动下载更新」开关改为可选的测试版更新通道。不会向正式版用户自动推送。
+
+- **串行化内核启停状态机**：新增 `managed_stopping` 停止中状态并由 `config_lock` 串行保护 `stop_managed_core` 与孤儿会话回收；停止期间禁用主页电源按钮与设置页托管内核按钮，并拦截启动、切内核、重载、开关 TUN/系统代理等并发操作，避免端口冲突误判与启停竞态（#7）。
+- **会话级 `StopCore` 校验**：`rclash_service` 在处理 `StopCore` 时校验 `owned_session_id`，防止过期连接迟到的停止请求误杀新启动的内核会话（#7）。
+- **Windows TUN 优雅卸载**：停止 Windows TUN 会话时先经鉴权回环控制器发送 `PATCH /configs {"tun":{"enable":false}}` 等待 Wintun 适配器关闭及路由/DNS 清理完成，再终止进程；若控制器未响应而强杀，下次启动前自动保留 500ms 冷却缓冲（#7）。
+- **早退感知与错误透传**：`rclash_service` 保留 4KB 内核 stderr 尾部并在 `Status` 中按会话 owner 返回 `last_exit_error`（兼容协议版本 2）；`start_elevated_backend` 就绪轮询期间同步检查进程存活状态，子进程早退时立即中止并展示具体错误，不再等待 10 秒超时（#7）。
+- **测试版更新通道**：将原自动更新开关替换为可选的测试版（Beta）更新通道，并支持为预发布版本生成签名更新清单。
+
+> 说明：Windows 用户如需同步生效 `rclash_service.exe` 的会话校验、TUN 优雅卸载与早退错误透传修复，请下载 `Rclash-v0.2.7-beta.2-windows-x86_64-setup.exe` 覆盖安装并更新服务。
+
 ## 0.2.7-beta.1
 
 测试版：重点优化 Windows 自动更新与重启恢复可靠性，并增加持久化更新诊断日志。不会向正式版用户自动推送。
