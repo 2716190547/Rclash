@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 fn main() {
     if std::env::args_os().nth(1).is_some_and(|a| a == "--update-helper") {
         if let Err(err) = rclash_app::updater::run_helper() {
+            rclash_app::updater::log_event("helper", format!("fatal error: {err}"));
             eprintln!("Updater: {err}");
             std::process::exit(1);
         }
@@ -65,7 +66,7 @@ fn main() {
     let resuming = std::env::args_os().nth(1).is_some_and(|a| a == "--update-resume");
     let mut instance_guard = platform::acquire_single_instance_lock();
     if instance_guard.is_none() && resuming {
-        for _ in 0..20 {
+        for _ in 0..50 {
             std::thread::sleep(std::time::Duration::from_millis(100));
             instance_guard = platform::acquire_single_instance_lock();
             if instance_guard.is_some() {
@@ -74,6 +75,12 @@ fn main() {
         }
     }
     let Some(_instance_guard) = instance_guard else {
+        if resuming {
+            rclash_app::updater::log_event(
+                "resume",
+                "single-instance lock still held after 5000ms",
+            );
+        }
         return;
     };
     let launched_via_autostart = std::env::args().any(|a| a == "--autostart");

@@ -69,6 +69,12 @@ impl AppStore {
             let port = self.preferences.managed_mixed_port;
             let tun = self.preferences.tun_enabled;
             let proxy = self.preferences.sysproxy_enabled;
+            updater::log_event(
+                "resume",
+                format!(
+                    "started rollback={rollback} settings_match={settings_match} managed={managed} port={port} tun={tun} sysproxy={proxy}"
+                ),
+            );
             cx.spawn(async move |this, cx| {
                 let start = Instant::now();
                 loop {
@@ -81,23 +87,44 @@ impl AppStore {
                             .spawn(async move { listening(port) })
                             .await;
                     let done = this.update(cx, |store, cx| {
+                        let managed_ready = store.managed_backend.is_some();
                         if settings_match
                             && reachable
                             && (!managed
-                                || (store.managed_backend.is_some()
+                                || (managed_ready
                                     && store.tun_enabled == tun
                                     && store.sysproxy_enabled == proxy
                                     && !store.sysproxy_busy
                                     && matches!(store.health, EndpointHealth::Connected)))
                         {
+                            updater::log_event(
+                                "resume",
+                                format!(
+                                    "ready rollback={rollback} elapsed={}ms",
+                                    start.elapsed().as_millis()
+                                ),
+                            );
                             store.resuming_update = false;
                             updater::acknowledge(dir.clone());
                             return true;
                         }
-                        if !settings_match
-                            || matches!(store.health, EndpointHealth::Error(_))
-                            || start.elapsed() > Duration::from_secs(15)
-                        {
+                        let timed_out = start.elapsed() > updater::RECOVERY_TIMEOUT;
+                        let health_err = match &store.health {
+                            EndpointHealth::Error(err) => Some(err.as_str()),
+                            _ => None,
+                        };
+                        if !settings_match || health_err.is_some() || timed_out {
+                            updater::log_event(
+                                "resume",
+                                format!(
+                                    "abort rollback={rollback} elapsed={}ms settings_match={settings_match} timed_out={timed_out} reachable={reachable} managed_ready={managed_ready} tun={}/{tun} sysproxy={}/{proxy} sysproxy_busy={} health={:?}",
+                                    start.elapsed().as_millis(),
+                                    store.tun_enabled,
+                                    store.sysproxy_enabled,
+                                    store.sysproxy_busy,
+                                    store.health
+                                ),
+                            );
                             if rollback {
                                 store.resuming_update = false;
                                 let t =
@@ -213,6 +240,7 @@ impl AppStore {
             self.last_error = Some(t.update_failed.into());
         }
         self.app_update = AppUpdate::Failed;
+        updater::log_event("app", &err);
         self.push_app_log(LogLevel::Warning, format!("Rclash update: {err}"));
         cx.notify();
     }
@@ -359,6 +387,7 @@ impl AppStore {
                 if let Err(err) = handoff.commit() {
                     return s.update_error(err, cx);
                 }
+                updater::log_event("app", "handoff committed, quitting for update");
                 cx.defer(|cx| cx.quit());
             });
         })

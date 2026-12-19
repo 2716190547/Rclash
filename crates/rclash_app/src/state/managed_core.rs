@@ -837,9 +837,24 @@ impl AppStore {
         self.sysproxy_busy = false;
         if let Some(managed) = self.managed_backend.take() {
             if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
-                let _ = bridge.block_on(async move {
-                    tokio::time::timeout(Duration::from_secs(3), managed.stop_managed()).await
+                let stop_res = bridge.block_on(async move {
+                    tokio::time::timeout(Duration::from_secs(6), managed.stop_managed()).await
                 });
+                match stop_res {
+                    Ok(Ok(())) => {}
+                    Ok(Err(err)) => {
+                        crate::updater::log_event(
+                            "shutdown",
+                            format!("stop_managed failed during quit: {err}"),
+                        );
+                    }
+                    Err(_) => {
+                        crate::updater::log_event(
+                            "shutdown",
+                            "stop_managed timed out after 6s during quit",
+                        );
+                    }
+                }
             }
         }
         self.backend = None;

@@ -11,8 +11,13 @@ use std::{
     path::{Component, Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+pub(crate) const RECOVERY_TIMEOUT: Duration = Duration::from_secs(45);
+pub(crate) const HELPER_TIMEOUT: Duration = Duration::from_secs(55);
+const MAX_LOG_BYTES: u64 = 256 * 1024;
+const RENAME_RETRIES: u32 = 60;
 
 const PREFIX: &str = ".rclash-update-";
 const EXE: &str = if cfg!(windows) {
@@ -78,6 +83,64 @@ fn ensure(ok: bool, message: &str) -> io::Result<()> {
     } else {
         Err(io::Error::other(message))
     }
+}
+
+fn update_log_path() -> PathBuf {
+    AppPaths::resolve().data_dir.join("updates").join("update.log")
+}
+
+pub fn log_event(stage: &str, message: impl std::fmt::Display) {
+    if cfg!(test) {
+        return;
+    }
+    let path = update_log_path();
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    if fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    if fs::metadata(&path).is_ok_and(|meta| meta.len() > MAX_LOG_BYTES) {
+        let prev = path.with_file_name("update.log.prev");
+        let _ = fs::remove_file(&prev);
+        let _ = fs::rename(&path, &prev);
+    }
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&path) else {
+        return;
+    };
+    let _ = writeln!(
+        file,
+        "[{}.{:03}] [v{}] [{}] {}",
+        ts.as_secs(),
+        ts.subsec_millis(),
+        env!("CARGO_PKG_VERSION"),
+        stage,
+        message
+    );
+}
+
+fn format_io_error(err: &io::Error) -> String {
+    match err.raw_os_error() {
+        Some(code) => format!("{err} (kind={:?}, os_error={code})", err.kind()),
+        None => format!("{err} (kind={:?})", err.kind()),
+    }
+}
+
+fn is_retryable_windows_os_error(code: Option<i32>) -> bool {
+    // ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32), ERROR_LOCK_VIOLATION (33)
+    matches!(code, Some(5 | 32 | 33))
+}
+
+fn is_retryable_rename_error(err: &io::Error) -> bool {
+    err.kind() == io::ErrorKind::PermissionDenied
+        || (cfg!(windows) && is_retryable_windows_os_error(err.raw_os_error()))
+}
+
+fn rename_backoff(attempt: u32) -> Duration {
+    Duration::from_millis((50 + attempt.saturating_mul(15)).min(200) as u64)
 }
 
 pub(crate) fn prepare(package: Package) -> Result<Stage, CoreError> {
@@ -181,6 +244,13 @@ pub fn run_helper() -> io::Result<()> {
     let (version, prefs, live_name): (String, Preferences, String) =
         serde_json::from_str(&data).map_err(io::Error::other)?;
     ensure(valid_root_name(&live_name), "Invalid install directory")?;
+    log_event(
+        "helper",
+        format!(
+            "started target=v{version} live_name={live_name} expected={}",
+            expected_proxy(&prefs)
+        ),
+    );
     let live = dir.parent().unwrap().join(&live_name);
     let staged = dir.join(&live_name);
     let lock = File::options()
@@ -196,14 +266,28 @@ pub fn run_helper() -> io::Result<()> {
     let mut commit = [0];
     io::stdin().read_exact(&mut commit)?;
     ensure(commit == [1], "Update cancelled")?;
+    let wait_start = Instant::now();
     lock.lock()?;
     drop(lock);
+    log_event(
+        "helper",
+        format!("parent exited after {}ms", wait_start.elapsed().as_millis()),
+    );
     let backup = dir.join("previous");
+    let swap_start = Instant::now();
     let result = swap(&live, &staged, &backup, || {
         launch(&live, dir, &version, &prefs, false)
     });
     if let Err(err) = result {
-        eprintln!("Update failed: {err}");
+        let detail = format_io_error(&err);
+        eprintln!("Update failed: {detail}");
+        log_event(
+            "rollback",
+            format!(
+                "update failed after {}ms: {detail}",
+                swap_start.elapsed().as_millis()
+            ),
+        );
         // Keep the backup if the OS refused to restore its original name.
         let fallback = if backup.join(EXE).is_file() {
             &backup
@@ -211,10 +295,17 @@ pub fn run_helper() -> io::Result<()> {
             &live
         };
         let _ = prefs.save_atomic(&AppPaths::resolve().preferences_file());
+        log_event("rollback", format!("launching fallback={}", fallback.display()));
         launch(fallback, dir, env!("CARGO_PKG_VERSION"), &prefs, true)?;
+        log_event("rollback", "fallback acknowledged ready");
         if fallback == &backup {
             return Err(err);
         }
+    } else {
+        log_event(
+            "helper",
+            format!("update succeeded in {}ms", swap_start.elapsed().as_millis()),
+        );
     }
     let _ = fs::remove_file(dir.join("parent"));
     let _ = fs::remove_file(dir.join("ready"));
@@ -279,16 +370,64 @@ fn valid_stage(dir: &Path) -> bool {
 }
 
 fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    // Windows may still hold image files briefly after the process exits.
-    for _ in 0..20 {
+    // Windows may briefly hold image files after exit or while antivirus scans the new binary.
+    for attempt in 0..RENAME_RETRIES {
         match fs::rename(from, to) {
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-                thread::sleep(Duration::from_millis(50));
+            Ok(()) => {
+                if attempt > 0 {
+                    log_event(
+                        "swap",
+                        format!(
+                            "rename succeeded after {} retries: {} -> {}",
+                            attempt,
+                            from.display(),
+                            to.display()
+                        ),
+                    );
+                }
+                return Ok(());
             }
-            result => return result,
+            Err(e) if is_retryable_rename_error(&e) => {
+                if attempt == 0 {
+                    log_event(
+                        "swap",
+                        format!(
+                            "rename retrying {} -> {}: {}",
+                            from.display(),
+                            to.display(),
+                            format_io_error(&e)
+                        ),
+                    );
+                }
+                thread::sleep(rename_backoff(attempt));
+            }
+            Err(e) => {
+                log_event(
+                    "swap",
+                    format!(
+                        "rename failed {} -> {}: {}",
+                        from.display(),
+                        to.display(),
+                        format_io_error(&e)
+                    ),
+                );
+                return Err(e);
+            }
         }
     }
-    fs::rename(from, to)
+    let result = fs::rename(from, to);
+    if let Err(e) = &result {
+        log_event(
+            "swap",
+            format!(
+                "rename exhausted {RENAME_RETRIES} retries {} -> {}: {}",
+                from.display(),
+                to.display(),
+                format_io_error(e)
+            ),
+        );
+    }
+    result
 }
 
 fn swap(
@@ -299,12 +438,20 @@ fn swap(
 ) -> io::Result<()> {
     rename(live, backup)?;
     if let Err(err) = rename(staged, live) {
-        rename(backup, live)?;
+        log_event("swap", format!("restoring backup after staged rename error: {}", format_io_error(&err)));
+        if let Err(restore_err) = rename(backup, live) {
+            log_event("swap", format!("failed to restore backup: {}", format_io_error(&restore_err)));
+        }
         return Err(err);
     }
     if let Err(err) = start() {
-        rename(live, staged)?;
-        rename(backup, live)?;
+        log_event("swap", format!("reverting swap after launch error: {}", format_io_error(&err)));
+        if let Err(revert_err) = rename(live, staged) {
+            log_event("swap", format!("failed to move failed build aside: {}", format_io_error(&revert_err)));
+        }
+        if let Err(restore_err) = rename(backup, live) {
+            log_event("swap", format!("failed to restore backup: {}", format_io_error(&restore_err)));
+        }
         return Err(err);
     }
     Ok(())
@@ -329,22 +476,46 @@ fn launch(
     }
     let mut child = command.stdout(Stdio::null()).spawn()?;
     let start = Instant::now();
+    log_event(
+        "launch",
+        format!(
+            "spawned pid={} target=v{version} rollback={rollback} exe={}",
+            child.id(),
+            root.join(EXE).display()
+        ),
+    );
     loop {
-        ensure(
-            child.try_wait()?.is_none(),
-            "Application exited during startup",
-        )?;
+        if let Some(status) = child.try_wait()? {
+            let msg = format!(
+                "Application exited during startup ({status}) after {}ms",
+                start.elapsed().as_millis()
+            );
+            log_event("launch", &msg);
+            return Err(io::Error::other(msg));
+        }
         if fs::read_to_string(&ready).is_ok_and(|v| v == version) {
+            log_event(
+                "launch",
+                format!(
+                    "target=v{version} rollback={rollback} ready in {}ms",
+                    start.elapsed().as_millis()
+                ),
+            );
             return Ok(());
         }
-        if start.elapsed() > Duration::from_secs(20) {
+        if start.elapsed() > HELPER_TIMEOUT {
+            let msg = format!(
+                "Application did not recover its proxy within {}s (rollback={rollback})",
+                HELPER_TIMEOUT.as_secs()
+            );
+            log_event("launch", &msg);
             // The UI normally quits gracefully after its shorter watchdog.
             // Never terminate the last usable installation.
             if !rollback {
                 child.kill()?;
                 child.wait()?;
             }
-            return Err(io::Error::other("Application did not recover its proxy"));
+            return Err(io::Error::other(msg));
         }
         thread::sleep(Duration::from_millis(100));
     }
@@ -437,5 +608,27 @@ mod tests {
         assert!(!valid_root_name("."));
         assert!(!valid_root_name("a/b"));
         assert!(!valid_root_name(r"a\b"));
+    }
+
+    #[test]
+    fn retryable_windows_errors_cover_access_sharing_and_lock_violations() {
+        for code in [5, 32, 33] {
+            assert!(is_retryable_windows_os_error(Some(code)));
+        }
+        for code in [2, 3, 87, 183] {
+            assert!(!is_retryable_windows_os_error(Some(code)));
+        }
+        assert!(!is_retryable_windows_os_error(None));
+        assert!(is_retryable_rename_error(&io::Error::from(
+            io::ErrorKind::PermissionDenied
+        )));
+    }
+
+    #[test]
+    fn helper_timeout_exceeds_app_recovery_timeout() {
+        assert!(HELPER_TIMEOUT > RECOVERY_TIMEOUT);
+        assert!(HELPER_TIMEOUT - RECOVERY_TIMEOUT >= Duration::from_secs(5));
+        assert!(rename_backoff(0) < rename_backoff(5));
+        assert!(rename_backoff(100) <= Duration::from_millis(200));
     }
 }

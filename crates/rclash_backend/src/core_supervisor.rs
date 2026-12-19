@@ -1329,7 +1329,7 @@ impl CoreSupervisor {
             let _ = tx.send(());
         }
         if let Some(rx) = self.done_rx.take() {
-            let _ = tokio::time::timeout(Duration::from_secs(2), rx).await;
+            let _ = tokio::time::timeout(Duration::from_secs(4), rx).await;
         }
         Ok(())
     }
@@ -1450,7 +1450,7 @@ impl ManagedCoreBackend {
                 tokio::time::sleep(Duration::from_millis(80)).await;
             }
         };
-        tokio::time::timeout(Duration::from_secs(3), ready)
+        tokio::time::timeout(Duration::from_secs(6), ready)
             .await
             .map_err(|_| CoreError::Transport(format!("Mixed port 127.0.0.1:{port} is not ready")))
     }
