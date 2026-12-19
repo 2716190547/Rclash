@@ -26,20 +26,25 @@ impl AppUpdate {
     }
 }
 
-async fn find_update(paths: AppPaths, proxy: Option<String>) -> Result<AppUpdate, CoreError> {
+async fn find_update(
+    paths: AppPaths,
+    proxy: Option<String>,
+    include_beta: bool,
+) -> Result<AppUpdate, CoreError> {
     let can_install = updater::can_install();
     if can_install {
         let local_paths = paths.clone();
-        let cached = tokio::task::spawn_blocking(move || app_update::restore(&local_paths))
-            .await
-            .map_err(|err| CoreError::Validation(err.to_string()))?;
+        let cached =
+            tokio::task::spawn_blocking(move || app_update::restore(&local_paths, include_beta))
+                .await
+                .map_err(|err| CoreError::Validation(err.to_string()))?;
         match cached {
             Ok(Some((version, package))) => return Ok(AppUpdate::Ready(version, package)),
             Ok(None) => {}
             Err(err) => eprintln!("Discarding invalid cached update: {err}"),
         }
     }
-    let Some(release) = app_update::check(proxy.as_deref()).await? else {
+    let Some(release) = app_update::check(proxy.as_deref(), include_beta).await? else {
         return Ok(AppUpdate::Current);
     };
     if !can_install {
@@ -153,12 +158,13 @@ impl AppStore {
         if updater::can_install() {
             let paths = self.paths.clone();
             let resumed = self.resuming_update;
+            let include_beta = self.preferences.beta_updates;
             let restore = cx.global::<TokioBridge>().spawn_blocking(move || {
                 if resumed {
                     app_update::discard(&paths);
                     return Ok(None);
                 }
-                app_update::restore(&paths)
+                app_update::restore(&paths, include_beta)
             });
             cx.spawn(async move |this, cx| match restore.await {
                 Ok(Ok(Some((version, package)))) => {
@@ -181,9 +187,7 @@ impl AppStore {
             loop {
                 if this
                     .update(cx, |store, cx| {
-                        if store.preferences.auto_update
-                            && !matches!(store.app_update, AppUpdate::RolledBack)
-                        {
+                        if !matches!(store.app_update, AppUpdate::RolledBack) {
                             store.check_app_update(false, cx);
                         }
                     })
@@ -199,18 +203,32 @@ impl AppStore {
         .detach();
     }
 
-    pub(crate) fn set_auto_update(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        self.preferences.auto_update = enabled;
+    pub(crate) fn set_beta_updates(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.preferences.beta_updates == enabled {
+            return;
+        }
+        self.preferences.beta_updates = enabled;
         self.save_preferences();
-        if enabled {
-            self.check_app_update(false, cx);
-        } else if let AppUpdate::Checking {
-            manual: false,
-            abort,
-        } = &self.app_update
-        {
+        if let AppUpdate::Checking { abort, .. } = &self.app_update {
             abort.abort();
             self.app_update = AppUpdate::Idle;
+        }
+        if enabled {
+            self.check_app_update(true, cx);
+        } else {
+            let drop_ready = match &self.app_update {
+                AppUpdate::Ready(version, _) | AppUpdate::Manual(version) => {
+                    app_update::is_prerelease(version)
+                }
+                _ => false,
+            };
+            if drop_ready {
+                let paths = self.paths.clone();
+                cx.global::<TokioBridge>().spawn_blocking(move || {
+                    app_update::discard(&paths);
+                });
+                self.app_update = AppUpdate::Idle;
+            }
         }
         cx.notify();
     }
@@ -262,9 +280,11 @@ impl AppStore {
             }
             _ => {}
         }
-        let request = cx
-            .global::<TokioBridge>()
-            .spawn(find_update(self.paths.clone(), self.local_proxy_addr()));
+        let request = cx.global::<TokioBridge>().spawn(find_update(
+            self.paths.clone(),
+            self.local_proxy_addr(),
+            self.preferences.beta_updates,
+        ));
         let id = request.id();
         self.app_update = AppUpdate::Checking {
             manual,

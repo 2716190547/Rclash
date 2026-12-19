@@ -28,6 +28,7 @@ pub fn website_url(locale: rclash_core::config::SupportedLocale) -> &'static str
 }
 const MIRROR: &str = "https://gitee.com/zeng_sc/rclash-releases/releases";
 const MIRROR_LATEST: &str = "https://gitee.com/api/v5/repos/zeng_sc/rclash-releases/releases/latest";
+const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/2716190547/Rclash/releases?per_page=10";
 const DEFAULT_KEY: &str = "0794bc82b29f1995b064583dbd751183236df558e6579f226193527f4c252a24";
 const KEY: Option<&str> = match option_env!("RCLASH_UPDATE_PUBLIC_KEY") {
     Some(key) if !key.is_empty() => Some(key),
@@ -40,6 +41,7 @@ const PACKAGE_NAME: &str = if cfg!(windows) {
 };
 const MANIFEST: &str = "release.json";
 const MAX_MANIFEST: u64 = 65536;
+const MAX_API_METADATA: u64 = 512 * 1024;
 const MAX_PACKAGE: u64 = 512 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -117,13 +119,14 @@ fn cached_package(
     key: &[u8],
     installed: &str,
     suffix: &str,
+    include_beta: bool,
 ) -> Result<Option<(String, Package)>, CoreError> {
     let path = dir.join(MANIFEST);
     let meta = fs::symlink_metadata(&path)?;
     if !meta.is_file() || meta.len() > MAX_MANIFEST {
         return Err(invalid());
     }
-    let Some(release) = verify(&fs::read(path)?, key, installed)? else {
+    let Some(release) = verify(&fs::read(path)?, key, installed, include_beta)? else {
         return Ok(None);
     };
     let (_, package) = release.package(dir, suffix)?;
@@ -132,13 +135,22 @@ fn cached_package(
 }
 
 /// Restoring an update never depends on a working network or trusts cached metadata.
-pub fn restore(paths: &AppPaths) -> Result<Option<(String, Package)>, CoreError> {
+pub fn restore(
+    paths: &AppPaths,
+    include_beta: bool,
+) -> Result<Option<(String, Package)>, CoreError> {
     let dir = cache_dir(paths);
     if !dir.join(MANIFEST).exists() {
         return Ok(None);
     }
     let key = hex::decode(KEY.ok_or_else(invalid)?).map_err(|_| invalid())?;
-    let result = cached_package(&dir, &key, env!("CARGO_PKG_VERSION"), platform_suffix()?);
+    let result = cached_package(
+        &dir,
+        &key,
+        env!("CARGO_PKG_VERSION"),
+        platform_suffix()?,
+        include_beta,
+    );
     if !matches!(result, Ok(Some(_))) {
         discard(paths);
     }
@@ -153,10 +165,65 @@ pub fn configured() -> bool {
     KEY.is_some_and(|key| key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-fn version(value: &str) -> Result<[u64; 3], CoreError> {
-    let mut parts = value.split('.');
-    let mut result = [0; 3];
-    for item in &mut result {
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedVersion {
+    core: [u64; 3],
+    prerelease: Option<Vec<String>>,
+}
+
+impl ParsedVersion {
+    fn is_prerelease(&self) -> bool {
+        self.prerelease.is_some()
+    }
+}
+
+impl Ord for ParsedVersion {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        match self.core.cmp(&other.core) {
+            Ordering::Equal => {}
+            ord => return ord,
+        }
+        match (&self.prerelease, &other.prerelease) {
+            (None, None) => Ordering::Equal,
+            (None, Some(_)) => Ordering::Greater,
+            (Some(_), None) => Ordering::Less,
+            (Some(a), Some(b)) => {
+                for (left, right) in a.iter().zip(b.iter()) {
+                    let ord = match (left.parse::<u64>(), right.parse::<u64>()) {
+                        (Ok(l), Ok(r)) => l.cmp(&r),
+                        (Ok(_), Err(_)) => Ordering::Less,
+                        (Err(_), Ok(_)) => Ordering::Greater,
+                        (Err(_), Err(_)) => left.cmp(right),
+                    };
+                    if ord != Ordering::Equal {
+                        return ord;
+                    }
+                }
+                a.len().cmp(&b.len())
+            }
+        }
+    }
+}
+
+impl PartialOrd for ParsedVersion {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+pub fn is_prerelease(value: &str) -> bool {
+    parse_version(value, true).is_ok_and(|v| v.is_prerelease())
+}
+
+fn parse_version(value: &str, allow_prerelease: bool) -> Result<ParsedVersion, CoreError> {
+    let (core_str, pre_str) = match value.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (value, None),
+    };
+    let mut parts = core_str.split('.');
+    let mut core = [0; 3];
+    for item in &mut core {
         let part = parts.next().ok_or_else(invalid)?;
         *item = part.parse().map_err(|_| invalid())?;
         if item.to_string() != part {
@@ -166,10 +233,46 @@ fn version(value: &str) -> Result<[u64; 3], CoreError> {
     if parts.next().is_some() {
         return Err(invalid());
     }
-    Ok(result)
+    let prerelease = match pre_str {
+        None => None,
+        Some(_) if !allow_prerelease => return Err(invalid()),
+        Some(pre) => {
+            if pre.is_empty() {
+                return Err(invalid());
+            }
+            let mut idents = Vec::new();
+            for ident in pre.split('.') {
+                if ident.is_empty()
+                    || !ident
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                {
+                    return Err(invalid());
+                }
+                if ident.bytes().all(|b| b.is_ascii_digit()) {
+                    let num: u64 = ident.parse().map_err(|_| invalid())?;
+                    if num.to_string() != ident {
+                        return Err(invalid());
+                    }
+                }
+                idents.push(ident.to_owned());
+            }
+            Some(idents)
+        }
+    };
+    Ok(ParsedVersion { core, prerelease })
 }
 
-fn verify(bytes: &[u8], key: &[u8], installed: &str) -> Result<Option<Release>, CoreError> {
+fn version(value: &str) -> Result<[u64; 3], CoreError> {
+    Ok(parse_version(value, false)?.core)
+}
+
+fn verify(
+    bytes: &[u8],
+    key: &[u8],
+    installed: &str,
+    include_beta: bool,
+) -> Result<Option<Release>, CoreError> {
     let signed: Envelope = serde_json::from_slice(bytes).map_err(|_| invalid())?;
     let sig = hex::decode(signed.signature).map_err(|_| invalid())?;
     signature::UnparsedPublicKey::new(&signature::ED25519, key)
@@ -177,7 +280,9 @@ fn verify(bytes: &[u8], key: &[u8], installed: &str) -> Result<Option<Release>, 
         .map_err(|_| invalid())?;
     let mut release: Release = serde_json::from_str(&signed.payload).map_err(|_| invalid())?;
     release.signed_manifest = bytes.to_vec();
-    Ok((version(&release.version)? > version(installed)?).then_some(release))
+    let candidate = parse_version(&release.version, include_beta)?;
+    let current = parse_version(installed, true)?;
+    Ok((candidate > current).then_some(release))
 }
 
 // Retry via the other route with a fresh output. Never buffer a whole installer in memory.
@@ -227,7 +332,7 @@ async fn fetch<W: Write>(
             }
             Err(invalid())
         };
-        let timeout = if limit <= MAX_MANIFEST { 20 } else { 600 };
+        let timeout = if limit <= MAX_API_METADATA { 20 } else { 600 };
         match tokio::time::timeout(Duration::from_secs(timeout), request).await {
             Ok(Ok(result)) => return Ok(result),
             Ok(Err(err)) => last_error = err,
@@ -247,12 +352,62 @@ fn mirror_tag(metadata: &[u8]) -> Result<String, CoreError> {
     Ok(tag_name)
 }
 
-pub async fn check(proxy: Option<&str>) -> Result<Option<Release>, CoreError> {
+fn latest_beta_tag(metadata: &[u8], installed: &str) -> Result<Option<String>, CoreError> {
+    #[derive(Deserialize)]
+    struct ReleaseMeta {
+        tag_name: String,
+        #[serde(default)]
+        draft: bool,
+    }
+    let items: Vec<ReleaseMeta> = serde_json::from_slice(metadata).map_err(|_| invalid())?;
+    let current = parse_version(installed, true)?;
+    let mut best: Option<(ParsedVersion, String)> = None;
+    for item in items {
+        if item.draft {
+            continue;
+        }
+        let Some(ver_str) = item.tag_name.strip_prefix('v') else {
+            continue;
+        };
+        let Ok(parsed) = parse_version(ver_str, true) else {
+            continue;
+        };
+        if parsed > current && best.as_ref().is_none_or(|(b, _)| parsed > *b) {
+            best = Some((parsed, item.tag_name));
+        }
+    }
+    Ok(best.map(|(_, tag)| tag))
+}
+
+pub async fn check(proxy: Option<&str>, include_beta: bool) -> Result<Option<Release>, CoreError> {
     let key = hex::decode(KEY.ok_or_else(invalid)?).map_err(|_| invalid())?;
     let installed = env!("CARGO_PKG_VERSION");
+
+    if include_beta {
+        if let Ok((metadata, _)) =
+            fetch(GITHUB_RELEASES_API, proxy, MAX_API_METADATA, || Ok(Vec::new())).await
+        {
+            match latest_beta_tag(&metadata, installed) {
+                Ok(Some(tag)) => {
+                    let url = format!("{RELEASES}/download/{tag}/Rclash-update.json");
+                    if let Ok((bytes, _)) = fetch(&url, proxy, MAX_MANIFEST, || Ok(Vec::new())).await
+                    {
+                        if let Ok(Some(release)) = verify(&bytes, &key, installed, true) {
+                            if release.version == &tag[1..] {
+                                return Ok(Some(release));
+                            }
+                        }
+                    }
+                }
+                Ok(None) => return Ok(None),
+                Err(_) => {}
+            }
+        }
+    }
+
     let url = format!("{RELEASES}/latest/download/Rclash-update.json");
     if let Ok((bytes, _)) = fetch(&url, proxy, MAX_MANIFEST, || Ok(Vec::new())).await {
-        return verify(&bytes, &key, installed);
+        return verify(&bytes, &key, installed, include_beta);
     }
 
     // Only use the mirror's stable tag. Never accept a download URL from its API.
@@ -260,7 +415,7 @@ pub async fn check(proxy: Option<&str>) -> Result<Option<Release>, CoreError> {
     let tag = mirror_tag(&metadata)?;
     let url = format!("{MIRROR}/download/{tag}/Rclash-update.json");
     let (bytes, _) = fetch(&url, None, MAX_MANIFEST, || Ok(Vec::new())).await?;
-    let mut release = verify(&bytes, &key, installed)?;
+    let mut release = verify(&bytes, &key, installed, false)?;
     if let Some(release) = &mut release {
         if release.version != &tag[1..] {
             return Err(invalid());
@@ -354,11 +509,11 @@ mod tests {
             "payload":payload, "signature":hex::encode(key.sign(payload.as_bytes()).as_ref())
         });
         fs::write(dir.path().join(MANIFEST), envelope.to_string()).unwrap();
-        let load = |installed, suffix| cached_package(dir.path(), public, installed, suffix);
+        let load = |installed, suffix| cached_package(dir.path(), public, installed, suffix, false);
         let suffix = "macos-arm64.zip";
         assert!(load("0.2.3", suffix).unwrap().is_none());
         assert!(load("0.2.2", "windows-x86_64-setup.exe").is_err());
-        assert!(cached_package(dir.path(), &[0; 32], "0.2.2", suffix).is_err());
+        assert!(cached_package(dir.path(), &[0; 32], "0.2.2", suffix, false).is_err());
         let (version, package) = load("0.2.2", suffix).unwrap().unwrap();
         assert_eq!(version, "0.2.3");
         let stage = tempfile::tempdir().unwrap();
@@ -380,14 +535,49 @@ mod tests {
             "payload": payload, "signature": hex::encode(key.sign(payload.as_bytes()).as_ref())
         });
         let bytes = serde_json::to_vec(&signed).unwrap();
-        assert!(verify(&bytes, public, "0.2.9").unwrap().is_some());
-        assert!(verify(&bytes, public, "0.2.10").unwrap().is_none());
-        assert!(verify(&bytes, public, "0.3.0").unwrap().is_none());
-        assert!(verify(&bytes, &[0; 32], "0.2.9").is_err());
+        assert!(verify(&bytes, public, "0.2.9", false).unwrap().is_some());
+        assert!(verify(&bytes, public, "0.2.10", false).unwrap().is_none());
+        assert!(verify(&bytes, public, "0.3.0", false).unwrap().is_none());
+        assert!(verify(&bytes, &[0; 32], "0.2.9", false).is_err());
         signed["payload"] = payload.replace("10", "11").into();
-        assert!(verify(&serde_json::to_vec(&signed).unwrap(), public, "0.2.9").is_err());
+        assert!(verify(&serde_json::to_vec(&signed).unwrap(), public, "0.2.9", false).is_err());
         for bad in ["1.0", "1.0.0-beta", "01.0.0", "1.0.0.0", "+1.0.0"] {
             assert!(version(bad).is_err());
         }
+    }
+
+    #[test]
+    fn prerelease_ordering_and_opt_in_channel_work_correctly() {
+        let p = |v| parse_version(v, true).unwrap();
+        assert!(p("0.2.6") < p("0.2.7-beta.1"));
+        assert!(p("0.2.7-beta.1") < p("0.2.7-beta.2"));
+        assert!(p("0.2.7-beta.2") < p("0.2.7-beta.10"));
+        assert!(p("0.2.7-beta.10") < p("0.2.7-rc.1"));
+        assert!(p("0.2.7-rc.1") < p("0.2.7"));
+        assert!(is_prerelease("0.2.7-beta.1"));
+        assert!(!is_prerelease("0.2.7"));
+
+        let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        let public = key.public_key().as_ref();
+        let payload = r#"{"version":"0.2.7-beta.2","assets":{}}"#;
+        let signed = serde_json::json!({
+            "payload": payload, "signature": hex::encode(key.sign(payload.as_bytes()).as_ref())
+        });
+        let bytes = serde_json::to_vec(&signed).unwrap();
+        assert!(verify(&bytes, public, "0.2.6", false).is_err());
+        assert!(verify(&bytes, public, "0.2.6", true).unwrap().is_some());
+        assert!(verify(&bytes, public, "0.2.7-beta.1", true).unwrap().is_some());
+        assert!(verify(&bytes, public, "0.2.7-beta.2", true).unwrap().is_none());
+        assert!(verify(&bytes, public, "0.2.7", true).unwrap().is_none());
+
+        let api = br#"[
+            {"tag_name":"v0.2.8-beta.1","draft":true},
+            {"tag_name":"v0.2.7-beta.1","draft":false},
+            {"tag_name":"v0.2.7-beta.2","draft":false},
+            {"tag_name":"v0.2.6","draft":false}
+        ]"#;
+        assert_eq!(latest_beta_tag(api, "0.2.6").unwrap().as_deref(), Some("v0.2.7-beta.2"));
+        assert_eq!(latest_beta_tag(api, "0.2.7-beta.2").unwrap(), None);
+        assert_eq!(latest_beta_tag(api, "0.2.7").unwrap(), None);
     }
 }

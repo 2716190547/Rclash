@@ -10,8 +10,11 @@ import tempfile
 
 def main():
     tag = os.environ.get("RELEASE_TAG") or os.environ["GITHUB_REF_NAME"]
-    if not re.fullmatch(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", tag):
-        raise SystemExit("Expected a stable release tag")
+    if not re.fullmatch(
+        r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?",
+        tag,
+    ):
+        raise SystemExit("Expected a valid release tag")
     assets = {}
     for suffix in (
         "macos-arm64.zip", "macos-arm64.dmg", "windows-x86_64-setup.exe",

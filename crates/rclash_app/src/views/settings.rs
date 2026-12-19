@@ -1205,6 +1205,11 @@ fn about_settings(
     )
     .into_any_element()];
     if matches!(store.app_update, AppUpdate::Failed) {
+        let releases_url = if store.preferences.beta_updates {
+            rclash_backend::app_update::RELEASES.to_string()
+        } else {
+            format!("{}/latest", rclash_backend::app_update::RELEASES)
+        };
         rows.push(
             render_setting_row(
                 "GitHub Releases",
@@ -1213,8 +1218,8 @@ fn about_settings(
                     "app-update-manual",
                     t.update_download,
                     theme,
-                    |_, _, cx| {
-                        cx.open_url(&format!("{}/latest", rclash_backend::app_update::RELEASES));
+                    move |_, _, cx| {
+                        cx.open_url(&releases_url);
                     },
                 ),
                 theme,
@@ -1224,22 +1229,18 @@ fn about_settings(
     }
     if configured {
         let toggle = entity.clone();
-        let enabled = store.preferences.auto_update;
+        let enabled = store.preferences.beta_updates;
         rows.push(
             render_setting_row(
-                if crate::updater::can_install() {
-                    t.update_auto_download
-                } else {
-                    t.update_automatic
-                },
+                t.update_beta_channel,
                 None,
                 render_ios_toggle(
-                    "toggle-app-update",
+                    "toggle-beta-updates",
                     enabled,
                     matches!(store.app_update, AppUpdate::Installing),
                     reduce,
                     theme,
-                    move |_, _, cx| toggle.update(cx, |s, cx| s.set_auto_update(!enabled, cx)),
+                    move |_, _, cx| toggle.update(cx, |s, cx| s.set_beta_updates(!enabled, cx)),
                 ),
                 theme,
             )
