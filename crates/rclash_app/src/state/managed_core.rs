@@ -898,7 +898,7 @@ impl AppStore {
             if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
                 let config_lock = self.config_lock.clone();
                 let _ = bridge.block_on(async move {
-                    tokio::time::timeout(Duration::from_secs(6), config_lock.lock()).await
+                    let _ = tokio::time::timeout(Duration::from_secs(6), config_lock.lock()).await;
                 });
             }
             self.managed_stopping = false;

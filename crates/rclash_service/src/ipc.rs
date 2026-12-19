@@ -208,6 +208,7 @@ struct ActiveSession {
     owner: PeerIdentity,
     child: Child,
     engine: CoreEngine,
+    #[cfg_attr(not(windows), allow(dead_code))]
     tun_enabled: bool,
     isolated_runtime_dir: PathBuf,
     config_file: PathBuf,
