@@ -9,9 +9,10 @@ fn main() {
     println!("cargo:rerun-if-changed={resource}");
     println!("cargo:rerun-if-changed={icons}/rclash.ico");
     let version = env!("CARGO_PKG_VERSION");
+    let numeric = version.split('-').next().unwrap_or(version);
     let defines = [
         format!("VERSION_TEXT=\"{version}\""),
-        format!("VERSION_NUM={},0", version.replace('.', ",")),
+        format!("VERSION_NUM={},0", numeric.replace('.', ",")),
     ];
     embed_resource::compile_for(
         resource,
