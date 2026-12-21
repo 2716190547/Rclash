@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::sync::Arc;
 
+#[cfg(any(target_os = "windows", test))]
+mod windows_bypass;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NicProxySnapshot {
     pub interface_name: String,
@@ -314,8 +317,7 @@ impl<D: SystemProxyDriver> PlatformAdapter for CrashSafeSystemProxy<D> {
         let backup_path = self.paths.sysproxy_backup_file();
 
         // Capture original NIC state only when transitioning from clean -> dirty.
-        let created_dirty_lock = !lock_path.exists();
-        if created_dirty_lock {
+        let initial_backup = if !lock_path.exists() {
             let interfaces = self.driver.capture_snapshot()?;
             let backup = SystemProxyBackup {
                 schema_version: 1,
@@ -325,7 +327,31 @@ impl<D: SystemProxyDriver> PlatformAdapter for CrashSafeSystemProxy<D> {
             let backup_bytes = serde_json::to_vec_pretty(&backup)
                 .map_err(|e| CoreError::Serialization(e.to_string()))?;
             write_atomic_secure(&backup_path, &backup_bytes)?;
-        }
+            Some(backup)
+        } else {
+            None
+        };
+
+        // Always merge against the pre-takeover snapshot, not the live registry:
+        // it already contains our previous rules on port or preference changes.
+        #[cfg(target_os = "windows")]
+        let effective_bypass = {
+            let saved;
+            let backup = match &initial_backup {
+                Some(backup) => backup,
+                None => {
+                    saved = serde_json::from_slice::<SystemProxyBackup>(&fs::read(&backup_path)?)
+                        .map_err(|e| CoreError::Serialization(format!("invalid sysproxy backup: {e}")))?;
+                    &saved
+                }
+            };
+            let original = backup.interfaces.first()
+                .map(|nic| nic.bypass_domains.as_slice())
+                .unwrap_or_default();
+            windows_bypass::merge(bypass, original)
+        };
+        #[cfg(target_os = "windows")]
+        let bypass = effective_bypass.as_slice();
 
         let lock = DirtyLockRecord {
             pid: std::process::id(),
@@ -338,12 +364,11 @@ impl<D: SystemProxyDriver> PlatformAdapter for CrashSafeSystemProxy<D> {
         write_atomic_secure(&lock_path, &lock_bytes)?;
 
         if let Err(err) = self.driver.apply_proxy(host, port, bypass) {
-            if created_dirty_lock {
-                if let Ok(raw) = fs::read_to_string(&backup_path) {
-                    if let Ok(backup) = serde_json::from_str::<SystemProxyBackup>(&raw) {
-                        let _ = self.driver.restore_snapshot(&backup.interfaces);
-                    }
-                }
+            if let Some(backup) = initial_backup {
+                // Leave the dirty lock and original snapshot for recovery if rollback fails.
+                self.driver.restore_snapshot(&backup.interfaces).map_err(|rollback| {
+                    CoreError::Transport(format!("{err}; system proxy rollback failed: {rollback}"))
+                })?;
                 let _ = fs::remove_file(&lock_path);
                 let _ = fs::remove_file(&backup_path);
             }
@@ -628,7 +653,7 @@ mod os_impl {
     use super::*;
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS};
     use windows_sys::Win32::Networking::WinInet::{
         InternetSetOptionW, INTERNET_OPTION_REFRESH, INTERNET_OPTION_SETTINGS_CHANGED,
     };
@@ -665,26 +690,34 @@ mod os_impl {
         }
     }
 
-    fn read_sz(hkey: HKEY, name: &str) -> String {
+    fn read_sz(hkey: HKEY, name: &str) -> Result<String, CoreError> {
         let wname = to_wide(name);
         let mut buf = vec![0u16; 1024];
-        let mut size = (buf.len() * 2) as u32;
-        let mut kind = 0u32;
-        let rc = unsafe {
-            RegQueryValueExW(
-                hkey,
-                wname.as_ptr(),
-                std::ptr::null_mut(),
-                &mut kind,
-                buf.as_mut_ptr().cast(),
-                &mut size,
-            )
-        };
-        if rc == ERROR_SUCCESS && kind == REG_SZ {
-            let len = (size as usize / 2).saturating_sub(1);
-            String::from_utf16_lossy(&buf[..len])
-        } else {
-            String::new()
+        loop {
+            let mut size = (buf.len() * 2) as u32;
+            let mut kind = 0u32;
+            let rc = unsafe {
+                RegQueryValueExW(
+                    hkey,
+                    wname.as_ptr(),
+                    std::ptr::null_mut(),
+                    &mut kind,
+                    buf.as_mut_ptr().cast(),
+                    &mut size,
+                )
+            };
+            match rc {
+                ERROR_FILE_NOT_FOUND => return Ok(String::new()),
+                ERROR_MORE_DATA => buf.resize((size as usize).div_ceil(2), 0),
+                ERROR_SUCCESS if kind == REG_SZ && size % 2 == 0 => {
+                    let value = &buf[..size as usize / 2];
+                    return String::from_utf16(value.strip_suffix(&[0]).unwrap_or(value))
+                        .map_err(|e| CoreError::Serialization(format!("Invalid {name}: {e}")));
+                }
+                _ => return Err(CoreError::Transport(format!(
+                    "Cannot back up {name} (registry error {rc}, type {kind})"
+                ))),
+            }
         }
     }
 
@@ -752,23 +785,20 @@ mod os_impl {
             let mut hkey: HKEY = std::ptr::null_mut();
             let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wsub.as_ptr(), 0, KEY_READ, &mut hkey) };
             if rc != ERROR_SUCCESS {
-                return Ok(Vec::new());
+                return Err(CoreError::Transport(format!("RegOpenKeyExW failed: {rc}")));
             }
             let enabled = read_dword(hkey, "ProxyEnable") != 0;
             let server = read_sz(hkey, "ProxyServer");
             let bypass_raw = read_sz(hkey, "ProxyOverride");
             unsafe { RegCloseKey(hkey) };
 
+            let server = server?;
             let (host, port) = server
                 .rsplit_once(':')
                 .map(|(h, p)| (h.to_string(), p.parse::<u16>().unwrap_or(0)))
                 .unwrap_or((server, 0));
-            let bypass_domains = bypass_raw
-                .split(';')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned)
-                .collect();
+            // Keep whitespace and empty fields for exact restoration via join(";").
+            let bypass_domains = bypass_raw?.split(';').map(str::to_owned).collect();
 
             Ok(vec![NicProxySnapshot {
                 interface_name: "HKCU-InternetSettings".into(),
@@ -795,10 +825,9 @@ mod os_impl {
             let server = format!("{host}:{port}");
             let override_str = bypass.join(";");
             let res = (|| {
-                write_dword(hkey, "ProxyEnable", 1)?;
                 write_sz(hkey, "ProxyServer", &server)?;
                 write_sz(hkey, "ProxyOverride", &override_str)?;
-                Ok(())
+                write_dword(hkey, "ProxyEnable", 1)
             })();
             unsafe { RegCloseKey(hkey) };
             if res.is_ok() {
@@ -814,7 +843,10 @@ mod os_impl {
             if rc != ERROR_SUCCESS {
                 return Err(CoreError::Transport(format!("RegOpenKeyExW failed: {rc}")));
             }
-            let res = if let Some(nic) = snapshot.first() {
+            let res = (|| {
+                let Some(nic) = snapshot.first() else {
+                    return write_dword(hkey, "ProxyEnable", 0);
+                };
                 write_dword(hkey, "ProxyEnable", u32::from(nic.http_enabled))?;
                 let server = if !nic.http_server.is_empty() && nic.http_port > 0 {
                     format!("{}:{}", nic.http_server, nic.http_port)
@@ -823,9 +855,7 @@ mod os_impl {
                 };
                 write_sz(hkey, "ProxyServer", &server)?;
                 write_sz(hkey, "ProxyOverride", &nic.bypass_domains.join(";"))
-            } else {
-                write_dword(hkey, "ProxyEnable", 0)
-            };
+            })();
             unsafe { RegCloseKey(hkey) };
             if res.is_ok() {
                 notify_wininet_proxy_changed();

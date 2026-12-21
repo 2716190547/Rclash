@@ -941,7 +941,9 @@ async fn override_pipeline_tun_injects_baseline_without_overwriting_user_dns() {
 
 #[test]
 fn crash_safe_sysproxy_rolls_back_on_failure_and_preserves_backup_on_port_sync() {
-    struct FailingDriver;
+    struct FailingDriver {
+        fail_restore: bool,
+    }
     impl SystemProxyDriver for FailingDriver {
         fn capture_snapshot(&self) -> Result<Vec<NicProxySnapshot>, CoreError> {
             Ok(vec![NicProxySnapshot {
@@ -962,6 +964,9 @@ fn crash_safe_sysproxy_rolls_back_on_failure_and_preserves_backup_on_port_sync()
             Err(CoreError::Transport("all interfaces failed".into()))
         }
         fn restore_snapshot(&self, _snapshot: &[NicProxySnapshot]) -> Result<(), CoreError> {
+            if self.fail_restore {
+                return Err(CoreError::Transport("restore failed".into()));
+            }
             Ok(())
         }
         fn is_enabled(&self) -> Result<bool, CoreError> {
@@ -974,10 +979,22 @@ fn crash_safe_sysproxy_rolls_back_on_failure_and_preserves_backup_on_port_sync()
         config_dir: dir.path().join("cfg"),
         data_dir: dir.path().join("data"),
     };
-    let failing = CrashSafeSystemProxy::new(paths.clone(), Arc::new(FailingDriver));
+    let failing = CrashSafeSystemProxy::new(
+        paths.clone(),
+        Arc::new(FailingDriver { fail_restore: false }),
+    );
     assert!(failing.set_system_proxy("127.0.0.1", 7890, &[]).is_err());
     assert!(!failing.is_dirty());
     assert!(!paths.sysproxy_backup_file().exists());
+
+    let rollback_failure = CrashSafeSystemProxy::new(
+        paths.clone(),
+        Arc::new(FailingDriver { fail_restore: true }),
+    );
+    assert!(rollback_failure.set_system_proxy("127.0.0.1", 7890, &[]).is_err());
+    assert!(rollback_failure.is_dirty());
+    assert!(paths.sysproxy_backup_file().is_file());
+    failing.recover_if_dirty().unwrap();
 
     // Port hot-sync preserves original backup while updating DirtyLockRecord
     let initial = vec![NicProxySnapshot {
@@ -1000,6 +1017,46 @@ fn crash_safe_sysproxy_rolls_back_on_failure_and_preserves_backup_on_port_sync()
     assert_eq!(driver.state.lock().unwrap().nics[0].http_port, 7895);
     proxy.clear_system_proxy().unwrap();
     assert_eq!(driver.state.lock().unwrap().nics, initial);
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_proxy_resync_replaces_only_rclash_rules_and_restores_the_original_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = AppPaths {
+        config_dir: dir.path().join("cfg"),
+        data_dir: dir.path().join("data"),
+    };
+    let original = vec![NicProxySnapshot {
+        interface_name: "HKCU-InternetSettings".into(),
+        http_enabled: false,
+        http_server: String::new(),
+        http_port: 0,
+        https_enabled: false,
+        https_server: String::new(),
+        https_port: 0,
+        socks_enabled: false,
+        socks_server: String::new(),
+        socks_port: 0,
+        bypass_domains: vec![" *.ts.net ".into(), "100.*".into(), "<local>".into()],
+    }];
+    let driver = Arc::new(MockSystemProxyDriver::new(original.clone()));
+    let proxy = CrashSafeSystemProxy::new(paths.clone(), driver.clone());
+    proxy.set_system_proxy("127.0.0.1", 7897, &["10.0.0.0/8".into()]).unwrap();
+    assert_eq!(
+        driver.state.lock().unwrap().nics[0].bypass_domains,
+        ["*.ts.net", "100.*", "<local>", "10.*"]
+    );
+    let backup = proxy.current_backup_json();
+    let restarted = CrashSafeSystemProxy::new(paths, driver.clone());
+    restarted.set_system_proxy("127.0.0.1", 7898, &["192.168.0.0/16".into()]).unwrap();
+    assert_eq!(
+        driver.state.lock().unwrap().nics[0].bypass_domains,
+        ["*.ts.net", "100.*", "<local>", "192.168.*"]
+    );
+    assert_eq!(restarted.current_backup_json(), backup);
+    restarted.clear_system_proxy().unwrap();
+    assert_eq!(driver.state.lock().unwrap().nics, original);
 }
 
 #[cfg(target_os = "macos")]
