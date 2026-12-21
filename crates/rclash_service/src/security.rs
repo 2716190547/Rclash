@@ -233,13 +233,18 @@ pub fn spawn_verified_core(
     config_file: &Path,
 ) -> Result<tokio::process::Child, CoreError> {
     #[cfg(target_os = "linux")]
-    let exec_target = {
+    let (exec_target, clear_cloexec_fd) = {
+        use std::os::unix::fs::FileExt;
         use std::os::unix::io::AsRawFd;
-        let fd_path = PathBuf::from(format!("/proc/self/fd/{}", verified.file.as_raw_fd()));
+        let raw_fd = verified.file.as_raw_fd();
+        let fd_path = PathBuf::from(format!("/proc/self/fd/{raw_fd}"));
         if fd_path.exists() {
-            fd_path
+            let mut magic = [0u8; 2];
+            let is_shebang =
+                verified.file.read_at(&mut magic, 0).ok() == Some(2) && magic == *b"#!";
+            (fd_path, is_shebang.then_some(raw_fd))
         } else {
-            verified.path.clone()
+            (verified.path.clone(), None)
         }
     };
 
@@ -247,6 +252,22 @@ pub fn spawn_verified_core(
     let exec_target = &verified.path;
 
     let mut cmd = tokio::process::Command::new(exec_target);
+    #[cfg(target_os = "linux")]
+    if let Some(raw_fd) = clear_cloexec_fd {
+        // Keep the fd open across execve so script interpreters can read /proc/self/fd/N.
+        unsafe {
+            cmd.pre_exec(move || {
+                let flags = libc::fcntl(raw_fd, libc::F_GETFD);
+                if flags < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if libc::fcntl(raw_fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
