@@ -4,6 +4,16 @@ description: Public releases and change notes for the Rclash desktop client.
 ---
 import { RELEASES_URL } from '../../lib/release';
 
+## v0.2.7
+
+- **Windows logon task autostart**: Switched launch at login to a per-user `LogonTrigger` scheduled task (no delay, ignores battery and execution time limits, interactive logon only) with automatic fallback to `HKCU\Run`; cleans up both on uninstall and starts the proxy and port-collision probe earlier during silent logon to reduce connection-refused errors in other startup apps (#8).
+- **Windows system proxy bypass rules**: Merges existing `ProxyOverride` entries and expands IPv4 CIDRs into WinINet wildcard patterns, adding `127.*` and `<local>` to the default list; keeps preferences and recovery snapshots lossless and preserves recovery state if reading or rolling back fails (#9).
+- **TUN lifecycle & Wintun teardown**: Added a `managed_stopping` state to serialize managed core stop/start transitions; `rclash_service` now validates session ownership on `StopCore`, gracefully disables Windows TUN before termination with a cooldown after forced kills, captures a 4 KB stderr tail, and aborts readiness polling immediately on early exit (#7).
+- **Updater reliability & beta channel**: Added backoff retries for Windows file-lock errors (`5`/`32`/`33`), unified and widened recovery and exit timeouts, and added persistent diagnostics in `updates/update.log`; replaced the auto-download toggle with an opt-in Beta update channel and signed prerelease manifests.
+- **Linux service fix**: Keeps the script file descriptor open across `execve` when launching `#!` binaries through `/proc/self/fd`, preventing premature interpreter exit.
+
+Apple Silicon Macs and Windows installer users on v0.2.6 (or v0.2.7 betas) can check for updates in the app. To update `rclash_service.exe` with the graceful TUN teardown and early-exit error reporting fixes on Windows, [install v0.2.7 over your existing copy](../download/); portable users should extract the full ZIP before launching `rclash_app.exe`.
+
 ## v0.2.6
 
 - Click the trash icon next to a local profile or subscription and confirm to delete it (#6). Rclash protects profiles in use and keeps files referenced by other profiles or global overrides.
