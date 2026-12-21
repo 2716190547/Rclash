@@ -155,6 +155,11 @@ pub fn acquire_single_instance_lock() -> Option<SingleInstanceGuard> {
         return Some(SingleInstanceGuard(std::ptr::null_mut()));
     }
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        // A residual Run entry must not bring a silent logon task to the foreground.
+        if std::env::args_os().any(|arg| arg == "--autostart") {
+            unsafe { CloseHandle(handle) };
+            return None;
+        }
         let class_name: Vec<u16> = OsStr::new("RclashTrayMsgClass")
             .encode_wide()
             .chain(Some(0))
@@ -548,7 +553,7 @@ fn macos_launch_agent_path() -> Option<std::path::PathBuf> {
     })
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn xml_escape(input: &str) -> String {
     input
         .replace('&', "&amp;")
@@ -588,6 +593,36 @@ fn linux_autostart_desktop_path() -> Option<std::path::PathBuf> {
     dirs::config_dir().map(|dir| dir.join("autostart").join("rclash.desktop"))
 }
 
+#[cfg(target_os = "windows")]
+mod windows_autostart;
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_logon_task(sid: &str, exe: &std::path::Path) -> String {
+    let command = xml_escape(&exe.to_string_lossy());
+    format!(
+        r#"<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers><LogonTrigger><UserId>{sid}</UserId></LogonTrigger></Triggers>
+  <Principals>
+    <Principal id="User">
+      <UserId>{sid}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>5</Priority>
+  </Settings>
+  <Actions Context="User">
+    <Exec><Command>{command}</Command><Arguments>--autostart</Arguments></Exec>
+  </Actions>
+</Task>"#
+    )
+}
+
 pub fn is_launch_at_login_enabled() -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -595,18 +630,7 @@ pub fn is_launch_at_login_enabled() -> bool {
     }
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::process::Command::new("reg")
-            .args([
-                "query",
-                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-                "/v",
-                "Rclash",
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .is_ok_and(|out| out.status.success())
+        windows_autostart::is_enabled()
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
@@ -633,47 +657,7 @@ pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        if enabled {
-            let exe = std::env::current_exe()
-                .map_err(|e| format!("Failed to resolve executable path: {e}"))?;
-            let cmd_val = format!("\"{}\" --autostart", exe.display());
-            let out = std::process::Command::new("reg")
-                .args([
-                    "add",
-                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-                    "/v",
-                    "Rclash",
-                    "/t",
-                    "REG_SZ",
-                    "/d",
-                    &cmd_val,
-                    "/f",
-                ])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
-                .map_err(|e| format!("Failed to run reg.exe: {e}"))?;
-            if !out.status.success() {
-                return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-            }
-        } else {
-            let out = std::process::Command::new("reg")
-                .args([
-                    "delete",
-                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-                    "/v",
-                    "Rclash",
-                    "/f",
-                ])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
-                .map_err(|e| format!("Failed to run reg.exe: {e}"))?;
-            if !out.status.success() && is_launch_at_login_enabled() {
-                return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-            }
-        }
-        Ok(())
+        windows_autostart::set_enabled(enabled)
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
@@ -700,6 +684,9 @@ pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
 /// keeping the target binary path accurate across app upgrades/moves.
 pub fn sync_launch_at_login_if_enabled(enabled: bool) {
     if enabled {
+        #[cfg(target_os = "windows")]
+        windows_autostart::sync_on_startup();
+        #[cfg(not(target_os = "windows"))]
         let _ = set_launch_at_login(true);
     }
 }
@@ -714,6 +701,20 @@ mod tests {
         if cfg!(any(target_os = "macos", target_os = "linux")) {
             assert!(current_process_rss_bytes() > 0);
         }
+    }
+
+    #[test]
+    fn windows_task_targets_only_the_current_user_and_preserves_silent_start() {
+        let xml = super::windows_logon_task("S-1-5-21-123", Path::new(r"C:\R&D App\代理.exe"));
+        assert_eq!(xml.matches("<UserId>S-1-5-21-123</UserId>").count(), 2);
+        assert!(xml.contains("<LogonTrigger>"));
+        assert!(!xml.contains("<Delay>"));
+        assert!(xml.contains("<LogonType>InteractiveToken</LogonType>"));
+        assert!(xml.contains("<RunLevel>LeastPrivilege</RunLevel>"));
+        assert!(xml.contains(r"<Command>C:\R&amp;D App\代理.exe</Command>"));
+        assert!(xml.contains("<Arguments>--autostart</Arguments>"));
+        assert!(xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
+        assert!(xml.contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"));
     }
 
     #[test]

@@ -56,6 +56,8 @@ Section "Rclash"
 SectionEnd
 
 Section "Uninstall"
+  IfFileExists "$INSTDIR\rclash_app.exe" 0 +2
+    ExecWait '"$INSTDIR\rclash_app.exe" --remove-autostart'
   ClearErrors
   Delete "$INSTDIR\rclash_app.exe"
   Delete "$INSTDIR\rclash_script_runner.exe"
@@ -64,6 +66,7 @@ Section "Uninstall"
   IfErrors 0 +3
     MessageBox MB_OK|MB_ICONSTOP "Close Rclash from the system tray and retry uninstalling."
     Abort
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Rclash"
   Delete "$SMPROGRAMS\Rclash.lnk"
   Delete "$DESKTOP\Rclash.lnk"
   RMDir "$INSTDIR\sidecar"

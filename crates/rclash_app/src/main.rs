@@ -83,6 +83,14 @@ fn main() {
         }
         return;
     };
+    #[cfg(target_os = "windows")]
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--remove-autostart") {
+        if let Err(err) = platform::set_launch_at_login(false) {
+            eprintln!("{err}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let launched_via_autostart = std::env::args().any(|a| a == "--autostart");
     let (preferences, migrated) =
         Preferences::load_or_default_with_migrated(&paths.preferences_file());
@@ -123,6 +131,26 @@ fn main() {
 
         let store_entity = cx.new(|_| AppStore::new(preferences, paths));
         cx.set_global(GlobalAppStore(store_entity.clone()));
+        // Overlap the collision probe with tray/menu initialization at logon.
+        // Update resume must still set its recovery flags before starting a core.
+        let early_start = cfg!(target_os = "windows") && silent_autostart && !resuming;
+        let start_proxy = |store: &mut AppStore, cx: &mut Context<AppStore>| {
+            store.run_startup_crash_recovery(cx);
+            eprintln!(
+                "[rclash startup] managed_mode_enabled={}, profiles={}, tun_enabled={}",
+                store.preferences.managed_mode_enabled,
+                store.profile_index.profiles.len(),
+                store.preferences.tun_enabled
+            );
+            if store.preferences.managed_mode_enabled && !store.profile_index.profiles.is_empty() {
+                store.start_managed_core(cx);
+            } else {
+                store.discover_and_connect(cx);
+            }
+        };
+        if early_start {
+            store_entity.update(cx, start_proxy);
+        }
         cx.set_global(rclash_app::app_menu::GlobalAppMenuState(Mutex::new(None)));
         rclash_app::app_menu::register_global_menu_actions(store_entity.clone(), cx);
         rclash_app::app_menu::sync_app_menus_if_changed(
@@ -196,19 +224,10 @@ fn main() {
 
         store_entity.update(cx, |store, cx| {
             store.start_app_updates(cx);
-            store.run_startup_crash_recovery(cx);
             store.refresh_geodb_statuses();
             store.refresh_service_status(cx);
-            eprintln!(
-                "[rclash startup] managed_mode_enabled={}, profiles={}, tun_enabled={}",
-                store.preferences.managed_mode_enabled,
-                store.profile_index.profiles.len(),
-                store.preferences.tun_enabled
-            );
-            if store.preferences.managed_mode_enabled && !store.profile_index.profiles.is_empty() {
-                store.start_managed_core(cx);
-            } else {
-                store.discover_and_connect(cx);
+            if !early_start {
+                start_proxy(store, cx);
             }
         });
 
