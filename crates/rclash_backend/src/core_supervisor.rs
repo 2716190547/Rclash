@@ -2,21 +2,15 @@ use crate::client::MihomoClient;
 use crate::subscription::fetch_url;
 use crate::tun_service::ServiceIpcClient;
 use flate2::read::{DeflateDecoder, GzDecoder};
-use futures::future::BoxFuture;
-use futures::stream::BoxStream;
 use rclash_core::config::{
     write_atomic_secure, AppPaths, CoreChannel, CoreEngine, SubscriptionProxyMode,
 };
-use rclash_core::models::{
-    ConnectionSnapshot, CoreConfig, CoreConfigPatch, CoreEndpoint, CoreVersion, EndpointTransport,
-    LogEntry, LogLevel, MemorySample, ProxiesSnapshot, ProxyProvider, RuleEntry, RuleProvider,
-    TlsMode, TrafficSample,
-};
+use rclash_core::models::{CoreEndpoint, EndpointTransport, TlsMode};
 use rclash_core::traits::CoreBackend;
 use rclash_core::{BackendCapabilities, CoreError};
 use ring::digest;
 use ring::rand::{SecureRandom, SystemRandom};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -1486,102 +1480,4 @@ impl ManagedCoreBackend {
     }
 }
 
-impl CoreBackend for ManagedCoreBackend {
-    fn capabilities(&self) -> BackendCapabilities {
-        self.capabilities
-    }
-
-    fn endpoint(&self) -> Option<&CoreEndpoint> {
-        Some(self.client.endpoint())
-    }
-
-    fn get_version(&self) -> BoxFuture<'_, Result<CoreVersion, CoreError>> {
-        Box::pin(self.client.get_version())
-    }
-
-    fn get_configs(&self) -> BoxFuture<'_, Result<CoreConfig, CoreError>> {
-        Box::pin(self.client.get_configs())
-    }
-
-    fn patch_configs(&self, patch: CoreConfigPatch) -> BoxFuture<'_, Result<(), CoreError>> {
-        Box::pin(async move { self.client.patch_configs(&patch).await })
-    }
-
-    fn get_proxies(&self) -> BoxFuture<'_, Result<ProxiesSnapshot, CoreError>> {
-        Box::pin(self.client.get_proxies())
-    }
-
-    fn select_proxy(&self, group: String, node: String) -> BoxFuture<'_, Result<(), CoreError>> {
-        Box::pin(async move { self.client.select_proxy(&group, &node).await })
-    }
-
-    fn test_group_delay(
-        &self,
-        group: String,
-        url: String,
-        timeout_ms: u32,
-    ) -> BoxFuture<'_, Result<BTreeMap<String, u32>, CoreError>> {
-        Box::pin(async move {
-            self.client
-                .test_group_delay(&group, &url, timeout_ms)
-                .await
-        })
-    }
-
-    fn test_proxy_delay(
-        &self,
-        name: String,
-        url: String,
-        timeout_ms: u32,
-    ) -> BoxFuture<'_, Result<u32, CoreError>> {
-        Box::pin(async move { self.client.test_proxy_delay(&name, &url, timeout_ms).await })
-    }
-
-    fn get_proxy_providers(&self) -> BoxFuture<'_, Result<Vec<ProxyProvider>, CoreError>> {
-        Box::pin(self.client.get_proxy_providers())
-    }
-
-    fn refresh_proxy_provider(&self, name: String) -> BoxFuture<'_, Result<(), CoreError>> {
-        Box::pin(async move { self.client.refresh_proxy_provider(&name).await })
-    }
-
-    fn get_connections(&self) -> BoxFuture<'_, Result<ConnectionSnapshot, CoreError>> {
-        Box::pin(self.client.get_connections())
-    }
-
-    fn close_connection(&self, id: String) -> BoxFuture<'_, Result<(), CoreError>> {
-        Box::pin(async move { self.client.close_connection(&id).await })
-    }
-
-    fn close_all_connections(&self) -> BoxFuture<'_, Result<(), CoreError>> {
-        Box::pin(self.client.close_all_connections())
-    }
-
-    fn get_rules(&self) -> BoxFuture<'_, Result<Vec<RuleEntry>, CoreError>> {
-        Box::pin(self.client.get_rules())
-    }
-
-    fn get_rule_providers(&self) -> BoxFuture<'_, Result<Vec<RuleProvider>, CoreError>> {
-        Box::pin(self.client.get_rule_providers())
-    }
-
-    fn refresh_rule_provider(&self, name: String) -> BoxFuture<'_, Result<(), CoreError>> {
-        Box::pin(async move { self.client.refresh_rule_provider(&name).await })
-    }
-
-    fn subscribe_traffic(&self) -> BoxStream<'static, Result<TrafficSample, CoreError>> {
-        self.client.subscribe_traffic()
-    }
-
-    fn subscribe_memory(&self) -> BoxStream<'static, Result<MemorySample, CoreError>> {
-        self.client.subscribe_memory()
-    }
-
-    fn subscribe_connections(&self) -> BoxStream<'static, Result<ConnectionSnapshot, CoreError>> {
-        self.client.subscribe_connections()
-    }
-
-    fn subscribe_logs(&self, level: LogLevel) -> BoxStream<'static, Result<LogEntry, CoreError>> {
-        self.client.subscribe_logs(level)
-    }
-}
+crate::external_backend::forward_core_backend!(ManagedCoreBackend);
