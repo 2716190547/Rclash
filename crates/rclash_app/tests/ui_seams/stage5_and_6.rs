@@ -293,7 +293,7 @@ fn stage5_and_6_managed_home_profiles_and_settings_render(cx: &mut TestAppContex
 
     cx.update(|cx| {
         let store = store_entity.read(cx);
-        assert!(store.capabilities.is_managed);
+        assert!(store.session.capabilities.is_managed);
         assert_eq!(store.preferences.core_channel, CoreChannel::Alpha);
         assert_eq!(store.preferences.managed_mixed_port, 7892);
         let snap = store.tray_snapshot();
@@ -403,7 +403,7 @@ fn home_dashboard_bento_tabs_responsive_and_motion_seams(cx: &mut TestAppContext
     cx.update(|cx| {
         let store = store_entity.read(cx);
         assert!(store.sidebar_collapsed());
-        assert_eq!(store.health, EndpointHealth::Disconnected);
+        assert_eq!(store.session.health, EndpointHealth::Disconnected);
         assert!(store.preferences.reduce_motion);
     });
 }
@@ -420,7 +420,7 @@ fn disconnect_and_stop_reset_all_runtime_telemetry_and_render_home(cx: &mut Test
     };
 
     let populate_runtime = |store: &mut AppStore| {
-        store.version = Some(CoreVersion {
+        store.session.version = Some(CoreVersion {
             meta: true,
             version: "v1.19.34".into(),
         });
@@ -511,8 +511,8 @@ fn disconnect_and_stop_reset_all_runtime_telemetry_and_render_home(cx: &mut Test
     };
 
     let assert_runtime_cleared = |store: &AppStore| {
-        assert_eq!(store.health, EndpointHealth::Disconnected);
-        assert!(store.version.is_none());
+        assert_eq!(store.session.health, EndpointHealth::Disconnected);
+        assert!(store.session.version.is_none());
         assert!(store.core_config.tun.is_none());
         assert!(!store.tun_enabled);
         assert!(store.traffic_history.is_empty());
@@ -554,7 +554,7 @@ fn disconnect_and_stop_reset_all_runtime_telemetry_and_render_home(cx: &mut Test
         cx.new(|_| {
             let mut s =
                 AppStore::new_with_backend(Preferences::default(), paths.clone(), ext_backend);
-            s.capabilities = BackendCapabilities::default();
+            s.session.capabilities = BackendCapabilities::default();
             populate_runtime(&mut s);
             s
         })
@@ -804,7 +804,7 @@ fn toggle_tun_missing_or_outdated_service_shows_guidance(cx: &mut TestAppContext
                 .as_deref()
                 .unwrap()
                 .contains("新版 TUN 服务"));
-            assert!(matches!(store.health, EndpointHealth::Connected));
+            assert!(matches!(store.session.health, EndpointHealth::Connected));
         });
     }
 }
@@ -1070,7 +1070,7 @@ fn global_error_collision_variants_and_managed_onboarding_seams(cx: &mut TestApp
         theme::init_components(cx);
         cx.new(|_| {
             let mut store = AppStore::new_with_backend(Preferences::default(), paths, ext_backend);
-            store.capabilities = BackendCapabilities::default();
+            store.session.capabilities = BackendCapabilities::default();
             store.last_error = Some("Test error visibility".into());
             store.collision_report = Some(CollisionReport {
                 collisions: vec![CollisionKind::ClashVergeRunning {
@@ -1633,7 +1633,7 @@ async fn startup_restores_remembered_routing_mode_and_selections(cx: &mut TestAp
     });
 
     cx.condition(&store_entity, |s, _| {
-        s.selections.pending("Sanmao").is_none()
+        s.session.selections.pending("Sanmao").is_none()
     })
     .await;
     let reloaded = Preferences::load_or_default(&paths.preferences_file());

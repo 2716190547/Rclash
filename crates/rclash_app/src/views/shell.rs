@@ -331,6 +331,7 @@ impl ShellView {
         let mut ep_disp = Vec::new();
         for d in &store.discovered_endpoints {
             let active = store
+                .session
                 .active_endpoint
                 .as_ref()
                 .is_some_and(|a| a.id == d.endpoint.id);
@@ -491,6 +492,7 @@ impl Render for ShellView {
             let reduce_motion = store.preferences.reduce_motion;
             let i18n = I18nStrings::for_locale(store.preferences.effective_locale());
             let endpoint_label = store
+                .session
                 .active_endpoint
                 .as_ref()
                 .map(|e| e.short_label())
@@ -502,13 +504,13 @@ impl Render for ShellView {
                 store.preferences.effective_locale(),
                 store.sidebar_collapsed(),
                 store.nav_page,
-                store.health.clone(),
+                store.session.health.clone(),
                 store.core_config.mode,
                 endpoint_label,
                 store.command_palette_open,
                 store.last_error.clone(),
                 store.collision_report.clone(),
-                store.capabilities.can_control_tun,
+                store.session.capabilities.can_control_tun,
                 store.sysproxy_recovery_notice.clone(),
             )
         };

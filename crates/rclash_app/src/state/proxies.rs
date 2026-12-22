@@ -296,7 +296,7 @@ impl AppStore {
     }
 
     pub fn select_proxy(&mut self, group: String, node: String, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.clone() else {
+        let Some(backend) = self.session.backend.clone() else {
             return;
         };
         if self
@@ -306,7 +306,7 @@ impl AppStore {
         {
             self.last_error = None;
         }
-        if let Some(selection) = self.selections.begin(group, node) {
+        if let Some(selection) = self.session.selections.begin(group, node) {
             self.send_selection(backend, selection, cx);
         }
         Self::notify_proxy_nodes(cx);
@@ -340,7 +340,7 @@ impl AppStore {
                         store.primary_outbound_group_name(),
                         store.home_selector_group().map(|g| g.name.as_str()),
                     );
-                let Some(update) = store.selections.finish(
+                let Some(update) = store.session.selections.finish(
                     selection,
                     result,
                     &mut store.proxies,
@@ -466,7 +466,7 @@ impl AppStore {
     }
 
     pub fn test_group_delay(&mut self, group: String, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.clone() else {
+        let Some(backend) = self.session.backend.clone() else {
             return;
         };
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
@@ -563,10 +563,10 @@ impl AppStore {
         }
 
         Self::notify_proxy_nodes(cx);
-        let clash_rs =
-            self.capabilities.is_managed && self.preferences.core_engine == CoreEngine::ClashRs;
+        let clash_rs = self.session.capabilities.is_managed
+            && self.preferences.core_engine == CoreEngine::ClashRs;
         let group_name = group.clone();
-        let revision = self.selections.revision();
+        let revision = self.session.selections.revision();
         let request = bridge.spawn_cancellable(async move {
             let res = backend
                 .test_group_delay(group_name.clone(), url, timeout_ms)
@@ -601,7 +601,7 @@ impl AppStore {
             let _ = this.update(cx, |store, cx| {
                 match result {
                     Ok(Ok((_, Some(snapshot)))) => {
-                        if store.selections.revision() == revision {
+                        if store.session.selections.revision() == revision {
                             store.replace_proxies(snapshot);
                         }
                     }
@@ -627,7 +627,7 @@ impl AppStore {
         if !Self::is_proxy_delay_testable(&node_name) {
             return;
         }
-        let Some(backend) = self.backend.clone() else {
+        let Some(backend) = self.session.backend.clone() else {
             return;
         };
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {

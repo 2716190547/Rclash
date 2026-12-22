@@ -116,13 +116,13 @@ impl AppStore {
     }
 
     fn close_connections(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.clone() else {
+        let Some(backend) = self.session.backend.clone() else {
             return;
         };
         if id.is_none() || self.selected_connection_id == id {
             self.selected_connection_id = None;
         }
-        let epoch = (self.telemetry_epoch, self.window_epoch);
+        let epoch = (self.session.epoch, self.window_epoch);
         let close = async move {
             match id {
                 Some(id) => backend.close_connection(id).await?,
@@ -140,7 +140,7 @@ impl AppStore {
                 None => close.await,
             };
             let _ = this.update(cx, |store, cx| {
-                if epoch == (store.telemetry_epoch, store.window_epoch) && store.window_open {
+                if epoch == (store.session.epoch, store.window_epoch) && store.window_open {
                     match result {
                         Ok(snapshot) => store.apply_connection_snapshot(snapshot, cx),
                         Err(err) => store.last_error = Some(err.to_string()),

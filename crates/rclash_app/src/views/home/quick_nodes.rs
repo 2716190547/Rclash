@@ -81,7 +81,7 @@ impl QuickNodes {
         let nested = store.proxies.groups.iter().any(|g| g.name == node_name);
         let delay = store.proxies.resolve_node_delay(node_name);
         let node_testing = store.is_node_testing(&group.name, node_name)
-            || store.selections.pending(&group.name) == Some(node_name);
+            || store.session.selections.pending(&group.name) == Some(node_name);
         let node_gen = store.node_delay_gen.get(node_name).copied().unwrap_or(0);
         let node_type = store
             .proxies

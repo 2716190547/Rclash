@@ -37,13 +37,14 @@ use rclash_core::formatting::format_speed_fixed;
 use rclash_core::i18n::I18nStrings;
 use rclash_core::models::{
     ConnectionRow, ConnectionSnapshot, ConnectionSortColumn, ConnectionStatusFilter, CoreConfig,
-    CoreConfigPatch, CoreEndpoint, CoreVersion, DiscoveredEndpoint, EndpointDiscoveryState,
-    EndpointHealth, EndpointTransport, LogEntry, LogLevel, MemorySample, OverrideKind, ProfileKind,
+    CoreConfigPatch, CoreEndpoint, DiscoveredEndpoint, EndpointDiscoveryState, EndpointHealth,
+    EndpointTransport, LogEntry, LogLevel, MemorySample, OverrideKind, ProfileKind,
     ProxiesSnapshot, ProxyGroup, ProxyProvider, RoutingMode, RuleEntry, RuleProvider,
     SortDirection, TrafficSample,
 };
 use rclash_core::traits::CoreBackend;
-use rclash_core::{BackendCapabilities, CoreError};
+use rclash_core::CoreError;
+use rclash_state::{EndpointSession, HostCapabilities};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -210,18 +211,13 @@ pub(crate) struct TrafficUpdated;
 impl EventEmitter<TrafficUpdated> for AppStore {}
 
 pub struct AppStore {
-    pub backend: Option<Arc<dyn CoreBackend>>,
+    pub session: EndpointSession,
     pub discovered_endpoints: Vec<DiscoveredEndpoint>,
-    pub active_endpoint: Option<CoreEndpoint>,
-    pub capabilities: BackendCapabilities,
-    pub health: EndpointHealth,
-    pub version: Option<CoreVersion>,
     pub core_config: CoreConfig,
     pub traffic_history: TrafficHistory,
     pub latest_traffic: TrafficSample,
     pub latest_memory: MemorySample,
     pub proxies: ProxiesSnapshot,
-    pub selections: rclash_state::Selections,
     selection_error: Option<String>,
     quick_nodes: std::cell::RefCell<Option<(String, Arc<[usize]>)>>,
     proxy_list: std::cell::RefCell<Option<proxies::ProxyList>>,
@@ -338,7 +334,6 @@ pub struct AppStore {
     exit_ip_debounce: Option<Task<()>>,
     exit_ip_task: Option<AbortOnDropHandle>,
     pub service_probes: Vec<ServiceProbeEntry>,
-    pub telemetry_epoch: u64,
     window_epoch: u64,
     config_lock: Arc<tokio::sync::Mutex<()>>,
     reload_running: bool,
@@ -359,18 +354,13 @@ impl AppStore {
         let mut core_config = CoreConfig::default();
         core_config.mode = initial_routing_mode;
         Self {
-            backend: None,
+            session: EndpointSession::default(),
             discovered_endpoints: Vec::new(),
-            active_endpoint: None,
-            capabilities: BackendCapabilities::default(),
-            health: EndpointHealth::Disconnected,
-            version: None,
             core_config,
             traffic_history: TrafficHistory::default(),
             latest_traffic: TrafficSample::default(),
             latest_memory: MemorySample::default(),
             proxies: ProxiesSnapshot::default(),
-            selections: Default::default(),
             selection_error: None,
             quick_nodes: Default::default(),
             proxy_list: Default::default(),
@@ -486,7 +476,6 @@ impl AppStore {
             exit_ip_debounce: None,
             exit_ip_task: None,
             service_probes: ServiceProbeEntry::default_probes(),
-            telemetry_epoch: 0,
             window_epoch: 0,
             config_lock: Arc::default(),
             reload_running: false,
@@ -501,11 +490,9 @@ impl AppStore {
         backend: Arc<dyn CoreBackend>,
     ) -> Self {
         let mut store = Self::new(preferences, paths);
-        store.capabilities = backend.capabilities();
-        store.active_endpoint = backend.endpoint().cloned();
-        store.health = EndpointHealth::Connected;
+        store.session.connect(backend, HostCapabilities::DESKTOP);
+        store.session.health = EndpointHealth::Connected;
         store.connected_since = Some(Instant::now());
-        store.backend = Some(backend);
         store
     }
 
@@ -527,10 +514,8 @@ impl AppStore {
     }
 
     pub fn effective_tun_enabled(&self) -> bool {
-        // The previous core's snapshot can outlive a managed backend switch.
+        // A remote controller's TUN flag says nothing about the local device.
         self.tun_enabled
-            || (!self.capabilities.can_control_tun
-                && self.core_config.tun.as_ref().is_some_and(|t| t.enable))
     }
 
     pub fn tray_snapshot(&self) -> TraySnapshot {
@@ -548,7 +533,7 @@ impl AppStore {
                 )
             })
             .collect();
-        let connected = matches!(self.health, EndpointHealth::Connected);
+        let connected = matches!(self.session.health, EndpointHealth::Connected);
         let active_outbound = if connected {
             self.active_outbound().map(|resolved| {
                 let group = resolved.chain()[0];
@@ -563,16 +548,16 @@ impl AppStore {
         };
         let mixed_port = if self.core_config.mixed_port > 0 {
             self.core_config.mixed_port
-        } else if self.capabilities.is_managed {
+        } else if self.session.capabilities.is_managed {
             self.preferences.managed_mixed_port
         } else {
             0
         };
         TraySnapshot {
             routing_mode: self.core_config.mode,
-            capabilities: self.capabilities,
+            capabilities: self.session.capabilities,
             connected,
-            is_reconnecting: matches!(self.health, EndpointHealth::Reconnecting),
+            is_reconnecting: matches!(self.session.health, EndpointHealth::Reconnecting),
             sysproxy_enabled: self.sysproxy_enabled,
             tun_enabled: self.effective_tun_enabled(),
             mixed_port,
@@ -586,12 +571,12 @@ impl AppStore {
     pub fn app_menu_snapshot(&self) -> crate::app_menu::AppMenuSnapshot {
         crate::app_menu::AppMenuSnapshot {
             locale: self.preferences.effective_locale(),
-            connected: matches!(self.health, EndpointHealth::Connected),
-            is_managed: self.capabilities.is_managed,
+            connected: matches!(self.session.health, EndpointHealth::Connected),
+            is_managed: self.session.capabilities.is_managed,
             routing_mode: self.core_config.mode,
-            can_control_sysproxy: self.capabilities.can_control_sysproxy,
+            can_control_sysproxy: self.session.capabilities.can_control_sysproxy,
             sysproxy_enabled: self.sysproxy_enabled,
-            can_control_tun: self.capabilities.can_control_tun,
+            can_control_tun: self.session.capabilities.can_control_tun,
             tun_enabled: self.effective_tun_enabled(),
         }
     }
@@ -698,7 +683,9 @@ impl AppStore {
         } else {
             self.sync_streams(cx);
             self.app_memory_bytes = crate::platform::current_process_rss_bytes();
-            if self.backend.is_some() && matches!(self.health, EndpointHealth::Connected) {
+            if self.session.backend.is_some()
+                && matches!(self.session.health, EndpointHealth::Connected)
+            {
                 self.refresh_all_snapshot(cx);
                 if self.exit_ip_stale {
                     self.exit_ip_stale = false;
@@ -848,6 +835,7 @@ impl AppStore {
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
             return;
         };
+        let epoch = self.session.epoch;
         let saved_endpoints = self.preferences.endpoints.clone();
         let preferred_id = self.preferences.active_endpoint_id.clone();
         let task = bridge.spawn(async move { discover_local_endpoints(&saved_endpoints).await });
@@ -855,6 +843,11 @@ impl AppStore {
         cx.spawn(async move |this, cx| {
             if let Ok(discovered) = task.await {
                 let _ = this.update(cx, |store, cx| {
+                    if store.session.epoch != epoch
+                        || store.managed_core_status.as_deref() == Some("Starting...")
+                    {
+                        return;
+                    }
                     store.discovered_endpoints = discovered;
                     let chosen = preferred_id
                         .as_deref()
@@ -884,11 +877,11 @@ impl AppStore {
                         .find(|d| matches!(d.state, EndpointDiscoveryState::RequiresSecret))
                         .map(|d| d.endpoint.clone())
                     {
-                        store.active_endpoint = Some(auth_ep);
-                        store.health = EndpointHealth::RequiresSecret;
+                        store.session.active_endpoint = Some(auth_ep);
+                        store.session.health = EndpointHealth::RequiresSecret;
                         cx.notify();
                     } else {
-                        store.health = EndpointHealth::Disconnected;
+                        store.session.health = EndpointHealth::Disconnected;
                         cx.notify();
                     }
                 });
@@ -898,17 +891,18 @@ impl AppStore {
     }
 
     pub fn reset_runtime_telemetry(&mut self) {
-        self.telemetry_epoch = self.telemetry_epoch.wrapping_add(1);
         self.cancel_telemetry_tasks();
         self.rules_query = None;
         self.reload_running = false;
         self.reload_pending = false;
-        self.version = None;
         self.core_config = CoreConfig {
             mode: self.preferences.routing_mode,
             ..Default::default()
         };
-        self.tun_enabled = false;
+        self.tun_enabled = self
+            .managed_backend
+            .as_ref()
+            .is_some_and(|m| m.is_service_elevated());
         self.traffic_history.clear();
         self.latest_traffic = TrafficSample::default();
         self.latest_memory = MemorySample::default();
@@ -938,6 +932,13 @@ impl AppStore {
     }
 
     pub fn connect_endpoint(&mut self, endpoint: CoreEndpoint, cx: &mut Context<Self>) {
+        if self.tun_busy || self.sysproxy_busy {
+            self.last_error = Some(
+                "Wait for the local proxy change to finish before switching endpoints.".into(),
+            );
+            cx.notify();
+            return;
+        }
         if (self.managed_core_status.as_deref() == Some("Starting...")
             && !self.managed_collision_probe)
             || self.managed_stopping
@@ -965,11 +966,8 @@ impl AppStore {
                     self.managed_core_status = None;
                 }
                 self.reset_runtime_telemetry();
-                let backend: Arc<dyn CoreBackend> = Arc::new(backend);
-                self.capabilities = backend.capabilities();
-                self.active_endpoint = Some(endpoint.clone());
-                self.backend = Some(backend);
-                self.health = EndpointHealth::Reconnecting;
+                self.session
+                    .connect(Arc::new(backend), HostCapabilities::DESKTOP);
                 self.last_error = None;
                 self.preferences.active_endpoint_id = Some(endpoint.id.clone());
                 if !self
@@ -988,7 +986,9 @@ impl AppStore {
                 cx.notify();
             }
             Err(err) => {
-                self.health = EndpointHealth::Error(err.to_string());
+                if self.session.backend.is_none() {
+                    self.session.health = EndpointHealth::Error(err.to_string());
+                }
                 self.last_error = Some(err.to_string());
                 cx.notify();
             }
@@ -1022,7 +1022,7 @@ impl AppStore {
         self.notify_tray(cx);
         cx.notify();
 
-        let Some(backend) = self.backend.clone() else {
+        let Some(backend) = self.session.backend.clone() else {
             return;
         };
 
@@ -1082,8 +1082,9 @@ impl AppStore {
     }
 
     fn local_proxy_addr(&self) -> Option<String> {
-        let is_local = self.capabilities.is_managed
+        let is_local = self.session.capabilities.is_managed
             || self
+                .session
                 .active_endpoint
                 .as_ref()
                 .is_some_and(|ep| !ep.transport.is_remote());
@@ -1092,7 +1093,7 @@ impl AppStore {
         }
         let port = if self.core_config.mixed_port > 0 {
             self.core_config.mixed_port
-        } else if self.capabilities.is_managed {
+        } else if self.session.capabilities.is_managed {
             self.preferences.managed_mixed_port
         } else {
             0
@@ -1218,18 +1219,18 @@ impl AppStore {
     }
 
     pub fn toggle_allow_lan(&mut self, cx: &mut Context<Self>) {
-        if !self.capabilities.allow_runtime_config_patch {
+        if !self.session.capabilities.allow_runtime_config_patch {
             return;
         }
         let next = !self.core_config.allow_lan;
         self.core_config.allow_lan = next;
-        if self.capabilities.is_managed {
+        if self.session.capabilities.is_managed {
             self.preferences.managed_allow_lan = next;
             self.save_preferences();
         }
         cx.notify();
 
-        let Some(backend) = self.backend.clone() else {
+        let Some(backend) = self.session.backend.clone() else {
             return;
         };
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
@@ -1269,7 +1270,7 @@ impl AppStore {
     }
 
     pub(super) fn schedule_exit_ip_refresh_after_route_change(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.health, EndpointHealth::Connected) {
+        if !matches!(self.session.health, EndpointHealth::Connected) {
             return;
         }
         if !self.window_open {
@@ -1282,7 +1283,7 @@ impl AppStore {
         self.exit_ip_loading = true;
         self.exit_ip_failed = false;
         self.exit_ip_stale = false;
-        let epoch = self.telemetry_epoch;
+        let epoch = self.session.epoch;
         let gen = self.exit_ip_generation;
         cx.notify();
 
@@ -1291,7 +1292,7 @@ impl AppStore {
                 .timer(Duration::from_millis(180))
                 .await;
             let _ = this.update(cx, |store, cx| {
-                if store.telemetry_epoch != epoch || store.exit_ip_generation != gen {
+                if store.session.epoch != epoch || store.exit_ip_generation != gen {
                     return;
                 }
                 store.exit_ip_debounce = None;
@@ -1302,7 +1303,7 @@ impl AppStore {
     }
 
     pub(super) fn refresh_exit_ip_inner(&mut self, force: bool, cx: &mut Context<Self>) {
-        if !matches!(self.health, EndpointHealth::Connected) {
+        if !matches!(self.session.health, EndpointHealth::Connected) {
             return;
         }
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
@@ -1316,7 +1317,7 @@ impl AppStore {
         self.exit_ip_generation = self.exit_ip_generation.wrapping_add(1);
         self.exit_ip_loading = true;
         self.exit_ip_stale = false;
-        let epoch = self.telemetry_epoch;
+        let epoch = self.session.epoch;
         let gen = self.exit_ip_generation;
         cx.notify();
 
@@ -1353,7 +1354,7 @@ impl AppStore {
         cx.spawn(async move |this, cx| {
             if let Ok(info) = rx.recv().await {
                 let _ = this.update(cx, |store, cx| {
-                    if store.telemetry_epoch != epoch || store.exit_ip_generation != gen {
+                    if store.session.epoch != epoch || store.exit_ip_generation != gen {
                         return;
                     }
                     store.exit_ip_task = None;
@@ -1379,7 +1380,7 @@ impl AppStore {
     }
 
     fn probe_service_targets(&mut self, only_id: Option<&'static str>, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.clone() else {
+        let Some(backend) = self.session.backend.clone() else {
             return;
         };
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
@@ -1404,7 +1405,7 @@ impl AppStore {
             .active_outbound()
             .map_or("DIRECT", |resolved| resolved.leaf());
         let timeout_ms = self.preferences.delay_test_timeout_ms.clamp(1000, 8000);
-        let epoch = self.telemetry_epoch;
+        let epoch = self.session.epoch;
 
         let (tx, rx) = async_channel::unbounded::<(&'static str, ServiceProbeStatus)>();
         for (id, url) in targets {
@@ -1444,7 +1445,7 @@ impl AppStore {
         cx.spawn(async move |this, cx| {
             while let Ok((id, st)) = rx.recv().await {
                 let _ = this.update(cx, |store, cx| {
-                    if store.telemetry_epoch != epoch {
+                    if store.session.epoch != epoch {
                         return;
                     }
                     if let Some(entry) = store.service_probes.iter_mut().find(|p| p.id == id) {
@@ -1459,7 +1460,7 @@ impl AppStore {
     }
 
     pub fn toggle_system_proxy(&mut self, cx: &mut Context<Self>) {
-        if self.capabilities.can_control_sysproxy
+        if self.session.capabilities.can_control_sysproxy
             && !self.sysproxy_busy
             && !self.tun_busy
             && !self.managed_stopping
@@ -1470,7 +1471,10 @@ impl AppStore {
     }
 
     pub fn sync_system_proxy_if_enabled(&mut self, cx: &mut Context<Self>) {
-        if self.sysproxy_enabled && !self.sysproxy_busy {
+        if self.session.capabilities.can_control_sysproxy
+            && self.sysproxy_enabled
+            && !self.sysproxy_busy
+        {
             self.apply_system_proxy(true, cx);
         }
     }
@@ -1574,7 +1578,7 @@ impl AppStore {
         if self.managed_core_status.as_deref() == Some("Starting...") || self.managed_stopping {
             return;
         }
-        if !self.capabilities.can_control_tun
+        if !self.session.capabilities.can_control_tun
             || self.tun_busy
             || self.sysproxy_busy
             || self.service_busy
@@ -1923,13 +1927,11 @@ impl AppStore {
                         track,
                         service_reachable,
                     } => {
-                        let ep = managed.endpoint().cloned();
-                        let backend: Arc<dyn CoreBackend> = managed.clone();
-                        store.capabilities = backend.capabilities();
-                        store.active_endpoint = ep;
+                        store
+                            .session
+                            .connect(managed.clone(), HostCapabilities::DESKTOP);
                         store.managed_backend = Some(managed.clone());
-                        store.backend = Some(backend);
-                        store.health = EndpointHealth::Connected;
+                        store.session.health = EndpointHealth::Connected;
                         store.tun_enabled = tun_enabled;
                         store.preferences.tun_enabled = tun_enabled;
                         store.tun_track = track;
@@ -1980,12 +1982,9 @@ impl AppStore {
                         store.preferences.tun_enabled = store.tun_enabled;
                         store.last_error = Some(error);
                         if let Some(m) = managed {
-                            let ep = m.endpoint().cloned();
-                            let backend: Arc<dyn CoreBackend> = m.clone();
-                            store.active_endpoint = ep;
+                            store.session.connect(m.clone(), HostCapabilities::DESKTOP);
                             store.managed_backend = Some(m.clone());
-                            store.backend = Some(backend);
-                            store.health = EndpointHealth::Connected;
+                            store.session.health = EndpointHealth::Connected;
                             if !m.is_service_elevated() {
                                 store.attach_managed_exit_watcher(&m, cx);
                             }
@@ -1993,8 +1992,7 @@ impl AppStore {
                             store.sync_streams(cx);
                         } else {
                             store.managed_backend = None;
-                            store.backend = None;
-                            store.health = EndpointHealth::Disconnected;
+                            store.reset_runtime_telemetry();
                         }
                     }
                 }
@@ -2166,7 +2164,7 @@ impl AppStore {
                                 store.last_error = None;
                                 if enable_tun_after
                                     && !store.tun_enabled
-                                    && store.capabilities.can_control_tun
+                                    && store.session.capabilities.can_control_tun
                                 {
                                     store.toggle_tun(cx);
                                 }
@@ -2868,7 +2866,11 @@ mod tests {
         cx.update(|cx| {
             let store = store.read(cx);
             assert_eq!(
-                store.active_endpoint.as_ref().map(|ep| ep.id.as_str()),
+                store
+                    .session
+                    .active_endpoint
+                    .as_ref()
+                    .map(|ep| ep.id.as_str()),
                 Some("external")
             );
             assert!(store.collision_report.is_none());

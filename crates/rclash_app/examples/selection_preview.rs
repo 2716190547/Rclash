@@ -18,7 +18,6 @@ use rclash_core::{
     config::{AppPaths, Preferences},
     i18n::ZH_CN,
     models::CoreEndpoint,
-    traits::CoreBackend,
 };
 use std::sync::Arc;
 
@@ -32,29 +31,29 @@ struct Preview {
 impl Preview {
     fn connect(&mut self, index: usize, cx: &mut Context<Self>) {
         let endpoint = self.endpoints[index].clone();
-        let backend = Arc::new(ExternalCoreBackend::new(endpoint.clone()).unwrap());
+        let backend = Arc::new(ExternalCoreBackend::new(endpoint).unwrap());
         self.active = index;
-        let epoch = self.store.update(cx, |s, _| {
+        let request = self.store.update(cx, |s, _| {
             s.reset_runtime_telemetry();
-            s.active_endpoint = Some(endpoint);
-            s.capabilities = backend.capabilities();
-            s.backend = Some(backend.clone());
+            s.session
+                .connect(backend, rclash_state::HostCapabilities::default());
             s.last_error = None;
-            s.telemetry_epoch
+            s.session.snapshot().unwrap()
         });
-        let task = cx
-            .global::<TokioBridge>()
-            .spawn(async move { backend.get_proxies().await });
+        let task = cx.global::<TokioBridge>().spawn(request);
         let store = self.store.clone();
         cx.spawn(async move |_, cx| {
             let result = task.await.unwrap();
             store.update(cx, |s, cx| {
-                if epoch != s.telemetry_epoch {
+                let Some(update) = s.session.restore(result) else {
                     return;
+                };
+                s.last_error = update.error;
+                if let Some(config) = update.config {
+                    s.core_config = config;
                 }
-                match result {
-                    Ok(snapshot) => s.proxies = snapshot,
-                    Err(err) => s.last_error = Some(err.to_string()),
+                if let Some(proxies) = update.proxies {
+                    s.proxies = proxies;
                 }
                 cx.notify();
             });

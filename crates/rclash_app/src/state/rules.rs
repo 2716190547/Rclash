@@ -46,7 +46,7 @@ impl AppStore {
     }
 
     pub fn refresh_rules_and_providers(&mut self, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.as_ref() else {
+        let Some(backend) = self.session.backend.as_ref() else {
             return;
         };
         if !self.window_open
@@ -68,9 +68,10 @@ impl AppStore {
         let task = cx.spawn(async move |this, cx| {
             let result = request.join().await;
             let _ = this.update(cx, |store, cx| {
-                let Some(pending) =
-                    SnapshotRefresh::finish(&mut store.rules_refresh, store.backend.as_ref())
-                else {
+                let Some(pending) = SnapshotRefresh::finish(
+                    &mut store.rules_refresh,
+                    store.session.backend.as_ref(),
+                ) else {
                     return;
                 };
                 if let Ok((rules, providers)) = result {

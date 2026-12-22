@@ -102,6 +102,7 @@ pub fn render_settings(
     let reduce_motion = store.preferences.reduce_motion;
     let wide_settings = layout.width >= 720.0;
     let core_ver_label = store
+        .session
         .version
         .as_ref()
         .map(|v| v.version.clone())
@@ -478,13 +479,14 @@ fn delay_test_section(p: &SettingsPage) -> impl IntoElement {
     let delay_timeout_in = inputs.delay_timeout.clone();
     let store_delay = store_entity.clone();
     let store_manage_ep = store_entity.clone();
-    let can_patch_runtime = store.capabilities.allow_runtime_config_patch;
+    let can_patch_runtime = store.session.capabilities.allow_runtime_config_patch;
     let allow_lan = store.core_config.allow_lan;
     let lan_ip_text = store.lan_ip.clone().unwrap_or_else(|| "—".to_string());
     let lan_copied = store.lan_ip_copied;
     let store_lan_copy = store_entity.clone();
     let store_lan_toggle = store_entity.clone();
     let ep_label = store
+        .session
         .active_endpoint
         .as_ref()
         .map(|e| format!("{} ({})", e.short_label(), e.transport.transport_badge()))
@@ -735,7 +737,7 @@ fn managed_core_section(p: &SettingsPage) -> impl IntoElement {
     let custom_core_in = inputs.custom_core_path.clone();
     let managed_port_in = inputs.managed_port.clone();
     let sysproxy_bypass_in = inputs.sysproxy_bypass.clone();
-    let is_managed_running = store.capabilities.is_managed;
+    let is_managed_running = store.session.capabilities.is_managed;
     let is_managed_stopping = store.managed_stopping;
     let is_managed_starting = store.managed_core_status.as_deref() == Some("Starting...");
     let core_download_busy = store.core_download_busy;

@@ -100,7 +100,7 @@ impl AppStore {
                                     && store.tun_enabled == tun
                                     && store.sysproxy_enabled == proxy
                                     && !store.sysproxy_busy
-                                    && matches!(store.health, EndpointHealth::Connected)))
+                                    && matches!(store.session.health, EndpointHealth::Connected)))
                         {
                             updater::log_event(
                                 "resume",
@@ -114,7 +114,7 @@ impl AppStore {
                             return true;
                         }
                         let timed_out = start.elapsed() > updater::RECOVERY_TIMEOUT;
-                        let health_err = match &store.health {
+                        let health_err = match &store.session.health {
                             EndpointHealth::Error(err) => Some(err.as_str()),
                             _ => None,
                         };
@@ -127,7 +127,7 @@ impl AppStore {
                                     store.tun_enabled,
                                     store.sysproxy_enabled,
                                     store.sysproxy_busy,
-                                    store.health
+                                    store.session.health
                                 ),
                             );
                             if rollback {
@@ -354,7 +354,7 @@ impl AppStore {
         };
         cx.notify();
         let prefs = self.preferences.clone();
-        let epoch = self.telemetry_epoch;
+        let epoch = self.session.epoch;
         let managed = self.managed_backend.clone();
         let core = self.resolved_core_binary();
         let bridge = cx.global::<TokioBridge>().clone();
@@ -399,7 +399,7 @@ impl AppStore {
                     Ok(Err(err)) => return s.update_error(err, cx),
                     Err(err) => return s.update_error(err, cx),
                 };
-                if !s.can_restart() || s.telemetry_epoch != epoch || s.preferences != prefs {
+                if !s.can_restart() || s.session.epoch != epoch || s.preferences != prefs {
                     return s.update_error("Settings changed during update", cx);
                 }
                 if let Err(err) = prefs.save_atomic(&s.paths.preferences_file()) {

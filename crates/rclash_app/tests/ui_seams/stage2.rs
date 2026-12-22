@@ -376,13 +376,16 @@ async fn snapshot_refresh_coalesces_bursts_and_drops_pending_work_on_reset(
     let replacement = Arc::new(replacement);
     cx.update(|cx| {
         store.update(cx, |s, cx| {
-            assert_eq!(s.version.as_ref().unwrap().version, "Fake Mihomo");
+            assert_eq!(s.session.version.as_ref().unwrap().version, "Fake Mihomo");
             s.refresh_all_snapshot(cx);
             s.refresh_all_snapshot(cx);
             s.reset_runtime_telemetry();
             assert!(!s.refreshing_snapshot());
-            assert!(s.version.is_none());
-            s.backend = Some(replacement.clone());
+            assert!(s.session.version.is_none());
+            s.session.connect(
+                replacement.clone(),
+                rclash_state::HostCapabilities::default(),
+            );
             s.exit_ip_loading = true;
             s.refresh_all_snapshot(cx);
         });
@@ -391,7 +394,7 @@ async fn snapshot_refresh_coalesces_bursts_and_drops_pending_work_on_reset(
     assert_eq!(replacement.version_requests.load(Ordering::Relaxed), 1);
     cx.update(|cx| {
         assert_eq!(
-            store.read(cx).version.as_ref().unwrap().version,
+            store.read(cx).session.version.as_ref().unwrap().version,
             "Replacement"
         )
     });
@@ -469,7 +472,7 @@ fn shell_store_navigation_and_window_close_stream_suspension(cx: &mut TestAppCon
         assert!(store_entity.read(cx).command_palette_open);
         assert_eq!(store_entity.read(cx).proxies.groups[0].now, "Tokyo-01");
         assert_eq!(
-            store_entity.read(cx).selections.pending("Proxy"),
+            store_entity.read(cx).session.selections.pending("Proxy"),
             Some("US-West-01")
         );
     });

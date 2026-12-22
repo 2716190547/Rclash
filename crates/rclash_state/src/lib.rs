@@ -1,4 +1,7 @@
-//! Proxy selection shared by the desktop and Rune clients.
+//! State shared by the desktop and Rune clients.
+mod session;
+pub use session::{EndpointSession, HostCapabilities, RestoredSnapshot, Snapshot};
+
 use rclash_core::buffers::redact_secrets;
 use rclash_core::config::Preferences;
 use rclash_core::models::{ProxiesSnapshot, RoutingMode};

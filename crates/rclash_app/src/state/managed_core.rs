@@ -244,6 +244,9 @@ impl AppStore {
     }
 
     pub fn reload_managed_core_config(&mut self, cx: &mut Context<Self>) {
+        if !self.session.capabilities.can_manage_profiles {
+            return;
+        }
         if self.managed_core_status.as_deref() == Some("Starting...") || self.managed_stopping {
             return;
         }
@@ -284,7 +287,7 @@ impl AppStore {
             return;
         }
         self.reload_running = true;
-        let epoch = self.telemetry_epoch;
+        let epoch = self.session.epoch;
         let window_epoch = self.window_epoch;
         let (tx, rx) = async_channel::bounded::<Result<PipelineOutcome, CoreError>>(1);
         let config_lock = self.config_lock.clone();
@@ -318,7 +321,7 @@ impl AppStore {
         cx.spawn(async move |this, cx| {
             let res = rx.recv().await;
             let _ = this.update(cx, |store, cx| {
-                if store.telemetry_epoch != epoch {
+                if store.session.epoch != epoch {
                     return;
                 }
                 store.reload_running = false;
@@ -362,7 +365,7 @@ impl AppStore {
             return;
         };
         let managed_clone = managed.clone();
-        let epoch = self.telemetry_epoch;
+        let watched = Arc::downgrade(managed);
         let (tx, rx) = async_channel::bounded::<String>(1);
 
         let handle = bridge.spawn_cancellable(async move {
@@ -384,16 +387,21 @@ impl AppStore {
         cx.spawn(async move |this, cx| {
             if let Ok(msg) = rx.recv().await {
                 let _ = this.update(cx, |store, cx| {
-                    if store.telemetry_epoch != epoch {
+                    // The user may be viewing another endpoint while the local core runs.
+                    if !store
+                        .managed_backend
+                        .as_ref()
+                        .is_some_and(|m| watched.ptr_eq(&Arc::downgrade(m)))
+                    {
                         return;
                     }
-                    store.cancel_telemetry_tasks();
                     store.managed_exit_watcher = None;
                     store.managed_backend = None;
-                    store.backend = None;
-                    store.active_endpoint = None;
                     store.managed_core_status = None;
-                    store.health = EndpointHealth::Error(msg.clone());
+                    if store.session.capabilities.is_managed {
+                        store.reset_runtime_telemetry();
+                        store.session.health = EndpointHealth::Error(msg.clone());
+                    }
                     store.last_error = Some(msg);
                     store.notify_tray(cx);
                     cx.notify();
@@ -557,7 +565,7 @@ impl AppStore {
         let previous_port = self.preferences.managed_mixed_port;
 
         self.managed_core_status = Some("Starting...".into());
-        self.health = EndpointHealth::Reconnecting;
+        self.session.health = EndpointHealth::Reconnecting;
         self.last_error = None;
         self.managed_start_generation = self.managed_start_generation.wrapping_add(1);
         let start_gen = self.managed_start_generation;
@@ -768,7 +776,7 @@ impl AppStore {
                                         .as_ref()
                                         .is_some_and(|m| Arc::ptr_eq(m, &previous))
                                     {
-                                        store.health = EndpointHealth::Connected;
+                                        store.session.health = EndpointHealth::Connected;
                                         store.managed_core_status = Some("Running".into());
                                     } else {
                                         store.attach_running_managed_backend(previous, cx);
@@ -776,12 +784,9 @@ impl AppStore {
                                 } else {
                                     store.managed_exit_watcher = None;
                                     if store.managed_backend.take().is_some() {
-                                        store.cancel_telemetry_tasks();
-                                        store.backend = None;
-                                        store.active_endpoint = None;
-                                        store.capabilities = BackendCapabilities::default();
+                                        store.reset_runtime_telemetry();
                                     }
-                                    store.health = EndpointHealth::Error(err.to_string());
+                                    store.session.health = EndpointHealth::Error(err.to_string());
                                     store.managed_core_status = None;
                                 }
                                 store.last_error = Some(err.to_string());
@@ -813,11 +818,10 @@ impl AppStore {
     ) {
         self.managed_exit_watcher = None;
         self.reset_runtime_telemetry();
-        self.capabilities = managed.capabilities();
-        self.active_endpoint = managed.endpoint().cloned();
+        self.session
+            .connect(managed.clone(), HostCapabilities::DESKTOP);
         self.managed_backend = Some(managed.clone());
-        self.backend = Some(managed.clone());
-        self.health = EndpointHealth::Connected;
+        self.session.health = EndpointHealth::Connected;
         self.connected_since = Some(Instant::now());
         self.tun_enabled = managed.is_service_elevated();
         self.preferences.tun_enabled = self.tun_enabled;
@@ -868,10 +872,7 @@ impl AppStore {
                 .detach();
             }
         }
-        self.backend = None;
-        self.active_endpoint = None;
-        self.capabilities = BackendCapabilities::default();
-        self.health = EndpointHealth::Disconnected;
+        self.tun_enabled = false;
         self.preferences.managed_mode_enabled = false;
         if !waiting_stop {
             self.managed_core_status = None;
@@ -933,15 +934,13 @@ impl AppStore {
             }
             self.managed_stopping = false;
         }
-        self.backend = None;
         self.save_preferences();
     }
 
     pub fn disconnect_external_endpoint(&mut self, cx: &mut Context<Self>) {
-        self.backend = None;
-        self.active_endpoint = None;
-        self.capabilities = BackendCapabilities::default();
-        self.health = EndpointHealth::Disconnected;
+        if self.session.capabilities.is_managed {
+            return;
+        }
         self.reset_runtime_telemetry();
         self.notify_tray(cx);
         cx.notify();
@@ -953,8 +952,8 @@ impl AppStore {
         }
         if self.managed_core_status.as_deref() == Some("Starting...") {
             self.stop_managed_core(cx);
-        } else if matches!(self.health, EndpointHealth::Connected) {
-            if self.capabilities.is_managed {
+        } else if matches!(self.session.health, EndpointHealth::Connected) {
+            if self.session.capabilities.is_managed {
                 self.stop_managed_core(cx);
             } else {
                 self.disconnect_external_endpoint(cx);

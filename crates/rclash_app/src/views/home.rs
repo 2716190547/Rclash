@@ -45,7 +45,7 @@ pub fn render_home(
     let region = store
         .exit_ip
         .as_ref()
-        .filter(|_| matches!(store.health, EndpointHealth::Connected))
+        .filter(|_| matches!(store.session.health, EndpointHealth::Connected))
         .map(|ip| ip.country_code.trim())
         .filter(|cc| !cc.is_empty() && *cc != "--")
         .map(str::to_ascii_uppercase);
@@ -82,13 +82,13 @@ pub fn render_home(
     let store = store_entity.read(cx);
     let reduce_motion = store.preferences.reduce_motion || cx.reduce_motion();
     let zoom = store.preferences.clamped_zoom();
-    let caps = store.capabilities;
+    let caps = store.session.capabilities;
     let sysproxy_busy = store.sysproxy_busy;
     let tun_busy = store.tun_busy;
-    let is_connected = matches!(store.health, EndpointHealth::Connected);
+    let is_connected = matches!(store.session.health, EndpointHealth::Connected);
     let is_stopping = store.managed_stopping;
     let is_starting = store.managed_core_status.as_deref() == Some("Starting...")
-        || matches!(store.health, EndpointHealth::Reconnecting);
+        || matches!(store.session.health, EndpointHealth::Reconnecting);
     let has_profiles = !store.profile_index.profiles.is_empty();
     let tooltip_colors = theme.tooltip_colors();
     let download_color = ThemeColors::readable_on(theme.chart_download, [theme.card_bg()]);
@@ -244,7 +244,7 @@ pub fn render_home(
         theme.is_dark,
         zoom.to_bits(),
         store.preferences.effective_locale(),
-        store.telemetry_epoch,
+        store.session.epoch,
     ));
     let traffic_chart = window.use_keyed_state(("home-chart", chart_key), cx, |_, cx| {
         cx.subscribe(
@@ -574,6 +574,7 @@ fn hero_status(
     let exit_ip_tip = i18n.home_exit_ip_refresh_tip;
     let store_ip = store_entity.clone();
     let endpoint_name = store
+        .session
         .active_endpoint
         .as_ref()
         .map(|e| e.short_label())
@@ -631,7 +632,7 @@ fn hero_status(
                 if is_connected {
                     el.child(motion::fade_in_value(
                         note_el,
-                        format!("home-delay-{}-{note}", store.telemetry_epoch),
+                        format!("home-delay-{}-{note}", store.session.epoch),
                         reduce_motion,
                     ))
                 } else {
@@ -646,11 +647,12 @@ fn hero_status(
             store.preferences.core_engine.display_name()
         )
     };
-    let idle_profile = if matches!(store.health, EndpointHealth::Disconnected) && !is_starting {
-        store.profile_index.active_profile_or_first()
-    } else {
-        None
-    };
+    let idle_profile =
+        if matches!(store.session.health, EndpointHealth::Disconnected) && !is_starting {
+            store.profile_index.active_profile_or_first()
+        } else {
+            None
+        };
     let mut compact_exit = None;
     let status_info = if is_connected {
         // The controller label and selected group are not the observed exit address.
@@ -738,10 +740,7 @@ fn hero_status(
         let ip = motion::animated(
             ip_row.relative(),
             reduce_motion,
-            format!(
-                "home-ip-{}-{}",
-                store.telemetry_epoch, store.exit_ip_revision
-            ),
+            format!("home-ip-{}-{}", store.session.epoch, store.exit_ip_revision),
             220,
             |el, d| el.opacity(0.18 + 0.82 * d).top(px(4.0 * (1.0 - d))),
         );
@@ -777,7 +776,7 @@ fn hero_status(
             reduce_motion,
             format!(
                 "home-org-{}-{}",
-                store.telemetry_epoch, store.exit_ip_revision
+                store.session.epoch, store.exit_ip_revision
             ),
             240,
             |el, d| el.opacity(0.18 + 0.82 * d).top(px(3.0 * (1.0 - d))),
@@ -877,7 +876,7 @@ fn hero_status(
             )
             .into_any_element()
     } else {
-        let (title, hint, hint_color) = match &store.health {
+        let (title, hint, hint_color) = match &store.session.health {
             EndpointHealth::Disconnected => (
                 i18n.status_disconnected,
                 i18n.home_no_endpoint.to_string(),
@@ -959,7 +958,7 @@ fn quick_nodes_panel(
         reduce_motion,
         zoom.to_bits(),
         store.preferences.effective_locale(),
-        store.telemetry_epoch,
+        store.session.epoch,
     ));
     let all_proxies = i18n.home_all_proxies;
     let group_store = store_entity.clone();
@@ -1161,7 +1160,7 @@ fn hero_controls(
         quiet_text,
         ..
     } = *h;
-    let caps = store.capabilities;
+    let caps = store.session.capabilities;
     let mode = store.core_config.mode;
     let tun_enabled = store.effective_tun_enabled();
     let sysproxy_enabled = store.sysproxy_enabled;
@@ -1313,13 +1312,22 @@ fn hero_controls(
                 let t = tip.clone();
                 cx.new(|_| TooltipView::new(t, tooltip_colors)).into()
             });
-        let pills = if tun_enabled {
-            container
-                .child(pill(quiet_bg, quiet_text, i18n.home_managed_externally))
-                .child(pill(theme.control_selection_bg(), selection_text, "TUN"))
-        } else {
-            container.child(pill(quiet_bg, quiet_text, i18n.home_external_managed))
-        };
+        let pills = container
+            .child(pill(quiet_bg, quiet_text, i18n.home_external_managed))
+            .when(tun_enabled, |el| {
+                el.child(pill(
+                    theme.control_selection_bg(),
+                    selection_text,
+                    i18n.home_tun,
+                ))
+            })
+            .when(sysproxy_enabled, |el| {
+                el.child(pill(
+                    theme.control_selection_bg(),
+                    selection_text,
+                    i18n.home_system_proxy,
+                ))
+            });
         let action_btn = if has_profiles {
             render_secondary_button(
                 "home-switch-to-managed",

@@ -66,7 +66,7 @@ impl SnapshotRefresh {
 
 impl AppStore {
     pub(super) fn cancel_telemetry_tasks(&mut self) {
-        self.selections.reset();
+        self.session.disconnect();
         self.selection_error = None;
         self.active_streams.clear();
         self.snapshot_refresh = None;
@@ -95,7 +95,7 @@ impl AppStore {
         if kind.tasks(self).contains_key(&name) {
             return;
         }
-        let Some(backend) = self.backend.clone() else {
+        let Some(backend) = self.session.backend.clone() else {
             return;
         };
         let Some(bridge) = cx.try_global::<TokioBridge>() else {
@@ -132,7 +132,7 @@ impl AppStore {
     }
 
     pub fn refresh_all_snapshot(&mut self, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.as_ref() else {
+        let Some(backend) = self.session.backend.as_ref() else {
             return;
         };
         if self
@@ -146,60 +146,41 @@ impl AppStore {
             return;
         };
 
-        let epoch = self.telemetry_epoch;
-        let revision = self.selections.revision();
-        let source = backend.clone();
-        let request = bridge.spawn_cancellable(async move {
-            tokio::join!(
-                source.get_version(),
-                source.get_configs(),
-                source.get_proxies(),
-                source.get_proxy_providers(),
-            )
-        });
+        let epoch = self.session.epoch;
+        let Some(snapshot) = self.session.snapshot() else {
+            return;
+        };
+        let request = bridge.spawn_cancellable(snapshot);
         let task = cx.spawn(async move |this, cx| {
             let result = request.join().await;
             let _ = this.update(cx, |store, cx| {
-                if store.telemetry_epoch != epoch {
+                if store.session.epoch != epoch {
                     return;
                 }
-                let Some(mut pending) =
-                    SnapshotRefresh::finish(&mut store.snapshot_refresh, store.backend.as_ref())
-                else {
+                let Some(mut pending) = SnapshotRefresh::finish(
+                    &mut store.snapshot_refresh,
+                    store.session.backend.as_ref(),
+                ) else {
                     return;
                 };
                 cx.notify();
-                if let Ok((ver, cfg, proxies, providers)) = result {
-                    // A PUT completed while the snapshot was in flight. Fetch the new
-                    // topology without letting this response undo the confirmed choice.
-                    let stale = store.selections.revision() != revision;
-                    pending |= stale && proxies.is_ok();
-                    match ver {
-                        Ok(v) => {
-                            store.version = Some(v);
-                            if !matches!(store.health, EndpointHealth::Connected) {
-                                store.last_error = None;
-                            }
-                            store.health = EndpointHealth::Connected;
-                            // A successful refresh can recover streams that exhausted their retries.
-                            if !pending {
-                                store.sync_streams(cx);
-                            }
-                        }
-                        Err(CoreError::Unauthorized) => {
-                            store.health = EndpointHealth::RequiresSecret;
-                            store.last_error = Some("401 Unauthorized".into());
-                        }
-                        Err(err) => {
-                            store.health = EndpointHealth::Error(err.to_string());
-                            store.last_error = Some(err.to_string());
-                        }
+                let recovering = !matches!(store.session.health, EndpointHealth::Connected);
+                if let Some(update) = result
+                    .ok()
+                    .and_then(|snapshot| store.session.restore(snapshot))
+                {
+                    pending |= update.retry;
+                    if recovering || update.error.is_some() {
+                        store.last_error = update.error;
                     }
-                    if let Ok(c) = cfg {
+                    if !pending && matches!(store.session.health, EndpointHealth::Connected) {
+                        store.sync_streams(cx);
+                    }
+                    if let Some(c) = update.config {
                         store.core_config = c;
                         store.check_and_log_proxy_env_conflicts(false, cx);
                     }
-                    if let Some(p) = proxies.ok().filter(|_| !stale) {
+                    if let Some(p) = update.proxies {
                         store.replace_proxies(p);
                         cx.emit(ProxyNodesUpdated);
                         if store.selected_proxy_group.as_ref().is_none_or(|sel| {
@@ -213,7 +194,7 @@ impl AppStore {
                                 store.ordered_proxy_groups().first().map(|g| g.name.clone());
                         }
                     }
-                    if let Ok(prov) = providers {
+                    if let Some(prov) = update.providers {
                         store.proxy_providers = prov;
                     }
                     let should_probe = store.proxies.groups.iter().any(|g| !g.hidden)
@@ -254,7 +235,7 @@ impl AppStore {
                 }
         });
 
-        let Some(backend) = self.backend.clone() else {
+        let Some(backend) = self.session.backend.clone() else {
             return;
         };
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
@@ -346,9 +327,9 @@ impl AppStore {
         self.peak_down_bps = self.peak_down_bps.max(sample.down);
         self.connected_since.get_or_insert_with(Instant::now);
         self.traffic_history.push(sample);
-        let reconnected = !matches!(self.health, EndpointHealth::Connected);
+        let reconnected = !matches!(self.session.health, EndpointHealth::Connected);
         if reconnected {
-            self.health = EndpointHealth::Connected;
+            self.session.health = EndpointHealth::Connected;
             self.notify_tray(cx);
         } else if cfg!(target_os = "macos") && self.preferences.macos_menubar_speed {
             self.notify_speed(cx);

@@ -105,7 +105,7 @@ impl AppStore {
                             store.open_editor_target(EditorTarget::Profile(id.clone()), cx);
                         }
                         if store.profile_index.active_profile_id.as_ref() == Some(&id)
-                            && store.capabilities.is_managed
+                            && store.session.capabilities.is_managed
                         {
                             store.reload_managed_core_config(cx);
                         }

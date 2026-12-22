@@ -2,7 +2,7 @@ use super::Client;
 use rclash_core::{
     formatting::format_delay,
     i18n::ZH_CN,
-    models::ProxyGroup,
+    models::{EndpointHealth, ProxyGroup},
     theme::{NetworkSemanticColors, PaletteSpec, RgbColor},
 };
 use rune::{col, el, row, text, Color, Cx, El, Pixels, ScrollSpec, TextStyle};
@@ -119,7 +119,7 @@ impl Page<'_> {
         let p = self.palette;
         let node = snapshot.nodes.get(name);
         let selected = group.now == name;
-        let pending = self.client.selections.pending(&group.name) == Some(name);
+        let pending = self.client.session.selections.pending(&group.name) == Some(name);
         let delay = snapshot.resolve_node_delay(name);
         let (value, ink) = if pending {
             ("切换中…".to_owned(), self.colors.route_proxy)
@@ -222,7 +222,9 @@ impl Page<'_> {
             });
         let Some(snapshot) = &self.client.snapshot else {
             return list.center().child(
-                text(if self.client.error.is_some() {
+                text(if self.client.session.backend.is_none() {
+                    ZH_CN.home_action_connect
+                } else if self.client.error.is_some() {
                     "点击端点重试"
                 } else {
                     ZH_CN.home_action_connecting
@@ -291,10 +293,17 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     } else {
         tk::CONTENT_PAD
     };
+    let health = match client.session.health {
+        EndpointHealth::Connected => ZH_CN.status_connected,
+        EndpointHealth::Disconnected => ZH_CN.status_disconnected,
+        EndpointHealth::Reconnecting => ZH_CN.status_reconnecting,
+        EndpointHealth::RequiresSecret => ZH_CN.status_requires_secret,
+        EndpointHealth::Error(_) => ZH_CN.status_error,
+    };
     let status = if let Some(error) = &client.error {
         text(error.clone()).color(color(colors.health_error))
     } else {
-        text("模拟端点，未接管系统流量").color(color(palette.text_muted))
+        text(format!("端点{health} · 本机未接管")).color(color(palette.text_muted))
     };
     col()
         .w_full()
@@ -305,5 +314,36 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         .fill(color(palette.bg))
         .child(page.header())
         .child(page.body(width - pad * 2.))
-        .child(status.font(TextStyle::new(tk::TEXT_BODY, 400.)))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(tk::GAP_INLINE)
+                .child(status.shrink().font(TextStyle::new(tk::TEXT_BODY, 400.)))
+                .child(el().grow(1.))
+                .child(
+                    row()
+                        .key("toggle-endpoint")
+                        .role("button")
+                        .focusable(true)
+                        .h(tk::CONTROL_H)
+                        .center()
+                        .px(tk::CONTROL_PX)
+                        .on_press(|s: &mut Client| {
+                            if s.session.backend.is_some() {
+                                s.disconnect();
+                            } else {
+                                s.connect(s.active);
+                            }
+                        })
+                        .child(
+                            text(if client.session.backend.is_some() {
+                                ZH_CN.home_action_disconnect
+                            } else {
+                                ZH_CN.home_action_connect
+                            })
+                            .color(color(colors.route_proxy)),
+                        ),
+                ),
+        )
 }

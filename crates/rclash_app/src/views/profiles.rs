@@ -247,7 +247,7 @@ pub fn render_profiles(
             ))
             .child(render_import_actions(store_entity, true, theme, i18n, cx))
             .when(
-                !store.capabilities.is_managed && !store.profile_index.profiles.is_empty(),
+                !store.session.capabilities.is_managed && !store.profile_index.profiles.is_empty(),
                 |row| {
                     row.child(action_btn(
                         "managed-tab-start-core-btn",
@@ -1196,7 +1196,7 @@ fn render_endpoints_tab(
 ) -> AnyElement {
     let store = store_entity.read(cx);
     let reduce_motion = store.preferences.reduce_motion;
-    let active_id = store.active_endpoint.as_ref().map(|e| e.id.clone());
+    let active_id = store.session.active_endpoint.as_ref().map(|e| e.id.clone());
     let layout_w = layout.width;
 
     let mut all_endpoints: Vec<(CoreEndpoint, &'static str)> = store
@@ -1227,8 +1227,8 @@ fn render_endpoints_tab(
     let sec_in = inputs.endpoint_secret.clone();
     let store_add = store_entity.clone();
 
-    let secret_prompt_card = if store.health == EndpointHealth::RequiresSecret {
-        let active_ep = store.active_endpoint.clone();
+    let secret_prompt_card = if store.session.health == EndpointHealth::RequiresSecret {
+        let active_ep = store.session.active_endpoint.clone();
         Some(
             layout
                 .card(theme)

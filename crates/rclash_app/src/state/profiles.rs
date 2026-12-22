@@ -39,7 +39,7 @@ impl AppStore {
         }
         self.selected_profile_id = Some(id.clone());
         self.open_editor_target(EditorTarget::Profile(id), cx);
-        if self.capabilities.is_managed && self.managed_backend.is_some() {
+        if self.session.capabilities.is_managed && self.managed_backend.is_some() {
             self.reload_managed_core_config(cx);
         }
     }
@@ -238,7 +238,8 @@ impl AppStore {
         let affects_active = global
             || self.selected_profile_id.as_deref()
                 == self.profile_index.active_profile_id.as_deref();
-        if affects_active && self.capabilities.is_managed && self.managed_backend.is_some() {
+        if affects_active && self.session.capabilities.is_managed && self.managed_backend.is_some()
+        {
             self.reload_managed_core_config(cx);
         }
     }
@@ -338,7 +339,10 @@ impl AppStore {
                     profile_id: pid, ..
                 } => self.profile_index.active_profile_id.as_deref() == Some(pid.as_str()),
             };
-            if affects_active && self.capabilities.is_managed && self.managed_backend.is_some() {
+            if affects_active
+                && self.session.capabilities.is_managed
+                && self.managed_backend.is_some()
+            {
                 self.reload_managed_core_config(cx);
             }
         }
@@ -377,7 +381,11 @@ impl AppStore {
             allow_lan: self.core_config.allow_lan,
             ipv6: self.core_config.ipv6,
             log_level: self.core_config.log_level,
-            tun_enable: self.capabilities.is_managed.then_some(self.tun_enabled),
+            tun_enable: self
+                .session
+                .capabilities
+                .is_managed
+                .then_some(self.tun_enabled),
             ..Default::default()
         }
         .with_controller(
@@ -387,7 +395,7 @@ impl AppStore {
                 .and_then(|m| m.endpoint()),
         );
 
-        let epoch = (self.telemetry_epoch, self.window_epoch);
+        let epoch = (self.session.epoch, self.window_epoch);
         let config_lock = self.config_lock.clone();
         let task = bridge.spawn(async move {
             let guard = config_lock.lock().await;
@@ -416,7 +424,7 @@ impl AppStore {
             if let Ok((profile, outcome, diff)) = task.await {
                 let _ = this.update(cx, |store, cx| {
                     if !store.window_open
-                        || epoch != (store.telemetry_epoch, store.window_epoch)
+                        || epoch != (store.session.epoch, store.window_epoch)
                         || !store.profile_index.profiles.contains(&profile)
                     {
                         return;

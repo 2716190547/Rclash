@@ -1,6 +1,9 @@
 use rclash_core::config::Preferences;
-use rclash_core::{models::ProxiesSnapshot, traits::CoreBackend};
-use rclash_state::{Selection, Selections};
+use rclash_core::{
+    models::{CoreConfig, ProxiesSnapshot},
+    traits::CoreBackend,
+};
+use rclash_state::{EndpointSession, HostCapabilities, Selection};
 use rune::{App, AppHandle, AppSpec};
 use std::{path::PathBuf, sync::Arc};
 use tokio::{runtime::Handle, task::JoinSet};
@@ -13,36 +16,44 @@ struct Client {
     tasks: JoinSet<()>,
     endpoints: Vec<Arc<dyn CoreBackend>>,
     active: usize,
-    generation: u64,
+    session: EndpointSession,
+    config: CoreConfig,
     snapshot: Option<ProxiesSnapshot>,
     error: Option<String>,
-    selections: Selections,
     preferences: Preferences,
     preferences_path: PathBuf,
 }
 
 impl Client {
-    fn connect(&mut self, index: usize) {
+    fn disconnect(&mut self) {
         self.tasks.abort_all();
         while self.tasks.try_join_next().is_some() {}
-        self.selections.reset();
-        self.active = index;
-        self.generation = self.generation.wrapping_add(1);
+        self.session.disconnect();
         self.snapshot = None;
+        self.config = CoreConfig::default();
         self.error = None;
-        let generation = self.generation;
+    }
+
+    fn connect(&mut self, index: usize) {
+        self.disconnect();
+        self.active = index;
+        self.session
+            .connect(self.endpoints[index].clone(), HostCapabilities::default());
+        let Some(request) = self.session.snapshot() else {
+            return;
+        };
         let app = self.app.clone();
-        let backend = self.endpoints[index].clone();
         self.tasks.spawn_on(
             async move {
-                let result = backend.get_proxies().await;
+                let snapshot = request.await;
                 app.update_if(move |state, _| {
-                    if state.generation != generation {
+                    let Some(update) = state.session.restore(snapshot) else {
                         return false;
-                    }
-                    match result {
-                        Ok(snapshot) => state.snapshot = Some(snapshot),
-                        Err(err) => state.error = Some(err.to_string()),
+                    };
+                    state.error = update.error;
+                    state.snapshot = update.proxies;
+                    if let Some(config) = update.config {
+                        state.config = config;
                     }
                     true
                 });
@@ -53,7 +64,7 @@ impl Client {
 
     fn select(&mut self, group: String, node: String) {
         self.error = None;
-        if let Some(request) = self.selections.begin(group, node) {
+        if let Some(request) = self.session.selections.begin(group, node) {
             self.send(request);
         }
     }
@@ -61,7 +72,9 @@ impl Client {
     fn send(&mut self, request: Selection) {
         while self.tasks.try_join_next().is_some() {}
         let app = self.app.clone();
-        let backend = self.endpoints[self.active].clone();
+        let Some(backend) = self.session.backend.clone() else {
+            return;
+        };
         self.tasks.spawn_on(
             async move {
                 let result = request.execute(backend.as_ref()).await;
@@ -69,11 +82,12 @@ impl Client {
                     let Some(snapshot) = state.snapshot.as_mut() else {
                         return false;
                     };
-                    let Some(update) =
-                        state
-                            .selections
-                            .finish(request, result, snapshot, &mut state.preferences)
-                    else {
+                    let Some(update) = state.session.selections.finish(
+                        request,
+                        result,
+                        snapshot,
+                        &mut state.preferences,
+                    ) else {
                         return false;
                     };
                     if update.save {
@@ -107,10 +121,10 @@ pub fn run(endpoints: Vec<Arc<dyn CoreBackend>>, runtime: Handle, preferences_pa
         runtime,
         endpoints,
         preferences: Preferences::load_or_default(&preferences_path),
-        selections: Default::default(),
+        session: Default::default(),
         preferences_path,
         active: 0,
-        generation: 0,
+        config: Default::default(),
         snapshot: None,
         error: None,
         tasks: JoinSet::new(),
