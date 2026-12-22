@@ -7,3 +7,4 @@ publish.workspace = true
 
 [dependencies]
 rclash_core = { path = "../rclash_core" }
+serde_json.workspace = true

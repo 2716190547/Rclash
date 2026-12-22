@@ -299,6 +299,13 @@ impl AppStore {
         let Some(backend) = self.backend.clone() else {
             return;
         };
+        if self
+            .selection_error
+            .take()
+            .is_some_and(|e| self.last_error.as_ref() == Some(&e))
+        {
+            self.last_error = None;
+        }
         if let Some(selection) = self.selections.begin(group, node) {
             self.send_selection(backend, selection, cx);
         }
@@ -345,6 +352,7 @@ impl AppStore {
                     store.save_preferences();
                 }
                 if let Some(error) = update.error {
+                    store.selection_error = Some(error.clone());
                     store.last_error = Some(error);
                 }
                 if should_refresh_ip {

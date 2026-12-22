@@ -67,6 +67,7 @@ impl SnapshotRefresh {
 impl AppStore {
     pub(super) fn cancel_telemetry_tasks(&mut self) {
         self.selections.reset();
+        self.selection_error = None;
         self.active_streams.clear();
         self.snapshot_refresh = None;
         self.rules_refresh = None;
@@ -162,13 +163,17 @@ impl AppStore {
                 if store.telemetry_epoch != epoch {
                     return;
                 }
-                let Some(pending) =
+                let Some(mut pending) =
                     SnapshotRefresh::finish(&mut store.snapshot_refresh, store.backend.as_ref())
                 else {
                     return;
                 };
                 cx.notify();
                 if let Ok((ver, cfg, proxies, providers)) = result {
+                    // A PUT completed while the snapshot was in flight. Fetch the new
+                    // topology without letting this response undo the confirmed choice.
+                    let stale = store.selections.revision() != revision;
+                    pending |= stale && proxies.is_ok();
                     match ver {
                         Ok(v) => {
                             store.version = Some(v);
@@ -194,10 +199,7 @@ impl AppStore {
                         store.core_config = c;
                         store.check_and_log_proxy_env_conflicts(false, cx);
                     }
-                    if let Some(p) = proxies
-                        .ok()
-                        .filter(|_| store.selections.revision() == revision)
-                    {
+                    if let Some(p) = proxies.ok().filter(|_| !stale) {
                         store.replace_proxies(p);
                         cx.emit(ProxyNodesUpdated);
                         if store.selected_proxy_group.as_ref().is_none_or(|sel| {

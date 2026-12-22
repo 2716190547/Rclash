@@ -6214,6 +6214,7 @@ name = "rclash_state"
 version = "0.2.8-beta.1"
 dependencies = [
  "rclash_core",
+ "serde_json",
 ]
 
 [[package]]

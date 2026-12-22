@@ -1,7 +1,9 @@
 //! Proxy selection shared by the desktop and Rune clients.
+use rclash_core::buffers::redact_secrets;
 use rclash_core::config::Preferences;
 use rclash_core::models::{ProxiesSnapshot, RoutingMode};
 use rclash_core::traits::CoreBackend;
+use rclash_core::CoreError;
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -100,10 +102,6 @@ impl Selections {
 }
 
 impl Selection {
-    pub fn group(&self) -> &str {
-        &self.group
-    }
-
     pub fn affects_exit(
         &self,
         proxies: &ProxiesSnapshot,
@@ -142,8 +140,22 @@ impl Selection {
                 .ok()
                 .and_then(|snapshot| snapshot.groups.into_iter().find(|g| g.name == self.group))
                 .map(|g| g.now);
+            let reason = match error {
+                CoreError::HttpStatus { status, body } => {
+                    let json = serde_json::from_str::<serde_json::Value>(&body).ok();
+                    match json
+                        .as_ref()
+                        .and_then(|v| v.get("message"))
+                        .and_then(|m| m.as_str())
+                    {
+                        Some(message) => format!("{message} (HTTP {status})"),
+                        None => format!("HTTP {status}"),
+                    }
+                }
+                other => other.to_string(),
+            };
             return Err(SelectionFailure {
-                error: error.to_string(),
+                error: format!("{}  {}", self.node, redact_secrets(&reason)),
                 actual,
             });
         }
