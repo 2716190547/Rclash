@@ -1,3 +1,4 @@
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use crate::script_engine::SubprocessScriptEngine;
 use crate::storage::ProfileStore;
 use futures::future::BoxFuture;
@@ -8,8 +9,7 @@ use rclash_core::models::{
 use rclash_core::CoreError;
 use serde_yaml_ng::{Mapping, Value};
 use std::fs;
-use std::path::{Path, PathBuf};
-use tokio::process::Command;
+use std::path::Path;
 
 pub trait ConfigValidator: Send + Sync {
     fn validate<'a>(
@@ -19,81 +19,10 @@ pub trait ConfigValidator: Send + Sync {
     ) -> BoxFuture<'a, Result<(), CoreError>>;
 }
 
-/// Validates candidate YAML by invoking `mihomo -t -d <runtime_dir> -f <candidate_file>`.
-#[derive(Debug, Clone)]
-pub struct MihomoCliValidator {
-    pub mihomo_bin: PathBuf,
-}
-
-impl ConfigValidator for MihomoCliValidator {
-    fn validate<'a>(
-        &'a self,
-        runtime_dir: &'a Path,
-        candidate_file: &'a Path,
-    ) -> BoxFuture<'a, Result<(), CoreError>> {
-        Box::pin(async move {
-            let mut cmd = Command::new(&self.mihomo_bin);
-            crate::hide_console_window(&mut cmd);
-            let output = cmd
-                .arg("-t")
-                .arg("-d")
-                .arg(runtime_dir)
-                .arg("-f")
-                .arg(candidate_file)
-                .env("CLASH_RS_COMPATIBILITY_MODE", "1")
-                .output()
-                .await
-                .map_err(|e| CoreError::Validation(format!("failed to run mihomo -t: {e}")))?;
-            if output.status.success() {
-                Ok(())
-            } else {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                Err(CoreError::Validation(format!(
-                    "mihomo -t failed: {}{}",
-                    stdout.trim(),
-                    stderr.trim()
-                )))
-            }
-        })
-    }
-}
-
-/// Validates a profile using Concord's standalone configuration check.
-#[derive(Debug, Clone)]
-pub struct ConcordCliValidator {
-    pub binary_path: PathBuf,
-}
-
-impl ConfigValidator for ConcordCliValidator {
-    fn validate<'a>(
-        &'a self,
-        _runtime_dir: &'a Path,
-        candidate_file: &'a Path,
-    ) -> BoxFuture<'a, Result<(), CoreError>> {
-        Box::pin(async move {
-            let mut cmd = Command::new(&self.binary_path);
-            crate::hide_console_window(&mut cmd);
-            let output = cmd
-                .args(["-t", "-c"])
-                .arg(candidate_file)
-                .kill_on_drop(true)
-                .output()
-                .await
-                .map_err(|e| CoreError::Validation(format!("failed to run concord -t: {e}")))?;
-            if output.status.success() {
-                return Ok(());
-            }
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            Err(CoreError::Validation(format!(
-                "concord -t failed: {}{}",
-                stdout.trim(),
-                stderr.trim()
-            )))
-        })
-    }
-}
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod cli;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub use cli::{ConcordCliValidator, MihomoCliValidator};
 
 /// Built-in structural YAML validator when `mihomo` binary is not yet bundled (Stage 4).
 #[derive(Debug, Clone, Default)]
@@ -276,6 +205,7 @@ impl OverridePipeline {
         index: &ProfileIndex,
         profile: &Profile,
         injection: &RuntimeInjection,
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         script_engine: &SubprocessScriptEngine,
         validator: &V,
     ) -> PipelineOutcome {
@@ -328,12 +258,21 @@ impl OverridePipeline {
 
         // Stage 4 & 5: Execute Global then Profile JS Script overrides in sandbox
         let mut console_logs = Vec::new();
-        for ov in index
+        let scripts = index
             .global_overrides
             .iter()
             .chain(profile.overrides.iter())
-            .filter(|o| o.enabled && o.kind == OverrideKind::JsScript)
-        {
+            .filter(|o| o.enabled && o.kind == OverrideKind::JsScript);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if let Some(ov) = scripts.into_iter().next() {
+            return self.rollback_outcome(
+                format!("Unsupported JavaScript override '{}'. Disable it before activating this profile.", ov.name),
+                console_logs,
+                base_yaml,
+            );
+        }
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        for ov in scripts {
             let script = match self.store.read_override_source(ov) {
                 Ok(s) => s,
                 Err(e) => {

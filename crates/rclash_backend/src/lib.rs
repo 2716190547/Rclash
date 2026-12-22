@@ -1,24 +1,33 @@
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod app_update;
 pub mod client;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod core_supervisor;
 pub mod diff;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod discovery;
 pub mod external_backend;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod geodb;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod importer;
 pub mod override_pipeline;
 pub mod retry;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod script_engine;
 pub mod storage;
 pub mod streams;
 pub mod subscription;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod sysproxy;
 pub mod transport;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod tun_service;
 
 pub use client::MihomoClient;
-#[cfg(unix)]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use core_supervisor::verge_controller_socket_candidates;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use core_supervisor::{
     current_target_os_arch, detect_active_tun_collision, detect_active_verge_controller,
     detect_collisions, install_core_binary, install_core_binary_for_engine,
@@ -34,17 +43,23 @@ pub use diff::{
     compute_yaml_diff, compute_yaml_diff_async, DiffPreview, MAX_PREVIEW_HUNKS,
     MAX_SYNC_DIFF_BYTES, MAX_SYNC_DIFF_LINES,
 };
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use discovery::{default_discovery_candidates, discover_local_endpoints, probe_endpoint};
 pub use external_backend::{ExternalCoreBackend, StreamPlan, StreamViewMode};
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use geodb::{GeoDbAssetSpec, GeoDbFileStatus, GeoDbManager, GEODB_ASSETS};
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use importer::{
     default_clash_verge_dirs, ClashVergeImporter, ImportReport, ImportedCoreSettings,
     SkippedImportItem,
 };
 pub use override_pipeline::{
-    apply_yaml_merge, ConcordCliValidator, ConfigValidator, MihomoCliValidator, OverridePipeline,
-    PipelineOutcome, RuntimeInjection, YamlSyntaxValidator,
+    apply_yaml_merge, ConfigValidator, OverridePipeline, PipelineOutcome, RuntimeInjection,
+    YamlSyntaxValidator,
 };
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub use override_pipeline::{ConcordCliValidator, MihomoCliValidator};
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use script_engine::{discover_runner_binary, SubprocessScriptEngine};
 pub use storage::ProfileStore;
 pub use streams::{
@@ -55,6 +70,7 @@ pub use subscription::{
     fetch_url, probe_url_via_proxy, FetchRoute, HttpFetchResponse, ProxyProbeOutcome,
     SubscriptionFetchResult, SubscriptionFetcher,
 };
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use sysproxy::{
     collect_proxy_env_conflicts, detect_proxy_env_conflicts, format_proxy_env_conflict_summary,
     shell_proxy_export_snippet, CrashSafeSystemProxy, DirtyLockRecord, LinuxDesktopProxyKind,
@@ -62,6 +78,7 @@ pub use sysproxy::{
     SystemProxyBackup, SystemProxyDriver,
 };
 pub use transport::MihomoTransport;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use tun_service::{
     applescript_escape, is_path_on_nosuid_mount, linux_setcap_command, service_install_command,
     service_install_command_for_engine, service_sync_core_command, service_sync_mihomo_command,
@@ -76,5 +93,5 @@ pub(crate) fn hide_console_window(cmd: &mut tokio::process::Command) {
     cmd.creation_flags(CREATE_NO_WINDOW);
 }
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn hide_console_window(_cmd: &mut tokio::process::Command) {}

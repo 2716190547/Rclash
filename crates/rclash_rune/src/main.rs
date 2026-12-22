@@ -1,8 +1,9 @@
-use rclash_backend::ExternalCoreBackend;
-use rclash_core::{models::CoreEndpoint, traits::CoreBackend};
-use std::sync::Arc;
-
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use rclash_backend::ExternalCoreBackend;
+    use rclash_core::{models::CoreEndpoint, traits::CoreBackend};
+    use std::sync::Arc;
+
     let input = std::env::args()
         .nth(1)
         .ok_or("Launch via selection_preview.py with the preview executable path")?;
@@ -24,3 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     rclash_rune::run(backends, runtime.handle().clone(), prefs);
     Ok(())
 }
+
+// Native mobile hosts enter through the library.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn main() {}

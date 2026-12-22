@@ -468,6 +468,7 @@ pub struct AppPaths {
 }
 
 impl AppPaths {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     pub fn resolve() -> Self {
         #[cfg(target_os = "macos")]
         {
@@ -489,7 +490,7 @@ impl AppPaths {
                 data_dir: base,
             }
         }
-        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+        #[cfg(target_os = "linux")]
         {
             let config_dir = dirs::config_dir()
                 .unwrap_or_else(|| PathBuf::from("."))

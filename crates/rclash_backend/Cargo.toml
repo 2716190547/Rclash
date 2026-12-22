@@ -24,15 +24,18 @@ serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true
 similar.workspace = true
-dirs.workspace = true
 thiserror.workspace = true
 percent-encoding.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
+tokio = { workspace = true, features = ["process"] }
+dirs.workspace = true
 ring.workspace = true
 hex.workspace = true
 flate2.workspace = true
 rusqlite = { version = "0.37", features = ["bundled"] }
 
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 libc.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
