@@ -89,6 +89,10 @@ impl AppStore {
 
     fn refresh_group_delays(&mut self) {
         self.proxies.recompute_group_delays();
+        self.invalidate_delay_list();
+    }
+
+    fn invalidate_delay_list(&mut self) {
         let cached = self.proxy_list.get_mut();
         if cached
             .as_ref()
@@ -291,95 +295,45 @@ impl AppStore {
         cx.notify();
     }
 
-    fn group_affects_exit_ip(&self, group: &str) -> bool {
-        match self.core_config.mode {
-            RoutingMode::Direct => false,
-            RoutingMode::Global => {
-                group == "GLOBAL"
-                    || self
-                        .proxies
-                        .resolve_proxy("GLOBAL")
-                        .chain()
-                        .contains(&group)
-            }
-            RoutingMode::Rule => {
-                self.primary_outbound_group_name().is_some_and(|primary| {
-                    primary == group || self.proxies.resolve_proxy(primary).chain().contains(&group)
-                }) || self.home_selector_group().is_some_and(|home| {
-                    home.name == group
-                        || self
-                            .proxies
-                            .resolve_proxy(&home.name)
-                            .chain()
-                            .contains(&group)
-                })
-            }
-        }
-    }
-
     pub fn select_proxy(&mut self, group: String, node: String, cx: &mut Context<Self>) {
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        let changed = self
-            .proxies
-            .groups
-            .iter()
-            .find(|g| g.name == group)
-            .is_none_or(|g| g.now != node);
-        let should_refresh_ip = changed && self.group_affects_exit_ip(&group);
-        if let Some(g) = self.proxies.groups.iter_mut().find(|g| g.name == group) {
-            g.now = node.clone();
-            g.delay = self.proxies.nodes.get(&node).and_then(|n| n.delay);
-        }
-        self.preferences
-            .selected_proxies
-            .insert(group.clone(), node.clone());
+        let selection = rclash_state::Selection::new(group, node);
+        let should_refresh_ip = selection.affects_exit(
+            &self.proxies,
+            self.core_config.mode,
+            self.primary_outbound_group_name(),
+            self.home_selector_group().map(|g| g.name.as_str()),
+        );
+        selection.apply(&mut self.proxies, &mut self.preferences);
         self.save_preferences();
-        self.refresh_group_delays();
+        self.invalidate_delay_list();
         self.notify_tray(cx);
         Self::notify_proxy_nodes(cx);
 
-        let g_c = group.clone();
-        let n_c = node.clone();
-        if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
-            let task = bridge.spawn(async move { backend.select_proxy(g_c, n_c).await });
-            cx.spawn(async move |this, cx| {
-                if let Ok(res) = task.await {
-                    let _ = this.update(cx, |store, cx| match res {
-                        Ok(()) => {
-                            if should_refresh_ip {
-                                store.schedule_exit_ip_refresh_after_route_change(cx);
-                            }
-                        }
-                        Err(err) => {
-                            store.last_error = Some(err.to_string());
-                            cx.notify();
-                        }
-                    });
-                }
-            })
-            .detach();
-        } else {
-            cx.spawn(
-                async move |this, cx| match backend.select_proxy(g_c, n_c).await {
-                    Ok(()) => {
-                        if should_refresh_ip {
-                            let _ = this.update(cx, |store, cx| {
-                                store.schedule_exit_ip_refresh_after_route_change(cx);
-                            });
-                        }
-                    }
-                    Err(err) => {
-                        let _ = this.update(cx, |store, cx| {
-                            store.last_error = Some(err.to_string());
-                            cx.notify();
-                        });
-                    }
+        let request = async move { selection.execute(backend.as_ref()).await };
+        let bridge = cx.try_global::<TokioBridge>().cloned();
+        cx.spawn(async move |this, cx| {
+            let result = match bridge {
+                Some(bridge) => match bridge.spawn(request).await {
+                    Ok(result) => result,
+                    Err(_) => return,
                 },
-            )
-            .detach();
-        }
+                None => request.await,
+            };
+            let _ = this.update(cx, |store, cx| match result {
+                Ok(()) if should_refresh_ip => {
+                    store.schedule_exit_ip_refresh_after_route_change(cx)
+                }
+                Ok(()) => (),
+                Err(err) => {
+                    store.last_error = Some(err.to_string());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn is_proxy_delay_testable(name: &str) -> bool {

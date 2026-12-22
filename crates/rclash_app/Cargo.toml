@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 mark-ui = { path = "../../vendor/mark-ui", version = "=0.1.2" }
 rclash_core = { path = "../rclash_core" }
+rclash_state = { path = "../rclash_state" }
 rclash_backend = { path = "../rclash_backend" }
 gpui.workspace = true
 gpui_platform.workspace = true

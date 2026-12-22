@@ -2,6 +2,7 @@
 members = [
     "vendor/mark-ui",
     "crates/rclash_core",
+    "crates/rclash_state",
     "crates/rclash_backend",
     "crates/rclash_app",
     "crates/rclash_script_runner",
