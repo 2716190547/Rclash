@@ -24,8 +24,8 @@ use rclash_backend::{
     GeoDbManager, ImportReport, ManagedCoreBackend, ManagedCoreConfig, MihomoCliValidator,
     MihomoClient, OsSystemProxyDriver, OverridePipeline, PipelineOutcome, ProfileStore,
     ProxyProbeOutcome, RecoveryOutcome, ResolvedCoreBinary, RuntimeInjection, ServiceIpcClient,
-    StreamPlan, StreamViewMode, SubprocessScriptEngine, SubscriptionFetcher, SystemProxyDriver,
-    YamlSyntaxValidator, SEARCH_DEBOUNCE_MS,
+    StreamPlan, StreamViewMode, SubprocessScriptEngine, SystemProxyDriver, YamlSyntaxValidator,
+    SEARCH_DEBOUNCE_MS,
 };
 use rclash_core::buffers::{redact_secrets, LogBuffer, TrafficHistory};
 use rclash_core::config::{
@@ -38,9 +38,8 @@ use rclash_core::i18n::I18nStrings;
 use rclash_core::models::{
     ConnectionRow, ConnectionSnapshot, ConnectionSortColumn, ConnectionStatusFilter, CoreConfig,
     CoreConfigPatch, CoreEndpoint, DiscoveredEndpoint, EndpointDiscoveryState, EndpointHealth,
-    EndpointTransport, LogEntry, LogLevel, MemorySample, OverrideKind, ProfileKind,
-    ProxiesSnapshot, ProxyGroup, ProxyProvider, RoutingMode, RuleProvider, SortDirection,
-    TrafficSample,
+    EndpointTransport, LogEntry, LogLevel, MemorySample, OverrideKind, ProxiesSnapshot, ProxyGroup,
+    ProxyProvider, RoutingMode, RuleProvider, SortDirection, TrafficSample,
 };
 use rclash_core::traits::CoreBackend;
 use rclash_core::CoreError;
@@ -178,10 +177,7 @@ impl Global for GlobalMainWindow {}
 pub struct GlobalTray(pub Arc<Mutex<TrayController>>);
 impl Global for GlobalTray {}
 
-pub enum SubscriptionTask {
-    Add(String),
-    Refresh(String),
-}
+pub use rclash_backend::profile_sync::SubscriptionTask;
 
 pub(crate) struct ProxyNodesUpdated;
 impl EventEmitter<ProxyNodesUpdated> for AppStore {}

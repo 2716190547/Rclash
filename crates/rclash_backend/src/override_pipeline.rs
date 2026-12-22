@@ -297,34 +297,10 @@ impl OverridePipeline {
             }
         };
 
-        // Stage 1: Parse base Profile YAML and expand YAML `&anchor` / `<<: *anchor`
-        let mut doc: Value = match serde_yaml_ng::from_str(&base_yaml) {
-            Ok(v) => v,
-            Err(e) => {
-                return rejected(
-                    format!("failed to parse base profile YAML: {e}"),
-                    Vec::new(),
-                    base_yaml,
-                );
-            }
+        let mut doc = match self.merge_profile(index, profile, &base_yaml) {
+            Ok(doc) => doc,
+            Err(err) => return rejected(err.to_string(), Vec::new(), base_yaml),
         };
-        if let Err(e) = doc.apply_merge() {
-            return rejected(
-                format!("failed to expand YAML merge anchors: {e}"),
-                Vec::new(),
-                base_yaml,
-            );
-        }
-
-        // Stage 2: Apply enabled Global YAML Merge overrides
-        if let Err(e) = self.apply_yaml_overrides(&mut doc, &index.global_overrides) {
-            return rejected(e.to_string(), Vec::new(), base_yaml);
-        }
-
-        // Stage 3: Apply enabled Profile YAML Merge overrides
-        if let Err(e) = self.apply_yaml_overrides(&mut doc, &profile.overrides) {
-            return rejected(e.to_string(), Vec::new(), base_yaml);
-        }
 
         // Stage 4 & 5: Execute Global then Profile JS Script overrides in sandbox
         let mut console_logs = Vec::new();
@@ -455,6 +431,48 @@ impl OverridePipeline {
         })
     }
 
+    /// Structural check for offline selection. A host must still validate the
+    /// injected configuration with its actual engine before taking traffic.
+    pub fn validate_offline(
+        &self,
+        index: &ProfileIndex,
+        profile: &Profile,
+        scripts_supported: bool,
+    ) -> Result<(), CoreError> {
+        if !scripts_supported {
+            if let Some(ov) = index
+                .global_overrides
+                .iter()
+                .chain(&profile.overrides)
+                .find(|ov| ov.enabled && ov.kind == OverrideKind::JsScript)
+            {
+                return Err(CoreError::Unsupported(format!(
+                    "Disable JavaScript override '{}' before activating this profile.",
+                    ov.name
+                )));
+            }
+        }
+        self.merge_profile(index, profile, &self.store.read_profile_yaml(profile)?)?;
+        Ok(())
+    }
+
+    fn merge_profile(
+        &self,
+        index: &ProfileIndex,
+        profile: &Profile,
+        yaml: &str,
+    ) -> Result<Value, CoreError> {
+        let mut doc = parse_profile(yaml)?;
+        self.apply_yaml_overrides(&mut doc, &index.global_overrides)?;
+        self.apply_yaml_overrides(&mut doc, &profile.overrides)?;
+        if !doc.is_mapping() {
+            return Err(CoreError::Validation(
+                "Merged profile must be a YAML mapping".into(),
+            ));
+        }
+        Ok(doc)
+    }
+
     fn apply_yaml_overrides(
         &self,
         doc: &mut Value,
@@ -502,6 +520,24 @@ impl OverridePipeline {
             runtime_yaml: last_good.filter(|_| rolled_back),
         }
     }
+}
+
+pub(crate) fn parse_profile(yaml: &str) -> Result<Value, CoreError> {
+    let mut doc: Value = serde_yaml_ng::from_str(yaml).map_err(|err| {
+        let position = err
+            .location()
+            .map(|pos| format!(" at {}:{}", pos.line(), pos.column()))
+            .unwrap_or_default();
+        CoreError::Validation(format!("Invalid profile YAML{position}"))
+    })?;
+    doc.apply_merge()
+        .map_err(|_| CoreError::Validation("Invalid YAML merge".into()))?;
+    if !doc.as_mapping().is_some_and(|map| !map.is_empty()) {
+        return Err(CoreError::Validation(
+            "Expected a non-empty YAML mapping".into(),
+        ));
+    }
+    Ok(doc)
 }
 
 fn rejected(error: String, console_logs: Vec<String>, base_yaml: String) -> PipelineOutcome {

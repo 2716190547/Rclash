@@ -35,6 +35,52 @@ impl ProfileStore {
         ProfileIndex::load_or_default(&self.paths.profiles_file())
     }
 
+    /// Only a missing file starts an empty library. A damaged index must not
+    /// silently turn the next edit into a replacement of all profiles.
+    pub fn try_load_index(&self) -> Result<ProfileIndex, CoreError> {
+        let raw = match fs::read_to_string(self.paths.profiles_file()) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(ProfileIndex::default())
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let index = rclash_core::config::migrate_profiles_toml(&raw)
+            .map_err(|_| CoreError::Validation("Invalid profiles.toml".into()))?;
+        let mut ids = std::collections::HashSet::new();
+        for profile in &index.profiles {
+            if profile.id.is_empty()
+                || !ids.insert(&profile.id)
+                || self.profile_file_path(profile).parent()
+                    != Some(self.paths.profiles_dir().as_path())
+            {
+                return Err(CoreError::Validation(
+                    "Invalid profile identifier or file".into(),
+                ));
+            }
+        }
+        for ov in index
+            .global_overrides
+            .iter()
+            .chain(index.profiles.iter().flat_map(|p| &p.overrides))
+        {
+            if self.override_file_path(ov).parent() != Some(self.paths.overrides_dir().as_path()) {
+                return Err(CoreError::Validation("Invalid override file".into()));
+            }
+        }
+        Ok(index)
+    }
+
+    pub fn import_yaml(
+        &self,
+        index: &mut ProfileIndex,
+        name: &str,
+        yaml: &str,
+    ) -> Result<Profile, CoreError> {
+        crate::override_pipeline::parse_profile(yaml)?;
+        self.create_local_profile(index, name.trim(), yaml)
+    }
+
     pub fn save_index(&self, index: &ProfileIndex) -> Result<(), CoreError> {
         self.ensure_layout()?;
         index.save_atomic(&self.paths.profiles_file())

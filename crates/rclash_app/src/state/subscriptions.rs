@@ -1,4 +1,5 @@
 use super::*;
+use rclash_backend::profile_sync::SubscriptionRequest;
 
 impl AppStore {
     pub fn add_subscription(
@@ -14,61 +15,27 @@ impl AppStore {
         }
         self.preferences.subscription_proxy_mode = proxy_mode;
         self.save_preferences();
-        self.fetch_subscription(
-            SubscriptionTask::Add(name),
-            url.to_owned(),
-            self.preferences.subscription_user_agent.clone(),
-            cx,
-        );
+        self.fetch_subscription(SubscriptionRequest::add(name, url, &self.preferences), cx);
     }
 
     pub fn refresh_subscription(&mut self, profile_id: String, cx: &mut Context<Self>) {
-        let profile = self
-            .profile_index
-            .profiles
-            .iter()
-            .find(|profile| profile.id == profile_id);
-        let Some(ProfileKind::Subscription {
-            url, user_agent, ..
-        }) = profile.map(|profile| &profile.kind)
-        else {
-            return;
-        };
-        self.fetch_subscription(
-            SubscriptionTask::Refresh(profile_id),
-            url.clone(),
-            user_agent
-                .as_ref()
-                .unwrap_or(&self.preferences.subscription_user_agent)
-                .clone(),
-            cx,
-        );
+        if let Some(request) =
+            SubscriptionRequest::refresh(&self.profile_index, profile_id, &self.preferences)
+        {
+            self.fetch_subscription(request, cx);
+        }
     }
 
-    fn fetch_subscription(
-        &mut self,
-        task: SubscriptionTask,
-        url: String,
-        user_agent: String,
-        cx: &mut Context<Self>,
-    ) {
+    fn fetch_subscription(&mut self, request: SubscriptionRequest, cx: &mut Context<Self>) {
         if self.importing_profiles || self.activating_profile || self.subscription_task.is_some() {
             return;
         }
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
             return;
         };
-        let proxy_mode = self.preferences.subscription_proxy_mode;
-        let proxy_addr = format!("127.0.0.1:{}", self.preferences.managed_mixed_port);
-        self.subscription_task = Some(task);
+        self.subscription_task = Some(request.task.clone());
         cx.notify();
-
-        let download = bridge.spawn(async move {
-            let result = SubscriptionFetcher::new()
-                .fetch(&url, &user_agent, proxy_mode, Some(&proxy_addr))
-                .await?;
-            Ok::<_, CoreError>((result, url, user_agent))
-        });
+        let download = bridge.spawn(request.download(None));
         cx.spawn(async move |this, cx| {
             let result = download
                 .await
@@ -77,21 +44,11 @@ impl AppStore {
                 let Some(task) = store.subscription_task.take() else {
                     return;
                 };
-                let saved = result.and_then(|(fetched, url, user_agent)| {
-                    let files = ProfileStore::new(store.paths.clone());
-                    let index = &mut store.profile_index;
-                    let id = match &task {
-                        SubscriptionTask::Add(name) => {
-                            fetched
-                                .create_profile(&files, index, name, &url, user_agent)?
-                                .id
-                        }
-                        SubscriptionTask::Refresh(id) => {
-                            fetched.refresh_profile(&files, index, id, &url)?;
-                            id.clone()
-                        }
-                    };
-                    Ok(id)
+                let saved = result.and_then(|download| {
+                    download.publish(
+                        &ProfileStore::new(store.paths.clone()),
+                        &mut store.profile_index,
+                    )
                 });
                 match saved {
                     Ok(id) if matches!(task, SubscriptionTask::Add(_)) => {

@@ -51,8 +51,14 @@ impl AppStore {
                 self.last_error = Some(t.profiles_delete_in_use.into());
                 cx.notify();
             }
-        } else if self.save_profile_index(index, cx) {
-            self.select_profile(id, cx);
+        } else if let Some(profile) = index.active_profile_or_first() {
+            let pipeline = OverridePipeline::new(ProfileStore::new(self.paths.clone()));
+            if let Err(err) = pipeline.validate_offline(&index, profile, true) {
+                self.last_error = Some(err.to_string());
+                cx.notify();
+            } else if self.save_profile_index(index, cx) {
+                self.select_profile(id, cx);
+            }
         }
     }
 

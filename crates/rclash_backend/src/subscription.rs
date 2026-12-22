@@ -10,7 +10,6 @@ use rclash_core::config::{ProfileIndex, SubscriptionProxyMode};
 use rclash_core::models::{Profile, ProfileKind, SubscriptionUserinfo};
 use rclash_core::CoreError;
 use rustls::pki_types::ServerName;
-use serde_yaml_ng::Value;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
@@ -354,18 +353,41 @@ impl SubscriptionFetcher {
         proxy_mode: SubscriptionProxyMode,
         proxy_addr: Option<&str>,
     ) -> Result<SubscriptionFetchResult, CoreError> {
-        let resp = fetch_url(url, user_agent, proxy_mode, proxy_addr).await?;
+        // Do not propagate request URLs or arbitrary server response bodies to the UI.
+        let resp = fetch_url(url, user_agent, proxy_mode, proxy_addr)
+            .await
+            .map_err(|err| match err {
+                CoreError::HttpStatus { status, .. } => CoreError::HttpStatus {
+                    status,
+                    body: "Subscription request failed".into(),
+                },
+                CoreError::Validation(_) => {
+                    CoreError::Validation("Invalid subscription URL".into())
+                }
+                _ => CoreError::Transport(
+                    "Subscription download failed. Check the address and proxy settings.".into(),
+                ),
+            })?;
         let yaml = String::from_utf8(resp.body)
-            .map_err(|e| CoreError::Validation(format!("subscription body is not UTF-8: {e}")))?;
-
-        let parsed: Value = serde_yaml_ng::from_str(&yaml).map_err(|e| {
-            CoreError::Validation(redact_secrets(&format!(
-                "subscription response is not valid YAML: {e}"
-            )))
-        })?;
-        if !parsed.is_mapping() {
+            .map_err(|_| CoreError::Validation("Subscription body is not UTF-8".into()))?;
+        let parsed = crate::override_pipeline::parse_profile(&yaml)?;
+        // A 200 response may contain a provider's JSON error message.
+        if ![
+            "proxies",
+            "proxy-groups",
+            "rules",
+            "proxy-providers",
+            "rule-providers",
+            "listeners",
+        ]
+        .iter()
+        .any(|key| {
+            parsed
+                .get(*key)
+                .is_some_and(|v| v.is_sequence() || v.is_mapping())
+        }) {
             return Err(CoreError::Validation(
-                "subscription YAML root must be a mapping".into(),
+                "Expected a Clash subscription, received no proxy or rule sections".into(),
             ));
         }
 

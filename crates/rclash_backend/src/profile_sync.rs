@@ -1,0 +1,249 @@
+//! Shared subscription operations. Network work is independent of the UI and
+//! publication always uses the latest index, not a copy from before the fetch.
+use crate::{ProfileStore, SubscriptionFetchResult, SubscriptionFetcher};
+use rclash_core::{
+    config::{Preferences, ProfileIndex, SubscriptionProxyMode},
+    models::{Profile, ProfileKind},
+    CoreError,
+};
+use std::sync::Arc;
+
+const REFERENCE: &str = "rclash-secret:";
+
+/// Host-owned, scoped to subscription URLs. Insert allocates a fresh opaque
+/// identifier. Implementations must not include secret values in errors.
+pub trait SubscriptionSecrets: Send + Sync {
+    fn insert(&self, url: &str) -> Result<String, CoreError>;
+    fn get(&self, key: &str) -> Result<String, CoreError>;
+    fn remove(&self, key: &str) -> Result<(), CoreError>;
+}
+
+pub fn remove_subscription_secret(
+    secrets: &dyn SubscriptionSecrets,
+    removed: &Profile,
+    remaining: &ProfileIndex,
+) -> Result<(), CoreError> {
+    if let ProfileKind::Subscription { url, .. } = &removed.kind {
+        if let Some(key) = url.strip_prefix(REFERENCE) {
+            if !remaining.profiles.iter().any(
+                |p| matches!(&p.kind, ProfileKind::Subscription { url: other, .. } if other == url),
+            ) {
+                secrets.remove(key)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
+pub enum SubscriptionTask {
+    Add(String),
+    Refresh(String),
+}
+
+pub struct SubscriptionRequest {
+    pub task: SubscriptionTask,
+    source: String,
+    user_agent: String,
+    mode: SubscriptionProxyMode,
+    proxy: Option<String>,
+}
+
+pub struct SubscriptionDownload {
+    request: SubscriptionRequest,
+    fetched: SubscriptionFetchResult,
+    secrets: Option<Arc<dyn SubscriptionSecrets>>,
+}
+
+impl SubscriptionRequest {
+    pub fn add(name: String, url: &str, prefs: &Preferences) -> Self {
+        Self {
+            task: SubscriptionTask::Add(name),
+            source: url.trim().to_owned(),
+            user_agent: prefs.subscription_user_agent.clone(),
+            mode: prefs.subscription_proxy_mode,
+            proxy: (prefs.managed_mixed_port > 0)
+                .then(|| format!("127.0.0.1:{}", prefs.managed_mixed_port)),
+        }
+    }
+
+    pub fn refresh(index: &ProfileIndex, id: String, prefs: &Preferences) -> Option<Self> {
+        let profile = index.profiles.iter().find(|p| p.id == id)?;
+        let ProfileKind::Subscription {
+            url, user_agent, ..
+        } = &profile.kind
+        else {
+            return None;
+        };
+        let mut request = Self::add(String::new(), url, prefs);
+        request.task = SubscriptionTask::Refresh(id);
+        request.source.clone_from(url);
+        if let Some(agent) = user_agent {
+            request.user_agent.clone_from(agent);
+        }
+        Some(request)
+    }
+
+    pub async fn download(
+        self,
+        secrets: Option<Arc<dyn SubscriptionSecrets>>,
+    ) -> Result<SubscriptionDownload, CoreError> {
+        if cfg!(any(target_os = "android", target_os = "ios")) && secrets.is_none() {
+            return Err(CoreError::Unsupported(
+                "Subscription storage is unavailable".into(),
+            ));
+        }
+        let url = match (&self.task, self.source.strip_prefix(REFERENCE)) {
+            (SubscriptionTask::Refresh(_), Some(key)) => secrets
+                .as_ref()
+                .ok_or_else(|| {
+                    CoreError::Unsupported("Subscription storage is unavailable".into())
+                })?
+                .get(key)?,
+            _ => self.source.clone(),
+        };
+        let fetched = SubscriptionFetcher::new()
+            .fetch(&url, &self.user_agent, self.mode, self.proxy.as_deref())
+            .await?;
+        Ok(SubscriptionDownload {
+            request: self,
+            fetched,
+            secrets,
+        })
+    }
+}
+
+impl SubscriptionDownload {
+    pub fn publish(
+        self,
+        store: &ProfileStore,
+        index: &mut ProfileIndex,
+    ) -> Result<String, CoreError> {
+        let SubscriptionRequest {
+            task,
+            source,
+            user_agent,
+            ..
+        } = self.request;
+        match task {
+            SubscriptionTask::Refresh(id) => {
+                self.fetched.refresh_profile(store, index, &id, &source)?;
+                Ok(id)
+            }
+            SubscriptionTask::Add(name) => {
+                let Some(secrets) = self.secrets else {
+                    // Preserve the legacy desktop index format for GPUI.
+                    return Ok(self
+                        .fetched
+                        .create_profile(store, index, &name, &source, user_agent)?
+                        .id);
+                };
+                let key = secrets.insert(&source)?;
+                let reference = format!("{REFERENCE}{key}");
+                // An untrusted Content-Disposition may echo the subscription URL.
+                let name = if name.trim().is_empty() {
+                    "Subscription"
+                } else {
+                    &name
+                };
+                match self
+                    .fetched
+                    .create_profile(store, index, name, &reference, user_agent)
+                {
+                    Ok(profile) => Ok(profile.id),
+                    Err(err) => {
+                        secrets.remove(&key)?;
+                        Err(err)
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::FetchRoute;
+    use rclash_core::config::AppPaths;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Vault(Mutex<Option<String>>);
+    impl SubscriptionSecrets for Vault {
+        fn insert(&self, url: &str) -> Result<String, CoreError> {
+            *self.0.lock().unwrap() = Some(url.to_owned());
+            Ok("opaque".into())
+        }
+        fn get(&self, key: &str) -> Result<String, CoreError> {
+            assert_eq!(key, "opaque");
+            self.0
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| CoreError::NotFound("secret".into()))
+        }
+        fn remove(&self, key: &str) -> Result<(), CoreError> {
+            assert_eq!(key, "opaque");
+            *self.0.lock().unwrap() = None;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn subscription_source_stays_out_of_index_and_is_released_on_failure_and_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProfileStore::new(AppPaths {
+            config_dir: dir.path().join("cfg"),
+            data_dir: dir.path().join("data"),
+        });
+        let vault = Arc::new(Vault::default());
+        let url = "https://example.invalid/private-value";
+        let mut index = ProfileIndex::default();
+        let download = || SubscriptionDownload {
+            request: SubscriptionRequest::add(String::new(), url, &Preferences::default()),
+            secrets: Some(vault.clone()),
+            fetched: SubscriptionFetchResult {
+                yaml: "proxies: []".into(),
+                userinfo: None,
+                update_interval_mins: None,
+                suggested_name: Some(url.into()),
+                route: FetchRoute::Direct,
+            },
+        };
+        let file = store.paths().profiles_file();
+        std::fs::create_dir_all(&file).unwrap();
+        assert!(download().publish(&store, &mut index).is_err());
+        assert!(vault.get("opaque").is_err());
+        std::fs::remove_dir(&file).unwrap();
+        let id = download().publish(&store, &mut index).unwrap();
+        assert!(!std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("private-value"));
+        assert_eq!(vault.get("opaque").unwrap(), url);
+        let mut reopened = store.try_load_index().unwrap();
+        let removed = reopened.remove_profile(&id).unwrap();
+        store.save_index(&reopened).unwrap();
+        remove_subscription_secret(vault.as_ref(), &removed, &reopened).unwrap();
+        assert!(vault.get("opaque").is_err());
+    }
+
+    #[test]
+    fn malformed_import_or_index_does_not_replace_existing_profiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProfileStore::new(AppPaths {
+            config_dir: dir.path().join("cfg"),
+            data_dir: dir.path().join("data"),
+        });
+        let mut index = store.try_load_index().unwrap();
+        store
+            .import_yaml(&mut index, "first", "proxies: []")
+            .unwrap();
+        for invalid in ["", "[]", "rules: [", "error"] {
+            assert!(store.import_yaml(&mut index, "bad", invalid).is_err());
+        }
+        assert_eq!(store.try_load_index().unwrap(), index);
+        std::fs::write(store.paths().profiles_file(), "profiles = [").unwrap();
+        assert!(store.try_load_index().is_err());
+    }
+}
