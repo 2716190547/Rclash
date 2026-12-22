@@ -10,6 +10,7 @@ use std::{path::PathBuf, sync::Arc};
 use tokio::{runtime::Handle, task::JoinSet};
 
 mod diagnostics;
+mod endpoints;
 mod lists;
 mod local;
 mod profiles;
@@ -35,6 +36,10 @@ struct Client {
     rules_query: rune::TextEdit,
     logs_query: rune::TextEdit,
     delay_url: rune::TextEdit,
+    endpoint_name: rune::TextEdit,
+    endpoint_url: rune::TextEdit,
+    endpoint_secret: rune::TextEdit,
+    secrets: Arc<dyn rclash_backend::profile_sync::SubscriptionSecrets>,
     profiles: profiles::Library,
     local: local::Local,
     session: EndpointSession,
@@ -60,8 +65,15 @@ impl Client {
     }
 
     fn connect(&mut self, index: usize) {
+        if index >= self.endpoints.len() {
+            return;
+        }
         self.disconnect();
         self.active = index;
+        if let Some(endpoint) = self.endpoints[index].endpoint() {
+            self.preferences.active_endpoint_id = Some(endpoint.id.clone());
+            self.save_preferences();
+        }
         self.session
             .connect(self.endpoints[index].clone(), HostCapabilities::default());
         self.refresh_snapshot();
@@ -263,20 +275,43 @@ pub fn run(
     host: Option<Arc<dyn rclash_state::managed::ManagedHost>>,
 ) {
     let preferences_path = paths.preferences_file();
-    assert!(!endpoints.is_empty());
+    let preferences = Preferences::load_or_default(&preferences_path);
+    let mut endpoints = endpoints;
+    let startup_error = endpoints::restore_saved_endpoints(
+        &mut endpoints,
+        &preferences.endpoints,
+        secrets.as_ref(),
+    );
+    let active = preferences
+        .active_endpoint_id
+        .as_deref()
+        .and_then(|id| {
+            endpoints
+                .iter()
+                .position(|backend| backend.endpoint().is_some_and(|endpoint| endpoint.id == id))
+        })
+        .unwrap_or(0);
+    let page = if endpoints.is_empty() {
+        NavPage::Profiles
+    } else {
+        NavPage::Proxies
+    };
     let mut spec = AppSpec::without_init("Rclash Rune", (960., 680.), shell::view);
     spec.min_size = Some((rclash_core::layout::WINDOW_MIN_W, 380.));
     let app = App::new(spec);
     let handle = app.handle();
     let init = handle.clone();
-    let preferences = Preferences::load_or_default(&preferences_path);
     app.init(move || Client {
         app: init,
         runtime,
         endpoints,
         delay_url: rune::TextEdit::new(&preferences.delay_test_url),
+        endpoint_name: Default::default(),
+        endpoint_url: Default::default(),
+        endpoint_secret: rune::TextEdit::default().secure(),
+        secrets: secrets.clone(),
         preferences,
-        page: NavPage::Proxies,
+        page,
         page_revision: 0,
         page_tasks: JoinSet::new(),
         data: Default::default(),
@@ -290,7 +325,7 @@ pub fn run(
         local: local::Local::new(host),
         session: Default::default(),
         preferences_path,
-        active: 0,
+        active,
         search: Default::default(),
         config: Default::default(),
         snapshot: None,
@@ -298,9 +333,15 @@ pub fn run(
         tasks: JoinSet::new(),
     })
     .on_ready(move |_| {
-        handle.update(|s, _| {
+        let startup_error = startup_error.clone();
+        handle.update(move |s, _| {
             s.sync_local();
-            s.connect(0);
+            if !s.endpoints.is_empty() {
+                s.connect(s.active);
+            }
+            if let Some(error) = startup_error {
+                s.error = Some(error);
+            }
         })
     })
     .run();

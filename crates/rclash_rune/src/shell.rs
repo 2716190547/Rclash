@@ -343,21 +343,7 @@ impl Page<'_> {
         let mut body = self
             .scroll()
             .child(self.local_profiles())
-            .child(self.section(t.profiles_tab_endpoints));
-        for (index, backend) in s.endpoints.iter().enumerate() {
-            let Some(ep) = backend.endpoint() else {
-                continue;
-            };
-            body = body.child(self.line(ep.name.clone(), ep.transport.transport_badge()));
-            if s.active != index || s.session.backend.is_none() {
-                body = body.child(self.action(
-                    format!("connect-{index}"),
-                    t.profiles_connect,
-                    false,
-                    move |s| s.connect(index),
-                ));
-            }
-        }
+            .child(self.endpoints());
         if let Some(version) = &s.session.version {
             body = body
                 .child(self.section(t.profiles_runtime_config))
@@ -464,6 +450,18 @@ impl Page<'_> {
                         .position(|l| *l == locale)
                         .unwrap_or_default();
                     s.preferences.locale = Some(locales[(index + 1) % locales.len()]);
+                    s.save_preferences();
+                }),
+            )
+            .child(self.line(t.settings_palette, t.palette_name(&prefs.palette)))
+            .child(
+                self.action("palette".into(), t.settings_palette, false, move |s| {
+                    let ids = PaletteSpec::ALL_IDS;
+                    let index = ids
+                        .iter()
+                        .position(|id| *id == s.preferences.palette)
+                        .unwrap_or(ids.len() - 1);
+                    s.preferences.palette = ids[(index + 1) % ids.len()].to_owned();
                     s.save_preferences();
                 }),
             )

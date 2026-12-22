@@ -1,5 +1,5 @@
-//! Shared subscription operations. Network work is independent of the UI and
-//! publication always uses the latest index, not a copy from before the fetch.
+//! Shared subscription and secret-reference operations. Network work is
+//! independent of the UI and publication always uses the latest index.
 use crate::{ProfileStore, SubscriptionFetchResult, SubscriptionFetcher};
 use rclash_core::{
     config::{Preferences, ProfileIndex, SubscriptionProxyMode},
@@ -10,12 +10,40 @@ use std::sync::Arc;
 
 const REFERENCE: &str = "rclash-secret:";
 
-/// Host-owned, scoped to subscription URLs. Insert allocates a fresh opaque
-/// identifier. Implementations must not include secret values in errors.
+/// Host-owned opaque vault for subscription URLs and controller secrets.
+/// Insert allocates a fresh identifier. Implementations must not include
+/// secret values in errors.
 pub trait SubscriptionSecrets: Send + Sync {
     fn insert(&self, url: &str) -> Result<String, CoreError>;
     fn get(&self, key: &str) -> Result<String, CoreError>;
     fn remove(&self, key: &str) -> Result<(), CoreError>;
+}
+
+pub fn store_secret_reference(
+    secrets: &dyn SubscriptionSecrets,
+    value: &str,
+) -> Result<String, CoreError> {
+    secrets.insert(value).map(|key| format!("{REFERENCE}{key}"))
+}
+
+pub fn resolve_secret_reference(
+    secrets: &dyn SubscriptionSecrets,
+    value: &str,
+) -> Result<String, CoreError> {
+    match value.strip_prefix(REFERENCE) {
+        Some(key) => secrets.get(key),
+        None => Ok(value.to_owned()),
+    }
+}
+
+pub fn remove_secret_reference(
+    secrets: &dyn SubscriptionSecrets,
+    reference: &str,
+) -> Result<(), CoreError> {
+    if let Some(key) = reference.strip_prefix(REFERENCE) {
+        secrets.remove(key)?;
+    }
+    Ok(())
 }
 
 pub fn remove_subscription_secret(
@@ -24,11 +52,11 @@ pub fn remove_subscription_secret(
     remaining: &ProfileIndex,
 ) -> Result<(), CoreError> {
     if let ProfileKind::Subscription { url, .. } = &removed.kind {
-        if let Some(key) = url.strip_prefix(REFERENCE) {
+        if url.starts_with(REFERENCE) {
             if !remaining.profiles.iter().any(
                 |p| matches!(&p.kind, ProfileKind::Subscription { url: other, .. } if other == url),
             ) {
-                secrets.remove(key)?;
+                remove_secret_reference(secrets, url)?;
             }
         }
     }
@@ -93,14 +121,16 @@ impl SubscriptionRequest {
                 "Subscription storage is unavailable".into(),
             ));
         }
-        let url = match (&self.task, self.source.strip_prefix(REFERENCE)) {
-            (SubscriptionTask::Refresh(_), Some(key)) => secrets
-                .as_ref()
-                .ok_or_else(|| {
-                    CoreError::Unsupported("Subscription storage is unavailable".into())
-                })?
-                .get(key)?,
-            _ => self.source.clone(),
+        let url = match &self.task {
+            SubscriptionTask::Refresh(_) if self.source.starts_with(REFERENCE) => {
+                resolve_secret_reference(
+                    secrets.as_deref().ok_or_else(|| {
+                        CoreError::Unsupported("Subscription storage is unavailable".into())
+                    })?,
+                    &self.source,
+                )?
+            }
+            SubscriptionTask::Refresh(_) | SubscriptionTask::Add(_) => self.source.clone(),
         };
         let fetched = SubscriptionFetcher::new()
             .fetch(&url, &self.user_agent, self.mode, self.proxy.as_deref())
@@ -138,8 +168,7 @@ impl SubscriptionDownload {
                         .create_profile(store, index, &name, &source, user_agent)?
                         .id);
                 };
-                let key = secrets.insert(&source)?;
-                let reference = format!("{REFERENCE}{key}");
+                let reference = store_secret_reference(secrets.as_ref(), &source)?;
                 // An untrusted Content-Disposition may echo the subscription URL.
                 let name = if name.trim().is_empty() {
                     "Subscription"
@@ -152,7 +181,7 @@ impl SubscriptionDownload {
                 {
                     Ok(profile) => Ok(profile.id),
                     Err(err) => {
-                        secrets.remove(&key)?;
+                        remove_secret_reference(secrets.as_ref(), &reference)?;
                         Err(err)
                     }
                 }
@@ -245,5 +274,23 @@ mod tests {
         assert_eq!(store.try_load_index().unwrap(), index);
         std::fs::write(store.paths().profiles_file(), "profiles = [").unwrap();
         assert!(store.try_load_index().is_err());
+    }
+
+    #[test]
+    fn endpoint_secret_references_resolve_without_exposing_literals() {
+        let vault = Vault::default();
+        let reference = store_secret_reference(&vault, "controller-secret").unwrap();
+        assert_eq!(reference, "rclash-secret:opaque");
+        assert!(!reference.contains("controller-secret"));
+        assert_eq!(
+            resolve_secret_reference(&vault, &reference).unwrap(),
+            "controller-secret"
+        );
+        assert_eq!(
+            resolve_secret_reference(&vault, "legacy-secret").unwrap(),
+            "legacy-secret"
+        );
+        remove_secret_reference(&vault, &reference).unwrap();
+        assert!(resolve_secret_reference(&vault, &reference).is_err());
     }
 }

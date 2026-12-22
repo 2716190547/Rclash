@@ -57,28 +57,28 @@ mod preview {
     #[derive(Default)]
     pub(super) struct Secrets {
         serial: AtomicU64,
-        urls: Mutex<HashMap<String, String>>,
+        values: Mutex<HashMap<String, String>>,
     }
 
     impl SubscriptionSecrets for Secrets {
-        fn insert(&self, url: &str) -> Result<String, CoreError> {
+        fn insert(&self, value: &str) -> Result<String, CoreError> {
             let key = self.serial.fetch_add(1, Ordering::Relaxed).to_string();
-            self.urls
+            self.values
                 .lock()
                 .unwrap()
-                .insert(key.clone(), url.to_owned());
+                .insert(key.clone(), value.to_owned());
             Ok(key)
         }
         fn get(&self, key: &str) -> Result<String, CoreError> {
-            self.urls
+            self.values
                 .lock()
                 .unwrap()
                 .get(key)
                 .cloned()
-                .ok_or_else(|| CoreError::NotFound("Subscription URL".into()))
+                .ok_or_else(|| CoreError::NotFound("Stored secret".into()))
         }
         fn remove(&self, key: &str) -> Result<(), CoreError> {
-            self.urls.lock().unwrap().remove(key);
+            self.values.lock().unwrap().remove(key);
             Ok(())
         }
     }
