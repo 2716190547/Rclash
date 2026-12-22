@@ -131,9 +131,9 @@ impl Diagnostics {
         });
     }
 
-    pub fn toggle_log_pause(&mut self) {
+    pub fn toggle_log_pause(&mut self, level: LogLevel) {
         if self.paused.take().is_none() {
-            self.paused = Some(self.logs.clone());
+            self.paused = Some(self.logs.snapshot_filtered(level, ""));
         }
     }
 
@@ -147,6 +147,28 @@ impl Diagnostics {
 }
 
 impl Client {
+    pub(super) fn cycle_log_level(&mut self) {
+        let next = match self.preferences.managed_log_level {
+            LogLevel::Silent => LogLevel::Error,
+            LogLevel::Error => LogLevel::Warning,
+            LogLevel::Warning => LogLevel::Info,
+            LogLevel::Info => LogLevel::Debug,
+            LogLevel::Debug => LogLevel::Silent,
+        };
+        self.set_log_level(next);
+    }
+
+    pub(super) fn set_log_level(&mut self, level: LogLevel) {
+        if self.preferences.managed_log_level == level {
+            return;
+        }
+        self.preferences.managed_log_level = level;
+        if self.page == NavPage::Logs {
+            self.sync_page();
+        }
+        self.save_preferences();
+    }
+
     pub(super) fn navigate(&mut self, page: NavPage) {
         if self.page != page {
             self.data.confirm_close_all = false;

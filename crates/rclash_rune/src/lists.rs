@@ -7,7 +7,7 @@ use rclash_core::{
     formatting::{format_bytes, format_speed},
     models::{
         ConnectionKey, ConnectionRow, ConnectionSortColumn, ConnectionStatusFilter, LogEntry,
-        RuleEntry, SortDirection,
+        LogLevel, RuleEntry, SortDirection,
     },
     navigation::NavPage,
 };
@@ -464,24 +464,52 @@ impl Page<'_> {
             }
             NavPage::Logs => {
                 let paused = s.data.paused.is_some();
-                toolbar = toolbar.child(
-                    row()
-                        .w_full()
-                        .gap(tk::GAP_COMPACT)
-                        .child(
-                            self.input(&s.logs_query, "log-filter", t.logs_search_placeholder)
-                                .on_edit(|s: &mut Client| &mut s.logs_query),
-                        )
-                        .child(self.action(
-                            "logs-toggle-pause".into(),
-                            if paused { t.logs_resume } else { t.logs_pause },
-                            paused,
-                            |s| s.data.toggle_log_pause(),
-                        ))
-                        .child(self.action("clear-logs".into(), t.logs_clear, false, |s| {
-                            s.data.clear_logs()
-                        })),
-                );
+                let level_label = match s.preferences.managed_log_level {
+                    LogLevel::Silent => t.logs_level_silent,
+                    LogLevel::Error => t.logs_level_error,
+                    LogLevel::Warning => t.logs_level_warning,
+                    LogLevel::Info => t.logs_level_info,
+                    LogLevel::Debug => t.logs_level_debug,
+                };
+                toolbar = toolbar
+                    .child(
+                        row()
+                            .w_full()
+                            .center_y()
+                            .gap(tk::GAP_COMPACT)
+                            .child(
+                                text(t.profiles_log_level)
+                                    .font(TextStyle::new(tk::TEXT_LABEL, 500.))
+                                    .color(color(p.text_muted)),
+                            )
+                            .child(self.action(
+                                "log-level".into(),
+                                level_label,
+                                s.preferences.managed_log_level != LogLevel::Info,
+                                |s| s.cycle_log_level(),
+                            )),
+                    )
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(tk::GAP_COMPACT)
+                            .child(
+                                self.input(&s.logs_query, "log-filter", t.logs_search_placeholder)
+                                    .on_edit(|s: &mut Client| &mut s.logs_query),
+                            )
+                            .child(self.action(
+                                "logs-toggle-pause".into(),
+                                if paused { t.logs_resume } else { t.logs_pause },
+                                paused,
+                                |s| {
+                                    let level = s.preferences.managed_log_level;
+                                    s.data.toggle_log_pause(level);
+                                },
+                            ))
+                            .child(self.action("clear-logs".into(), t.logs_clear, false, |s| {
+                                s.data.clear_logs()
+                            })),
+                    );
                 let entries = s
                     .data
                     .paused
