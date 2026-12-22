@@ -189,6 +189,19 @@ pub struct StreamPlan {
     pub logs_ws: bool,
 }
 
+impl StreamViewMode {
+    pub fn for_page(page: rclash_core::navigation::NavPage) -> Self {
+        use rclash_core::navigation::NavPage;
+        match page {
+            NavPage::Home => Self::HomeActive,
+            NavPage::Proxies => Self::ProxiesActive,
+            NavPage::Connections => Self::ConnectionsActive,
+            NavPage::Logs => Self::LogsActive,
+            _ => Self::OtherActive,
+        }
+    }
+}
+
 impl StreamPlan {
     pub fn for_mode(mode: StreamViewMode) -> Self {
         match mode {

@@ -617,9 +617,7 @@ impl AppStore {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        AppPaths, AppStore, Arc, Preferences, ProxyGroup, ProxySortMode, RoutingMode, RuleEntry,
-    };
+    use super::{AppPaths, AppStore, Arc, Preferences, ProxyGroup, ProxySortMode, RoutingMode};
 
     fn store_with_selectors() -> AppStore {
         let dir = tempfile::tempdir().unwrap();
@@ -660,6 +658,7 @@ mod tests {
 
     #[test]
     fn first_catch_all_tracks_rule_replacement_and_live_group_availability() {
+        use rclash_core::models::RuleEntry;
         let mut store = store_with_selectors();
         store.core_config.mode = RoutingMode::Rule;
         store.preferences.pinned_proxy_groups = vec!["GLOBAL".into()];

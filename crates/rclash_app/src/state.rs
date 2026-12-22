@@ -6,7 +6,7 @@ mod profiles;
 mod proxies;
 mod rules;
 mod subscriptions;
-pub use rules::RuleSnapshot;
+pub use rclash_state::RuleSnapshot;
 mod connections;
 mod telemetry;
 use futures::{future::Shared, FutureExt, StreamExt};
@@ -39,8 +39,8 @@ use rclash_core::models::{
     ConnectionRow, ConnectionSnapshot, ConnectionSortColumn, ConnectionStatusFilter, CoreConfig,
     CoreConfigPatch, CoreEndpoint, DiscoveredEndpoint, EndpointDiscoveryState, EndpointHealth,
     EndpointTransport, LogEntry, LogLevel, MemorySample, OverrideKind, ProfileKind,
-    ProxiesSnapshot, ProxyGroup, ProxyProvider, RoutingMode, RuleEntry, RuleProvider,
-    SortDirection, TrafficSample,
+    ProxiesSnapshot, ProxyGroup, ProxyProvider, RoutingMode, RuleProvider, SortDirection,
+    TrafficSample,
 };
 use rclash_core::traits::CoreBackend;
 use rclash_core::CoreError;
@@ -164,28 +164,7 @@ pub enum EditorTarget {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum NavPage {
-    Home,
-    Proxies,
-    Profiles,
-    Connections,
-    Rules,
-    Logs,
-    Settings,
-}
-
-impl NavPage {
-    pub const ALL: [NavPage; 7] = [
-        NavPage::Home,
-        NavPage::Proxies,
-        NavPage::Profiles,
-        NavPage::Connections,
-        NavPage::Rules,
-        NavPage::Logs,
-        NavPage::Settings,
-    ];
-}
+pub use rclash_core::navigation::NavPage;
 
 #[derive(Clone)]
 pub struct GlobalAppStore(pub Entity<AppStore>);
@@ -501,13 +480,7 @@ impl AppStore {
                     && self.preferences.macos_menubar_speed,
             }
         } else {
-            match self.nav_page {
-                NavPage::Home => StreamViewMode::HomeActive,
-                NavPage::Proxies => StreamViewMode::ProxiesActive,
-                NavPage::Connections => StreamViewMode::ConnectionsActive,
-                NavPage::Logs => StreamViewMode::LogsActive,
-                _ => StreamViewMode::OtherActive,
-            }
+            StreamViewMode::for_page(self.nav_page)
         }
     }
 
@@ -902,6 +875,11 @@ impl AppStore {
             .managed_backend
             .as_ref()
             .is_some_and(|m| m.is_service_elevated());
+        self.log_view.take();
+        self.paused_logs = None;
+        self.log_buffer.clear_and_shrink();
+        self.last_proxy_env_check_key = None;
+        self.last_logged_proxy_env_warning = None;
         self.traffic_history.clear();
         self.latest_traffic = TrafficSample::default();
         self.latest_memory = MemorySample::default();

@@ -16,20 +16,7 @@ pub(super) struct ActiveStream {
     consumer: Task<()>,
 }
 
-#[derive(Clone, Copy)]
-enum ProviderKind {
-    Proxy,
-    Rule,
-}
-
-impl ProviderKind {
-    fn tasks(self, store: &mut AppStore) -> &mut HashMap<String, Task<()>> {
-        match self {
-            Self::Proxy => &mut store.refreshing_proxy_providers,
-            Self::Rule => &mut store.refreshing_rule_providers,
-        }
-    }
-}
+use rclash_state::ProviderKind;
 
 pub(super) struct SnapshotRefresh {
     backend: Arc<dyn CoreBackend>,
@@ -90,8 +77,15 @@ impl AppStore {
         self.refresh_provider(ProviderKind::Rule, name, cx);
     }
 
+    fn provider_tasks(&mut self, kind: ProviderKind) -> &mut HashMap<String, Task<()>> {
+        match kind {
+            ProviderKind::Proxy => &mut self.refreshing_proxy_providers,
+            ProviderKind::Rule => &mut self.refreshing_rule_providers,
+        }
+    }
+
     fn refresh_provider(&mut self, kind: ProviderKind, name: String, cx: &mut Context<Self>) {
-        if kind.tasks(self).contains_key(&name) {
+        if self.provider_tasks(kind).contains_key(&name) {
             return;
         }
         let Some(backend) = self.session.backend.clone() else {
@@ -102,17 +96,12 @@ impl AppStore {
         };
         // Let the requested write finish even if its UI result is discarded.
         let target = name.clone();
-        let request = bridge.spawn(async move {
-            match kind {
-                ProviderKind::Proxy => backend.refresh_proxy_provider(target).await,
-                ProviderKind::Rule => backend.refresh_rule_provider(target).await,
-            }
-        });
+        let request = bridge.spawn(async move { kind.refresh(backend.as_ref(), target).await });
         let key = name.clone();
         let task = cx.spawn(async move |this, cx| {
             let result = request.await;
             let _ = this.update(cx, |store, cx| {
-                kind.tasks(store).remove(&name);
+                store.provider_tasks(kind).remove(&name);
                 if let Ok(Ok(())) = result {
                     match kind {
                         ProviderKind::Proxy => store.refresh_all_snapshot(cx),
@@ -122,7 +111,7 @@ impl AppStore {
                 cx.notify();
             });
         });
-        kind.tasks(self).insert(key, task);
+        self.provider_tasks(kind).insert(key, task);
         cx.notify();
     }
 
@@ -284,24 +273,7 @@ impl AppStore {
                 kind,
                 &bridge,
                 cx,
-                move || {
-                    if plan.connections_ws {
-                        let initial = futures::stream::once(async move {
-                            let snap = b.get_connections().await;
-                            let updates = b.subscribe_connections();
-                            futures::stream::iter([snap]).chain(updates)
-                        });
-                        initial.flatten().boxed()
-                    } else {
-                        futures::stream::unfold((b, true), |(b, first)| async move {
-                            if !first {
-                                tokio::time::sleep(Duration::from_secs(3)).await;
-                            }
-                            Some((b.get_connections().await, (b, false)))
-                        })
-                        .boxed()
-                    }
-                },
+                move || rclash_backend::streams::connection_samples(b, plan),
                 AppStore::apply_connection_snapshot,
             );
         }

@@ -1,5 +1,7 @@
 //! State shared by the desktop and Rune clients.
 pub mod delay;
+mod diagnostics;
+pub use diagnostics::{fetch_rules, ProviderKind, RuleSnapshot};
 pub mod proxies;
 mod routing;
 pub use routing::{ModeRequest, ModeUpdate};
