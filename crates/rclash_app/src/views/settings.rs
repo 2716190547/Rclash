@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use crate::platform;
 use crate::state::{AppStore, AppUpdate, NavPage};
-use crate::theme::ThemeColors;
+use crate::theme::{ThemeColors, TooltipColors};
 use crate::tokens as tk;
 use crate::views::components::{
     palette_preview_theme, render_icon_button, render_install_update_button, render_ios_toggle, render_loading_primary_button,
@@ -99,40 +99,168 @@ pub fn render_settings(
     cx: &App,
 ) -> AnyElement {
     let store = store_entity.read(cx);
+    let reduce_motion = store.preferences.reduce_motion;
+    let wide_settings = layout.width >= 720.0;
+    let core_ver_label = store
+        .version
+        .as_ref()
+        .map(|v| v.version.clone())
+        .unwrap_or_else(|| "—".to_string());
+    let p = SettingsPage {
+        store_entity,
+        store,
+        inputs,
+        layout,
+        theme,
+        i18n,
+        reduce_motion,
+        tooltip_colors: theme.tooltip_colors(),
+    };
+    div()
+        .p(ui_rem(layout.pad))
+        .flex()
+        .flex_col()
+        .gap(ui_rem(layout.section_gap))
+        .w_full()
+        .child(render_page_header(i18n.nav_settings, None, theme))
+        // Linux missing StatusNotifierWatcher notice
+        .when(!store.tray_available, |el| {
+            el.child(
+                layout.card(theme)
+                    .text_size(ui_rem(tk::TEXT_BODY))
+                    .text_color(theme.health_reconnecting)
+                    .child(i18n.settings_linux_no_watcher_notice),
+            )
+        })
+        .child(appearance_section(&p))
+        .child(palette_section(&p))
+        .child(delay_test_section(&p))
+        .child(tray_section(&p))
+        .child(managed_core_section(&p))
+        .child(geodb_section(&p))
+        .child(service_section(&p))
+        .child(about_settings(store_entity, store, core_ver_label, wide_settings, layout, theme, i18n))
+        .into_any_element()
+}
+
+/// Per-frame values shared by the settings sections.
+#[derive(Clone, Copy)]
+struct SettingsPage<'a> {
+    store_entity: &'a Entity<AppStore>,
+    store: &'a AppStore,
+    inputs: &'a SettingsInputs,
+    layout: super::PageLayout,
+    theme: &'a ThemeColors,
+    i18n: &'static I18nStrings,
+    reduce_motion: bool,
+    tooltip_colors: TooltipColors,
+}
+
+fn appearance_section(p: &SettingsPage) -> impl IntoElement {
+    let SettingsPage { store_entity, store, layout, theme, i18n, reduce_motion, .. } = *p;
     let prefs = &store.preferences;
-    let reduce_motion = prefs.reduce_motion;
     let active_locale = prefs.effective_locale();
+    let modes = [
+        (ThemeMode::System, "theme-mode-system", i18n.settings_theme_system),
+        (ThemeMode::Light, "theme-mode-light", i18n.settings_theme_light),
+        (ThemeMode::Dark, "theme-mode-dark", i18n.settings_theme_dark),
+    ];
+    let mode_idx = modes.iter().position(|(mode, ..)| *mode == prefs.theme_mode);
+    let locale_store = store_entity.clone();
+    let s_zoom = store_entity.clone();
+    let on_set_zoom: Arc<dyn Fn(f32, &mut Window, &mut App)> = Arc::new(move |z, _w, cx| {
+        s_zoom.update(cx, |s, cx| s.set_ui_zoom(z, cx));
+    });
+    render_setting_group_with_padding(
+        Some(i18n.settings_appearance.into()),
+        vec![
+            render_setting_row(
+                i18n.settings_theme_mode,
+                None,
+                render_segmented("seg-theme", mode_idx, modes.len(), reduce_motion, theme)
+                    .w(ui_rem(tk::SETTINGS_THEME_W))
+                    .max_w_full()
+                    .children(modes.into_iter().map(|(mode, id, label)| {
+                        let store = store_entity.clone();
+                        let segment = render_segment(
+                            id,
+                            label,
+                            prefs.theme_mode == mode,
+                            theme,
+                            move |_, _, cx| {
+                                store.update(cx, |s, cx| s.set_theme_mode(mode, cx));
+                            },
+                        );
+                        layout.fit_segment(segment, label, theme)
+                    })),
+                theme,
+            )
+            .into_any_element(),
+            render_setting_row(
+                i18n.settings_ui_zoom,
+                None,
+                render_zoom_stepper(prefs.clamped_zoom(), i18n, theme, on_set_zoom),
+                theme,
+            )
+            .into_any_element(),
+            render_setting_row(
+                i18n.settings_reduce_motion,
+                Some(i18n.settings_reduce_motion_desc.into()),
+                render_ios_toggle(
+                    "toggle-reduce-motion",
+                    reduce_motion,
+                    false,
+                    reduce_motion,
+                    theme,
+                    {
+                        let s_c = store_entity.clone();
+                        let next = !reduce_motion;
+                        move |_, _, cx| {
+                            s_c.update(cx, |s, cx| s.set_reduce_motion(next, cx));
+                        }
+                    },
+                ),
+                theme,
+            )
+            .into_any_element(),
+            render_setting_row(
+                i18n.settings_language,
+                None,
+                Button::new("settings-language")
+                    .small()
+                    .w(ui_rem(tk::SETTINGS_LANGUAGE_W))
+                    .h(ui_rem(tk::CONTROL_H))
+                    .label(active_locale.native_name())
+                    .dropdown_caret(true)
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, _| {
+                        let mut menu = menu
+                            .min_w(ui_px(tk::SETTINGS_LANGUAGE_W, window))
+                            .scrollable(true);
+                        for locale in SupportedLocale::ALL {
+                            let store = locale_store.clone();
+                            menu = menu.item(PopupMenuItem::new(locale.native_name())
+                                .checked(active_locale == locale)
+                                .on_click(move |_, _, cx| {
+                                    store.update(cx, |s, cx| s.set_locale(locale, cx));
+                                }));
+                        }
+                        menu
+                    }),
+                theme,
+            )
+            .into_any_element(),
+        ],
+        theme,
+        layout.card_px,
+    )
+}
+
+fn palette_section(p: &SettingsPage) -> impl IntoElement {
+    let SettingsPage { store_entity, store, inputs, layout, theme, i18n, reduce_motion, .. } = *p;
+    let prefs = &store.preferences;
     let is_custom = prefs.palette == CUSTOM_PALETTE_ID;
-    let (active_core_channel, selected_path) = store.selected_core_settings();
-
-    let delay_url_in = inputs.delay_url.clone();
-    let delay_timeout_in = inputs.delay_timeout.clone();
-    let store_delay = store_entity.clone();
-
     let store_custom_save = store_entity.clone();
     let store_custom_reset = store_entity.clone();
-    let store_manage_ep = store_entity.clone();
-    let store_managed_toggle = store_entity.clone();
-    let store_channel_save = store_entity.clone();
-    let store_geodb = store_entity.clone();
-    let store_svc_install = store_entity.clone();
-    let store_svc_uninstall = store_entity.clone();
-    let store_copy_export = store_entity.clone();
-    let store_core_download = store_entity.clone();
-    let store_bypass_save = store_entity.clone();
-    let store_bypass_reset = store_entity.clone();
-    let custom_core_in = inputs.custom_core_path.clone();
-    let managed_port_in = inputs.managed_port.clone();
-    let sysproxy_bypass_in = inputs.sysproxy_bypass.clone();
-    let tooltip_colors = theme.tooltip_colors();
-    let is_managed_running = store.capabilities.is_managed;
-    let is_managed_stopping = store.managed_stopping;
-    let is_managed_starting = store.managed_core_status.as_deref() == Some("Starting...");
-    let can_patch_runtime = store.capabilities.allow_runtime_config_patch;
-    let core_download_busy = store.core_download_busy;
-    let core_download_status = store.core_download_status.clone();
-    let geodb_busy = store.geodb_busy;
-    let service_busy = store.service_busy;
     let layout_w = layout.width;
     let palette_cols = if layout_w >= 920.0 {
         5
@@ -143,31 +271,6 @@ pub fn render_settings(
     } else {
         2
     };
-    let wide_settings = layout_w >= 720.0;
-    let resolved_core = resolve_core_binary_for_engine(
-        &store.paths, prefs.core_engine, active_core_channel, selected_path,
-    );
-    let core_source_desc = match &resolved_core {
-        Some(r) => {
-            let tag = match r.source {
-                CoreBinarySource::Bundled => i18n.settings_core_source_bundled,
-                CoreBinarySource::Downloaded(_) => i18n.settings_core_source_downloaded,
-                CoreBinarySource::Custom => i18n.settings_core_source_custom,
-                CoreBinarySource::EnvOverride => i18n.settings_core_source_env,
-            };
-            format!("{tag}: {}", r.path.display())
-        }
-        None => i18n.settings_core_source_missing.to_string(),
-    };
-    let allow_lan = store.core_config.allow_lan;
-    let lan_ip_text = store.lan_ip.clone().unwrap_or_else(|| "—".to_string());
-    let lan_copied = store.lan_ip_copied;
-    let store_lan_copy = store_entity.clone();
-    let store_lan_toggle = store_entity.clone();
-    let service_active = store.service_running;
-    let geodb_list = store.geodb_statuses.clone();
-    let shell_hint = store.sysproxy_shell_export_hint.clone();
-
     let c_bg = inputs.custom_bg.clone();
     let c_surf = inputs.custom_surface.clone();
     let c_brd = inputs.custom_border.clone();
@@ -175,42 +278,6 @@ pub fn render_settings(
     let c_mut = inputs.custom_muted.clone();
     let c_acc = inputs.custom_accent.clone();
     let theme_dark = theme.is_dark;
-
-    let core_ver_label = store
-        .version
-        .as_ref()
-        .map(|v| v.version.clone())
-        .unwrap_or_else(|| "—".to_string());
-    let ep_label = store
-        .active_endpoint
-        .as_ref()
-        .map(|e| format!("{} ({})", e.short_label(), e.transport.transport_badge()))
-        .unwrap_or_else(|| i18n.status_disconnected.to_string());
-
-    let modes = [
-        (ThemeMode::System, "theme-mode-system", i18n.settings_theme_system),
-        (ThemeMode::Light, "theme-mode-light", i18n.settings_theme_light),
-        (ThemeMode::Dark, "theme-mode-dark", i18n.settings_theme_dark),
-    ];
-    let mode_idx = modes.iter().position(|(mode, ..)| *mode == prefs.theme_mode);
-    let locale_store = store_entity.clone();
-    let engine_idx = match prefs.core_engine {
-        CoreEngine::Mihomo => 0,
-        CoreEngine::Meow => 1,
-        CoreEngine::ClashRs => 2,
-        CoreEngine::Concord => 3,
-    };
-    let channel_idx = match active_core_channel {
-        CoreChannel::Stable => 0,
-        CoreChannel::Alpha => 1,
-        CoreChannel::Custom => 2,
-    };
-
-    let s_zoom = store_entity.clone();
-    let on_set_zoom: Arc<dyn Fn(f32, &mut Window, &mut App)> = Arc::new(move |z, _w, cx| {
-        s_zoom.update(cx, |s, cx| s.set_ui_zoom(z, cx));
-    });
-
     let palette_cards = PaletteSpec::ALL_IDS
         .into_iter()
         .chain([CUSTOM_PALETTE_ID])
@@ -229,883 +296,862 @@ pub fn render_settings(
                 },
             )
         });
-
     div()
-        .p(ui_rem(layout.pad))
         .flex()
         .flex_col()
-        .gap(ui_rem(layout.section_gap))
-        .w_full()
-        .child(render_page_header(i18n.nav_settings, None, theme))
-        // Linux missing StatusNotifierWatcher notice
-        .when(!store.tray_available, |el| {
-            el.child(
-                layout.card(theme)
-                    .text_size(ui_rem(tk::TEXT_BODY))
-                    .text_color(theme.health_reconnecting)
-                    .child(i18n.settings_linux_no_watcher_notice),
-            )
-        })
-        .child(render_setting_group_with_padding(
-            Some(i18n.settings_appearance.into()),
-            vec![
-                render_setting_row(
-                    i18n.settings_theme_mode,
-                    None,
-                    render_segmented("seg-theme", mode_idx, modes.len(), reduce_motion, theme)
-                        .w(ui_rem(tk::SETTINGS_THEME_W))
-                        .max_w_full()
-                        .children(modes.into_iter().map(|(mode, id, label)| {
-                            let store = store_entity.clone();
-                            let segment = render_segment(
-                                id,
-                                label,
-                                prefs.theme_mode == mode,
-                                theme,
-                                move |_, _, cx| {
-                                    store.update(cx, |s, cx| s.set_theme_mode(mode, cx));
-                                },
-                            );
-                            layout.fit_segment(segment, label, theme)
-                        })),
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    i18n.settings_ui_zoom,
-                    None,
-                    render_zoom_stepper(prefs.clamped_zoom(), i18n, theme, on_set_zoom),
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    i18n.settings_reduce_motion,
-                    Some(i18n.settings_reduce_motion_desc.into()),
-                    render_ios_toggle(
-                        "toggle-reduce-motion",
-                        reduce_motion,
-                        false,
-                        reduce_motion,
-                        theme,
-                        {
-                            let s_c = store_entity.clone();
-                            let next = !reduce_motion;
-                            move |_, _, cx| {
-                                s_c.update(cx, |s, cx| s.set_reduce_motion(next, cx));
-                            }
-                        },
-                    ),
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    i18n.settings_language,
-                    None,
-                    Button::new("settings-language")
-                        .small()
-                        .w(ui_rem(tk::SETTINGS_LANGUAGE_W))
-                        .h(ui_rem(tk::CONTROL_H))
-                        .label(active_locale.native_name())
-                        .dropdown_caret(true)
-                        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, _| {
-                            let mut menu = menu
-                                .min_w(ui_px(tk::SETTINGS_LANGUAGE_W, window))
-                                .scrollable(true);
-                            for locale in SupportedLocale::ALL {
-                                let store = locale_store.clone();
-                                menu = menu.item(PopupMenuItem::new(locale.native_name())
-                                    .checked(active_locale == locale)
-                                    .on_click(move |_, _, cx| {
-                                        store.update(cx, |s, cx| s.set_locale(locale, cx));
-                                    }));
-                            }
-                            menu
-                        }),
-                    theme,
-                )
-                .into_any_element(),
-            ],
-            theme,
-            layout.card_px,
-        ))
-        // Keep the conditional section's spacing inside its animation.
         .child(
             div()
                 .flex()
                 .flex_col()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(ui_rem(tk::TITLE_GAP))
-                        .child(render_section_title(i18n.settings_palette, theme))
-                        .child(
-                            div()
-                                .grid()
-                                .grid_cols(palette_cols)
-                                .gap(ui_rem(tk::GAP_COMPACT))
-                                .children(palette_cards),
-                        ),
-                )
-                // Custom theme hex overrides (animated collapsible when Custom palette is selected)
-                .child({
-                    let custom_section = if is_custom {
-                        Some(
-                            render_section(
-                                Some(i18n.settings_custom_theme.into()),
-                                layout.card(theme)
-                                    .flex()
-                                    .flex_col()
-                                    .gap(ui_rem(10.0))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .justify_end()
-                                            .gap(ui_rem(8.0))
-                                            .child(render_secondary_button(
-                                                "reset-custom-theme",
-                                                i18n.settings_custom_reset,
-                                                theme,
-                                                move |_, _, cx| {
-                                                    store_custom_reset.update(cx, |s, cx| {
-                                                        s.reset_custom_theme(theme_dark, cx);
-                                                    });
-                                                },
-                                            ))
-                                            .child(render_primary_button(
-                                                "apply-custom-theme",
-                                                i18n.settings_save,
-                                                theme,
-                                                move |_, _, cx| {
-                                                    let vals = [
-                                                        ("bg", c_bg.read(cx).value().to_string()),
-                                                        (
-                                                            "surface",
-                                                            c_surf.read(cx).value().to_string(),
-                                                        ),
-                                                        (
-                                                            "border",
-                                                            c_brd.read(cx).value().to_string(),
-                                                        ),
-                                                        (
-                                                            "text_primary",
-                                                            c_txt.read(cx).value().to_string(),
-                                                        ),
-                                                        (
-                                                            "text_muted",
-                                                            c_mut.read(cx).value().to_string(),
-                                                        ),
-                                                        (
-                                                            "accent",
-                                                            c_acc.read(cx).value().to_string(),
-                                                        ),
-                                                    ];
-                                                    store_custom_save.update(cx, |s, cx| {
-                                                        for (k, v) in vals {
-                                                            s.set_custom_theme_field(
-                                                                theme_dark, k, &v, cx,
-                                                            );
-                                                        }
-                                                    });
-                                                },
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .grid()
-                                            .grid_cols(if layout_w >= 640.0 {
-                                                3
-                                            } else if layout_w >= 400.0 {
-                                                2
-                                            } else {
-                                                1
-                                            })
-                                            .gap(ui_rem(8.0))
-                                            .child(hex_field(
-                                                theme,
-                                                i18n.settings_custom_bg,
-                                                &inputs.custom_bg,
-                                            ))
-                                            .child(hex_field(
-                                                theme,
-                                                i18n.settings_custom_surface,
-                                                &inputs.custom_surface,
-                                            ))
-                                            .child(hex_field(
-                                                theme,
-                                                i18n.settings_custom_border,
-                                                &inputs.custom_border,
-                                            ))
-                                            .child(hex_field(
-                                                theme,
-                                                i18n.settings_custom_text,
-                                                &inputs.custom_text,
-                                            ))
-                                            .child(hex_field(
-                                                theme,
-                                                i18n.settings_custom_muted,
-                                                &inputs.custom_muted,
-                                            ))
-                                            .child(hex_field(
-                                                theme,
-                                                i18n.settings_custom_accent,
-                                                &inputs.custom_accent,
-                                            )),
-                                    ),
-                                theme,
-                            )
-                            .into_any_element(),
-                        )
-                    } else {
-                        None
-                    };
-                    motion::collapsible(
-                        "settings-custom-theme-collapse",
-                        custom_section.is_some(),
-                        layout.content_w,
-                        2.0 * layout.pad,
-                        reduce_motion,
-                        custom_section,
-                    )
-                    .gap_top(layout.section_gap)
-                }),
-        )
-        // Latency Test & Endpoints section
-        .child(render_setting_group_with_padding(
-            Some(i18n.settings_delay_test.into()),
-            vec![
-                render_setting_row(
-                    i18n.settings_delay_url,
-                    None,
-                    div()
-                        .w(ui_rem(320.0))
-                        .max_w_full()
-                        .child(Input::new(&inputs.delay_url)),
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    i18n.settings_delay_timeout,
-                    None,
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(ui_rem(8.0))
-                        .child(div().w(ui_rem(120.0)).child(Input::new(&inputs.delay_timeout)))
-                        .child(render_primary_button(
-                            "save-delay-cfg",
-                            i18n.settings_save,
-                            theme,
-                            move |_, _, cx| {
-                                let url = delay_url_in.read(cx).value().to_string();
-                                let timeout_ms = delay_timeout_in
-                                    .read(cx)
-                                    .value()
-                                    .trim()
-                                    .parse::<u32>()
-                                    .unwrap_or(5000);
-                                store_delay.update(cx, |s, cx| {
-                                    s.set_delay_test_config(url, timeout_ms, cx);
-                                });
-                            },
-                        )),
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    i18n.home_lan_proxy,
-                    Some(
-                        format!("{} ({}: {lan_ip_text})", i18n.settings_lan_proxy_desc, i18n.home_lan_ip)
-                            .into(),
-                    ),
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(ui_rem(8.0))
-                        .child({
-                            let btn = render_icon_button(
-                                "settings-copy-lan-ip",
-                                if lan_copied {
-                                    "icons/check.svg"
-                                } else {
-                                    "icons/copy.svg"
-                                },
-                                if lan_copied {
-                                    i18n.home_copied
-                                } else {
-                                    i18n.home_lan_ip
-                                },
-                                lan_copied,
-                                theme,
-                                move |_, _, cx| {
-                                    store_lan_copy.update(cx, |s, cx| s.copy_lan_ip(cx));
-                                },
-                            );
-                            if lan_copied {
-                                motion::fade_in_value(
-                                    div().child(btn),
-                                    "settings-lan-copied-anim",
-                                    reduce_motion,
-                                )
-                            } else {
-                                btn.into_any_element()
-                            }
-                        })
-                        .child(render_ios_toggle(
-                            "settings-lan-toggle",
-                            allow_lan,
-                            !can_patch_runtime,
-                            reduce_motion,
-                            theme,
-                            move |_, _, cx| {
-                                store_lan_toggle.update(cx, |s, cx| s.toggle_allow_lan(cx));
-                            },
-                        )),
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    i18n.settings_endpoints_section,
-                    Some(ep_label.into()),
-                    render_secondary_button(
-                        "settings-manage-endpoints",
-                        i18n.settings_manage_endpoints,
-                        theme,
-                        move |_, _, cx| {
-                            store_manage_ep.update(cx, |s, cx| {
-                                s.set_nav_page(NavPage::Profiles, cx);
-                            });
-                        },
-                    ),
-                    theme,
-                )
-                .into_any_element(),
-            ],
-            theme,
-            layout.card_px,
-        ))
-        // Tray & Window section
-        .child(render_setting_group_with_padding(
-            Some(i18n.settings_tray_section.into()),
-            vec![
-                render_setting_row(
-                    i18n.settings_launch_at_login,
-                    Some(i18n.settings_launch_at_login_desc.into()),
-                    render_ios_toggle(
-                        "toggle-launch-at-login",
-                        prefs.launch_at_login,
-                        false,
-                        reduce_motion,
-                        theme,
-                        {
-                            let s_c = store_entity.clone();
-                            let next = !prefs.launch_at_login;
-                            move |_, _, cx| {
-                                s_c.update(cx, |s, cx| s.set_launch_at_login(next, cx));
-                            }
-                        },
-                    ),
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    i18n.settings_silent_start,
-                    Some(i18n.settings_silent_start_desc.into()),
-                    render_ios_toggle(
-                        "toggle-silent-start",
-                        prefs.silent_start,
-                        false,
-                        reduce_motion,
-                        theme,
-                        {
-                            let s_c = store_entity.clone();
-                            let next = !prefs.silent_start;
-                            move |_, _, cx| {
-                                s_c.update(cx, |s, cx| s.set_silent_start(next, cx));
-                            }
-                        },
-                    ),
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    i18n.settings_menubar_speed,
-                    None,
-                    render_ios_toggle(
-                        "toggle-menubar-speed",
-                        prefs.macos_menubar_speed,
-                        false,
-                        reduce_motion,
-                        theme,
-                        {
-                            let s_c = store_entity.clone();
-                            let next = !prefs.macos_menubar_speed;
-                            move |_, _, cx| {
-                                s_c.update(cx, |s, cx| s.set_macos_menubar_speed(next, cx));
-                            }
-                        },
-                    ),
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    i18n.settings_hide_dock_when_closed,
-                    None,
-                    render_ios_toggle(
-                        "toggle-hide-dock",
-                        prefs.macos_hide_dock_when_closed,
-                        false,
-                        reduce_motion,
-                        theme,
-                        {
-                            let s_c = store_entity.clone();
-                            let next = !prefs.macos_hide_dock_when_closed;
-                            move |_, _, cx| {
-                                s_c.update(cx, |s, cx| {
-                                    s.set_macos_hide_dock_when_closed(next, cx);
-                                });
-                            }
-                        },
-                    ),
-                    theme,
-                )
-                .into_any_element(),
-            ],
-            theme,
-            layout.card_px,
-        ))
-        // Managed Mihomo Core section
-        .child(render_setting_group_with_padding(
-            Some(i18n.settings_managed_core.into()),
-            vec![
-                render_setting_row(
-                    i18n.settings_managed_core,
-                    None,
-                    if is_managed_running {
-                        render_secondary_button(
-                            "settings-managed-toggle",
-                            i18n.settings_managed_stop,
-                            theme,
-                            move |_, _, cx| {
-                                store_managed_toggle.update(cx, |s, cx| {
-                                    s.stop_managed_core(cx);
-                                });
-                            },
-                        )
-                        .into_any_element()
-                    } else {
-                        render_loading_primary_button(
-                            "settings-managed-toggle",
-                            "icons/play.svg",
-                            if is_managed_starting {
-                                i18n.home_action_starting
-                            } else {
-                                i18n.settings_managed_start
-                            },
-                            is_managed_starting || is_managed_stopping,
-                            reduce_motion,
-                            theme,
-                            move |_, _, cx| {
-                                store_managed_toggle.update(cx, |s, cx| {
-                                    s.start_managed_core(cx);
-                                });
-                            },
-                        )
-                        .into_any_element()
-                    },
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    i18n.settings_core_engine,
-                    None,
-                    render_segmented(
-                        "seg-core-engine",
-                        Some(engine_idx),
-                        CoreEngine::ALL.len(),
-                        reduce_motion,
-                        theme,
-                    )
-                    .w(ui_rem(320.0))
-                    .max_w_full()
-                    .children(
-                        [
-                            (CoreEngine::Mihomo, i18n.settings_engine_mihomo),
-                            (CoreEngine::Meow, i18n.settings_engine_meow),
-                            (CoreEngine::ClashRs, i18n.settings_engine_clash_rs),
-                            (CoreEngine::Concord, CoreEngine::Concord.display_name()),
-                        ]
-                        .into_iter()
-                        .map(|(eng, label)| {
-                            let active = prefs.core_engine == eng;
-                            let s_c = store_entity.clone();
-                            let segment = render_segment(
-                                format!("core-engine-{}", eng as usize),
-                                label,
-                                active,
-                                theme,
-                                move |_, _, cx| {
-                                    s_c.update(cx, |s, cx| {
-                                        s.set_core_engine(eng, cx);
-                                    });
-                                },
-                            );
-                            layout.fit_segment(segment, label, theme)
-                        }),
-                    ),
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    i18n.settings_core_channel,
-                    None,
-                    render_segmented(
-                        "seg-core-channel",
-                        Some(channel_idx),
-                        3,
-                        reduce_motion,
-                        theme,
-                    )
-                    .w(ui_rem(240.0))
-                    .max_w_full()
-                    .children(
-                        [
-                            (CoreChannel::Stable, i18n.settings_channel_stable),
-                            (CoreChannel::Alpha, i18n.settings_channel_alpha),
-                            (CoreChannel::Custom, i18n.settings_channel_custom),
-                        ]
-                        .into_iter()
-                        .map(|(ch, label)| {
-                            let active = active_core_channel == ch;
-                            let s_c = store_entity.clone();
-                            let c_in = custom_core_in.clone();
-                            let segment = render_segment(
-                                format!("core-channel-{}", ch as usize),
-                                label,
-                                active,
-                                theme,
-                                move |_, _, cx| {
-                                    let custom = c_in.read(cx).value().to_string();
-                                    s_c.update(cx, |s, cx| {
-                                        s.set_core_channel(ch, Some(custom), cx);
-                                    });
-                                },
-                            );
-                            layout.fit_segment(segment, label, theme)
-                        }),
-                    ),
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    i18n.settings_custom_core_path,
-                    None,
-                    div()
-                        .w(ui_rem(320.0))
-                        .max_w_full()
-                        .child(Input::new(&inputs.custom_core_path)),
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    i18n.settings_managed_port,
-                    None,
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(ui_rem(8.0))
-                        .child(div().w(ui_rem(120.0)).child(Input::new(&inputs.managed_port)))
-                        .child(render_primary_button(
-                            "save-managed-core-cfg",
-                            i18n.settings_save,
-                            theme,
-                            move |_, _, cx| {
-                                let custom = custom_core_in.read(cx).value().to_string();
-                                let port = managed_port_in
-                                    .read(cx)
-                                    .value()
-                                    .trim()
-                                    .parse::<std::num::NonZeroU16>();
-                                store_channel_save.update(cx, |s, cx| {
-                                    let Ok(port) = port else {
-                                        s.last_error = Some(i18n.settings_invalid_port.into());
-                                        cx.notify();
-                                        return;
-                                    };
-                                    s.save_managed_core_settings(custom, port.get(), cx);
-                                });
-                            },
-                        )),
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    i18n.settings_core_source,
-                    Some(
-                        if let Some(ver) = core_download_status {
-                            format!("{core_source_desc} ({}: {ver})", i18n.settings_core_updated)
-                        } else {
-                            core_source_desc
-                        }
-                        .into(),
-                    ),
-                    if prefs.core_engine.supports_release_download()
-                        && active_core_channel != CoreChannel::Custom
-                    {
-                        with_tooltip(
-                            render_loading_secondary_button(
-                                "settings-download-core",
-                                "icons/download.svg",
-                                if core_download_busy {
-                                    i18n.settings_core_downloading
-                                } else {
-                                    i18n.settings_core_download
-                                },
-                                core_download_busy,
-                                reduce_motion,
-                                theme,
-                                move |_, _, cx| {
-                                    store_core_download
-                                        .update(cx, |s, cx| s.download_core_binary(cx));
-                                },
-                            ),
-                            i18n.settings_core_download_tip,
-                            None,
-                            tooltip_colors,
-                        )
-                        .into_any_element()
-                    } else {
-                        div().into_any_element()
-                    },
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    i18n.settings_sysproxy_bypass,
-                    Some(i18n.settings_sysproxy_bypass_desc.into()),
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(ui_rem(8.0))
-                        .child(
-                            div()
-                                .w(ui_rem(260.0))
-                                .max_w_full()
-                                .child(Input::new(&inputs.sysproxy_bypass)),
-                        )
-                        .child(render_secondary_button(
-                            "reset-sysproxy-bypass",
-                            i18n.settings_sysproxy_reset_default,
-                            theme,
-                            {
-                                let bypass_in = sysproxy_bypass_in.clone();
-                                move |_, window, cx| {
-                                    store_bypass_reset.update(cx, |s, cx| {
-                                        s.reset_sysproxy_bypass(cx);
-                                        let next_val = s.preferences.sysproxy_bypass.join(", ");
-                                        bypass_in.update(cx, |st, cx| {
-                                            st.set_value(next_val, window, cx);
-                                        });
-                                    });
-                                }
-                            },
-                        ))
-                        .child(render_primary_button(
-                            "save-sysproxy-bypass",
-                            i18n.settings_save,
-                            theme,
-                            move |_, _, cx| {
-                                let raw = sysproxy_bypass_in.read(cx).value().to_string();
-                                store_bypass_save.update(cx, |s, cx| {
-                                    s.set_sysproxy_bypass(raw, cx);
-                                });
-                            },
-                        )),
-                    theme,
-                )
-                .into_any_element(),
-            ],
-            theme,
-            layout.card_px,
-        ))
-        // GeoDB Assets section
-        .child(render_section(
-            Some(i18n.settings_geodb_section.into()),
-            layout.card(theme)
-                .flex()
-                .flex_col()
-                .gap(ui_rem(10.0))
+                .gap(ui_rem(tk::TITLE_GAP))
+                .child(render_section_title(i18n.settings_palette, theme))
                 .child(
                     div()
                         .grid()
-                        .grid_cols(if wide_settings { 2 } else { 1 })
-                        .gap(ui_rem(10.0))
-                        .children(geodb_list.into_iter().map(|asset| {
-                            let val = if asset.exists {
-                                format_bytes(asset.size_bytes)
-                            } else {
-                                i18n.settings_geodb_missing.to_string()
-                            };
-                            div()
-                                .px(ui_rem(10.0))
-                                .py(ui_rem(7.0))
-                                .rounded(ui_rem(tk::RADIUS))
-                                .bg(theme.bg)
-                                .border_1()
-                                .border_color(theme.hairline())
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(ui_rem(8.0))
-                                .child(
-                                    div()
-                                        .text_size(ui_rem(tk::TEXT_BODY))
-                                        .text_color(theme.text_primary)
-                                        .truncate()
-                                        .child(asset.name),
-                                )
-                                .child(
-                                    div()
-                                        .font_family(platform::DEFAULT_MONO_FONT)
-                                        .text_size(ui_rem(tk::TEXT_SMALL))
-                                        .text_color(if asset.exists {
-                                            theme.text_muted
-                                        } else {
-                                            theme.health_reconnecting
-                                        })
-                                        .flex_shrink_0()
-                                        .child(val),
-                                )
-                        })),
+                        .grid_cols(palette_cols)
+                        .gap(ui_rem(tk::GAP_COMPACT))
+                        .children(palette_cards),
+                ),
+        )
+        // Custom theme hex overrides (animated collapsible when Custom palette is selected)
+        .child({
+            let custom_section = if is_custom {
+                Some(
+                    render_section(
+                        Some(i18n.settings_custom_theme.into()),
+                        layout.card(theme)
+                            .flex()
+                            .flex_col()
+                            .gap(ui_rem(10.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_end()
+                                    .gap(ui_rem(8.0))
+                                    .child(render_secondary_button(
+                                        "reset-custom-theme",
+                                        i18n.settings_custom_reset,
+                                        theme,
+                                        move |_, _, cx| {
+                                            store_custom_reset.update(cx, |s, cx| {
+                                                s.reset_custom_theme(theme_dark, cx);
+                                            });
+                                        },
+                                    ))
+                                    .child(render_primary_button(
+                                        "apply-custom-theme",
+                                        i18n.settings_save,
+                                        theme,
+                                        move |_, _, cx| {
+                                            let vals = [
+                                                ("bg", c_bg.read(cx).value().to_string()),
+                                                (
+                                                    "surface",
+                                                    c_surf.read(cx).value().to_string(),
+                                                ),
+                                                (
+                                                    "border",
+                                                    c_brd.read(cx).value().to_string(),
+                                                ),
+                                                (
+                                                    "text_primary",
+                                                    c_txt.read(cx).value().to_string(),
+                                                ),
+                                                (
+                                                    "text_muted",
+                                                    c_mut.read(cx).value().to_string(),
+                                                ),
+                                                (
+                                                    "accent",
+                                                    c_acc.read(cx).value().to_string(),
+                                                ),
+                                            ];
+                                            store_custom_save.update(cx, |s, cx| {
+                                                for (k, v) in vals {
+                                                    s.set_custom_theme_field(
+                                                        theme_dark, k, &v, cx,
+                                                    );
+                                                }
+                                            });
+                                        },
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .grid()
+                                    .grid_cols(if layout_w >= 640.0 {
+                                        3
+                                    } else if layout_w >= 400.0 {
+                                        2
+                                    } else {
+                                        1
+                                    })
+                                    .gap(ui_rem(8.0))
+                                    .child(hex_field(
+                                        theme,
+                                        i18n.settings_custom_bg,
+                                        &inputs.custom_bg,
+                                    ))
+                                    .child(hex_field(
+                                        theme,
+                                        i18n.settings_custom_surface,
+                                        &inputs.custom_surface,
+                                    ))
+                                    .child(hex_field(
+                                        theme,
+                                        i18n.settings_custom_border,
+                                        &inputs.custom_border,
+                                    ))
+                                    .child(hex_field(
+                                        theme,
+                                        i18n.settings_custom_text,
+                                        &inputs.custom_text,
+                                    ))
+                                    .child(hex_field(
+                                        theme,
+                                        i18n.settings_custom_muted,
+                                        &inputs.custom_muted,
+                                    ))
+                                    .child(hex_field(
+                                        theme,
+                                        i18n.settings_custom_accent,
+                                        &inputs.custom_accent,
+                                    )),
+                            ),
+                        theme,
+                    )
+                    .into_any_element(),
                 )
-                .child(
-                    div().flex().justify_end().child(with_tooltip(
+            } else {
+                None
+            };
+            motion::collapsible(
+                "settings-custom-theme-collapse",
+                custom_section.is_some(),
+                layout.content_w,
+                2.0 * layout.pad,
+                reduce_motion,
+                custom_section,
+            )
+            .gap_top(layout.section_gap)
+        })
+}
+
+fn delay_test_section(p: &SettingsPage) -> impl IntoElement {
+    let SettingsPage { store_entity, store, inputs, layout, theme, i18n, reduce_motion, .. } = *p;
+    let delay_url_in = inputs.delay_url.clone();
+    let delay_timeout_in = inputs.delay_timeout.clone();
+    let store_delay = store_entity.clone();
+    let store_manage_ep = store_entity.clone();
+    let can_patch_runtime = store.capabilities.allow_runtime_config_patch;
+    let allow_lan = store.core_config.allow_lan;
+    let lan_ip_text = store.lan_ip.clone().unwrap_or_else(|| "—".to_string());
+    let lan_copied = store.lan_ip_copied;
+    let store_lan_copy = store_entity.clone();
+    let store_lan_toggle = store_entity.clone();
+    let ep_label = store
+        .active_endpoint
+        .as_ref()
+        .map(|e| format!("{} ({})", e.short_label(), e.transport.transport_badge()))
+        .unwrap_or_else(|| i18n.status_disconnected.to_string());
+    render_setting_group_with_padding(
+        Some(i18n.settings_delay_test.into()),
+        vec![
+            render_setting_row(
+                i18n.settings_delay_url,
+                None,
+                div()
+                    .w(ui_rem(320.0))
+                    .max_w_full()
+                    .child(Input::new(&inputs.delay_url)),
+                theme,
+            )
+            .into_any_element(),
+            render_setting_row(
+                i18n.settings_delay_timeout,
+                None,
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(ui_rem(8.0))
+                    .child(div().w(ui_rem(120.0)).child(Input::new(&inputs.delay_timeout)))
+                    .child(render_primary_button(
+                        "save-delay-cfg",
+                        i18n.settings_save,
+                        theme,
+                        move |_, _, cx| {
+                            let url = delay_url_in.read(cx).value().to_string();
+                            let timeout_ms = delay_timeout_in
+                                .read(cx)
+                                .value()
+                                .trim()
+                                .parse::<u32>()
+                                .unwrap_or(5000);
+                            store_delay.update(cx, |s, cx| {
+                                s.set_delay_test_config(url, timeout_ms, cx);
+                            });
+                        },
+                    )),
+                theme,
+            )
+            .into_any_element(),
+            render_setting_row(
+                i18n.home_lan_proxy,
+                Some(
+                    format!("{} ({}: {lan_ip_text})", i18n.settings_lan_proxy_desc, i18n.home_lan_ip)
+                        .into(),
+                ),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(ui_rem(8.0))
+                    .child({
+                        let btn = render_icon_button(
+                            "settings-copy-lan-ip",
+                            if lan_copied {
+                                "icons/check.svg"
+                            } else {
+                                "icons/copy.svg"
+                            },
+                            if lan_copied {
+                                i18n.home_copied
+                            } else {
+                                i18n.home_lan_ip
+                            },
+                            lan_copied,
+                            theme,
+                            move |_, _, cx| {
+                                store_lan_copy.update(cx, |s, cx| s.copy_lan_ip(cx));
+                            },
+                        );
+                        if lan_copied {
+                            motion::fade_in_value(
+                                div().child(btn),
+                                "settings-lan-copied-anim",
+                                reduce_motion,
+                            )
+                        } else {
+                            btn.into_any_element()
+                        }
+                    })
+                    .child(render_ios_toggle(
+                        "settings-lan-toggle",
+                        allow_lan,
+                        !can_patch_runtime,
+                        reduce_motion,
+                        theme,
+                        move |_, _, cx| {
+                            store_lan_toggle.update(cx, |s, cx| s.toggle_allow_lan(cx));
+                        },
+                    )),
+                theme,
+            )
+            .into_any_element(),
+            render_setting_row(
+                i18n.settings_endpoints_section,
+                Some(ep_label.into()),
+                render_secondary_button(
+                    "settings-manage-endpoints",
+                    i18n.settings_manage_endpoints,
+                    theme,
+                    move |_, _, cx| {
+                        store_manage_ep.update(cx, |s, cx| {
+                            s.set_nav_page(NavPage::Profiles, cx);
+                        });
+                    },
+                ),
+                theme,
+            )
+            .into_any_element(),
+        ],
+        theme,
+        layout.card_px,
+    )
+}
+
+fn tray_section(p: &SettingsPage) -> impl IntoElement {
+    let SettingsPage { store_entity, store, layout, theme, i18n, reduce_motion, .. } = *p;
+    let prefs = &store.preferences;
+    render_setting_group_with_padding(
+        Some(i18n.settings_tray_section.into()),
+        vec![
+            render_setting_row(
+                i18n.settings_launch_at_login,
+                Some(i18n.settings_launch_at_login_desc.into()),
+                render_ios_toggle(
+                    "toggle-launch-at-login",
+                    prefs.launch_at_login,
+                    false,
+                    reduce_motion,
+                    theme,
+                    {
+                        let s_c = store_entity.clone();
+                        let next = !prefs.launch_at_login;
+                        move |_, _, cx| {
+                            s_c.update(cx, |s, cx| s.set_launch_at_login(next, cx));
+                        }
+                    },
+                ),
+                theme,
+            )
+            .into_any_element(),
+            render_setting_row(
+                i18n.settings_silent_start,
+                Some(i18n.settings_silent_start_desc.into()),
+                render_ios_toggle(
+                    "toggle-silent-start",
+                    prefs.silent_start,
+                    false,
+                    reduce_motion,
+                    theme,
+                    {
+                        let s_c = store_entity.clone();
+                        let next = !prefs.silent_start;
+                        move |_, _, cx| {
+                            s_c.update(cx, |s, cx| s.set_silent_start(next, cx));
+                        }
+                    },
+                ),
+                theme,
+            )
+            .into_any_element(),
+            render_setting_row(
+                i18n.settings_menubar_speed,
+                None,
+                render_ios_toggle(
+                    "toggle-menubar-speed",
+                    prefs.macos_menubar_speed,
+                    false,
+                    reduce_motion,
+                    theme,
+                    {
+                        let s_c = store_entity.clone();
+                        let next = !prefs.macos_menubar_speed;
+                        move |_, _, cx| {
+                            s_c.update(cx, |s, cx| s.set_macos_menubar_speed(next, cx));
+                        }
+                    },
+                ),
+                theme,
+            )
+            .into_any_element(),
+            render_setting_row(
+                i18n.settings_hide_dock_when_closed,
+                None,
+                render_ios_toggle(
+                    "toggle-hide-dock",
+                    prefs.macos_hide_dock_when_closed,
+                    false,
+                    reduce_motion,
+                    theme,
+                    {
+                        let s_c = store_entity.clone();
+                        let next = !prefs.macos_hide_dock_when_closed;
+                        move |_, _, cx| {
+                            s_c.update(cx, |s, cx| {
+                                s.set_macos_hide_dock_when_closed(next, cx);
+                            });
+                        }
+                    },
+                ),
+                theme,
+            )
+            .into_any_element(),
+        ],
+        theme,
+        layout.card_px,
+    )
+}
+
+fn managed_core_section(p: &SettingsPage) -> impl IntoElement {
+    let SettingsPage { store_entity, store, inputs, layout, theme, i18n, reduce_motion, tooltip_colors, .. } = *p;
+    let prefs = &store.preferences;
+    let (active_core_channel, selected_path) = store.selected_core_settings();
+    let store_managed_toggle = store_entity.clone();
+    let store_channel_save = store_entity.clone();
+    let store_core_download = store_entity.clone();
+    let store_bypass_save = store_entity.clone();
+    let store_bypass_reset = store_entity.clone();
+    let custom_core_in = inputs.custom_core_path.clone();
+    let managed_port_in = inputs.managed_port.clone();
+    let sysproxy_bypass_in = inputs.sysproxy_bypass.clone();
+    let is_managed_running = store.capabilities.is_managed;
+    let is_managed_stopping = store.managed_stopping;
+    let is_managed_starting = store.managed_core_status.as_deref() == Some("Starting...");
+    let core_download_busy = store.core_download_busy;
+    let core_download_status = store.core_download_status.clone();
+    let resolved_core = resolve_core_binary_for_engine(
+        &store.paths, prefs.core_engine, active_core_channel, selected_path,
+    );
+    let core_source_desc = match &resolved_core {
+        Some(r) => {
+            let tag = match r.source {
+                CoreBinarySource::Bundled => i18n.settings_core_source_bundled,
+                CoreBinarySource::Downloaded(_) => i18n.settings_core_source_downloaded,
+                CoreBinarySource::Custom => i18n.settings_core_source_custom,
+                CoreBinarySource::EnvOverride => i18n.settings_core_source_env,
+            };
+            format!("{tag}: {}", r.path.display())
+        }
+        None => i18n.settings_core_source_missing.to_string(),
+    };
+    let engine_idx = match prefs.core_engine {
+        CoreEngine::Mihomo => 0,
+        CoreEngine::Meow => 1,
+        CoreEngine::ClashRs => 2,
+        CoreEngine::Concord => 3,
+    };
+    let channel_idx = match active_core_channel {
+        CoreChannel::Stable => 0,
+        CoreChannel::Alpha => 1,
+        CoreChannel::Custom => 2,
+    };
+    render_setting_group_with_padding(
+        Some(i18n.settings_managed_core.into()),
+        vec![
+            render_setting_row(
+                i18n.settings_managed_core,
+                None,
+                if is_managed_running {
+                    render_secondary_button(
+                        "settings-managed-toggle",
+                        i18n.settings_managed_stop,
+                        theme,
+                        move |_, _, cx| {
+                            store_managed_toggle.update(cx, |s, cx| {
+                                s.stop_managed_core(cx);
+                            });
+                        },
+                    )
+                    .into_any_element()
+                } else {
+                    render_loading_primary_button(
+                        "settings-managed-toggle",
+                        "icons/play.svg",
+                        if is_managed_starting {
+                            i18n.home_action_starting
+                        } else {
+                            i18n.settings_managed_start
+                        },
+                        is_managed_starting || is_managed_stopping,
+                        reduce_motion,
+                        theme,
+                        move |_, _, cx| {
+                            store_managed_toggle.update(cx, |s, cx| {
+                                s.start_managed_core(cx);
+                            });
+                        },
+                    )
+                    .into_any_element()
+                },
+                theme,
+            )
+            .into_any_element(),
+            render_setting_row(
+                i18n.settings_core_engine,
+                None,
+                render_segmented(
+                    "seg-core-engine",
+                    Some(engine_idx),
+                    CoreEngine::ALL.len(),
+                    reduce_motion,
+                    theme,
+                )
+                .w(ui_rem(320.0))
+                .max_w_full()
+                .children(
+                    [
+                        (CoreEngine::Mihomo, i18n.settings_engine_mihomo),
+                        (CoreEngine::Meow, i18n.settings_engine_meow),
+                        (CoreEngine::ClashRs, i18n.settings_engine_clash_rs),
+                        (CoreEngine::Concord, CoreEngine::Concord.display_name()),
+                    ]
+                    .into_iter()
+                    .map(|(eng, label)| {
+                        let active = prefs.core_engine == eng;
+                        let s_c = store_entity.clone();
+                        let segment = render_segment(
+                            format!("core-engine-{}", eng as usize),
+                            label,
+                            active,
+                            theme,
+                            move |_, _, cx| {
+                                s_c.update(cx, |s, cx| {
+                                    s.set_core_engine(eng, cx);
+                                });
+                            },
+                        );
+                        layout.fit_segment(segment, label, theme)
+                    }),
+                ),
+                theme,
+            )
+            .into_any_element(),
+            render_setting_row(
+                i18n.settings_core_channel,
+                None,
+                render_segmented(
+                    "seg-core-channel",
+                    Some(channel_idx),
+                    3,
+                    reduce_motion,
+                    theme,
+                )
+                .w(ui_rem(240.0))
+                .max_w_full()
+                .children(
+                    [
+                        (CoreChannel::Stable, i18n.settings_channel_stable),
+                        (CoreChannel::Alpha, i18n.settings_channel_alpha),
+                        (CoreChannel::Custom, i18n.settings_channel_custom),
+                    ]
+                    .into_iter()
+                    .map(|(ch, label)| {
+                        let active = active_core_channel == ch;
+                        let s_c = store_entity.clone();
+                        let c_in = custom_core_in.clone();
+                        let segment = render_segment(
+                            format!("core-channel-{}", ch as usize),
+                            label,
+                            active,
+                            theme,
+                            move |_, _, cx| {
+                                let custom = c_in.read(cx).value().to_string();
+                                s_c.update(cx, |s, cx| {
+                                    s.set_core_channel(ch, Some(custom), cx);
+                                });
+                            },
+                        );
+                        layout.fit_segment(segment, label, theme)
+                    }),
+                ),
+                theme,
+            )
+            .into_any_element(),
+            render_setting_row(
+                i18n.settings_custom_core_path,
+                None,
+                div()
+                    .w(ui_rem(320.0))
+                    .max_w_full()
+                    .child(Input::new(&inputs.custom_core_path)),
+                theme,
+            )
+            .into_any_element(),
+            render_setting_row(
+                i18n.settings_managed_port,
+                None,
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(ui_rem(8.0))
+                    .child(div().w(ui_rem(120.0)).child(Input::new(&inputs.managed_port)))
+                    .child(render_primary_button(
+                        "save-managed-core-cfg",
+                        i18n.settings_save,
+                        theme,
+                        move |_, _, cx| {
+                            let custom = custom_core_in.read(cx).value().to_string();
+                            let port = managed_port_in
+                                .read(cx)
+                                .value()
+                                .trim()
+                                .parse::<std::num::NonZeroU16>();
+                            store_channel_save.update(cx, |s, cx| {
+                                let Ok(port) = port else {
+                                    s.last_error = Some(i18n.settings_invalid_port.into());
+                                    cx.notify();
+                                    return;
+                                };
+                                s.save_managed_core_settings(custom, port.get(), cx);
+                            });
+                        },
+                    )),
+                theme,
+            )
+            .into_any_element(),
+            render_setting_row(
+                i18n.settings_core_source,
+                Some(
+                    if let Some(ver) = core_download_status {
+                        format!("{core_source_desc} ({}: {ver})", i18n.settings_core_updated)
+                    } else {
+                        core_source_desc
+                    }
+                    .into(),
+                ),
+                if prefs.core_engine.supports_release_download()
+                    && active_core_channel != CoreChannel::Custom
+                {
+                    with_tooltip(
                         render_loading_secondary_button(
-                            "settings-update-geodb",
-                            "icons/refresh-cw.svg",
-                            i18n.settings_geodb_update,
-                            geodb_busy,
+                            "settings-download-core",
+                            "icons/download.svg",
+                            if core_download_busy {
+                                i18n.settings_core_downloading
+                            } else {
+                                i18n.settings_core_download
+                            },
+                            core_download_busy,
                             reduce_motion,
                             theme,
                             move |_, _, cx| {
-                                store_geodb.update(cx, |s, cx| s.update_geodb(cx));
+                                store_core_download
+                                    .update(cx, |s, cx| s.download_core_binary(cx));
                             },
                         ),
-                        i18n.settings_geodb_update_tip,
+                        i18n.settings_core_download_tip,
                         None,
                         tooltip_colors,
-                    )),
-                ),
-            theme,
-        ))
-        // Privileged Service & TUN section
-        .child(render_section(
-            Some(i18n.settings_service_section.into()),
-            layout.card(theme)
-                .flex()
-                .flex_col()
-                .gap(ui_rem(10.0))
-                .child(render_setting_row(
-                    i18n.settings_service_section,
-                    Some(
-                        if service_active {
-                            i18n.settings_service_installed
-                        } else {
-                            i18n.settings_service_not_installed
-                        }
-                        .into(),
-                    ),
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(ui_rem(8.0))
-                        .child(with_tooltip(
-                            render_loading_primary_button(
-                                "settings-install-service",
-                                "icons/shield-check.svg",
-                                if service_busy {
-                                    i18n.settings_service_installing
-                                } else {
-                                    i18n.settings_service_install
-                                },
-                                service_busy,
-                                reduce_motion,
-                                theme,
-                                move |_, _, cx| {
-                                    store_svc_install.update(cx, |s, cx| {
-                                        s.install_rclash_service(cx);
-                                    });
-                                },
-                            ),
-                            i18n.settings_service_install_tip,
-                            None,
-                            tooltip_colors,
-                        ))
-                        .child(with_tooltip(
-                            render_loading_secondary_button(
-                                "settings-uninstall-service",
-                                "icons/trash.svg",
-                                if service_busy {
-                                    i18n.settings_service_uninstalling
-                                } else {
-                                    i18n.settings_service_uninstall
-                                },
-                                service_busy,
-                                reduce_motion,
-                                theme,
-                                move |_, _, cx| {
-                                    store_svc_uninstall.update(cx, |s, cx| {
-                                        s.uninstall_rclash_service(cx);
-                                    });
-                                },
-                            ),
-                            i18n.settings_service_uninstall_tip,
-                            None,
-                            tooltip_colors,
-                        )),
-                    theme,
-                ))
-                .when_some(shell_hint, |el, hint| {
-                    el.child(
+                    )
+                    .into_any_element()
+                } else {
+                    div().into_any_element()
+                },
+                theme,
+            )
+            .into_any_element(),
+            render_setting_row(
+                i18n.settings_sysproxy_bypass,
+                Some(i18n.settings_sysproxy_bypass_desc.into()),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(ui_rem(8.0))
+                    .child(
                         div()
+                            .w(ui_rem(260.0))
+                            .max_w_full()
+                            .child(Input::new(&inputs.sysproxy_bypass)),
+                    )
+                    .child(render_secondary_button(
+                        "reset-sysproxy-bypass",
+                        i18n.settings_sysproxy_reset_default,
+                        theme,
+                        {
+                            let bypass_in = sysproxy_bypass_in.clone();
+                            move |_, window, cx| {
+                                store_bypass_reset.update(cx, |s, cx| {
+                                    s.reset_sysproxy_bypass(cx);
+                                    let next_val = s.preferences.sysproxy_bypass.join(", ");
+                                    bypass_in.update(cx, |st, cx| {
+                                        st.set_value(next_val, window, cx);
+                                    });
+                                });
+                            }
+                        },
+                    ))
+                    .child(render_primary_button(
+                        "save-sysproxy-bypass",
+                        i18n.settings_save,
+                        theme,
+                        move |_, _, cx| {
+                            let raw = sysproxy_bypass_in.read(cx).value().to_string();
+                            store_bypass_save.update(cx, |s, cx| {
+                                s.set_sysproxy_bypass(raw, cx);
+                            });
+                        },
+                    )),
+                theme,
+            )
+            .into_any_element(),
+        ],
+        theme,
+        layout.card_px,
+    )
+}
+
+fn geodb_section(p: &SettingsPage) -> impl IntoElement {
+    let SettingsPage { store_entity, store, layout, theme, i18n, reduce_motion, tooltip_colors, .. } = *p;
+    let store_geodb = store_entity.clone();
+    let geodb_busy = store.geodb_busy;
+    let layout_w = layout.width;
+    let wide_settings = layout_w >= 720.0;
+    let geodb_list = store.geodb_statuses.clone();
+    render_section(
+        Some(i18n.settings_geodb_section.into()),
+        layout.card(theme)
+            .flex()
+            .flex_col()
+            .gap(ui_rem(10.0))
+            .child(
+                div()
+                    .grid()
+                    .grid_cols(if wide_settings { 2 } else { 1 })
+                    .gap(ui_rem(10.0))
+                    .children(geodb_list.into_iter().map(|asset| {
+                        let val = if asset.exists {
+                            format_bytes(asset.size_bytes)
+                        } else {
+                            i18n.settings_geodb_missing.to_string()
+                        };
+                        div()
+                            .px(ui_rem(10.0))
+                            .py(ui_rem(7.0))
+                            .rounded(ui_rem(tk::RADIUS))
+                            .bg(theme.bg)
+                            .border_1()
+                            .border_color(theme.hairline())
                             .flex()
-                            .flex_wrap()
                             .items_center()
                             .justify_between()
                             .gap(ui_rem(8.0))
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
+                                    .text_size(ui_rem(tk::TEXT_BODY))
+                                    .text_color(theme.text_primary)
+                                    .truncate()
+                                    .child(asset.name),
+                            )
+                            .child(
+                                div()
                                     .font_family(platform::DEFAULT_MONO_FONT)
                                     .text_size(ui_rem(tk::TEXT_SMALL))
-                                    .text_color(theme.text_muted)
-                                    .truncate()
-                                    .child(hint),
+                                    .text_color(if asset.exists {
+                                        theme.text_muted
+                                    } else {
+                                        theme.health_reconnecting
+                                    })
+                                    .flex_shrink_0()
+                                    .child(val),
                             )
-                            .child(with_tooltip(
-                                render_secondary_button(
-                                    "copy-shell-export-btn",
-                                    i18n.settings_copy_shell_proxy,
-                                    theme,
-                                    move |_, _, cx| {
-                                        store_copy_export
-                                            .update(cx, |s, cx| s.copy_shell_proxy_export(cx));
-                                    },
-                                ),
-                                i18n.settings_copy_shell_tip,
-                                None,
-                                tooltip_colors,
-                            )),
-                    )
-                }),
-            theme,
-        ))
-        .child(about_settings(store_entity, store, core_ver_label, wide_settings, layout, theme, i18n))
-        .into_any_element()
+                    })),
+            )
+            .child(
+                div().flex().justify_end().child(with_tooltip(
+                    render_loading_secondary_button(
+                        "settings-update-geodb",
+                        "icons/refresh-cw.svg",
+                        i18n.settings_geodb_update,
+                        geodb_busy,
+                        reduce_motion,
+                        theme,
+                        move |_, _, cx| {
+                            store_geodb.update(cx, |s, cx| s.update_geodb(cx));
+                        },
+                    ),
+                    i18n.settings_geodb_update_tip,
+                    None,
+                    tooltip_colors,
+                )),
+            ),
+        theme,
+    )
+}
+
+fn service_section(p: &SettingsPage) -> impl IntoElement {
+    let SettingsPage { store_entity, store, layout, theme, i18n, reduce_motion, tooltip_colors, .. } = *p;
+    let store_svc_install = store_entity.clone();
+    let store_svc_uninstall = store_entity.clone();
+    let store_copy_export = store_entity.clone();
+    let service_busy = store.service_busy;
+    let service_active = store.service_running;
+    let shell_hint = store.sysproxy_shell_export_hint.clone();
+    render_section(
+        Some(i18n.settings_service_section.into()),
+        layout.card(theme)
+            .flex()
+            .flex_col()
+            .gap(ui_rem(10.0))
+            .child(render_setting_row(
+                i18n.settings_service_section,
+                Some(
+                    if service_active {
+                        i18n.settings_service_installed
+                    } else {
+                        i18n.settings_service_not_installed
+                    }
+                    .into(),
+                ),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(ui_rem(8.0))
+                    .child(with_tooltip(
+                        render_loading_primary_button(
+                            "settings-install-service",
+                            "icons/shield-check.svg",
+                            if service_busy {
+                                i18n.settings_service_installing
+                            } else {
+                                i18n.settings_service_install
+                            },
+                            service_busy,
+                            reduce_motion,
+                            theme,
+                            move |_, _, cx| {
+                                store_svc_install.update(cx, |s, cx| {
+                                    s.install_rclash_service(cx);
+                                });
+                            },
+                        ),
+                        i18n.settings_service_install_tip,
+                        None,
+                        tooltip_colors,
+                    ))
+                    .child(with_tooltip(
+                        render_loading_secondary_button(
+                            "settings-uninstall-service",
+                            "icons/trash.svg",
+                            if service_busy {
+                                i18n.settings_service_uninstalling
+                            } else {
+                                i18n.settings_service_uninstall
+                            },
+                            service_busy,
+                            reduce_motion,
+                            theme,
+                            move |_, _, cx| {
+                                store_svc_uninstall.update(cx, |s, cx| {
+                                    s.uninstall_rclash_service(cx);
+                                });
+                            },
+                        ),
+                        i18n.settings_service_uninstall_tip,
+                        None,
+                        tooltip_colors,
+                    )),
+                theme,
+            ))
+            .when_some(shell_hint, |el, hint| {
+                el.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(ui_rem(8.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .font_family(platform::DEFAULT_MONO_FONT)
+                                .text_size(ui_rem(tk::TEXT_SMALL))
+                                .text_color(theme.text_muted)
+                                .truncate()
+                                .child(hint),
+                        )
+                        .child(with_tooltip(
+                            render_secondary_button(
+                                "copy-shell-export-btn",
+                                i18n.settings_copy_shell_proxy,
+                                theme,
+                                move |_, _, cx| {
+                                    store_copy_export
+                                        .update(cx, |s, cx| s.copy_shell_proxy_export(cx));
+                                },
+                            ),
+                            i18n.settings_copy_shell_tip,
+                            None,
+                            tooltip_colors,
+                        )),
+                )
+            }),
+        theme,
+    )
 }
 
 fn hex_field(theme: &ThemeColors, label: &'static str, state: &Entity<InputState>) -> Div {
