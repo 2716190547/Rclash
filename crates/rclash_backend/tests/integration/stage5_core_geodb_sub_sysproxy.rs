@@ -18,7 +18,7 @@ use rclash_backend::{
 };
 use rclash_core::config::{AppPaths, CoreChannel, CoreEngine, ProfileIndex, SubscriptionProxyMode};
 use rclash_core::models::{CoreEndpoint, EndpointTransport, TlsMode};
-use rclash_core::traits::{CoreBackend, PlatformAdapter};
+use rclash_core::traits::CoreBackend;
 use rclash_core::CoreError;
 use ring::digest;
 use std::fs;

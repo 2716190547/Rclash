@@ -1,5 +1,4 @@
 use rclash_core::config::{ensure_secure_dir, write_atomic_secure, AppPaths};
-use rclash_core::traits::PlatformAdapter;
 use rclash_core::CoreError;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -310,8 +309,8 @@ impl<D: SystemProxyDriver> CrashSafeSystemProxy<D> {
     }
 }
 
-impl<D: SystemProxyDriver> PlatformAdapter for CrashSafeSystemProxy<D> {
-    fn set_system_proxy(&self, host: &str, port: u16, bypass: &[String]) -> Result<(), CoreError> {
+impl<D: SystemProxyDriver> CrashSafeSystemProxy<D> {
+    pub fn set_system_proxy(&self, host: &str, port: u16, bypass: &[String]) -> Result<(), CoreError> {
         ensure_secure_dir(&self.paths.runtime_dir())?;
         let lock_path = self.paths.sysproxy_dirty_lock_file();
         let backup_path = self.paths.sysproxy_backup_file();
@@ -377,7 +376,7 @@ impl<D: SystemProxyDriver> PlatformAdapter for CrashSafeSystemProxy<D> {
         Ok(())
     }
 
-    fn clear_system_proxy(&self) -> Result<(), CoreError> {
+    pub fn clear_system_proxy(&self) -> Result<(), CoreError> {
         let lock_path = self.paths.sysproxy_dirty_lock_file();
         let backup_path = self.paths.sysproxy_backup_file();
 
@@ -394,7 +393,7 @@ impl<D: SystemProxyDriver> PlatformAdapter for CrashSafeSystemProxy<D> {
         Ok(())
     }
 
-    fn is_system_proxy_enabled(&self) -> Result<bool, CoreError> {
+    pub fn is_system_proxy_enabled(&self) -> Result<bool, CoreError> {
         self.driver.is_enabled()
     }
 }

@@ -50,13 +50,6 @@ pub trait CoreBackend: Send + Sync {
     fn subscribe_logs(&self, level: LogLevel) -> BoxStream<'static, Result<LogEntry, CoreError>>;
 }
 
-/// Phase 2 OS-level system proxy & TUN adapter contract.
-pub trait PlatformAdapter: Send + Sync {
-    fn set_system_proxy(&self, host: &str, port: u16, bypass: &[String]) -> Result<(), CoreError>;
-    fn clear_system_proxy(&self) -> Result<(), CoreError>;
-    fn is_system_proxy_enabled(&self) -> Result<bool, CoreError>;
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScriptExecutionOutput {
     pub config_json: String,

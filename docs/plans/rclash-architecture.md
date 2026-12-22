@@ -26,7 +26,7 @@
 ```
 rclash/
 ├── crates/
-│   ├── rclash_core            # 纯 Rust：领域模型、Preferences/ProfileIndex、i18n、主题/WCAG、环形缓冲、CoreBackend/PlatformAdapter/ScriptEngine trait
+│   ├── rclash_core            # 纯 Rust：领域模型、Preferences/ProfileIndex、i18n、主题/WCAG、环形缓冲、CoreBackend trait、Service IPC 协议
 │   ├── rclash_backend         # Tokio：MihomoTransport、自动发现、流控节流、Phase 2 CoreSupervisor/OverridePipeline/Importer/GeoDB/Sysproxy
 │   ├── rclash_app             # GPUI 前端：TokioBridge、ShellView、7大页面、Cmd/Ctrl+K、三端窗口装饰与托盘
 │   ├── rclash_script_runner   # [Phase 2] 无 GUI 独立沙箱可执行文件：boa_engine 0.22 + boa_runtime 0.22 + 256 MiB 计数全局分配器

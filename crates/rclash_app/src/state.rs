@@ -43,7 +43,7 @@ use rclash_core::models::{
     OverrideKind, ProfileKind, ProxiesSnapshot, ProxyGroup, ProxyProvider, RoutingMode, RuleEntry, RuleProvider,
     SortDirection, TrafficSample,
 };
-use rclash_core::traits::{CoreBackend, PlatformAdapter};
+use rclash_core::traits::CoreBackend;
 use rclash_core::{BackendCapabilities, CoreError};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
