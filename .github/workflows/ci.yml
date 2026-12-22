@@ -14,6 +14,51 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  shared:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked -p rclash_core -p rclash_state
+
+  mobile:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: aarch64-linux-android }
+          - { os: macos-latest, target: aarch64-apple-ios }
+          - { os: macos-latest, target: aarch64-apple-ios-sim }
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add "$TARGET"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Keep desktop dependencies out of mobile libraries
+        run: |
+          cargo tree --locked --target "$TARGET" -p rclash_rune --edges normal,build --prefix none --format '{p} {f}' > mobile-tree.txt
+          if grep -E '^(gpui([- ]|$)|mark-ui |rclash_(app|service|script_runner) |tray-icon |muda |boa_engine |rusqlite |tokio .*process(,|$)|rune .*desktop-shell)' mobile-tree.txt; then
+            echo "::error::Unexpected desktop dependency for $TARGET"
+            exit 1
+          fi
+      - name: Select Android NDK for native dependencies
+        if: matrix.target == 'aarch64-linux-android'
+        run: |
+          bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "CC_aarch64_linux_android=$bin/aarch64-linux-android28-clang" >> "$GITHUB_ENV"
+          echo "CXX_aarch64_linux_android=$bin/aarch64-linux-android28-clang++" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$bin/llvm-ar" >> "$GITHUB_ENV"
+      - name: Build shared client and backend
+        run: cargo build --locked --target "$TARGET" -p rclash_rune --lib
+      - if: always()
+        run: |
+          echo "### $TARGET" >> "$GITHUB_STEP_SUMMARY"
+          echo "Rust libraries — ${{ job.status }}. Native application, tunnel extension and signing are outside this build." >> "$GITHUB_STEP_SUMMARY"
+
   check:
     strategy:
       fail-fast: false
@@ -40,6 +85,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+      - name: Build desktop clients and GPUI preview
+        run: |
+          cargo build --locked -p rclash_rune -p rclash_app --bins
+          cargo build --locked -p rclash_app --example selection_preview
       # Backend integration tests spawn the standalone runner.
       - run: cargo build --locked -p rclash_script_runner
       - run: cargo test --locked --workspace --no-fail-fast
