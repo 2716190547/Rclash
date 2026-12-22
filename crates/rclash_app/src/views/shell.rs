@@ -3,7 +3,7 @@ use gpui::*;
 use gpui_component::command::{Command, CommandGroup, CommandItem, CommandState};
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::table::{TableEvent, TableState};
-use rclash_backend::CollisionKind;
+use rclash_backend::{CollisionKind, CollisionReport};
 use rclash_core::config::SupportedLocale;
 use rclash_core::formatting::format_speed;
 use rclash_core::i18n::I18nStrings;
@@ -633,7 +633,6 @@ impl Render for ShellView {
 
         let store_nav = self.store.clone();
         let store_status = self.store.clone();
-        let store_toggle = self.store.clone();
         let tooltip_colors = theme.tooltip_colors();
         // Keep the original indices for keyboard shortcuts, even in the four-tab bar.
         let active_tab = if bottom_nav {
@@ -892,54 +891,7 @@ impl Render for ShellView {
             .font_family(platform::DEFAULT_UI_FONT)
             .flex()
             .when(bottom_nav, |el| el.flex_col())
-            // Bind GPUI keyboard actions
-            .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
-                this.toggle_palette(window, cx);
-            }))
-            .when(!bottom_nav, |el| el.on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
-                this.store.update(cx, |s, cx| s.toggle_sidebar(cx));
-            })))
-            .on_action(cx.listener(|this, _: &NavigateHome, _, cx| {
-                this.store.update(cx, |s, cx| s.set_nav_page(NavPage::Home, cx));
-            }))
-            .on_action(cx.listener(|this, _: &NavigateProxies, _, cx| {
-                this.store
-                    .update(cx, |s, cx| s.set_nav_page(NavPage::Proxies, cx));
-            }))
-            .on_action(cx.listener(|this, _: &NavigateProfiles, _, cx| {
-                this.store
-                    .update(cx, |s, cx| s.set_nav_page(NavPage::Profiles, cx));
-            }))
-            .on_action(cx.listener(|this, _: &NavigateConnections, _, cx| {
-                this.store
-                    .update(cx, |s, cx| s.set_nav_page(NavPage::Connections, cx));
-            }))
-            .on_action(cx.listener(|this, _: &NavigateRules, _, cx| {
-                this.store
-                    .update(cx, |s, cx| s.set_nav_page(NavPage::Rules, cx));
-            }))
-            .on_action(cx.listener(|this, _: &NavigateLogs, _, cx| {
-                this.store.update(cx, |s, cx| s.set_nav_page(NavPage::Logs, cx));
-            }))
-            .on_action(cx.listener(|this, _: &NavigateSettings, _, cx| {
-                this.store
-                    .update(cx, |s, cx| s.set_nav_page(NavPage::Settings, cx));
-            }))
-            .on_action(cx.listener(|this, _: &SetModeRule, _, cx| {
-                this.store
-                    .update(cx, |s, cx| s.set_routing_mode(RoutingMode::Rule, cx));
-            }))
-            .on_action(cx.listener(|this, _: &SetModeGlobal, _, cx| {
-                this.store
-                    .update(cx, |s, cx| s.set_routing_mode(RoutingMode::Global, cx));
-            }))
-            .on_action(cx.listener(|this, _: &SetModeDirect, _, cx| {
-                this.store
-                    .update(cx, |s, cx| s.set_routing_mode(RoutingMode::Direct, cx));
-            }))
-            .on_action(cx.listener(|this, _: &RefreshProxies, _, cx| {
-                this.store.update(cx, |s, cx| s.refresh_all_snapshot(cx));
-            }))
+            .map(|root| Self::bind_actions(root, bottom_nav, cx))
             .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
                 if !this.sidebar_resizing {
                     return;
@@ -985,220 +937,24 @@ impl Render for ShellView {
                 }),
             )
             // Desktop sidebar
-            .when(!bottom_nav, |root| root.child(
-                div()
-                    .relative()
-                    .h_full()
-                    .flex_shrink_0()
-                    .child(
-                        div()
-                            .w(px(sidebar_w))
-                            .h_full()
-                            .bg(theme.sidebar_bg())
-                            .border_r_1()
-                            .border_color(theme.card_border())
-                            .overflow_hidden()
-                            .flex()
-                            .flex_col()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(ui_rem(6.0))
-                                    // Top drag area for macOS traffic lights + sidebar toggle / logo
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .child(attach_titlebar_drag(
-                                                div()
-                                                    .id("sidebar-top-drag")
-                                                    .w_full()
-                                                    .h(top_safe_pt),
-                                            ))
-                                            .child(
-                                                div()
-                                                    .min_h(ui_px(tk::NAV_ITEM_H + 4.0, window))
-                                                    .when(show_expanded_chrome, |el| {
-                                                        el.pl(ui_rem(16.0)).pr(ui_rem(8.0))
-                                                    })
-                                                    .when(!show_expanded_chrome, |el| el.px(ui_rem(8.0)))
-                                                    .pb(ui_rem(4.0))
-                                                    .flex()
-                                                    .items_center()
-                                                    .when(show_expanded_chrome, |el| {
-                                                        let s_tog = store_toggle.clone();
-                                                        let tip = toggle_tip.clone();
-                                                        el.justify_between()
-                                                            .child(attach_titlebar_drag(
-                                                                div()
-                                                                    .id("sidebar-brand-drag")
-                                                                    .flex_1()
-                                                                    .min_w_0()
-                                                                    .opacity(label_opacity)
-                                                                    .flex()
-                                                                    .items_center()
-                                                                    .gap(ui_rem(7.5))
-                                                                    .child(render_brand_symbol(
-                                                                        tk::SIDEBAR_BRAND_ICON,
-                                                                        &theme,
-                                                                    ))
-                                                                    .child(
-                                                                        div()
-                                                                            .text_size(ui_rem(
-                                                                                tk::SIDEBAR_BRAND_TEXT,
-                                                                            ))
-                                                                            .font_weight(
-                                                                                FontWeight::SEMIBOLD,
-                                                                            )
-                                                                            .text_color(theme.text_primary)
-                                                                            .truncate()
-                                                                            .child("Rclash"),
-                                                                    ),
-                                                            ))
-                                                    .child(render_icon_button_sized(
-                                                        "toggle-sidebar-btn",
-                                                        "icons/panel-left-close.svg",
-                                                        tk::SIDEBAR_TOGGLE_ICON,
-                                                        tip,
-                                                        false,
-                                                        &theme,
-                                                        move |_, _, cx| {
-                                                            s_tog.update(cx, |s, cx| {
-                                                                s.toggle_sidebar(cx);
-                                                            });
-                                                        },
-                                                    ))
-                                            })
-                                            .when(!show_expanded_chrome, |el| {
-                                                let tip = toggle_tip.clone();
-                                                let hover_bg = theme.sidebar_hover_bg();
-                                                el.justify_center().child(
-                                                    div()
-                                                        .id("toggle-sidebar-btn")
-                                                        .size(ui_rem(tk::NAV_ITEM_H))
-                                                        .rounded(ui_rem(tk::RADIUS))
-                                                        .relative()
-                                                        .cursor_pointer()
-                                                        .bg(if self.sidebar_logo_hovered {
-                                                            hover_bg
-                                                        } else {
-                                                            transparent_black()
-                                                        })
-                                                        .on_hover(cx.listener(
-                                                            |this, hovered: &bool, _, cx| {
-                                                                this.sidebar_logo_hovered =
-                                                                    *hovered;
-                                                                cx.notify();
-                                                            },
-                                                        ))
-                                                        .tooltip(move |_w, cx| {
-                                                            let t = tip.clone();
-                                                            cx.new(|_| {
-                                                                TooltipView::new(t, tooltip_colors)
-                                                            })
-                                                            .into()
-                                                        })
-                                                        .on_mouse_down(
-                                                            MouseButton::Left,
-                                                            cx.listener(|this, _, _, cx| {
-                                                                this.sidebar_logo_hovered = false;
-                                                                this.store.update(cx, |s, cx| {
-                                                                    s.toggle_sidebar(cx);
-                                                                });
-                                                            }),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .absolute()
-                                                                .inset_0()
-                                                                .flex()
-                                                                .items_center()
-                                                                .justify_center()
-                                                                .opacity(1.0 - logo_hover_t)
-                                                                .child(render_brand_symbol(
-                                                                    tk::SIDEBAR_BRAND_ICON,
-                                                                    &theme,
-                                                                )),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .absolute()
-                                                                .inset_0()
-                                                                .flex()
-                                                                .items_center()
-                                                                .justify_center()
-                                                                .opacity(logo_hover_t)
-                                                                .child(svg_icon(
-                                                                    "icons/panel-left-open.svg",
-                                                                    tk::SIDEBAR_TOGGLE_ICON,
-                                                                    theme.text_primary,
-                                                                )),
-                                                            ),
-                                                    )
-                                                })
-                                            ),
-                                    )
-                            .child(div().px(ui_rem(tk::GAP_COMPACT)).flex().justify_center().child(navigation()))
-                    )
-                    .child(
-                        div().p(ui_rem(tk::GAP_COMPACT))
-                            .border_t_1().border_color(theme.card_border())
-                            .child(status_anchor(show_expanded_chrome))
-                    ),
-                    )
-                    // Right-edge resize handle
-                    .child(
-                        with_tooltip(
-                            div()
-                                .id("sidebar-resize-handle")
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .right(px(-4.0))
-                                .w(px(8.0))
-                                .cursor(CursorStyle::ResizeLeftRight)
-                                .flex()
-                                .justify_center()
-                                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                                    this.sidebar_handle_hovered = *hovered;
-                                    cx.notify();
-                                }))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                                        cx.stop_propagation();
-                                        if ev.click_count >= 2 {
-                                            this.sidebar_resizing = false;
-                                            this.sidebar_drag_width = None;
-                                            this.store.update(cx, |s, cx| {
-                                                s.set_sidebar_width(tk::SIDEBAR_W, cx);
-                                                s.set_sidebar_collapsed(false, cx);
-                                            });
-                                            cx.notify();
-                                        } else {
-                                            this.sidebar_resizing = true;
-                                            this.sidebar_drag_width = Some(sidebar_w);
-                                            cx.notify();
-                                        }
-                                    }),
-                                )
-                                .child(
-                                    div().w(px(2.0)).h_full().bg(if self.sidebar_resizing {
-                                        theme.accent.opacity(0.8)
-                                    } else if self.sidebar_handle_hovered {
-                                        theme.accent.opacity(0.42)
-                                    } else {
-                                        transparent_black()
-                                    }),
-                                ),
-                            i18n.sidebar_resize_tip,
-                            None,
-                            tooltip_colors,
-                        ),
-                    ),
-            ))
+            .when(!bottom_nav, |root| {
+                root.child(self.render_sidebar(
+                    SidebarChrome {
+                        width: sidebar_w,
+                        top_safe_pt,
+                        expanded: show_expanded_chrome,
+                        label_opacity,
+                        logo_hover_t,
+                        toggle_tip,
+                        resize_tip: i18n.sidebar_resize_tip,
+                    },
+                    navigation(),
+                    status_anchor(show_expanded_chrome),
+                    &theme,
+                    window,
+                    cx,
+                ))
+            })
             // Keep the macOS titlebar clear when the sidebar moves below the page.
             .when(bottom_nav && cfg!(target_os = "macos"), |root| root.child(
                 div().id("compact-titlebar").w_full().h(top_safe_pt).flex_shrink_0()
@@ -1222,174 +978,11 @@ impl Render for ShellView {
                     .flex()
                     .flex_col()
                     .child({
-                        let s_err_dismiss = self.store.clone();
-                        let error_banner = last_error.clone().map(|err_msg| {
-                            layout.card(&theme)
-                                .id("global-error-banner")
-                                .w_full()
-                                .border_color(theme.health_error.opacity(0.35))
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(ui_rem(10.0))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(ui_rem(3.0))
-                                        .child(
-                                            div()
-                                                .text_size(ui_rem(tk::TEXT_LABEL))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(theme.destructive_text())
-                                                .child(i18n.error_banner_title),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(ui_rem(tk::TEXT_SMALL))
-                                                .text_color(theme.text_primary)
-                                                .child(err_msg),
-                                        ),
-                                )
-                                .child(render_icon_button(
-                                    "global-error-dismiss",
-                                    "icons/x.svg",
-                                    i18n.home_collision_dismiss,
-                                    false,
-                                    &theme,
-                                    move |_, _, cx| {
-                                        s_err_dismiss.update(cx, |s, cx| {
-                                            s.clear_error(cx);
-                                        });
-                                    },
-                                ))
-                                .into_any_element()
-                        });
+                        let error_banner = last_error
+                            .clone()
+                            .map(|err| error_banner(&self.store, err, layout, &theme, i18n));
                         let collision_banner = collision_report.clone().map(|rep| {
-                            let suggested = rep.suggested_port;
-                            let has_port_in_use = rep
-                                .collisions
-                                .iter()
-                                .any(|c| matches!(c, CollisionKind::PortInUse { .. }));
-                            let has_tun_in_use = rep
-                                .collisions
-                                .iter()
-                                .any(|c| matches!(c, CollisionKind::TunInterfaceInUse { .. }));
-                            let summary = rep
-                                .collisions
-                                .iter()
-                                .map(|c| match c {
-                                    CollisionKind::PortInUse {
-                                        port,
-                                        suggested_port,
-                                    } => {
-                                        format!("Port {port} busy (suggested {suggested_port})")
-                                    }
-                                    CollisionKind::ClashVergeRunning { endpoint_hint } => {
-                                        format!("Clash Verge active ({endpoint_hint})")
-                                    }
-                                    CollisionKind::TunInterfaceInUse { device } => {
-                                        format!("TUN device busy ({device})")
-                                    }
-                                })
-                                .collect::<Vec<_>>()
-                                .join(" / ");
-                            let s_switch = self.store.clone();
-                            let s_retry_tun = self.store.clone();
-                            let s_ext = self.store.clone();
-                            let s_dismiss = self.store.clone();
-                            layout.card(&theme)
-                                .w_full()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .justify_between()
-                                .gap(ui_rem(10.0))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(ui_rem(4.0))
-                                        .child(
-                                            div()
-                                                .text_size(ui_rem(tk::TEXT_LABEL))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(theme.health_reconnecting)
-                                                .child(i18n.home_collision_title),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(ui_rem(tk::TEXT_SMALL))
-                                                .text_color(theme.text_muted)
-                                                .child(summary),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .flex_wrap()
-                                        .gap(ui_rem(8.0))
-                                        .when(has_port_in_use, |btns| {
-                                            btns.child(render_primary_button(
-                                                "collision-switch-port",
-                                                format!(
-                                                    "{} ({suggested})",
-                                                    i18n.home_collision_switch_port
-                                                ),
-                                                &theme,
-                                                move |_, _, cx| {
-                                                    s_switch.update(cx, |s, cx| {
-                                                        s.resolve_collision_switch_port(
-                                                            suggested, cx,
-                                                        );
-                                                    });
-                                                },
-                                            ))
-                                        })
-                                        .when(has_tun_in_use && can_control_tun, |btns| {
-                                            btns.child(render_primary_button(
-                                                "collision-retry-tun",
-                                                i18n.home_collision_retry_tun,
-                                                &theme,
-                                                move |_, _, cx| {
-                                                    s_retry_tun.update(cx, |s, cx| {
-                                                        s.dismiss_collision(cx);
-                                                        s.clear_error(cx);
-                                                        s.toggle_tun(cx);
-                                                    });
-                                                },
-                                            ))
-                                        })
-                                        .when(!has_tun_in_use, |btns| {
-                                            btns.child(render_secondary_button(
-                                                "collision-use-external",
-                                                i18n.home_collision_use_external,
-                                                &theme,
-                                                move |_, _, cx| {
-                                                    s_ext.update(cx, |s, cx| {
-                                                        s.dismiss_collision(cx);
-                                                        s.set_nav_page(NavPage::Profiles, cx);
-                                                    });
-                                                },
-                                            ))
-                                        })
-                                        .child(render_destructive_button(
-                                            "collision-dismiss",
-                                            i18n.home_collision_dismiss,
-                                            &theme,
-                                            move |_, _, cx| {
-                                                s_dismiss.update(cx, |s, cx| {
-                                                    s.dismiss_collision(cx);
-                                                });
-                                            },
-                                        )),
-                                )
-                                .into_any_element()
+                            collision_banner(&self.store, rep, can_control_tun, layout, &theme, i18n)
                         });
                         div()
                             .px(ui_rem(layout.pad))
@@ -1496,55 +1089,548 @@ impl Render for ShellView {
             ))
             // Floating auto-dismissing crash recovery toast
             .when_some(recovery_notice, |el, _| {
-                let s_toast_dismiss = self.store.clone();
-                el.child(
-                    div()
-                        .absolute()
-                        .bottom(ui_rem(if bottom_nav { tk::HEADER_H + 3.0 * tk::GAP_COMPACT } else { 18.0 }))
-                        .right(ui_rem(20.0))
-                        .max_w(ui_rem(380.0))
-                        .child(motion::animated(
-                            card(&theme)
-                                .id("global-recovery-toast")
-                                .py(ui_rem(10.0))
-                                .px(ui_rem(14.0))
-                                .shadow_lg()
-                                .flex()
-                                .items_center()
-                                .gap(ui_rem(10.0))
-                                .child(svg_icon("icons/check.svg", 15.0, theme.accent))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_size(ui_rem(tk::TEXT_BODY))
-                                        .text_color(theme.text_primary)
-                                        .child(i18n.home_sysproxy_recovered),
-                                )
-                                .child(render_icon_button(
-                                    "global-recovery-toast-dismiss",
-                                    "icons/x.svg",
-                                    i18n.home_collision_dismiss,
-                                    false,
-                                    &theme,
-                                    move |_, _, cx| {
-                                        s_toast_dismiss.update(cx, |s, cx| {
-                                            s.dismiss_sysproxy_recovery_notice(cx);
-                                        });
-                                    },
-                                )),
-                            reduce_motion,
-                            "global-recovery-toast-anim",
-                            180,
-                            |c, d| c.opacity(d).mb(px(-8.0 * (1.0 - d))),
-                        )),
-                )
+                el.child(recovery_toast(&self.store, bottom_nav, reduce_motion, &theme, i18n))
             })
             // Global Command Palette Modal
             .when(palette_open, |el| {
                 el.child(self.render_command_palette(viewport_w, &theme, i18n, cx))
             })
     }
+}
+
+impl ShellView {
+    /// Keyboard shortcuts for navigation, routing mode and the sidebar toggle.
+    fn bind_actions(root: Stateful<Div>, bottom_nav: bool, cx: &Context<Self>) -> Stateful<Div> {
+        root
+        .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
+            this.toggle_palette(window, cx);
+        }))
+        .when(!bottom_nav, |el| el.on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+            this.store.update(cx, |s, cx| s.toggle_sidebar(cx));
+        })))
+        .on_action(cx.listener(|this, _: &NavigateHome, _, cx| {
+            this.store.update(cx, |s, cx| s.set_nav_page(NavPage::Home, cx));
+        }))
+        .on_action(cx.listener(|this, _: &NavigateProxies, _, cx| {
+            this.store
+                .update(cx, |s, cx| s.set_nav_page(NavPage::Proxies, cx));
+        }))
+        .on_action(cx.listener(|this, _: &NavigateProfiles, _, cx| {
+            this.store
+                .update(cx, |s, cx| s.set_nav_page(NavPage::Profiles, cx));
+        }))
+        .on_action(cx.listener(|this, _: &NavigateConnections, _, cx| {
+            this.store
+                .update(cx, |s, cx| s.set_nav_page(NavPage::Connections, cx));
+        }))
+        .on_action(cx.listener(|this, _: &NavigateRules, _, cx| {
+            this.store
+                .update(cx, |s, cx| s.set_nav_page(NavPage::Rules, cx));
+        }))
+        .on_action(cx.listener(|this, _: &NavigateLogs, _, cx| {
+            this.store.update(cx, |s, cx| s.set_nav_page(NavPage::Logs, cx));
+        }))
+        .on_action(cx.listener(|this, _: &NavigateSettings, _, cx| {
+            this.store
+                .update(cx, |s, cx| s.set_nav_page(NavPage::Settings, cx));
+        }))
+        .on_action(cx.listener(|this, _: &SetModeRule, _, cx| {
+            this.store
+                .update(cx, |s, cx| s.set_routing_mode(RoutingMode::Rule, cx));
+        }))
+        .on_action(cx.listener(|this, _: &SetModeGlobal, _, cx| {
+            this.store
+                .update(cx, |s, cx| s.set_routing_mode(RoutingMode::Global, cx));
+        }))
+        .on_action(cx.listener(|this, _: &SetModeDirect, _, cx| {
+            this.store
+                .update(cx, |s, cx| s.set_routing_mode(RoutingMode::Direct, cx));
+        }))
+        .on_action(cx.listener(|this, _: &RefreshProxies, _, cx| {
+            this.store.update(cx, |s, cx| s.refresh_all_snapshot(cx));
+        }))
+    }
+
+    /// Desktop sidebar: brand and collapse toggle, navigation, status anchor and resize handle.
+    fn render_sidebar(
+        &self,
+        chrome: SidebarChrome,
+        navigation: Div,
+        status: Stateful<Div>,
+        theme: &ThemeColors,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let SidebarChrome {
+            width: sidebar_w,
+            top_safe_pt,
+            expanded: show_expanded_chrome,
+            label_opacity,
+            logo_hover_t,
+            toggle_tip,
+            resize_tip,
+        } = chrome;
+        let tooltip_colors = theme.tooltip_colors();
+        let store_toggle = self.store.clone();
+        div()
+            .relative()
+            .h_full()
+            .flex_shrink_0()
+            .child(
+                div()
+                    .w(px(sidebar_w))
+                    .h_full()
+                    .bg(theme.sidebar_bg())
+                    .border_r_1()
+                    .border_color(theme.card_border())
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(ui_rem(6.0))
+                            // Top drag area for macOS traffic lights + sidebar toggle / logo
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(attach_titlebar_drag(
+                                        div()
+                                            .id("sidebar-top-drag")
+                                            .w_full()
+                                            .h(top_safe_pt),
+                                    ))
+                                    .child(
+                                        div()
+                                            .min_h(ui_px(tk::NAV_ITEM_H + 4.0, window))
+                                            .when(show_expanded_chrome, |el| {
+                                                el.pl(ui_rem(16.0)).pr(ui_rem(8.0))
+                                            })
+                                            .when(!show_expanded_chrome, |el| el.px(ui_rem(8.0)))
+                                            .pb(ui_rem(4.0))
+                                            .flex()
+                                            .items_center()
+                                            .when(show_expanded_chrome, |el| {
+                                                let s_tog = store_toggle.clone();
+                                                let tip = toggle_tip.clone();
+                                                el.justify_between()
+                                                    .child(attach_titlebar_drag(
+                                                        div()
+                                                            .id("sidebar-brand-drag")
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .opacity(label_opacity)
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap(ui_rem(7.5))
+                                                            .child(render_brand_symbol(
+                                                                tk::SIDEBAR_BRAND_ICON,
+                                                                theme,
+                                                            ))
+                                                            .child(
+                                                                div()
+                                                                    .text_size(ui_rem(
+                                                                        tk::SIDEBAR_BRAND_TEXT,
+                                                                    ))
+                                                                    .font_weight(
+                                                                        FontWeight::SEMIBOLD,
+                                                                    )
+                                                                    .text_color(theme.text_primary)
+                                                                    .truncate()
+                                                                    .child("Rclash"),
+                                                            ),
+                                                    ))
+                                            .child(render_icon_button_sized(
+                                                "toggle-sidebar-btn",
+                                                "icons/panel-left-close.svg",
+                                                tk::SIDEBAR_TOGGLE_ICON,
+                                                tip,
+                                                false,
+                                                theme,
+                                                move |_, _, cx| {
+                                                    s_tog.update(cx, |s, cx| {
+                                                        s.toggle_sidebar(cx);
+                                                    });
+                                                },
+                                            ))
+                                    })
+                                    .when(!show_expanded_chrome, |el| {
+                                        let tip = toggle_tip.clone();
+                                        let hover_bg = theme.sidebar_hover_bg();
+                                        el.justify_center().child(
+                                            div()
+                                                .id("toggle-sidebar-btn")
+                                                .size(ui_rem(tk::NAV_ITEM_H))
+                                                .rounded(ui_rem(tk::RADIUS))
+                                                .relative()
+                                                .cursor_pointer()
+                                                .bg(if self.sidebar_logo_hovered {
+                                                    hover_bg
+                                                } else {
+                                                    transparent_black()
+                                                })
+                                                .on_hover(cx.listener(
+                                                    |this, hovered: &bool, _, cx| {
+                                                        this.sidebar_logo_hovered =
+                                                            *hovered;
+                                                        cx.notify();
+                                                    },
+                                                ))
+                                                .tooltip(move |_w, cx| {
+                                                    let t = tip.clone();
+                                                    cx.new(|_| {
+                                                        TooltipView::new(t, tooltip_colors)
+                                                    })
+                                                    .into()
+                                                })
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(|this, _, _, cx| {
+                                                        this.sidebar_logo_hovered = false;
+                                                        this.store.update(cx, |s, cx| {
+                                                            s.toggle_sidebar(cx);
+                                                        });
+                                                    }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .absolute()
+                                                        .inset_0()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .opacity(1.0 - logo_hover_t)
+                                                        .child(render_brand_symbol(
+                                                            tk::SIDEBAR_BRAND_ICON,
+                                                            theme,
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .absolute()
+                                                        .inset_0()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .opacity(logo_hover_t)
+                                                        .child(svg_icon(
+                                                            "icons/panel-left-open.svg",
+                                                            tk::SIDEBAR_TOGGLE_ICON,
+                                                            theme.text_primary,
+                                                        )),
+                                                    ),
+                                            )
+                                        })
+                                    ),
+                            )
+                    .child(div().px(ui_rem(tk::GAP_COMPACT)).flex().justify_center().child(navigation))
+            )
+            .child(
+                div().p(ui_rem(tk::GAP_COMPACT))
+                    .border_t_1().border_color(theme.card_border())
+                    .child(status)
+            ),
+            )
+            // Right-edge resize handle
+            .child(
+                with_tooltip(
+                    div()
+                        .id("sidebar-resize-handle")
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right(px(-4.0))
+                        .w(px(8.0))
+                        .cursor(CursorStyle::ResizeLeftRight)
+                        .flex()
+                        .justify_center()
+                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            this.sidebar_handle_hovered = *hovered;
+                            cx.notify();
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                if ev.click_count >= 2 {
+                                    this.sidebar_resizing = false;
+                                    this.sidebar_drag_width = None;
+                                    this.store.update(cx, |s, cx| {
+                                        s.set_sidebar_width(tk::SIDEBAR_W, cx);
+                                        s.set_sidebar_collapsed(false, cx);
+                                    });
+                                    cx.notify();
+                                } else {
+                                    this.sidebar_resizing = true;
+                                    this.sidebar_drag_width = Some(sidebar_w);
+                                    cx.notify();
+                                }
+                            }),
+                        )
+                        .child(
+                            div().w(px(2.0)).h_full().bg(if self.sidebar_resizing {
+                                theme.accent.opacity(0.8)
+                            } else if self.sidebar_handle_hovered {
+                                theme.accent.opacity(0.42)
+                            } else {
+                                transparent_black()
+                            }),
+                        ),
+                    resize_tip,
+                    None,
+                    tooltip_colors,
+                ),
+            )
+    }
+}
+
+/// Per-frame sidebar geometry and labels computed in `render`.
+struct SidebarChrome {
+    width: f32,
+    top_safe_pt: Pixels,
+    expanded: bool,
+    label_opacity: f32,
+    logo_hover_t: f32,
+    toggle_tip: String,
+    resize_tip: &'static str,
+}
+
+fn error_banner(
+    store: &Entity<AppStore>,
+    err_msg: String,
+    layout: super::PageLayout,
+    theme: &ThemeColors,
+    i18n: &'static I18nStrings,
+) -> AnyElement {
+    let s_err_dismiss = store.clone();
+    layout.card(theme)
+        .id("global-error-banner")
+        .w_full()
+        .border_color(theme.health_error.opacity(0.35))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(ui_rem(10.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(ui_rem(3.0))
+                .child(
+                    div()
+                        .text_size(ui_rem(tk::TEXT_LABEL))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.destructive_text())
+                        .child(i18n.error_banner_title),
+                )
+                .child(
+                    div()
+                        .text_size(ui_rem(tk::TEXT_SMALL))
+                        .text_color(theme.text_primary)
+                        .child(err_msg),
+                ),
+        )
+        .child(render_icon_button(
+            "global-error-dismiss",
+            "icons/x.svg",
+            i18n.home_collision_dismiss,
+            false,
+            theme,
+            move |_, _, cx| {
+                s_err_dismiss.update(cx, |s, cx| {
+                    s.clear_error(cx);
+                });
+            },
+        ))
+        .into_any_element()
+}
+
+fn collision_banner(
+    store: &Entity<AppStore>,
+    rep: CollisionReport,
+    can_control_tun: bool,
+    layout: super::PageLayout,
+    theme: &ThemeColors,
+    i18n: &'static I18nStrings,
+) -> AnyElement {
+    let suggested = rep.suggested_port;
+    let has_port_in_use = rep
+        .collisions
+        .iter()
+        .any(|c| matches!(c, CollisionKind::PortInUse { .. }));
+    let has_tun_in_use = rep
+        .collisions
+        .iter()
+        .any(|c| matches!(c, CollisionKind::TunInterfaceInUse { .. }));
+    let summary = rep
+        .collisions
+        .iter()
+        .map(|c| match c {
+            CollisionKind::PortInUse {
+                port,
+                suggested_port,
+            } => {
+                format!("Port {port} busy (suggested {suggested_port})")
+            }
+            CollisionKind::ClashVergeRunning { endpoint_hint } => {
+                format!("Clash Verge active ({endpoint_hint})")
+            }
+            CollisionKind::TunInterfaceInUse { device } => {
+                format!("TUN device busy ({device})")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" / ");
+    let s_switch = store.clone();
+    let s_retry_tun = store.clone();
+    let s_ext = store.clone();
+    let s_dismiss = store.clone();
+    layout.card(theme)
+        .w_full()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(ui_rem(10.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(ui_rem(4.0))
+                .child(
+                    div()
+                        .text_size(ui_rem(tk::TEXT_LABEL))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.health_reconnecting)
+                        .child(i18n.home_collision_title),
+                )
+                .child(
+                    div()
+                        .text_size(ui_rem(tk::TEXT_SMALL))
+                        .text_color(theme.text_muted)
+                        .child(summary),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap(ui_rem(8.0))
+                .when(has_port_in_use, |btns| {
+                    btns.child(render_primary_button(
+                        "collision-switch-port",
+                        format!(
+                            "{} ({suggested})",
+                            i18n.home_collision_switch_port
+                        ),
+                        theme,
+                        move |_, _, cx| {
+                            s_switch.update(cx, |s, cx| {
+                                s.resolve_collision_switch_port(
+                                    suggested, cx,
+                                );
+                            });
+                        },
+                    ))
+                })
+                .when(has_tun_in_use && can_control_tun, |btns| {
+                    btns.child(render_primary_button(
+                        "collision-retry-tun",
+                        i18n.home_collision_retry_tun,
+                        theme,
+                        move |_, _, cx| {
+                            s_retry_tun.update(cx, |s, cx| {
+                                s.dismiss_collision(cx);
+                                s.clear_error(cx);
+                                s.toggle_tun(cx);
+                            });
+                        },
+                    ))
+                })
+                .when(!has_tun_in_use, |btns| {
+                    btns.child(render_secondary_button(
+                        "collision-use-external",
+                        i18n.home_collision_use_external,
+                        theme,
+                        move |_, _, cx| {
+                            s_ext.update(cx, |s, cx| {
+                                s.dismiss_collision(cx);
+                                s.set_nav_page(NavPage::Profiles, cx);
+                            });
+                        },
+                    ))
+                })
+                .child(render_destructive_button(
+                    "collision-dismiss",
+                    i18n.home_collision_dismiss,
+                    theme,
+                    move |_, _, cx| {
+                        s_dismiss.update(cx, |s, cx| {
+                            s.dismiss_collision(cx);
+                        });
+                    },
+                )),
+        )
+        .into_any_element()
+}
+
+/// Floating, auto-dismissing notice after the system proxy was restored on launch.
+fn recovery_toast(
+    store: &Entity<AppStore>,
+    bottom_nav: bool,
+    reduce_motion: bool,
+    theme: &ThemeColors,
+    i18n: &'static I18nStrings,
+) -> Div {
+    let s_toast_dismiss = store.clone();
+    div()
+        .absolute()
+        .bottom(ui_rem(if bottom_nav { tk::HEADER_H + 3.0 * tk::GAP_COMPACT } else { 18.0 }))
+        .right(ui_rem(20.0))
+        .max_w(ui_rem(380.0))
+        .child(motion::animated(
+            card(theme)
+                .id("global-recovery-toast")
+                .py(ui_rem(10.0))
+                .px(ui_rem(14.0))
+                .shadow_lg()
+                .flex()
+                .items_center()
+                .gap(ui_rem(10.0))
+                .child(svg_icon("icons/check.svg", 15.0, theme.accent))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(ui_rem(tk::TEXT_BODY))
+                        .text_color(theme.text_primary)
+                        .child(i18n.home_sysproxy_recovered),
+                )
+                .child(render_icon_button(
+                    "global-recovery-toast-dismiss",
+                    "icons/x.svg",
+                    i18n.home_collision_dismiss,
+                    false,
+                    theme,
+                    move |_, _, cx| {
+                        s_toast_dismiss.update(cx, |s, cx| {
+                            s.dismiss_sysproxy_recovery_notice(cx);
+                        });
+                    },
+                )),
+            reduce_motion,
+            "global-recovery-toast-anim",
+            180,
+            |c, d| c.opacity(d).mb(px(-8.0 * (1.0 - d))),
+        ))
 }
 
 fn attach_titlebar_drag(el: Stateful<Div>) -> Stateful<Div> {
