@@ -55,9 +55,24 @@ class Preview(Handler):
                  "chains": ["常用代理"], "upload": i, "download": 2 * i}
                 for i in range(10000)]})
         elif self.path == "/configs":
-            self.reply({"mode": "rule"})
+            self.reply({"mode": self.server.mode})
+        elif self.path == "/providers/proxies":
+            self.reply({"providers": {}})
         else:
             super().do_GET()
+
+    def do_PATCH(self):
+        if self.path != "/configs":
+            return self.reply({}, 404)
+        mode = json.loads(self.rfile.read(int(self.headers["Content-Length"]))).get("mode")
+        if mode not in ("rule", "global", "direct"):
+            return self.reply({}, 400)
+        print(self.server.label, "PATCH mode", mode, flush=True)
+        time.sleep(0.35)
+        if self.server.label == "B" and mode == "direct":
+            return self.reply({"message": "mode rejected"}, 503)
+        self.server.mode = mode
+        self.reply({})
 
     def do_PUT(self):
         group = unquote(self.path.removeprefix("/proxies/"))
@@ -78,6 +93,7 @@ def run(directory):
     for i, label in enumerate(("A", "B")):
         server = ThreadedTCPServer(("127.0.0.1", 0), Preview)
         server.label = label
+        server.mode = "rule"
         server.proxies = snapshot(i)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         endpoints.append({"id": label, "name": f"端点 {label}", "transport": {

@@ -239,7 +239,10 @@ fn platform_chrome_and_assets_contracts() {
 fn tray_menu_builds_without_sysproxy_in_phase1() {
     let snap = TraySnapshot {
         routing_mode: RoutingMode::Rule,
-        capabilities: BackendCapabilities::default(),
+        capabilities: BackendCapabilities {
+            allow_runtime_config_patch: true,
+            ..Default::default()
+        },
         connected: true,
         is_reconnecting: false,
         sysproxy_enabled: false,
@@ -402,7 +405,10 @@ async fn snapshot_refresh_coalesces_bursts_and_drops_pending_work_on_reset(
 
 #[gpui::test]
 fn shell_store_navigation_and_window_close_stream_suspension(cx: &mut TestAppContext) {
-    let backend = Arc::new(FakeCoreBackend::new(BackendCapabilities::default()));
+    let backend = Arc::new(FakeCoreBackend::new(BackendCapabilities {
+        allow_runtime_config_patch: true,
+        ..Default::default()
+    }));
     let backend_dyn: Arc<dyn CoreBackend> = backend.clone();
 
     let mut prefs = Preferences::default();

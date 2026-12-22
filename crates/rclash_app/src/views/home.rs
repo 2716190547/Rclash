@@ -1197,12 +1197,18 @@ fn hero_controls(
             i18n.home_mode_direct_tip,
         ),
     ] {
+        let editable = store.session.can_change_mode();
+        let pending = store.session.pending_mode() == Some(target);
         let store = store_entity.clone();
         let segment = render_segment(id, label, mode == target, theme, move |_, _, cx| {
+            if !editable {
+                return;
+            }
             store.update(cx, |st, cx| st.set_routing_mode(target, cx));
         })
         .px(ui_rem(tk::GAP_INLINE))
         .text_size(ui_rem(tk::TEXT_LABEL))
+        .when(!editable || pending, |el| el.opacity(0.55))
         .when(mode == target, |el| {
             el.text_color(accent_text).font_weight(FontWeight::SEMIBOLD)
         });

@@ -1633,7 +1633,7 @@ async fn startup_restores_remembered_routing_mode_and_selections(cx: &mut TestAp
     });
 
     cx.condition(&store_entity, |s, _| {
-        s.session.selections.pending("Sanmao").is_none()
+        s.session.pending_mode().is_none() && s.session.selections.pending("Sanmao").is_none()
     })
     .await;
     let reloaded = Preferences::load_or_default(&paths.preferences_file());

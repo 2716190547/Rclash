@@ -1,9 +1,9 @@
 use rclash_core::config::Preferences;
 use rclash_core::{
-    models::{CoreConfig, ProxiesSnapshot},
+    models::{CoreConfig, ProxiesSnapshot, RoutingMode},
     traits::CoreBackend,
 };
-use rclash_state::{EndpointSession, HostCapabilities, Selection};
+use rclash_state::{EndpointSession, HostCapabilities, ModeRequest, Selection};
 use rune::{App, AppHandle, AppSpec};
 use std::{path::PathBuf, sync::Arc};
 use tokio::{runtime::Handle, task::JoinSet};
@@ -62,6 +62,53 @@ impl Client {
         );
     }
 
+    fn save_preferences(&mut self) {
+        if let Err(err) = self.preferences.save_atomic(&self.preferences_path) {
+            self.error = Some(err.to_string());
+        }
+    }
+
+    fn change_mode(&mut self, mode: RoutingMode) {
+        self.error = None;
+        if let Some(request) = self.session.begin_mode(mode) {
+            self.send_mode(request);
+        }
+    }
+
+    fn send_mode(&mut self, request: ModeRequest) {
+        let Some(backend) = self.session.backend.clone() else {
+            return;
+        };
+        while self.tasks.try_join_next().is_some() {}
+        let app = self.app.clone();
+        self.tasks.spawn_on(
+            async move {
+                let result = request.execute(backend.as_ref()).await;
+                app.update_if(move |state, _| {
+                    let Some(update) = state.session.finish_mode(
+                        request,
+                        result,
+                        &mut state.config,
+                        &mut state.preferences,
+                    ) else {
+                        return false;
+                    };
+                    if update.save {
+                        state.save_preferences();
+                    }
+                    if let Some(error) = update.error {
+                        state.error = Some(error);
+                    }
+                    if let Some(next) = update.next {
+                        state.send_mode(next);
+                    }
+                    true
+                });
+            },
+            &self.runtime,
+        );
+    }
+
     fn select(&mut self, group: String, node: String) {
         self.error = None;
         if let Some(request) = self.session.selections.begin(group, node) {
@@ -91,9 +138,7 @@ impl Client {
                         return false;
                     };
                     if update.save {
-                        if let Err(err) = state.preferences.save_atomic(&state.preferences_path) {
-                            state.error = Some(err.to_string());
-                        }
+                        state.save_preferences();
                     }
                     if let Some(error) = update.error {
                         state.error = Some(error);

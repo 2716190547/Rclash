@@ -292,8 +292,10 @@ impl ShellView {
             );
             mode_disp.push(PaletteDispatch::Mode(mode));
         }
-        groups.push(mode_group);
-        dispatches.push(mode_disp);
+        if store.session.can_change_mode() {
+            groups.push(mode_group);
+            dispatches.push(mode_disp);
+        }
 
         // 3. Quick Proxy Switch (first 3 Selector groups, up to 15 nodes each)
         let mut proxy_items = Vec::new();

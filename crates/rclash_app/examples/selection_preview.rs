@@ -17,7 +17,7 @@ use rclash_backend::ExternalCoreBackend;
 use rclash_core::{
     config::{AppPaths, Preferences},
     i18n::ZH_CN,
-    models::CoreEndpoint,
+    models::{CoreEndpoint, RoutingMode},
 };
 use std::sync::Arc;
 
@@ -79,6 +79,32 @@ impl Render for Preview {
                     cx.listener(move |s, _, _, cx| s.connect(i, cx)),
                 )
             }));
+        let current = self.store.read(cx).core_config.mode;
+        let modes = render_segmented(
+            "modes",
+            RoutingMode::ALL.iter().position(|m| *m == current),
+            3,
+            false,
+            &theme,
+        )
+        .w(ui_rem(tk::HOME_MODE_W))
+        .children(
+            RoutingMode::ALL
+                .into_iter()
+                .zip([ZH_CN.mode_rule, ZH_CN.mode_global, ZH_CN.mode_direct])
+                .map(|(mode, label)| {
+                    let store = self.store.clone();
+                    render_segment(
+                        mode.as_mihomo_str(),
+                        label,
+                        mode == current,
+                        &theme,
+                        move |_, _, cx| {
+                            store.update(cx, |s, cx| s.set_routing_mode(mode, cx));
+                        },
+                    )
+                }),
+        );
         div()
             .size_full()
             .flex()
@@ -92,6 +118,7 @@ impl Render for Preview {
                     .pt(ui_rem(layout.pad))
                     .items_center()
                     .child(endpoints)
+                    .child(modes)
                     .when_some(self.store.read(cx).last_error.clone(), |row, error| {
                         row.text_color(theme.health_error).child(error)
                     }),

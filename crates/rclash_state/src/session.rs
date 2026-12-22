@@ -41,11 +41,13 @@ pub struct EndpointSession {
     pub version: Option<CoreVersion>,
     pub selections: Selections,
     pub epoch: u64,
+    pub(crate) modes: crate::routing::ModeChanges,
 }
 
 pub struct Snapshot {
     epoch: u64,
     selection_revision: u64,
+    mode_revision: u64,
     version: Result<CoreVersion, CoreError>,
     config: Result<CoreConfig, CoreError>,
     proxies: Result<ProxiesSnapshot, CoreError>,
@@ -72,6 +74,7 @@ impl EndpointSession {
     pub fn disconnect(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
         self.selections.reset();
+        self.modes = Default::default();
         self.backend = None;
         self.active_endpoint = None;
         self.health = EndpointHealth::Disconnected;
@@ -82,6 +85,7 @@ impl EndpointSession {
     pub fn snapshot(&self) -> Option<impl std::future::Future<Output = Snapshot> + Send + 'static> {
         let backend = self.backend.clone()?;
         let epoch = self.epoch;
+        let mode_revision = self.modes.revision;
         let selection_revision = self.selections.revision();
         Some(async move {
             let (version, config, proxies, providers) = futures::join!(
@@ -93,6 +97,7 @@ impl EndpointSession {
             Snapshot {
                 epoch,
                 selection_revision,
+                mode_revision,
                 version,
                 config,
                 proxies,
@@ -122,12 +127,16 @@ impl EndpointSession {
             }
         };
         let stale = self.selections.revision() != snapshot.selection_revision;
-        let retry = stale && snapshot.proxies.is_ok();
+        let stale_mode = self.modes.revision != snapshot.mode_revision;
+        let retry = (stale && snapshot.proxies.is_ok()) || (stale_mode && snapshot.config.is_ok());
         if let Err(err) = &snapshot.proxies {
             error.get_or_insert_with(|| redact_secrets(&err.to_string()));
         }
         Some(RestoredSnapshot {
-            config: snapshot.config.ok(),
+            config: snapshot
+                .config
+                .ok()
+                .filter(|_| !stale_mode && self.pending_mode().is_none()),
             proxies: snapshot.proxies.ok().filter(|_| !stale),
             providers: snapshot.providers.ok(),
             error,
@@ -144,6 +153,7 @@ mod tests {
         Snapshot {
             epoch: session.epoch,
             selection_revision: session.selections.revision(),
+            mode_revision: session.modes.revision,
             version: Ok(CoreVersion::default()),
             config: Ok(CoreConfig::default()),
             proxies: Ok(ProxiesSnapshot::default()),

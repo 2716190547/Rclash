@@ -14,6 +14,7 @@ pub struct AppMenuSnapshot {
     pub connected: bool,
     pub is_managed: bool,
     pub routing_mode: RoutingMode,
+    pub can_change_mode: bool,
     pub can_control_sysproxy: bool,
     pub sysproxy_enabled: bool,
     pub can_control_tun: bool,
@@ -53,17 +54,9 @@ pub fn build_app_menus(snapshot: &AppMenuSnapshot) -> Vec<Menu> {
         MenuItem::action(i18n.menu_app_quit, QuitApp),
     ]);
 
-    let mut proxy_items = vec![
-        MenuItem::action(power_label, ToggleProxyPower),
-        MenuItem::separator(),
-        MenuItem::action(i18n.mode_rule, SetModeRule)
-            .checked(snapshot.routing_mode == RoutingMode::Rule),
-        MenuItem::action(i18n.mode_global, SetModeGlobal)
-            .checked(snapshot.routing_mode == RoutingMode::Global),
-        MenuItem::action(i18n.mode_direct, SetModeDirect)
-            .checked(snapshot.routing_mode == RoutingMode::Direct),
-    ];
+    let mut proxy_items = vec![MenuItem::action(power_label, ToggleProxyPower)];
 
+    append_mode_items(&mut proxy_items, snapshot, i18n);
     if snapshot.can_control_sysproxy || snapshot.can_control_tun {
         proxy_items.push(MenuItem::separator());
         if snapshot.can_control_sysproxy {
@@ -139,19 +132,25 @@ pub fn build_app_menus(snapshot: &AppMenuSnapshot) -> Vec<Menu> {
     ]
 }
 
+fn append_mode_items(items: &mut Vec<MenuItem>, snapshot: &AppMenuSnapshot, i18n: &I18nStrings) {
+    if snapshot.can_change_mode {
+        items.extend([
+            MenuItem::separator(),
+            MenuItem::action(i18n.mode_rule, SetModeRule)
+                .checked(snapshot.routing_mode == RoutingMode::Rule),
+            MenuItem::action(i18n.mode_global, SetModeGlobal)
+                .checked(snapshot.routing_mode == RoutingMode::Global),
+            MenuItem::action(i18n.mode_direct, SetModeDirect)
+                .checked(snapshot.routing_mode == RoutingMode::Direct),
+        ]);
+    }
+}
+
 pub fn build_dock_menu(snapshot: &AppMenuSnapshot) -> Vec<MenuItem> {
     let i18n = I18nStrings::for_locale(snapshot.locale);
-    let mut items = vec![
-        MenuItem::action(i18n.menu_app_open_window, OpenMainWindow),
-        MenuItem::separator(),
-        MenuItem::action(i18n.mode_rule, SetModeRule)
-            .checked(snapshot.routing_mode == RoutingMode::Rule),
-        MenuItem::action(i18n.mode_global, SetModeGlobal)
-            .checked(snapshot.routing_mode == RoutingMode::Global),
-        MenuItem::action(i18n.mode_direct, SetModeDirect)
-            .checked(snapshot.routing_mode == RoutingMode::Direct),
-    ];
+    let mut items = vec![MenuItem::action(i18n.menu_app_open_window, OpenMainWindow)];
 
+    append_mode_items(&mut items, snapshot, i18n);
     if snapshot.can_control_sysproxy || snapshot.can_control_tun {
         items.push(MenuItem::separator());
         if snapshot.can_control_sysproxy {
@@ -397,6 +396,7 @@ mod tests {
             connected,
             is_managed,
             routing_mode: RoutingMode::Global,
+            can_change_mode: true,
             can_control_sysproxy: is_managed,
             sysproxy_enabled: true,
             can_control_tun: is_managed,

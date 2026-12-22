@@ -573,6 +573,7 @@ impl AppStore {
             locale: self.preferences.effective_locale(),
             connected: matches!(self.session.health, EndpointHealth::Connected),
             is_managed: self.session.capabilities.is_managed,
+            can_change_mode: self.session.can_change_mode(),
             routing_mode: self.core_config.mode,
             can_control_sysproxy: self.session.capabilities.can_control_sysproxy,
             sysproxy_enabled: self.sysproxy_enabled,
@@ -1015,62 +1016,66 @@ impl AppStore {
     }
 
     pub fn set_routing_mode(&mut self, mode: RoutingMode, cx: &mut Context<Self>) {
-        let mode_changed = self.core_config.mode != mode;
-        self.core_config.mode = mode;
-        self.preferences.routing_mode = mode;
-        self.save_preferences();
-        self.notify_tray(cx);
-        cx.notify();
-
         let Some(backend) = self.session.backend.clone() else {
+            // Offline, this is the startup preference for the next managed core.
+            if self.session.active_endpoint.is_none() {
+                self.preferences.routing_mode = mode;
+                self.core_config.mode = mode;
+                self.save_preferences();
+                self.notify_tray(cx);
+                cx.notify();
+            }
             return;
         };
-
-        let fut_spawn = move || async move {
-            backend
-                .patch_configs(CoreConfigPatch {
-                    mode: Some(mode),
-                    ..Default::default()
-                })
-                .await
-        };
-
-        if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
-            let task = bridge.spawn(fut_spawn());
-            cx.spawn(async move |this, cx| {
-                if let Ok(res) = task.await {
-                    let _ = this.update(cx, |store, cx| match res {
-                        Ok(()) => {
-                            if mode_changed {
-                                store.schedule_exit_ip_refresh_after_route_change(cx);
-                            }
-                        }
-                        Err(err) => {
-                            store.last_error = Some(err.to_string());
-                            cx.notify();
-                        }
-                    });
-                }
-            })
-            .detach();
-        } else {
-            cx.spawn(async move |this, cx| match fut_spawn().await {
-                Ok(()) => {
-                    if mode_changed {
-                        let _ = this.update(cx, |store, cx| {
-                            store.schedule_exit_ip_refresh_after_route_change(cx);
-                        });
-                    }
-                }
-                Err(err) => {
-                    let _ = this.update(cx, |store, cx| {
-                        store.last_error = Some(err.to_string());
-                        cx.notify();
-                    });
-                }
-            })
-            .detach();
+        if let Some(request) = self.session.begin_mode(mode) {
+            self.send_mode(backend, request, cx);
         }
+        cx.notify();
+    }
+
+    fn send_mode(
+        &self,
+        backend: Arc<dyn CoreBackend>,
+        request: rclash_state::ModeRequest,
+        cx: &mut Context<Self>,
+    ) {
+        let bridge = cx.try_global::<TokioBridge>().cloned();
+        cx.spawn(async move |this, cx| {
+            let source = backend.clone();
+            let execute = async move { request.execute(source.as_ref()).await };
+            let result = match bridge {
+                Some(bridge) => bridge
+                    .spawn(execute)
+                    .await
+                    .unwrap_or_else(|e| Err(CoreError::Transport(e.to_string()))),
+                None => execute.await,
+            };
+            let _ = this.update(cx, |store, cx| {
+                let Some(update) = store.session.finish_mode(
+                    request,
+                    result,
+                    &mut store.core_config,
+                    &mut store.preferences,
+                ) else {
+                    return;
+                };
+                if update.save {
+                    store.save_preferences();
+                }
+                if let Some(error) = update.error {
+                    store.last_error = Some(error);
+                }
+                if update.refresh_exit {
+                    store.schedule_exit_ip_refresh_after_route_change(cx);
+                }
+                if let Some(next) = update.next {
+                    store.send_mode(backend, next, cx);
+                }
+                store.notify_tray(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn proxy_port(&self) -> u16 {

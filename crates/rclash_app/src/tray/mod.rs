@@ -161,22 +161,24 @@ pub fn build_menu_spec(snapshot: &TraySnapshot) -> Vec<TrayMenuSpec> {
     });
     out.push(TrayMenuSpec::Separator);
 
-    let mode_items = [
-        (RoutingMode::Rule, i18n.mode_rule),
-        (RoutingMode::Global, i18n.mode_global),
-        (RoutingMode::Direct, i18n.mode_direct),
-    ]
-    .into_iter()
-    .map(|(mode, label)| TrayMenuSpec::Action {
-        label: label.to_string(),
-        checked: Some(snapshot.routing_mode == mode),
-        event: TrayEvent::SetRoutingMode(mode),
-    })
-    .collect();
-    out.push(TrayMenuSpec::Submenu {
-        label: i18n.tray_routing_mode.to_string(),
-        items: mode_items,
-    });
+    if !snapshot.connected || snapshot.capabilities.allow_runtime_config_patch {
+        let mode_items = [
+            (RoutingMode::Rule, i18n.mode_rule),
+            (RoutingMode::Global, i18n.mode_global),
+            (RoutingMode::Direct, i18n.mode_direct),
+        ]
+        .into_iter()
+        .map(|(mode, label)| TrayMenuSpec::Action {
+            label: label.to_string(),
+            checked: Some(snapshot.routing_mode == mode),
+            event: TrayEvent::SetRoutingMode(mode),
+        })
+        .collect();
+        out.push(TrayMenuSpec::Submenu {
+            label: i18n.tray_routing_mode.to_string(),
+            items: mode_items,
+        });
+    }
 
     // Phase 1 external mode never renders System Proxy / TUN toggles in tray.
     if snapshot.capabilities.can_control_sysproxy {

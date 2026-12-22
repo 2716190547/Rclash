@@ -2,7 +2,7 @@ use super::Client;
 use rclash_core::{
     formatting::format_delay,
     i18n::ZH_CN,
-    models::{EndpointHealth, ProxyGroup},
+    models::{EndpointHealth, ProxyGroup, RoutingMode},
     theme::{NetworkSemanticColors, PaletteSpec, RgbColor},
 };
 use rune::{col, el, row, text, Color, Cx, El, Pixels, ScrollSpec, TextStyle};
@@ -107,6 +107,55 @@ impl Page<'_> {
             )
             .child(el().grow(1.))
             .child(switch)
+    }
+
+    fn modes(&self) -> El {
+        let p = self.palette;
+        let mut modes = row()
+            .w_full()
+            .gap(tk::GAP_INLINE)
+            .padding(tk::TRACK_INSET)
+            .radius(tk::RADIUS)
+            .fill(color(p.pill_bg()));
+        for (mode, label) in [
+            (RoutingMode::Rule, ZH_CN.mode_rule),
+            (RoutingMode::Global, ZH_CN.mode_global),
+            (RoutingMode::Direct, ZH_CN.mode_direct),
+        ] {
+            let selected = self.client.config.mode == mode;
+            let pending = self.client.session.pending_mode() == Some(mode);
+            let mut item = row()
+                .key(format!("mode-{}", mode.as_mihomo_str()))
+                .role("radio")
+                .checked(selected)
+                .label(label)
+                .focusable(true)
+                .press_on_return()
+                .grow(1.)
+                .h(tk::CONTROL_H)
+                .center()
+                .radius(tk::RADIUS_INNER)
+                .on_press(move |s: &mut Client| s.change_mode(mode));
+            if selected {
+                item = item.fill(color(p.surface));
+            }
+            modes = modes.child(
+                item.child(
+                    text(if pending {
+                        format!("{label}…")
+                    } else {
+                        label.into()
+                    })
+                    .font(TextStyle::new(tk::TEXT_LABEL, 500.))
+                    .color(color(if selected {
+                        self.colors.route_proxy
+                    } else {
+                        p.text_muted
+                    })),
+                ),
+            );
+        }
+        modes
     }
 
     fn node(
@@ -232,6 +281,9 @@ impl Page<'_> {
                 .color(color(p.text_muted)),
             );
         };
+        if self.client.session.capabilities.allow_runtime_config_patch {
+            list = list.child(self.modes());
+        }
         if !snapshot.groups.iter().any(|g| !g.hidden && g.is_selector()) {
             return list
                 .center()

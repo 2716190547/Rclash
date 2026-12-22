@@ -1,4 +1,6 @@
 //! State shared by the desktop and Rune clients.
+mod routing;
+pub use routing::{ModeRequest, ModeUpdate};
 mod session;
 pub use session::{EndpointSession, HostCapabilities, RestoredSnapshot, Snapshot};
 
