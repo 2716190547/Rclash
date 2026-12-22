@@ -221,7 +221,7 @@ impl Page<'_> {
         nav
     }
 
-    fn section(&self, label: &'static str) -> El {
+    pub(super) fn section(&self, label: &'static str) -> El {
         text(label)
             .role("heading")
             .font(TextStyle::new(tk::TEXT_SECTION, 600.))
@@ -337,7 +337,10 @@ impl Page<'_> {
     fn profiles(&self) -> El {
         let t = self.strings;
         let s = self.client;
-        let mut body = self.scroll().child(self.section(t.profiles_tab_endpoints));
+        let mut body = self
+            .scroll()
+            .child(self.local_profiles())
+            .child(self.section(t.profiles_tab_endpoints));
         for (index, backend) in s.endpoints.iter().enumerate() {
             let Some(ep) = backend.endpoint() else {
                 continue;

@@ -82,6 +82,8 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     profiles_delete_detail: "O Rclash excluirá permanentemente a cópia local e as substituições exclusivas do perfil. As substituições compartilhadas e os arquivos de origem serão mantidos.",
     profiles_delete_in_use: "Perfil em uso. Ative outro perfil ou pare o núcleo gerenciado primeiro.",
     profiles_delete_busy: "Configuração em atualização. Tente novamente em breve.",
+    profiles_disable_script: "Desativar script incompatível",
+    profiles_local_only: "Apenas perfis locais. Os endpoints externos permanecem inalterados.",
     profiles_delete_cleanup_failed: "Perfil removido, mas alguns arquivos não puderam ser excluídos.",
     profiles_endpoints_title: "Endpoints do núcleo",
     profiles_add_endpoint: "Adicionar endpoint HTTP/HTTPS",

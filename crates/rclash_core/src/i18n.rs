@@ -100,6 +100,8 @@ pub struct I18nStrings {
     pub profiles_delete_detail: &'static str,
     pub profiles_delete_in_use: &'static str,
     pub profiles_delete_busy: &'static str,
+    pub profiles_disable_script: &'static str,
+    pub profiles_local_only: &'static str,
     pub profiles_delete_cleanup_failed: &'static str,
 
     pub profiles_endpoints_title: &'static str,
@@ -546,6 +548,8 @@ pub const EN: I18nStrings = I18nStrings {
     profiles_delete_detail: "Rclash will permanently delete its copy of this profile and its private overrides. Shared overrides and import sources will be kept.",
     profiles_delete_in_use: "This profile is in use. Activate another profile or stop the managed core first.",
     profiles_delete_busy: "Configuration is busy. Try again shortly.",
+    profiles_disable_script: "Disable unsupported script",
+    profiles_local_only: "Local profiles only. External endpoints are unchanged.",
     profiles_delete_cleanup_failed: "Profile removed, but some files could not be deleted.",
 
     profiles_endpoints_title: "Core Endpoints",
@@ -987,6 +991,8 @@ pub const ZH_CN: I18nStrings = I18nStrings {
         "将永久删除 Rclash 中的配置文件和专属覆写。共享覆写和原始导入文件会保留。",
     profiles_delete_in_use: "此配置正在使用。请先启用其他配置或停止托管内核。",
     profiles_delete_busy: "配置正在更新，请稍后再试。",
+    profiles_disable_script: "停用不支持的脚本",
+    profiles_local_only: "仅管理本地配置，不会更改外部端点。",
     profiles_delete_cleanup_failed: "配置已移除，但部分文件未能删除。",
 
     profiles_endpoints_title: "内核端点",
@@ -1482,6 +1488,8 @@ mod tests {
                 table.profiles_delete_detail,
                 table.profiles_delete_in_use,
                 table.profiles_delete_busy,
+                table.profiles_disable_script,
+                table.profiles_local_only,
                 table.profiles_delete_cleanup_failed,
                 table.profiles_endpoints_title,
                 table.profiles_add_endpoint,

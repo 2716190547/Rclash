@@ -82,6 +82,8 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     profiles_delete_detail: "Rclash supprimera définitivement la copie locale et ses propres surcharges. Les surcharges partagées et les fichiers sources seront conservés.",
     profiles_delete_in_use: "Profil utilisé. Activez un autre profil ou arrêtez le cœur géré avant de continuer.",
     profiles_delete_busy: "Configuration en cours de mise à jour. Réessayez plus tard.",
+    profiles_disable_script: "Désactiver le script non pris en charge",
+    profiles_local_only: "Profils locaux uniquement. Les points de terminaison externes restent inchangés.",
     profiles_delete_cleanup_failed: "Profil supprimé. Certains fichiers n’ont pas pu être supprimés.",
     profiles_endpoints_title: "Points d’accès",
     profiles_add_endpoint: "Ajouter un point HTTP/HTTPS",

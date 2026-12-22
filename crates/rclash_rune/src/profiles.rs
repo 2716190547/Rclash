@@ -1,0 +1,423 @@
+//! The local library belongs to the host. Controller changes never cancel an import
+//! or send a local profile to an external endpoint.
+use super::{
+    shell::{color, tk, Page},
+    Client,
+};
+use rclash_backend::{
+    profile_sync::{
+        remove_subscription_secret, SubscriptionRequest, SubscriptionSecrets, SubscriptionTask,
+    },
+    OverridePipeline, ProfileStore,
+};
+use rclash_core::{
+    config::{AppPaths, ProfileIndex, SubscriptionProxyMode},
+    models::{OverrideKind, ProfileKind},
+    CoreError,
+};
+use rune::{col, row, text, text_input, El, TextEdit, TextStyle};
+use std::sync::Arc;
+use tokio::task::JoinSet;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Form {
+    Local,
+    Subscription,
+}
+
+pub(super) struct Library {
+    store: ProfileStore,
+    index: ProfileIndex,
+    secrets: Arc<dyn SubscriptionSecrets>,
+    tasks: JoinSet<()>,
+    locked: bool,
+    busy: bool,
+    error: Option<String>,
+    confirm: Option<String>,
+    form: Option<Form>,
+    name: TextEdit,
+    url: TextEdit,
+    yaml: TextEdit,
+}
+
+impl Library {
+    pub(super) fn open(paths: AppPaths, secrets: Arc<dyn SubscriptionSecrets>) -> Self {
+        let store = ProfileStore::new(paths);
+        let result = store.try_load_index();
+        Self {
+            locked: result.is_err(),
+            error: result.as_ref().err().map(ToString::to_string),
+            index: result.unwrap_or_default(),
+            store,
+            secrets,
+            tasks: JoinSet::new(),
+            busy: false,
+            confirm: None,
+            form: None,
+            name: TextEdit::default(),
+            url: TextEdit::default().secure(),
+            yaml: TextEdit::default(),
+        }
+    }
+
+    fn close_form(&mut self) {
+        self.form = None;
+        self.name = TextEdit::default();
+        self.url = TextEdit::default().secure();
+        self.yaml = TextEdit::default();
+    }
+}
+
+enum Change {
+    Import(String, String),
+    Download(SubscriptionRequest),
+    Activate(String),
+    Delete(String),
+    DisableScript(Option<String>, String),
+}
+
+impl Change {
+    async fn apply(
+        self,
+        store: &ProfileStore,
+        index: &mut ProfileIndex,
+        secrets: Arc<dyn SubscriptionSecrets>,
+    ) -> Result<(), CoreError> {
+        match self {
+            Self::Import(name, yaml) => {
+                store.import_yaml(index, &name, &yaml)?;
+            }
+            Self::Download(request) => {
+                request
+                    .download(Some(secrets))
+                    .await?
+                    .publish(store, index)?;
+            }
+            Self::Activate(id) => {
+                let mut next = index.clone();
+                next.activate(&id)?;
+                let profile = next
+                    .active_profile_or_first()
+                    .ok_or(CoreError::NotFound(id))?;
+                OverridePipeline::new(store.clone()).validate_offline(&next, profile, false)?;
+                store.save_index(&next)?;
+                *index = next;
+            }
+            Self::Delete(id) => {
+                let mut next = index.clone();
+                let was_active = next.active_profile_or_first().is_some_and(|p| p.id == id);
+                let removed = next.remove_profile(&id).ok_or(CoreError::NotFound(id))?;
+                if was_active {
+                    if let Some(profile) = next.active_profile_or_first() {
+                        OverridePipeline::new(store.clone())
+                            .validate_offline(&next, profile, false)?;
+                    }
+                }
+                store.save_index(&next)?;
+                *index = next;
+                let secret = remove_subscription_secret(secrets.as_ref(), &removed, index);
+                store.remove_profile_files(&removed, index)?;
+                secret?;
+            }
+            Self::DisableScript(profile_id, id) => {
+                let mut next = index.clone();
+                let overrides = match profile_id {
+                    Some(pid) => {
+                        &mut next
+                            .profiles
+                            .iter_mut()
+                            .find(|p| p.id == pid)
+                            .ok_or(CoreError::NotFound(pid))?
+                            .overrides
+                    }
+                    None => &mut next.global_overrides,
+                };
+                let ov = overrides
+                    .iter_mut()
+                    .find(|o| o.id == id && o.kind == OverrideKind::JsScript)
+                    .ok_or(CoreError::NotFound(id))?;
+                ov.enabled = false;
+                store.save_index(&next)?;
+                *index = next;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Client {
+    fn change_profiles(&mut self, change: Change) {
+        let library = &mut self.profiles;
+        if library.locked || library.busy {
+            return;
+        }
+        let creating = matches!(&change, Change::Import(..))
+            || matches!(&change, Change::Download(request) if matches!(request.task, SubscriptionTask::Add(_)));
+        library.busy = true;
+        library.confirm = None;
+        library.error = None;
+        let mut index = library.index.clone();
+        let store = library.store.clone();
+        let secrets = library.secrets.clone();
+        let app = self.app.clone();
+        while library.tasks.try_join_next().is_some() {}
+        library.tasks.spawn_on(
+            async move {
+                let result = change.apply(&store, &mut index, secrets).await;
+                app.update(move |s, _| {
+                    let library = &mut s.profiles;
+                    library.busy = false;
+                    // Deletion may commit the index and then fail to clean up files.
+                    library.index = index;
+                    match result {
+                        Ok(()) if creating => library.close_form(),
+                        Ok(()) => (),
+                        Err(err) => library.error = Some(err.to_string()),
+                    }
+                });
+            },
+            &self.runtime,
+        );
+    }
+}
+
+impl Page<'_> {
+    pub(super) fn local_profiles(&self) -> El {
+        let t = self.strings;
+        let lib = &self.client.profiles;
+        let mut body = col()
+            .w_full()
+            .gap(tk::GAP_COMPACT)
+            .child(self.section(t.profiles_tab_managed))
+            .child(
+                text(t.profiles_local_only)
+                    .w_full()
+                    .font(TextStyle::new(tk::TEXT_BODY, 400.))
+                    .color(color(self.palette.text_muted)),
+            );
+        if let Some(error) = &lib.error {
+            body = body.child(
+                text(error.clone())
+                    .w_full()
+                    .color(color(self.colors.health_error)),
+            );
+        }
+        if lib.locked {
+            return body;
+        }
+        if lib.busy {
+            body = body.child(
+                text(if lib.form.is_some() {
+                    t.profiles_importing
+                } else {
+                    t.proxies_refreshing
+                })
+                .color(color(self.palette.text_muted)),
+            );
+        } else if let Some(form) = lib.form {
+            body = body.child(self.import_form(form));
+        } else {
+            for (mode, label) in [
+                (Form::Local, t.profiles_new_local),
+                (Form::Subscription, t.profiles_sub_add),
+            ] {
+                body = body.child(self.action(format!("new-{label}"), label, false, move |s| {
+                    s.profiles.form = Some(mode);
+                    s.profiles.confirm = None;
+                    s.profiles.error = None;
+                }));
+            }
+        }
+        let index = &lib.index;
+        let editing = lib.busy || lib.form.is_some();
+        if !editing {
+            body = self.script_controls(body, None, &index.global_overrides);
+        }
+        for profile in &index.profiles {
+            let id = &profile.id;
+            let active = index.active_profile_or_first().is_some_and(|p| p.id == *id);
+            body = body.child(self.line(
+                if active { t.profiles_active_badge } else { "" },
+                profile.name.clone(),
+            ));
+            if editing {
+                continue;
+            }
+            body = self.script_controls(body, Some(id), &profile.overrides);
+            if lib.confirm.as_ref() == Some(id) {
+                let target = id.clone();
+                body = body
+                    .child(
+                        text(t.profiles_delete_confirm.replace("{name}", &profile.name))
+                            .w_full()
+                            .color(color(self.palette.text_primary)),
+                    )
+                    .child(
+                        text(t.profiles_delete_detail)
+                            .w_full()
+                            .color(color(self.palette.text_muted)),
+                    )
+                    .child(
+                        row()
+                            .gap(tk::GAP_COMPACT)
+                            .child(self.action(format!("cancel-{id}"), t.cancel, false, |s| {
+                                s.profiles.confirm = None
+                            }))
+                            .child(self.action(
+                                format!("confirm-{id}"),
+                                t.profiles_delete,
+                                true,
+                                move |s| s.change_profiles(Change::Delete(target.clone())),
+                            )),
+                    );
+                continue;
+            }
+            let mut actions = row().gap(tk::GAP_INLINE);
+            if !active {
+                let target = id.clone();
+                actions = actions.child(self.action(
+                    format!("activate-{id}"),
+                    t.profiles_activate,
+                    false,
+                    move |s| s.change_profiles(Change::Activate(target.clone())),
+                ));
+            }
+            if matches!(profile.kind, ProfileKind::Subscription { .. }) {
+                let target = id.clone();
+                actions = actions.child(self.action(
+                    format!("refresh-{id}"),
+                    t.profiles_sub_refresh,
+                    false,
+                    move |s| {
+                        if let Some(request) = SubscriptionRequest::refresh(
+                            &s.profiles.index,
+                            target.clone(),
+                            &s.preferences,
+                        ) {
+                            s.change_profiles(Change::Download(request));
+                        }
+                    },
+                ));
+            }
+            let target = id.clone();
+            body = body.child(actions.child(self.action(
+                format!("delete-{id}"),
+                t.profiles_delete,
+                false,
+                move |s| {
+                    s.profiles.confirm = Some(target.clone());
+                },
+            )));
+        }
+        body
+    }
+
+    fn script_controls(
+        &self,
+        mut body: El,
+        profile: Option<&String>,
+        overrides: &[rclash_core::models::Override],
+    ) -> El {
+        for ov in overrides
+            .iter()
+            .filter(|o| o.enabled && o.kind == OverrideKind::JsScript)
+        {
+            let scope = profile.cloned();
+            let id = ov.id.clone();
+            body = body
+                .child(self.line("JavaScript", ov.name.clone()))
+                .child(self.action(
+                    format!("disable-{scope:?}-{id}"),
+                    self.strings.profiles_disable_script,
+                    false,
+                    move |s| s.change_profiles(Change::DisableScript(scope.clone(), id.clone())),
+                ));
+        }
+        body
+    }
+
+    fn import_form(&self, mode: Form) -> El {
+        let t = self.strings;
+        let lib = &self.client.profiles;
+        let p = self.palette;
+        let mut form = col().w_full().gap(tk::GAP_COMPACT).child(
+            row().w_full().child(
+                self.input(&lib.name, "profile-name", t.profiles_endpoint_name)
+                    .on_edit(|s: &mut Client| &mut s.profiles.name),
+            ),
+        );
+        let submit = match mode {
+            Form::Local => {
+                form = form.child(
+                    text_input(&lib.yaml, TextStyle::new(tk::TEXT_BODY, 400.).mono())
+                        .key("profile-yaml")
+                        .w_full()
+                        .h(tk::TABLE_ROW_H * 4.)
+                        .label("YAML")
+                        .placeholder("YAML", color(p.text_muted))
+                        .return_inserts_newline(true)
+                        .color(color(p.text_primary))
+                        .fill(color(p.surface))
+                        .radius(tk::RADIUS)
+                        .padding(tk::GAP_COMPACT)
+                        .border(1., color(p.border))
+                        .focus_border(color(p.accent))
+                        .on_edit(|s: &mut Client| &mut s.profiles.yaml),
+                );
+                self.action("import-yaml".into(), t.profiles_import, true, |s| {
+                    let name = s.profiles.name.text.trim();
+                    let name = if name.is_empty() { "YAML" } else { name };
+                    s.change_profiles(Change::Import(
+                        name.to_owned(),
+                        s.profiles.yaml.text.clone(),
+                    ))
+                })
+            }
+            Form::Subscription => {
+                form = form.child(
+                    row().w_full().child(
+                        self.input(&lib.url, "subscription-url", t.profiles_sub_url_placeholder)
+                            .on_edit(|s: &mut Client| &mut s.profiles.url),
+                    ),
+                );
+                let mut modes = row().gap(tk::GAP_INLINE);
+                for (mode, label) in [
+                    (
+                        SubscriptionProxyMode::AutoFallback,
+                        t.profiles_sub_proxy_auto,
+                    ),
+                    (SubscriptionProxyMode::Direct, t.profiles_sub_proxy_direct),
+                    (SubscriptionProxyMode::ViaProxy, t.profiles_sub_proxy_via),
+                ] {
+                    modes = modes.child(self.action(
+                        format!("subscription-{mode:?}"),
+                        label,
+                        mode == self.client.preferences.subscription_proxy_mode,
+                        move |s| {
+                            s.preferences.subscription_proxy_mode = mode;
+                            s.save_preferences();
+                        },
+                    ));
+                }
+                form = form.child(modes);
+                self.action("add-subscription".into(), t.profiles_sub_add, true, |s| {
+                    let request = SubscriptionRequest::add(
+                        s.profiles.name.text.clone(),
+                        &s.profiles.url.text,
+                        &s.preferences,
+                    );
+                    s.change_profiles(Change::Download(request));
+                })
+            }
+        };
+        form.child(row().gap(tk::GAP_COMPACT).child(submit).child(self.action(
+            "cancel-profile".into(),
+            t.cancel,
+            false,
+            |s| {
+                s.profiles.close_form();
+                s.profiles.error = None;
+            },
+        )))
+    }
+}

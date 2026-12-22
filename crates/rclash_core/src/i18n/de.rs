@@ -82,6 +82,8 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     profiles_delete_detail: "Rclash löscht die lokale Kopie und die zugehörigen privaten Überschreibungen dauerhaft. Gemeinsame Überschreibungen und Importquellen bleiben erhalten.",
     profiles_delete_in_use: "Profil in Verwendung. Zuerst ein anderes Profil aktivieren oder den verwalteten Kern anhalten.",
     profiles_delete_busy: "Konfiguration wird aktualisiert. Bitte später erneut versuchen.",
+    profiles_disable_script: "Nicht unterstütztes Skript deaktivieren",
+    profiles_local_only: "Nur lokale Profile. Externe Endpunkte bleiben unverändert.",
     profiles_delete_cleanup_failed: "Profil entfernt. Einige Dateien konnten nicht gelöscht werden.",
     profiles_endpoints_title: "Kernendpunkte",
     profiles_add_endpoint: "HTTP/HTTPS-Endpunkt hinzufügen",

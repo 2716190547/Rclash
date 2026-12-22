@@ -82,6 +82,8 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     profiles_delete_detail: "Rclash sẽ xóa vĩnh viễn bản sao cục bộ và các ghi đè riêng của hồ sơ này. Các ghi đè dùng chung và tệp nguồn sẽ được giữ lại.",
     profiles_delete_in_use: "Hồ sơ đang được sử dụng. Hãy kích hoạt hồ sơ khác hoặc dừng lõi được quản lý trước.",
     profiles_delete_busy: "Cấu hình đang được cập nhật. Vui lòng thử lại sau.",
+    profiles_disable_script: "Tắt tập lệnh không được hỗ trợ",
+    profiles_local_only: "Chỉ quản lý hồ sơ cục bộ. Các điểm cuối bên ngoài không thay đổi.",
     profiles_delete_cleanup_failed: "Đã gỡ hồ sơ nhưng không thể xóa một số tệp.",
     profiles_endpoints_title: "Điểm cuối cốt lõi",
     profiles_add_endpoint: "Thêm điểm cuối HTTP/HTTPS",

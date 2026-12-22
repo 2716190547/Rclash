@@ -11,6 +11,7 @@ use tokio::{runtime::Handle, task::JoinSet};
 
 mod diagnostics;
 mod lists;
+mod profiles;
 mod proxies;
 mod shell;
 use rclash_core::navigation::NavPage;
@@ -33,6 +34,7 @@ struct Client {
     rules_query: rune::TextEdit,
     logs_query: rune::TextEdit,
     delay_url: rune::TextEdit,
+    profiles: profiles::Library,
     session: EndpointSession,
     config: CoreConfig,
     snapshot: Option<ProxiesSnapshot>,
@@ -251,7 +253,13 @@ impl Client {
     }
 }
 
-pub fn run(endpoints: Vec<Arc<dyn CoreBackend>>, runtime: Handle, preferences_path: PathBuf) {
+pub fn run(
+    endpoints: Vec<Arc<dyn CoreBackend>>,
+    runtime: Handle,
+    paths: rclash_core::config::AppPaths,
+    secrets: Arc<dyn rclash_backend::profile_sync::SubscriptionSecrets>,
+) {
+    let preferences_path = paths.preferences_file();
     assert!(!endpoints.is_empty());
     let mut spec = AppSpec::without_init("Rclash Rune", (960., 680.), shell::view);
     spec.min_size = Some((rclash_core::layout::WINDOW_MIN_W, 380.));
@@ -275,6 +283,7 @@ pub fn run(endpoints: Vec<Arc<dyn CoreBackend>>, runtime: Handle, preferences_pa
         connection_query: Default::default(),
         rules_query: Default::default(),
         logs_query: Default::default(),
+        profiles: profiles::Library::open(paths, secrets),
         session: Default::default(),
         preferences_path,
         active: 0,

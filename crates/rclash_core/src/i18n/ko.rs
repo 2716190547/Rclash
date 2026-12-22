@@ -82,6 +82,8 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     profiles_delete_detail: "Rclash에 저장된 프로필과 전용 재정의가 영구 삭제됩니다. 공유 재정의와 가져온 원본 파일은 유지됩니다.",
     profiles_delete_in_use: "사용 중인 프로필입니다. 다른 프로필을 활성화하거나 관리 중인 코어를 중지하세요.",
     profiles_delete_busy: "설정을 업데이트하는 중입니다. 잠시 후 다시 시도하세요.",
+    profiles_disable_script: "지원되지 않는 스크립트 비활성화",
+    profiles_local_only: "로컬 프로필만 관리합니다. 외부 엔드포인트는 변경되지 않습니다.",
     profiles_delete_cleanup_failed: "프로필을 제거했지만 일부 파일을 삭제하지 못했습니다.",
     profiles_endpoints_title: "코어 엔드포인트",
     profiles_add_endpoint: "HTTP/HTTPS 엔드포인트 추가",

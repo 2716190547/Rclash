@@ -82,6 +82,8 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     profiles_delete_detail: "Rclash akan menghapus salinan lokal dan penyesuaian khusus profil ini secara permanen. Penyesuaian bersama dan berkas sumber impor tetap disimpan.",
     profiles_delete_in_use: "Profil sedang digunakan. Aktifkan profil lain atau hentikan inti terkelola terlebih dahulu.",
     profiles_delete_busy: "Konfigurasi sedang diperbarui. Coba lagi nanti.",
+    profiles_disable_script: "Nonaktifkan skrip yang tidak didukung",
+    profiles_local_only: "Hanya profil lokal. Titik akhir eksternal tidak berubah.",
     profiles_delete_cleanup_failed: "Profil dihapus, tetapi beberapa berkas gagal dihapus.",
     profiles_endpoints_title: "Titik Akhir Inti",
     profiles_add_endpoint: "Tambahkan Titik Akhir HTTP/HTTPS",

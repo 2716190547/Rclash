@@ -82,6 +82,8 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     profiles_delete_detail: "Rclash навсегда удалит локальную копию профиля и его собственные переопределения. Общие переопределения и исходные файлы импорта сохранятся.",
     profiles_delete_in_use: "Профиль используется. Сначала активируйте другой профиль или остановите управляемое ядро.",
     profiles_delete_busy: "Конфигурация обновляется. Повторите попытку позже.",
+    profiles_disable_script: "Отключить неподдерживаемый скрипт",
+    profiles_local_only: "Только локальные профили. Внешние подключения не изменятся.",
     profiles_delete_cleanup_failed: "Профиль удалён, но некоторые файлы удалить не удалось.",
     profiles_endpoints_title: "Основные конечные точки",
     profiles_add_endpoint: "Добавить конечную точку HTTP/HTTPS",

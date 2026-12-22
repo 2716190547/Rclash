@@ -82,6 +82,8 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     profiles_delete_detail: "Rclash eliminerà definitivamente la copia locale e le modifiche esclusive del profilo. Le modifiche condivise e i file di origine verranno conservati.",
     profiles_delete_in_use: "Profilo in uso. Attiva un altro profilo o arresta il core gestito.",
     profiles_delete_busy: "Aggiornamento della configurazione in corso. Riprova più tardi.",
+    profiles_disable_script: "Disattiva script non supportato",
+    profiles_local_only: "Solo profili locali. Gli endpoint esterni restano invariati.",
     profiles_delete_cleanup_failed: "Profilo rimosso, ma non è stato possibile eliminare alcuni file.",
     profiles_endpoints_title: "Endpoint del core",
     profiles_add_endpoint: "Aggiungi endpoint HTTP/HTTPS",

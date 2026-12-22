@@ -107,6 +107,24 @@ class Preview(Handler):
     def do_GET(self):
         if self.headers.get("Upgrade", "").lower() == "websocket":
             return self.stream(self.path.split("?")[0])
+        if self.path == "/subscription.yaml":
+            self.server.downloads += 1
+            attempt = self.server.downloads
+            print(self.server.label, "GET subscription", attempt, flush=True)
+            time.sleep(0.5)
+            if attempt % 3 == 2:
+                return self.reply({"error": "fixture subscription unavailable"})
+            if attempt % 3 == 0:
+                return self.reply({"error": "fixture offline"}, 503)
+            body = self.server.subscription + f"# revision {attempt}\n".encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/yaml")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Profile-Update-Interval", "6")
+            self.send_header("Subscription-Userinfo", "upload=50; download=120; total=10000")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path == "/proxies":
             print(self.server.label, "GET /proxies", flush=True)
             self.reply({"proxies": self.server.proxies})
@@ -166,19 +184,22 @@ class Preview(Handler):
 
 
 def run(directory):
+    (directory / "subscription.yaml").write_text(
+        "proxies:\n  - {name: 香港 01, type: http, server: example.invalid, port: 8080}\n"
+        "proxy-groups:\n  - {name: 常用代理, type: select, proxies: [香港 01]}\n"
+        "rules: ['MATCH,常用代理']\n", encoding="utf-8")
     endpoints = []
     for i, label in enumerate(("A", "B")):
         server = ThreadedTCPServer(("127.0.0.1", 0), Preview)
         server.label = label
+        server.downloads = 0
+        server.subscription = (directory / "subscription.yaml").read_bytes()
+        print(label, "fixture:", f"http://127.0.0.1:{server.server_address[1]}/subscription.yaml", flush=True)
         server.mode = "rule"
         server.proxies = snapshot(i)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         endpoints.append({"id": label, "name": f"端点 {label}", "transport": {
             "kind": "http", "base_url": f"http://127.0.0.1:{server.server_address[1]}"}})
-    (directory / "subscription.yaml").write_text(
-        "proxies:\n  - {name: 香港 01, type: http, server: example.invalid, port: 8080}\n"
-        "proxy-groups:\n  - {name: 常用代理, type: select, proxies: [香港 01]}\n"
-        "rules: ['MATCH,常用代理']\n", encoding="utf-8")
     (directory / "override.yaml").write_text("prepend-rules: ['DOMAIN,example.invalid,DIRECT']\n")
     print("Preview:", directory, flush=True)
     executable = Path(sys.argv[1]).resolve()
