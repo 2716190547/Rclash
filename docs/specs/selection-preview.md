@@ -29,7 +29,7 @@ python3 -B crates/rclash_app/tests/ui_seams/selection_preview.py target/debug/rc
 python3 -B crates/rclash_app/tests/ui_seams/selection_preview.py target/debug/examples/selection_preview
 ```
 
-## 2026-12-22 macOS arm64 回放记录
+## 2026-12-22 macOS arm64 首轮回放记录（截至 S4）
 
 本机使用项目工具链、已有 Cargo 缓存和 Rune 提交 `4434ae9f6e82bdee833be66cec7bae3db52e33b3` 构建 dev 产物。B1 样本为 `fa71f3c`，共享状态提取为 `0369243`，确认逻辑为 `9270c83`，Rune 入口为 `c2e2303`，错误与快照处理为 `f9368a0`，双界面为 `61ff8d1`。
 
@@ -45,3 +45,25 @@ python3 -B crates/rclash_app/tests/ui_seams/selection_preview.py target/debug/ex
 两边各计 5 次 PUT、3 次 GET。关窗前对比两份临时 preferences.toml，文件逐字节一致。修正重绘图标、错误文案与失效快照处理后，重新构建两端并再次回放前三步。最终版的跨端点步骤未重复完成。模拟窗口不触发正式版的系统接管和出口探测。正式版进程持续运行，127.0.0.1:7897 通过 TCP 连接确认。
 
 本次未运行自动化测试，未做空缓存构建、正式安装、升级回退或移动设备验证。订阅、覆写和大连接样本供后续任务使用。
+
+## 第二阶段待回放场景
+
+以下是预期行为，尚未执行。沿用上面的构建与启动命令。当前快照会并发请求 `/version`、`/configs`、`/proxies` 和 `/providers/proxies`。Rune 恢复焦点时会重读快照。比较两个界面的节点选择时，分别统计选择写入、失败后的分组读取和快照请求，首轮的 GET 总数只作历史记录。
+
+| 界面 | 操作 | 观察项 |
+| --- | --- | --- |
+| 两者 | 重放首轮四步，再切回 A | B 的选择与偏好不受 A 迟到结果干扰。回到 A 后按 A 当前响应显示 |
+| 两者 | 在 B 选择 Global，确认后选 Direct | Direct 返回 503，保留 Global。快速连点时同一端点的 PATCH 按顺序发出，偏好只记录成功项 |
+| 两者 | 测速常用代理，期间再点新加坡 03，随后切 B | 成功的样本每次增加 7 ms，法兰克福返回 504。新加坡的慢响应不能覆盖 B，切换后等待标记清空 |
+| Rune | 在首页、连接、规则、日志间反复切换，再让窗口失焦并恢复 | 对照服务端 OPEN、CLOSE。页面离开后原订阅结束，恢复后每种所需数据流只有一份。切 B 后不残留 A 的日志或流量 |
+| Rune | 在连接页搜索 `A-host-0.invalid`，选中 A-0 后保持页面打开 | 记录每三个采样周期消失或恢复。详情按 ID 跟踪，消失时提示已关闭，不跳到下一行 |
+| Rune | 刷新规则和代理 Provider，等待期间重复点击 | 同一 Provider 只有一个在途更新。完成后重新读取对应数据，切换端点后只显示当前端点的样本 |
+| Rune | 搜索节点、选中连接，在设置中输入未保存的测速地址，反复跨越 640 宽度切换布局 | 路由、查询、选择和草稿保留。窄屏从首页、配置、设置分别进入连接、规则、日志 |
+
+大分组场景在原有两组之外添加 10,000 个合成节点。启动后滚动到尾部，搜索 `Sample 09999`，切换排序和窗口宽度，再清空搜索，观察节点选择、测速目标和滚动是否一致。
+
+```bash
+python3 -B crates/rclash_app/tests/ui_seams/selection_preview.py target/debug/rclash_rune --large-grid
+```
+
+临时偏好文件在退出时删除。比较时需在关窗前读取，并分别记录模式、选择与其他设置。此回放仅访问模拟控制器，不能证明本机 VPN 已接管或真实流量已通过对应出口。
