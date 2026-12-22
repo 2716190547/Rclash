@@ -15,6 +15,7 @@ use rclash_core::{
     models::{OverrideKind, ProfileKind},
     CoreError,
 };
+use rclash_state::managed::HostCommand;
 use rune::{col, row, text, text_input, El, TextEdit, TextStyle};
 use std::sync::Arc;
 use tokio::task::JoinSet;
@@ -75,6 +76,12 @@ impl Library {
             return None;
         }
         Some(active.id.clone())
+    }
+
+    pub(super) fn restore_index(&mut self, index: ProfileIndex) -> Result<(), CoreError> {
+        self.store.save_index(&index)?;
+        self.index = index;
+        Ok(())
     }
 
     fn close_form(&mut self) {
@@ -165,7 +172,12 @@ impl Change {
 impl Client {
     fn change_profiles(&mut self, change: Change) {
         let library = &mut self.profiles;
-        if library.locked || library.busy || !self.local.can_edit() {
+        let activating = match &change {
+            Change::Activate(id) => Some(id.clone()),
+            _ => None,
+        };
+        let allowed = self.local.can_edit() || (activating.is_some() && self.local.can_activate());
+        if library.locked || library.busy || !allowed {
             return;
         }
         let creating = matches!(&change, Change::Import(..))
@@ -173,7 +185,8 @@ impl Client {
         library.busy = true;
         library.confirm = None;
         library.error = None;
-        let mut index = library.index.clone();
+        let previous_index = library.index.clone();
+        let mut index = previous_index.clone();
         let store = library.store.clone();
         let secrets = library.secrets.clone();
         let app = self.app.clone();
@@ -187,8 +200,16 @@ impl Client {
                     // Deletion may commit the index and then fail to clean up files.
                     library.index = index;
                     match result {
-                        Ok(()) if creating => library.close_form(),
-                        Ok(()) => (),
+                        Ok(()) => {
+                            if creating {
+                                library.close_form();
+                            }
+                            if let Some(id) = &activating {
+                                if s.local.try_local_command(HostCommand::Apply(id.clone())) {
+                                    s.profile_rollback = Some(previous_index);
+                                }
+                            }
+                        }
                         Err(err) => library.error = Some(err.to_string()),
                     }
                 });
@@ -222,12 +243,16 @@ impl Page<'_> {
         if lib.locked {
             return body;
         }
-        if !self.client.local.can_edit() {
+        let can_edit = self.client.local.can_edit();
+        let can_activate = self.client.local.can_activate();
+        if !can_edit && !can_activate {
             return body
                 .child(self.line(t.home_local_core, self.local_status()))
                 .child(self.link(rclash_core::navigation::NavPage::Home));
         }
-        if lib.busy {
+        if !can_edit {
+            body = body.child(self.line(t.home_local_core, self.local_status()));
+        } else if lib.busy {
             body = body.child(
                 text(if lib.form.is_some() {
                     t.profiles_importing
@@ -252,7 +277,7 @@ impl Page<'_> {
         }
         let index = &lib.index;
         let editing = lib.busy || lib.form.is_some();
-        if !editing {
+        if can_edit && !editing {
             body = self.script_controls(body, None, &index.global_overrides);
         }
         for profile in &index.profiles {
@@ -262,6 +287,18 @@ impl Page<'_> {
                 if active { t.profiles_active_badge } else { "" },
                 profile.name.clone(),
             ));
+            if !can_edit {
+                if !active && can_activate && !lib.busy {
+                    let target = id.clone();
+                    body = body.child(self.action(
+                        format!("activate-{id}"),
+                        t.profiles_activate,
+                        false,
+                        move |s| s.change_profiles(Change::Activate(target.clone())),
+                    ));
+                }
+                continue;
+            }
             if editing {
                 continue;
             }

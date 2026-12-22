@@ -66,6 +66,12 @@ pub struct LocalResponse {
     error: Option<String>,
 }
 
+impl LocalResponse {
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+}
+
 impl LocalRequest {
     pub async fn execute(self, host: &dyn ManagedHost) -> LocalResponse {
         let action = match self.command {

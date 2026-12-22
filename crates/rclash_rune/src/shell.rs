@@ -534,9 +534,14 @@ impl Page<'_> {
                     .font(TextStyle::new(tk::TEXT_BODY, 400.))
                     .color(color(self.palette.text_muted)),
             );
-        if let Some(error) = s.error.as_ref().or(s.data.error.as_ref()) {
+        if let Some(error) = s
+            .error
+            .as_deref()
+            .or(s.data.error.as_deref())
+            .or(s.local.session.error())
+        {
             status = status.child(
-                text(error.clone())
+                text(error.to_owned())
                     .truncate_fade()
                     .font(TextStyle::new(tk::TEXT_BODY, 400.))
                     .color(color(self.colors.health_error)),

@@ -3,6 +3,7 @@ use super::{
     Client,
 };
 use futures::StreamExt;
+use rclash_core::buffers::redact_secrets;
 use rclash_state::managed::{
     HostCommand, HostEvent, LocalRequest, LocalSession, LocalStatus, ManagedHost,
 };
@@ -32,6 +33,13 @@ impl Local {
                     self.session.status(),
                     LocalStatus::Stopped | LocalStatus::PermissionRequired
                 ))
+    }
+
+    pub fn can_activate(&self) -> bool {
+        self.can_edit()
+            || (self.host.is_some()
+                && !self.session.busy()
+                && matches!(self.session.status(), LocalStatus::Running(_)))
     }
 }
 
@@ -64,9 +72,16 @@ impl Client {
         self.local_command(HostCommand::Query);
     }
 
-    fn local_command(&mut self, command: HostCommand) {
+    pub(super) fn local_command(&mut self, command: HostCommand) {
+        self.try_local_command(command);
+    }
+
+    pub(super) fn try_local_command(&mut self, command: HostCommand) -> bool {
         if let Some(request) = self.local.session.begin(command) {
             self.execute_local(request);
+            true
+        } else {
+            false
         }
     }
 
@@ -80,13 +95,42 @@ impl Client {
             async move {
                 let response = request.execute(host.as_ref()).await;
                 app.update(move |s, _| {
-                    if let Some(next) = s.local.session.finish(response) {
+                    let error = response.error().map(redact_secrets);
+                    let next = s.local.session.finish(response);
+                    if s.finish_profile_apply(error) {
+                        return;
+                    }
+                    if let Some(next) = next {
                         s.execute_local(next);
                     }
                 });
             },
             &self.runtime,
         );
+    }
+
+    fn finish_profile_apply(&mut self, error: Option<String>) -> bool {
+        let Some(previous) = self.profile_rollback.take() else {
+            return false;
+        };
+        let Some(error) = error else {
+            return false;
+        };
+        if let Err(restore) = self.profiles.restore_index(previous) {
+            let message = format!(
+                "{error}; could not restore the previous profile selection: {}",
+                redact_secrets(&restore.to_string())
+            );
+            self.profiles.error = Some(message.clone());
+            self.error = Some(message);
+            return false;
+        }
+        self.profiles.error = Some(error.clone());
+        self.error = Some(error);
+        let Some(id) = self.profiles.active_for_host() else {
+            return false;
+        };
+        self.local.try_local_command(HostCommand::Apply(id))
     }
 }
 
