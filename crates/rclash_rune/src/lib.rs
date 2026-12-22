@@ -9,7 +9,11 @@ use rune::{App, AppHandle, AppSpec};
 use std::{path::PathBuf, sync::Arc};
 use tokio::{runtime::Handle, task::JoinSet};
 
+mod diagnostics;
+mod lists;
 mod proxies;
+mod shell;
+use rclash_core::navigation::NavPage;
 
 struct Client {
     app: AppHandle<Self>,
@@ -17,7 +21,18 @@ struct Client {
     tasks: JoinSet<()>,
     endpoints: Vec<Arc<dyn CoreBackend>>,
     active: usize,
+    page: NavPage,
+    page_revision: u64,
+    page_tasks: JoinSet<()>,
+    data: diagnostics::Diagnostics,
+    foreground: bool,
+    refreshing: bool,
+    followup: bool,
     search: rune::TextEdit,
+    connection_query: rune::TextEdit,
+    rules_query: rune::TextEdit,
+    logs_query: rune::TextEdit,
+    delay_url: rune::TextEdit,
     session: EndpointSession,
     config: CoreConfig,
     snapshot: Option<ProxiesSnapshot>,
@@ -30,7 +45,11 @@ impl Client {
     fn disconnect(&mut self) {
         self.tasks.abort_all();
         while self.tasks.try_join_next().is_some() {}
+        self.stop_page();
+        self.data = Default::default();
         self.session.disconnect();
+        self.refreshing = false;
+        self.followup = false;
         self.snapshot = None;
         self.config = CoreConfig::default();
         self.error = None;
@@ -41,9 +60,19 @@ impl Client {
         self.active = index;
         self.session
             .connect(self.endpoints[index].clone(), HostCapabilities::default());
+        self.refresh_snapshot();
+    }
+
+    fn refresh_snapshot(&mut self) {
+        if self.refreshing {
+            self.followup = true;
+            return;
+        }
         let Some(request) = self.session.snapshot() else {
             return;
         };
+        self.refreshing = true;
+        while self.tasks.try_join_next().is_some() {}
         let app = self.app.clone();
         self.tasks.spawn_on(
             async move {
@@ -52,10 +81,23 @@ impl Client {
                     let Some(update) = state.session.restore(snapshot) else {
                         return false;
                     };
+                    state.refreshing = false;
                     state.error = update.error;
-                    state.snapshot = update.proxies;
+                    let initial = state.snapshot.is_none();
+                    if let Some(proxies) = update.proxies {
+                        state.snapshot = Some(proxies);
+                    }
+                    if let Some(providers) = update.providers {
+                        state.data.proxy_providers = providers;
+                    }
                     if let Some(config) = update.config {
                         state.config = config;
+                    }
+                    if initial && state.snapshot.is_some() {
+                        state.sync_page();
+                    }
+                    if std::mem::take(&mut state.followup) || update.retry {
+                        state.refresh_snapshot();
                     }
                     true
                 });
@@ -211,16 +253,28 @@ impl Client {
 
 pub fn run(endpoints: Vec<Arc<dyn CoreBackend>>, runtime: Handle, preferences_path: PathBuf) {
     assert!(!endpoints.is_empty());
-    let mut spec = AppSpec::without_init("Rclash Rune", (800., 420.), proxies::view);
-    spec.min_size = Some((400., 380.));
+    let mut spec = AppSpec::without_init("Rclash Rune", (960., 680.), shell::view);
+    spec.min_size = Some((rclash_core::layout::WINDOW_MIN_W, 380.));
     let app = App::new(spec);
     let handle = app.handle();
     let init = handle.clone();
+    let preferences = Preferences::load_or_default(&preferences_path);
     app.init(move || Client {
         app: init,
         runtime,
         endpoints,
-        preferences: Preferences::load_or_default(&preferences_path),
+        delay_url: rune::TextEdit::new(&preferences.delay_test_url),
+        preferences,
+        page: NavPage::Proxies,
+        page_revision: 0,
+        page_tasks: JoinSet::new(),
+        data: Default::default(),
+        foreground: true,
+        refreshing: false,
+        followup: false,
+        connection_query: Default::default(),
+        rules_query: Default::default(),
+        logs_query: Default::default(),
         session: Default::default(),
         preferences_path,
         active: 0,

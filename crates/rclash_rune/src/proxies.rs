@@ -1,117 +1,17 @@
-use super::Client;
+use super::{
+    shell::{color, tk, Page},
+    Client,
+};
 use rclash_core::{
     config::ProxySortMode,
     formatting::format_delay,
-    i18n::ZH_CN,
-    models::{EndpointHealth, ProxyGroup, RoutingMode},
-    theme::{NetworkSemanticColors, PaletteSpec, RgbColor},
+    models::{ProxyGroup, RoutingMode},
 };
 use rclash_state::proxies as shared;
-use rune::{col, el, row, text, text_input, Color, Cx, El, Pixels, ScrollSpec, TextStyle};
-use std::sync::LazyLock;
-
-// Mark UI's scalar tokens are independent of GPUI.
-#[allow(dead_code, unexpected_cfgs)]
-mod tk {
-    include!("../../../vendor/mark-ui/src/tokens.rs");
-    pub const PROXY_CARD_H: f32 = 56.;
-    pub const QUICK_NODE_MIN_W: f32 = 204.;
-    pub const NARROW_PAGE_W: f32 = 480.;
-}
-
-fn color(rgb: RgbColor) -> Color {
-    Color::srgb(rgb.to_hex_u32())
-}
-
-fn symbol(dark: bool) -> &'static Pixels {
-    fn decode(bytes: &[u8]) -> Pixels {
-        let (w, h, data) = rune::image::svg_rgba(bytes, 128).expect("invalid Rclash brand SVG");
-        Pixels::from_rgba(w, h, data)
-    }
-    static DARK: LazyLock<Pixels> = LazyLock::new(|| {
-        decode(include_bytes!(
-            "../../../assets/brand/rclash-symbol-dark-color.svg"
-        ))
-    });
-    static LIGHT: LazyLock<Pixels> = LazyLock::new(|| {
-        decode(include_bytes!(
-            "../../../assets/brand/rclash-symbol-color.svg"
-        ))
-    });
-    if dark {
-        &DARK
-    } else {
-        &LIGHT
-    }
-}
-
-struct Page<'a> {
-    client: &'a Client,
-    palette: PaletteSpec,
-    colors: NetworkSemanticColors,
-}
+use rune::{col, el, row, text, El, ScrollSpec, TextStyle};
 
 impl Page<'_> {
-    fn header(&self) -> El {
-        let p = self.palette;
-        let mut switch = row()
-            .padding(tk::TRACK_INSET)
-            .radius(tk::RADIUS)
-            .fill(color(p.pill_bg()));
-        for (index, backend) in self.client.endpoints.iter().enumerate() {
-            let active = self.client.active == index;
-            let label = backend
-                .endpoint()
-                .map(|ep| ep.name.clone())
-                .unwrap_or_else(|| format!("端点 {}", index + 1));
-            let mut button = row()
-                .key(format!("endpoint-{index}"))
-                .role("radio")
-                .checked(active)
-                .label(label.clone())
-                .focusable(true)
-                .px(tk::CONTROL_PX)
-                .h(tk::CONTROL_H)
-                .center()
-                .radius(tk::RADIUS_INNER)
-                .on_press(move |s: &mut Client| {
-                    if index != s.active || s.snapshot.is_none() {
-                        s.connect(index);
-                    }
-                });
-            if active {
-                button = button.fill(color(p.surface));
-            }
-            switch = switch.child(
-                button.child(
-                    text(label)
-                        .font(TextStyle::new(tk::TEXT_LABEL, 500.))
-                        .color(color(if active {
-                            self.colors.route_proxy
-                        } else {
-                            p.text_muted
-                        })),
-                ),
-            );
-        }
-        row()
-            .w_full()
-            .center_y()
-            .gap(tk::GAP_COMPACT)
-            .child(
-                el().size(tk::NAV_ITEM_H, tk::NAV_ITEM_H)
-                    .pixels(symbol(p.is_dark)),
-            )
-            .child(
-                text("Rclash")
-                    .font(TextStyle::new(tk::TEXT_TITLE, 700.))
-                    .color(color(p.text_primary)),
-            )
-            .child(el().grow(1.))
-            .child(switch)
-    }
-
-    fn modes(&self) -> El {
+    pub(super) fn modes(&self) -> El {
         let p = self.palette;
         let mut modes = row()
             .w_full()
@@ -120,9 +20,9 @@ impl Page<'_> {
             .radius(tk::RADIUS)
             .fill(color(p.pill_bg()));
         for (mode, label) in [
-            (RoutingMode::Rule, ZH_CN.mode_rule),
-            (RoutingMode::Global, ZH_CN.mode_global),
-            (RoutingMode::Direct, ZH_CN.mode_direct),
+            (RoutingMode::Rule, self.strings.mode_rule),
+            (RoutingMode::Global, self.strings.mode_global),
+            (RoutingMode::Direct, self.strings.mode_direct),
         ] {
             let selected = self.client.config.mode == mode;
             let pending = self.client.session.pending_mode() == Some(mode);
@@ -160,64 +60,19 @@ impl Page<'_> {
         modes
     }
 
-    fn action(
-        &self,
-        key: String,
-        label: &'static str,
-        active: bool,
-        run: impl Fn(&mut Client) + 'static,
-    ) -> El {
-        let p = self.palette;
-        row()
-            .key(key)
-            .role("button")
-            .label(label)
-            .focusable(true)
-            .press_on_return()
-            .center()
-            .h(tk::CONTROL_H)
-            .px(tk::GAP_COMPACT)
-            .radius(tk::RADIUS)
-            .fill(color(if active {
-                p.accent.over(p.surface, 0.13)
-            } else {
-                p.surface
-            }))
-            .hover_border(color(p.accent))
-            .on_press(run)
-            .child(
-                text(label)
-                    .font(TextStyle::new(tk::TEXT_BODY, 500.))
-                    .color(color(if active {
-                        self.colors.route_proxy
-                    } else {
-                        p.text_primary
-                    })),
-            )
-    }
-
     fn filters(&self) -> El {
-        let p = self.palette;
         let prefs = &self.client.preferences;
         let label = match prefs.proxy_sort_mode {
-            ProxySortMode::Default => ZH_CN.proxies_sort_default,
-            ProxySortMode::NameAsc => ZH_CN.proxies_sort_name,
-            ProxySortMode::DelayAsc => ZH_CN.proxies_sort_delay,
+            ProxySortMode::Default => self.strings.proxies_sort_default,
+            ProxySortMode::NameAsc => self.strings.proxies_sort_name,
+            ProxySortMode::DelayAsc => self.strings.proxies_sort_delay,
         };
-        let search = text_input(&self.client.search, TextStyle::new(tk::TEXT_LABEL, 400.))
-            .key("node-search")
-            .single_line()
-            .label(ZH_CN.proxies_search_placeholder)
-            .placeholder(ZH_CN.proxies_search_placeholder, color(p.text_muted))
-            .color(color(p.text_primary))
-            .grow(1.)
-            .shrink()
-            .h(tk::CONTROL_H)
-            .px(tk::CONTROL_PX)
-            .radius(tk::RADIUS)
-            .fill(color(p.surface))
-            .border(1., color(p.border))
-            .focus_border(color(p.accent))
+        let search = self
+            .input(
+                &self.client.search,
+                "node-search",
+                self.strings.proxies_search_placeholder,
+            )
             .on_edit(|s: &mut Client| &mut s.search);
         row()
             .w_full()
@@ -239,7 +94,7 @@ impl Page<'_> {
             ))
             .child(self.action(
                 "hide-unavailable".into(),
-                ZH_CN.proxies_hide_unavailable,
+                self.strings.proxies_hide_unavailable,
                 prefs.hide_unavailable_proxies,
                 |s| {
                     s.preferences.hide_unavailable_proxies =
@@ -263,11 +118,17 @@ impl Page<'_> {
         let testing = self.client.session.delays.running.contains(name);
         let delay = snapshot.resolve_node_delay(name);
         let (value, ink) = if pending {
-            ("切换中…".to_owned(), self.colors.route_proxy)
+            ("…".to_owned(), self.colors.route_proxy)
         } else if testing {
-            (ZH_CN.proxies_testing.to_owned(), self.colors.route_proxy)
+            (
+                self.strings.proxies_testing.to_owned(),
+                self.colors.route_proxy,
+            )
         } else if node.is_some_and(|n| !n.alive) && delay.is_none() {
-            ("不可用".to_owned(), self.colors.health_error)
+            (
+                self.strings.status_error.to_owned(),
+                self.colors.health_error,
+            )
         } else {
             let ink = match delay {
                 Some(1..=149) => self.colors.delay_fast,
@@ -351,7 +212,10 @@ impl Page<'_> {
         let test = row()
             .key(format!("delay-{}-{name}", group.name))
             .role("button")
-            .label(format!("{} {name} {value}", ZH_CN.proxies_test_single_tip))
+            .label(format!(
+                "{} {name} {value}",
+                self.strings.proxies_test_single_tip
+            ))
             .focusable(true)
             .press_on_return()
             .center()
@@ -372,7 +236,7 @@ impl Page<'_> {
         card.child(select).child(test)
     }
 
-    fn body(&self, width: f32) -> El {
+    pub(super) fn proxies(&self, width: f32) -> El {
         let p = self.palette;
         let mut list = col()
             .key("groups")
@@ -386,11 +250,11 @@ impl Page<'_> {
         let Some(snapshot) = &self.client.snapshot else {
             return list.center().child(
                 text(if self.client.session.backend.is_none() {
-                    ZH_CN.home_action_connect
+                    self.strings.home_action_connect
                 } else if self.client.error.is_some() {
-                    "点击端点重试"
+                    self.strings.home_exit_retry
                 } else {
-                    ZH_CN.home_action_connecting
+                    self.strings.home_action_connecting
                 })
                 .color(color(p.text_muted)),
             );
@@ -401,7 +265,7 @@ impl Page<'_> {
         if !snapshot.groups.iter().any(|g| !g.hidden && g.is_selector()) {
             return list
                 .center()
-                .child(text(ZH_CN.proxies_empty).color(color(p.text_muted)));
+                .child(text(self.strings.proxies_empty).color(color(p.text_muted)));
         }
         let columns = ((width + tk::GAP_COMPACT) / (tk::QUICK_NODE_MIN_W + tk::GAP_COMPACT))
             .floor()
@@ -455,9 +319,9 @@ impl Page<'_> {
                     .child(self.action(
                         format!("pin-{}", group.name),
                         if pinned {
-                            ZH_CN.proxies_unpin
+                            self.strings.proxies_unpin
                         } else {
-                            ZH_CN.proxies_pin
+                            self.strings.proxies_pin
                         },
                         pinned,
                         move |s| {
@@ -467,7 +331,7 @@ impl Page<'_> {
                     ))
                     .child(self.action(
                         format!("measure-{}", group.name),
-                        ZH_CN.proxies_test_delay,
+                        self.strings.proxies_test_delay,
                         false,
                         move |s| {
                             let Some(group) = s.snapshot.as_ref().and_then(|snap| {
@@ -496,77 +360,8 @@ impl Page<'_> {
             list = list.child(section);
         }
         if shown == 0 {
-            list = list.child(text(ZH_CN.proxies_empty).color(color(p.text_muted)));
+            list = list.child(text(self.strings.proxies_empty).color(color(p.text_muted)));
         }
         list
     }
-}
-
-pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
-    let palette = PaletteSpec::resolve("default", cx.system_dark());
-    let colors = palette.network_colors();
-    let page = Page {
-        client,
-        palette,
-        colors,
-    };
-    let width = cx.window_size().0;
-    let pad = if width < tk::NARROW_PAGE_W {
-        tk::CARD_PX
-    } else {
-        tk::CONTENT_PAD
-    };
-    let health = match client.session.health {
-        EndpointHealth::Connected => ZH_CN.status_connected,
-        EndpointHealth::Disconnected => ZH_CN.status_disconnected,
-        EndpointHealth::Reconnecting => ZH_CN.status_reconnecting,
-        EndpointHealth::RequiresSecret => ZH_CN.status_requires_secret,
-        EndpointHealth::Error(_) => ZH_CN.status_error,
-    };
-    let status = if let Some(error) = &client.error {
-        text(error.clone()).color(color(colors.health_error))
-    } else {
-        text(format!("端点{health} · 本机未接管")).color(color(palette.text_muted))
-    };
-    col()
-        .w_full()
-        .h_full()
-        .padding(pad)
-        .pt(tk::HEADER_H)
-        .gap(tk::SECTION_GAP)
-        .fill(color(palette.bg))
-        .child(page.header())
-        .child(page.body(width - pad * 2.))
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(tk::GAP_INLINE)
-                .child(status.shrink().font(TextStyle::new(tk::TEXT_BODY, 400.)))
-                .child(el().grow(1.))
-                .child(
-                    row()
-                        .key("toggle-endpoint")
-                        .role("button")
-                        .focusable(true)
-                        .h(tk::CONTROL_H)
-                        .center()
-                        .px(tk::CONTROL_PX)
-                        .on_press(|s: &mut Client| {
-                            if s.session.backend.is_some() {
-                                s.disconnect();
-                            } else {
-                                s.connect(s.active);
-                            }
-                        })
-                        .child(
-                            text(if client.session.backend.is_some() {
-                                ZH_CN.home_action_disconnect
-                            } else {
-                                ZH_CN.home_action_connect
-                            })
-                            .color(color(colors.route_proxy)),
-                        ),
-                ),
-        )
 }

@@ -82,6 +82,10 @@ impl ConnectionsTracker {
         Self::default()
     }
 
+    pub fn active_row(&self, id: &str) -> Option<&ConnectionRow> {
+        self.active.get(id).map(|entry| entry.row.as_ref())
+    }
+
     pub fn active_count(&self) -> usize {
         self.active.len()
     }
