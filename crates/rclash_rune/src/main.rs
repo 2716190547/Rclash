@@ -31,6 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         runtime.handle().clone(),
         paths,
         Arc::new(preview::Secrets::default()),
+        None,
     );
     Ok(())
 }

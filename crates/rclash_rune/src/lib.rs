@@ -11,6 +11,7 @@ use tokio::{runtime::Handle, task::JoinSet};
 
 mod diagnostics;
 mod lists;
+mod local;
 mod profiles;
 mod proxies;
 mod shell;
@@ -35,6 +36,7 @@ struct Client {
     logs_query: rune::TextEdit,
     delay_url: rune::TextEdit,
     profiles: profiles::Library,
+    local: local::Local,
     session: EndpointSession,
     config: CoreConfig,
     snapshot: Option<ProxiesSnapshot>,
@@ -258,6 +260,7 @@ pub fn run(
     runtime: Handle,
     paths: rclash_core::config::AppPaths,
     secrets: Arc<dyn rclash_backend::profile_sync::SubscriptionSecrets>,
+    host: Option<Arc<dyn rclash_state::managed::ManagedHost>>,
 ) {
     let preferences_path = paths.preferences_file();
     assert!(!endpoints.is_empty());
@@ -284,6 +287,7 @@ pub fn run(
         rules_query: Default::default(),
         logs_query: Default::default(),
         profiles: profiles::Library::open(paths, secrets),
+        local: local::Local::new(host),
         session: Default::default(),
         preferences_path,
         active: 0,
@@ -293,6 +297,11 @@ pub fn run(
         error: None,
         tasks: JoinSet::new(),
     })
-    .on_ready(move |_| handle.update(|s, _| s.connect(0)))
+    .on_ready(move |_| {
+        handle.update(|s, _| {
+            s.sync_local();
+            s.connect(0);
+        })
+    })
     .run();
 }

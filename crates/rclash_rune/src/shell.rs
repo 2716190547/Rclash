@@ -251,7 +251,7 @@ impl Page<'_> {
             )
     }
 
-    fn link(&self, target: NavPage) -> El {
+    pub(super) fn link(&self, target: NavPage) -> El {
         self.action(
             format!("open-{target:?}"),
             target.title(self.strings),
@@ -275,7 +275,10 @@ impl Page<'_> {
     fn home(&self, width: f32) -> El {
         let t = self.strings;
         let s = self.client;
-        let mut body = self.scroll().child(self.section(t.nav_home));
+        let mut body = self
+            .scroll()
+            .child(self.section(t.nav_home))
+            .child(self.local_controls());
         if let Some(snapshot) = &s.snapshot {
             if s.session.capabilities.allow_runtime_config_patch {
                 body = body.child(self.modes());
@@ -529,7 +532,7 @@ impl Page<'_> {
                     .color(color(self.palette.text_primary)),
             )
             .child(
-                text(format!("{}  {}", t.home_local_core, t.tray_tip_off))
+                text(format!("{}  {}", t.home_local_core, self.local_status()))
                     .font(TextStyle::new(tk::TEXT_BODY, 400.))
                     .color(color(self.palette.text_muted)),
             );
@@ -627,6 +630,9 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         .on_window_focus(|s: &mut Client, focused, _| {
             if s.foreground != focused {
                 s.foreground = focused;
+                if focused {
+                    s.sync_local();
+                }
                 if focused && s.session.backend.is_some() {
                     s.refresh_snapshot();
                 }

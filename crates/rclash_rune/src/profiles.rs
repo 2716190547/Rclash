@@ -60,6 +60,23 @@ impl Library {
         }
     }
 
+    pub(super) fn active_for_host(&self) -> Option<String> {
+        if self.busy || self.locked {
+            return None;
+        }
+        let active = self.index.active_profile_or_first()?;
+        if self
+            .index
+            .global_overrides
+            .iter()
+            .chain(&active.overrides)
+            .any(|o| o.enabled && o.kind == OverrideKind::JsScript)
+        {
+            return None;
+        }
+        Some(active.id.clone())
+    }
+
     fn close_form(&mut self) {
         self.form = None;
         self.name = TextEdit::default();
@@ -148,7 +165,7 @@ impl Change {
 impl Client {
     fn change_profiles(&mut self, change: Change) {
         let library = &mut self.profiles;
-        if library.locked || library.busy {
+        if library.locked || library.busy || !self.local.can_edit() {
             return;
         }
         let creating = matches!(&change, Change::Import(..))
@@ -204,6 +221,11 @@ impl Page<'_> {
         }
         if lib.locked {
             return body;
+        }
+        if !self.client.local.can_edit() {
+            return body
+                .child(self.line(t.home_local_core, self.local_status()))
+                .child(self.link(rclash_core::navigation::NavPage::Home));
         }
         if lib.busy {
             body = body.child(
