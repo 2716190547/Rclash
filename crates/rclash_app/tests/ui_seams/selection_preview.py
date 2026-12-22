@@ -1,0 +1,93 @@
+"""Run a desktop preview against two disposable loopback controllers."""
+import json
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from urllib.parse import unquote
+
+from fake_mihomo import Handler, ThreadedTCPServer
+
+NODES = [
+    ("香港 01", "Trojan", 24),
+    ("东京 02", "VLESS", 47),
+    ("新加坡 03", "Shadowsocks", 65),
+    ("首尔 04", "Trojan", 81),
+    ("洛杉矶 05", "VMess", 158),
+    ("法兰克福 06", "VLESS", 213),
+]
+GROUPS = {"默认代理": [0, 1, 2, 3, 4, 5], "流媒体": [3, 4, 1, 2]}
+
+
+def snapshot(index):
+    proxies = {name: {"type": kind, "alive": i != 5, "history": [{"delay": delay}]}
+               for i, (name, kind, delay) in enumerate(NODES)}
+    for group, ids in GROUPS.items():
+        nodes = [NODES[i][0] for i in ids]
+        proxies[group] = {"type": "Selector", "all": nodes, "now": nodes[index]}
+    return proxies
+
+
+class Preview(Handler):
+    def reply(self, value, status=200):
+        body = json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # The UI may have switched endpoints.
+
+    def do_GET(self):
+        if self.path == "/proxies":
+            print(self.server.label, "GET /proxies", flush=True)
+            self.reply({"proxies": self.server.proxies})
+        elif self.path == "/connections":
+            self.reply({"downloadTotal": 0, "uploadTotal": 0, "connections": [
+                {"id": str(i), "metadata": {"host": f"host-{i}.invalid", "network": "tcp"},
+                 "chains": ["默认代理"], "upload": i, "download": 2 * i}
+                for i in range(10000)]})
+        elif self.path == "/configs":
+            self.reply({"mode": "rule"})
+        else:
+            super().do_GET()
+
+    def do_PUT(self):
+        group = unquote(self.path.removeprefix("/proxies/"))
+        node = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["name"]
+        target = self.server.proxies.get(group, {})
+        if node not in target.get("all", []):
+            return self.reply({"message": "unknown selection"}, 400)
+        print(self.server.label, "PUT", group, node, flush=True)
+        time.sleep(2 if node == NODES[2][0] else 0.35)
+        if node == NODES[5][0]:
+            return self.reply({"message": "节点不可用"}, 503)
+        target["now"] = node
+        self.reply({})
+
+
+def run(directory):
+    endpoints = []
+    for i, label in enumerate(("A", "B")):
+        server = ThreadedTCPServer(("127.0.0.1", 0), Preview)
+        server.label = label
+        server.proxies = snapshot(i)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        endpoints.append({"id": label, "name": f"端点 {label}", "transport": {
+            "kind": "http", "base_url": f"http://127.0.0.1:{server.server_address[1]}"}})
+    (directory / "subscription.yaml").write_text(
+        "proxies:\n  - {name: 香港 01, type: http, server: example.invalid, port: 8080}\n"
+        "proxy-groups:\n  - {name: 默认代理, type: select, proxies: [香港 01]}\n"
+        "rules: ['MATCH,默认代理']\n", encoding="utf-8")
+    (directory / "override.yaml").write_text("prepend-rules: ['DOMAIN,example.invalid,DIRECT']\n")
+    print("Preview:", directory, flush=True)
+    return subprocess.call([*sys.argv[1:], json.dumps(endpoints)], cwd=directory)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="rclash-preview-") as root:
+        sys.exit(run(Path(root)))
