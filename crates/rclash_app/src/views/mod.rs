@@ -33,7 +33,7 @@ pub struct PageLayout {
 }
 
 impl PageLayout {
-    fn new(content_w: f32, zoom: f32) -> Self {
+    pub fn new(content_w: f32, zoom: f32) -> Self {
         let width = content_w / zoom;
         let narrow = width < tk::NARROW_PAGE_W;
         Self {

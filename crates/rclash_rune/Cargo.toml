@@ -8,7 +8,7 @@ publish.workspace = true
 [dependencies]
 rclash_core = { path = "../rclash_core" }
 rclash_state = { path = "../rclash_state" }
-rune = { workspace = true, features = ["uber-shaders", "png", "icons"] }
+rune = { workspace = true, features = ["uber-shaders", "svg", "svg-raster"] }
 tokio = { version = "1", features = ["rt", "sync"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]

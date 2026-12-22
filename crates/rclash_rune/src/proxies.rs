@@ -1,0 +1,309 @@
+use super::Client;
+use rclash_core::{
+    formatting::format_delay,
+    i18n::ZH_CN,
+    models::ProxyGroup,
+    theme::{NetworkSemanticColors, PaletteSpec, RgbColor},
+};
+use rune::{col, el, row, text, Color, Cx, El, Pixels, ScrollSpec, TextStyle};
+use std::sync::LazyLock;
+
+// Mark UI's scalar tokens are independent of GPUI.
+#[allow(dead_code, unexpected_cfgs)]
+mod tk {
+    include!("../../../vendor/mark-ui/src/tokens.rs");
+    pub const PROXY_CARD_H: f32 = 56.;
+    pub const QUICK_NODE_MIN_W: f32 = 204.;
+    pub const NARROW_PAGE_W: f32 = 480.;
+}
+
+fn color(rgb: RgbColor) -> Color {
+    Color::srgb(rgb.to_hex_u32())
+}
+
+fn symbol(dark: bool) -> &'static Pixels {
+    fn decode(bytes: &[u8]) -> Pixels {
+        let (w, h, data) = rune::image::svg_rgba(bytes, 128).expect("invalid Rclash brand SVG");
+        Pixels::from_rgba(w, h, data)
+    }
+    static DARK: LazyLock<Pixels> = LazyLock::new(|| {
+        decode(include_bytes!(
+            "../../../assets/brand/rclash-symbol-dark-color.svg"
+        ))
+    });
+    static LIGHT: LazyLock<Pixels> = LazyLock::new(|| {
+        decode(include_bytes!(
+            "../../../assets/brand/rclash-symbol-color.svg"
+        ))
+    });
+    if dark {
+        &DARK
+    } else {
+        &LIGHT
+    }
+}
+
+struct Page<'a> {
+    client: &'a Client,
+    palette: PaletteSpec,
+    colors: NetworkSemanticColors,
+}
+
+impl Page<'_> {
+    fn header(&self) -> El {
+        let p = self.palette;
+        let mut switch = row()
+            .padding(tk::TRACK_INSET)
+            .radius(tk::RADIUS)
+            .fill(color(p.pill_bg()));
+        for (index, backend) in self.client.endpoints.iter().enumerate() {
+            let active = self.client.active == index;
+            let label = backend
+                .endpoint()
+                .map(|ep| ep.name.clone())
+                .unwrap_or_else(|| format!("端点 {}", index + 1));
+            let mut button = row()
+                .key(format!("endpoint-{index}"))
+                .role("radio")
+                .checked(active)
+                .label(label.clone())
+                .focusable(true)
+                .px(tk::CONTROL_PX)
+                .h(tk::CONTROL_H)
+                .center()
+                .radius(tk::RADIUS_INNER)
+                .on_press(move |s: &mut Client| {
+                    if index != s.active || s.snapshot.is_none() {
+                        s.connect(index);
+                    }
+                });
+            if active {
+                button = button.fill(color(p.surface));
+            }
+            switch = switch.child(
+                button.child(
+                    text(label)
+                        .font(TextStyle::new(tk::TEXT_LABEL, 500.))
+                        .color(color(if active {
+                            self.colors.route_proxy
+                        } else {
+                            p.text_muted
+                        })),
+                ),
+            );
+        }
+        row()
+            .w_full()
+            .center_y()
+            .gap(tk::GAP_COMPACT)
+            .child(
+                el().size(tk::NAV_ITEM_H, tk::NAV_ITEM_H)
+                    .pixels(symbol(p.is_dark)),
+            )
+            .child(
+                text("Rclash")
+                    .font(TextStyle::new(tk::TEXT_TITLE, 700.))
+                    .color(color(p.text_primary)),
+            )
+            .child(el().grow(1.))
+            .child(switch)
+    }
+
+    fn node(
+        &self,
+        snapshot: &rclash_core::models::ProxiesSnapshot,
+        group: &ProxyGroup,
+        name: &str,
+        width: f32,
+    ) -> El {
+        let p = self.palette;
+        let node = snapshot.nodes.get(name);
+        let selected = group.now == name;
+        let pending = self.client.selections.pending(&group.name) == Some(name);
+        let delay = snapshot.resolve_node_delay(name);
+        let (value, ink) = if pending {
+            ("切换中…".to_owned(), self.colors.route_proxy)
+        } else if node.is_some_and(|n| !n.alive) {
+            ("不可用".to_owned(), self.colors.health_error)
+        } else {
+            let ink = match delay {
+                Some(1..=149) => self.colors.delay_fast,
+                Some(150..=400) => self.colors.delay_medium,
+                Some(401..) => self.colors.delay_slow,
+                _ => self.colors.delay_timeout,
+            };
+            (format_delay(delay), ink)
+        };
+        let target = (group.name.clone(), name.to_owned());
+        let tint = p
+            .accent
+            .over(p.surface, if p.is_dark { 0.20 } else { 0.13 });
+        let card = row()
+            .key(format!("node-{}-{name}", group.name))
+            .w(width)
+            .h(tk::PROXY_CARD_H)
+            .role("radio")
+            .label(format!("{} {name} {value}", group.name))
+            .checked(selected)
+            .focusable(true)
+            .center_y()
+            .radius(tk::RADIUS_CARD)
+            .fill(color(if selected { tint } else { p.surface }))
+            .border(
+                1.,
+                color(if selected {
+                    p.accent.over(p.surface, 0.35)
+                } else {
+                    p.border
+                }),
+            )
+            .hover_border(color(p.accent))
+            .press_fill(color(tint))
+            .on_press(move |s: &mut Client| s.select(target.0.clone(), target.1.clone()));
+        let mut bar = el().w(2.5).h(tk::TABLE_ROW_H).radius(tk::TRACK_INSET);
+        if selected {
+            bar = bar.fill(color(p.accent));
+        }
+
+        let kind = node.map_or("Selector", |n| n.node_type.as_str());
+        let details = col()
+            .gap(tk::GAP_INLINE)
+            .grow(1.)
+            .shrink()
+            .child(
+                text(name.to_owned())
+                    .font(TextStyle::new(
+                        tk::TEXT_NAV,
+                        if selected { 600. } else { 500. },
+                    ))
+                    .color(color(if selected {
+                        self.colors.route_proxy
+                    } else {
+                        p.text_primary
+                    })),
+            )
+            .child(
+                text(kind.to_owned())
+                    .font(TextStyle::new(tk::TEXT_BODY, 400.))
+                    .color(color(p.text_muted)),
+            );
+        card.child(bar).child(
+            row()
+                .center_y()
+                .grow(1.)
+                .shrink()
+                .px(tk::CONTROL_PX)
+                .gap(tk::GAP_INLINE)
+                .child(details)
+                .child(
+                    text(value)
+                        .font(
+                            if pending || delay.is_none() || node.is_some_and(|n| !n.alive) {
+                                TextStyle::new(tk::TEXT_BODY, 500.)
+                            } else {
+                                TextStyle::new(tk::TEXT_BODY, 500.).mono()
+                            },
+                        )
+                        .color(color(ink)),
+                ),
+        )
+    }
+
+    fn body(&self, width: f32) -> El {
+        let p = self.palette;
+        let mut list = col()
+            .key("groups")
+            .w_full()
+            .grow(1.)
+            .shrink()
+            .gap(tk::SECTION_GAP)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            });
+        let Some(snapshot) = &self.client.snapshot else {
+            return list.center().child(
+                text(if self.client.error.is_some() {
+                    "点击端点重试"
+                } else {
+                    ZH_CN.home_action_connecting
+                })
+                .color(color(p.text_muted)),
+            );
+        };
+        if !snapshot.groups.iter().any(|g| !g.hidden && g.is_selector()) {
+            return list
+                .center()
+                .child(text(ZH_CN.proxies_empty).color(color(p.text_muted)));
+        }
+        let columns = ((width + tk::GAP_COMPACT) / (tk::QUICK_NODE_MIN_W + tk::GAP_COMPACT))
+            .floor()
+            .max(1.) as usize;
+        let tile_width = (width + tk::GAP_COMPACT) / columns as f32 - tk::GAP_COMPACT;
+        for group in snapshot
+            .groups
+            .iter()
+            .filter(|g| !g.hidden && g.is_selector())
+        {
+            let heading = row()
+                .center_y()
+                .gap(tk::GAP_COMPACT)
+                .child(
+                    text(group.name.clone())
+                        .font(TextStyle::new(tk::TEXT_SECTION, 600.))
+                        .color(color(p.text_primary)),
+                )
+                .child(
+                    text(group.all.len().to_string())
+                        .font(TextStyle::new(tk::TEXT_BODY, 500.).mono())
+                        .color(color(p.text_muted)),
+                );
+            let mut section = col()
+                .key(format!("group-{}", group.name))
+                .w_full()
+                .gap(tk::GAP_COMPACT)
+                .child(heading);
+            for (i, chunk) in group.all.chunks(columns).enumerate() {
+                let mut line = row()
+                    .key(format!("row-{}-{i}", group.name))
+                    .gap(tk::GAP_COMPACT);
+                for name in chunk {
+                    line = line.child(self.node(snapshot, group, name, tile_width));
+                }
+                section = section.child(line);
+            }
+            list = list.child(section);
+        }
+        list
+    }
+}
+
+pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
+    let palette = PaletteSpec::resolve("default", cx.system_dark());
+    let colors = palette.network_colors();
+    let page = Page {
+        client,
+        palette,
+        colors,
+    };
+    let width = cx.window_size().0;
+    let pad = if width < tk::NARROW_PAGE_W {
+        tk::CARD_PX
+    } else {
+        tk::CONTENT_PAD
+    };
+    let status = if let Some(error) = &client.error {
+        text(error.clone()).color(color(colors.health_error))
+    } else {
+        text("模拟端点，未接管系统流量").color(color(palette.text_muted))
+    };
+    col()
+        .w_full()
+        .h_full()
+        .padding(pad)
+        .pt(tk::HEADER_H)
+        .gap(tk::SECTION_GAP)
+        .fill(color(palette.bg))
+        .child(page.header())
+        .child(page.body(width - pad * 2.))
+        .child(status.font(TextStyle::new(tk::TEXT_BODY, 400.)))
+}

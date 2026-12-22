@@ -1,5 +1,8 @@
 """Run a desktop preview against two disposable loopback controllers."""
 import json
+import os
+import plistlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,7 +21,7 @@ NODES = [
     ("洛杉矶 05", "VMess", 158),
     ("法兰克福 06", "VLESS", 213),
 ]
-GROUPS = {"默认代理": [0, 1, 2, 3, 4, 5], "流媒体": [3, 4, 1, 2]}
+GROUPS = {"常用代理": [0, 1, 2, 3, 4, 5], "流媒体": [3, 4, 1]}
 
 
 def snapshot(index):
@@ -32,7 +35,7 @@ def snapshot(index):
 
 class Preview(Handler):
     def reply(self, value, status=200):
-        body = json.dumps(value).encode()
+        body = json.dumps(value, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -49,7 +52,7 @@ class Preview(Handler):
         elif self.path == "/connections":
             self.reply({"downloadTotal": 0, "uploadTotal": 0, "connections": [
                 {"id": str(i), "metadata": {"host": f"host-{i}.invalid", "network": "tcp"},
-                 "chains": ["默认代理"], "upload": i, "download": 2 * i}
+                 "chains": ["常用代理"], "upload": i, "download": 2 * i}
                 for i in range(10000)]})
         elif self.path == "/configs":
             self.reply({"mode": "rule"})
@@ -81,11 +84,28 @@ def run(directory):
             "kind": "http", "base_url": f"http://127.0.0.1:{server.server_address[1]}"}})
     (directory / "subscription.yaml").write_text(
         "proxies:\n  - {name: 香港 01, type: http, server: example.invalid, port: 8080}\n"
-        "proxy-groups:\n  - {name: 默认代理, type: select, proxies: [香港 01]}\n"
-        "rules: ['MATCH,默认代理']\n", encoding="utf-8")
+        "proxy-groups:\n  - {name: 常用代理, type: select, proxies: [香港 01]}\n"
+        "rules: ['MATCH,常用代理']\n", encoding="utf-8")
     (directory / "override.yaml").write_text("prepend-rules: ['DOMAIN,example.invalid,DIRECT']\n")
     print("Preview:", directory, flush=True)
-    return subprocess.call([*sys.argv[1:], json.dumps(endpoints)], cwd=directory)
+    executable = Path(sys.argv[1]).resolve()
+    if sys.platform == "darwin":
+        # Keep the preview distinct from the installed application in Dock and accessibility.
+        ui = "Rune" if executable.name == "rclash_rune" else "GPUI"
+        name = f"Rclash {ui} Preview"
+        contents = directory / f"{name}.app" / "Contents"
+        binary = contents / "MacOS" / executable.name
+        binary.parent.mkdir(parents=True)
+        shutil.copy2(executable, binary)
+        (contents / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleName": name, "CFBundleDisplayName": name,
+            "CFBundleExecutable": binary.name, "CFBundlePackageType": "APPL",
+            "CFBundleIdentifier": f"io.rclash.preview.{ui.lower()}",
+            "NSHighResolutionCapable": True,
+        }))
+        executable = binary
+    env = dict(os.environ, TMPDIR=str(directory), TEMP=str(directory), TMP=str(directory))
+    return subprocess.call([executable, json.dumps(endpoints)], cwd=directory, env=env)
 
 
 if __name__ == "__main__":
