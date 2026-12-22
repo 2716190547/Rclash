@@ -56,7 +56,8 @@ impl ConnectionMark {
         if let Some(cc) = code {
             if self.code != cc {
                 let next_letters = lettering(cc);
-                if self.code != [0, 0] && !self.letters.is_empty() && !reduce && window.is_visible() {
+                if self.code != [0, 0] && !self.letters.is_empty() && !reduce && window.is_visible()
+                {
                     self.prev_letters = Some(std::mem::replace(&mut self.letters, next_letters));
                     self.swap_started_at = Some(now);
                 } else {
@@ -141,7 +142,12 @@ impl ConnectionMark {
                     let in_scale = scale * (0.94 + 0.06 * swap_t);
                     let in_rise = 2. * (1. - a) * ratio + 4. * (1. - swap_t) * ratio;
                     el.when(out_alpha > 0.01, |el| {
-                        el.child(render_letters(prev.as_str(), out_alpha, out_scale, out_rise))
+                        el.child(render_letters(
+                            prev.as_str(),
+                            out_alpha,
+                            out_scale,
+                            out_rise,
+                        ))
                     })
                     .child(render_letters(
                         self.letters.as_str(),

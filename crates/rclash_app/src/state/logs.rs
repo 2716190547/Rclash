@@ -14,8 +14,13 @@ impl AppStore {
     }
 
     fn append_log(&mut self, entry: LogEntry) -> bool {
-        let view = if self.log_paused() { None } else { self.log_view.get_mut() };
-        self.log_buffer.push_filtered(entry, view, self.log_level, &self.log_search)
+        let view = if self.log_paused() {
+            None
+        } else {
+            self.log_view.get_mut()
+        };
+        self.log_buffer
+            .push_filtered(entry, view, self.log_level, &self.log_search)
     }
 
     pub fn push_app_log(&mut self, level: LogLevel, message: impl Into<String>) {
@@ -96,20 +101,25 @@ impl AppStore {
     }
 
     pub fn visible_logs(&self) -> LogRows {
-        self.log_view.get_or_init(|| {
-            let entries = if let Some(paused) = &self.paused_logs {
-                if self.log_search.trim().is_empty() {
-                    return paused.clone();
-                }
-                paused.iter()
-                    .filter(|e| rclash_core::buffers::matches_log(e, LogLevel::Debug, &self.log_search))
-                    .cloned()
-                    .collect()
-            } else {
-                self.log_buffer.filtered(self.log_level, &self.log_search)
-            };
-            Arc::new(entries)
-        }).clone()
+        self.log_view
+            .get_or_init(|| {
+                let entries = if let Some(paused) = &self.paused_logs {
+                    if self.log_search.trim().is_empty() {
+                        return paused.clone();
+                    }
+                    paused
+                        .iter()
+                        .filter(|e| {
+                            rclash_core::buffers::matches_log(e, LogLevel::Debug, &self.log_search)
+                        })
+                        .cloned()
+                        .collect()
+                } else {
+                    self.log_buffer.filtered(self.log_level, &self.log_search)
+                };
+                Arc::new(entries)
+            })
+            .clone()
     }
 
     pub fn set_log_level(&mut self, level: LogLevel, cx: &mut Context<Self>) {
@@ -163,7 +173,13 @@ impl AppStore {
     pub fn redacted_visible_logs(&self) -> String {
         self.visible_logs()
             .iter()
-            .map(|e| format!("[{}] {}", e.level.as_mihomo_str().to_uppercase(), redact_secrets(&e.payload)))
+            .map(|e| {
+                format!(
+                    "[{}] {}",
+                    e.level.as_mihomo_str().to_uppercase(),
+                    redact_secrets(&e.payload)
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }

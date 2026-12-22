@@ -99,9 +99,10 @@ async fn handle_http_req(
             r#"{"proxies":{"GLOBAL":{"name":"GLOBAL","type":"Selector","now":"Proxy","all":["Proxy","DIRECT"],"history":[]},"Proxy":{"name":"Proxy","type":"Selector","now":"🇺🇸 US/West 01","all":["🇺🇸 US/West 01","2x专线-新加坡-1"],"history":[]},"🇺🇸 US/West 01":{"name":"🇺🇸 US/West 01","type":"VLESS","alive":true,"udp":true,"history":[{"time":"2026-01-01T00:00:00Z","delay":42}]},"2x专线-新加坡-1":{"name":"2x专线-新加坡-1","type":"Trojan","alive":true,"udp":true,"history":[{"time":"2026-01-01T00:00:00Z","delay":88}]}}}"#,
         ),
         (Method::PUT, p) if p.starts_with("/proxies/") => (StatusCode::NO_CONTENT, ""),
-        (Method::GET, p) if p.starts_with("/group/") && p.contains("/delay") => {
-            (StatusCode::OK, r#"{"🇺🇸 US/West 01":42,"2x专线-新加坡-1":88}"#)
-        }
+        (Method::GET, p) if p.starts_with("/group/") && p.contains("/delay") => (
+            StatusCode::OK,
+            r#"{"🇺🇸 US/West 01":42,"2x专线-新加坡-1":88}"#,
+        ),
         (Method::GET, "/connections") => (
             StatusCode::OK,
             r#"{"downloadTotal":1024,"uploadTotal":512,"connections":null}"#,
@@ -168,7 +169,9 @@ async fn handle_raw_ws(mut stream: tokio::net::TcpStream, expected_secret: Optio
         r#"{"up":1200,"down":48000}"#
     };
     let _ = sink
-        .send(tokio_tungstenite::tungstenite::Message::Text(payload.into()))
+        .send(tokio_tungstenite::tungstenite::Message::Text(
+            payload.into(),
+        ))
         .await;
     tokio::time::sleep(Duration::from_millis(50)).await;
 }
@@ -242,12 +245,18 @@ async fn mock_http_rest_ws_percent_encoding_and_401_discovery() {
     assert_eq!(sample.up, 1200);
     assert_eq!(sample.down, 48000);
     // The mock closes each socket after one frame. A second sample needs a new socket.
-    let next = tokio::time::timeout(Duration::from_secs(3), traffic.next()).await.unwrap();
+    let next = tokio::time::timeout(Duration::from_secs(3), traffic.next())
+        .await
+        .unwrap();
     assert_eq!(next.unwrap().unwrap().up, 1200);
 
     let paths = recorded.lock().unwrap().clone();
-    assert!(paths.iter().any(|p| p == "/proxies/2x%E4%B8%93%E7%BA%BF%2F%E7%BB%84"));
-    assert!(paths.iter().any(|p| p.starts_with("/group/2x%E4%B8%93%E7%BA%BF%2F%E7%BB%84/delay?")));
+    assert!(paths
+        .iter()
+        .any(|p| p == "/proxies/2x%E4%B8%93%E7%BA%BF%2F%E7%BB%84"));
+    assert!(paths
+        .iter()
+        .any(|p| p.starts_with("/group/2x%E4%B8%93%E7%BA%BF%2F%E7%BB%84/delay?")));
 }
 
 #[cfg(unix)]

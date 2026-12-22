@@ -81,11 +81,7 @@ pub fn default_discovery_candidates() -> Vec<CoreEndpoint> {
     {
         let _ = &mut seen_paths;
         for (id, name, path) in [
-            (
-                "verge-pipe",
-                "Clash Verge Pipe",
-                r"\\.\pipe\verge-mihomo",
-            ),
+            ("verge-pipe", "Clash Verge Pipe", r"\\.\pipe\verge-mihomo"),
             (
                 "verge-service-pipe",
                 "Clash Verge Service Pipe",
@@ -107,9 +103,21 @@ pub fn default_discovery_candidates() -> Vec<CoreEndpoint> {
     }
 
     for (id, name, url) in [
-        ("local-http-9097", "Local Mihomo (9097)", "http://127.0.0.1:9097"),
-        ("local-http-9090", "Local Mihomo (9090)", "http://127.0.0.1:9090"),
-        ("local-http-9091", "Local Mihomo (9091)", "http://127.0.0.1:9091"),
+        (
+            "local-http-9097",
+            "Local Mihomo (9097)",
+            "http://127.0.0.1:9097",
+        ),
+        (
+            "local-http-9090",
+            "Local Mihomo (9090)",
+            "http://127.0.0.1:9090",
+        ),
+        (
+            "local-http-9091",
+            "Local Mihomo (9091)",
+            "http://127.0.0.1:9091",
+        ),
     ] {
         candidates.push(CoreEndpoint {
             id: id.to_string(),
@@ -151,7 +159,9 @@ pub async fn probe_endpoint(endpoint: &CoreEndpoint, timeout: Duration) -> Endpo
 }
 
 /// Probes all candidate endpoints concurrently and returns reachable (`Ready` or `RequiresSecret`) entries.
-pub async fn discover_local_endpoints(extra_candidates: &[CoreEndpoint]) -> Vec<DiscoveredEndpoint> {
+pub async fn discover_local_endpoints(
+    extra_candidates: &[CoreEndpoint],
+) -> Vec<DiscoveredEndpoint> {
     let mut all = default_discovery_candidates();
     for extra in extra_candidates {
         if !all.iter().any(|c| c.transport == extra.transport) {

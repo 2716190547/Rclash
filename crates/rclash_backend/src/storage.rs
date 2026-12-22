@@ -1,7 +1,5 @@
 use rclash_core::config::{ensure_secure_dir, write_atomic_secure, AppPaths, ProfileIndex};
-use rclash_core::models::{
-    Override, OverrideKind, Profile, ProfileKind, SubscriptionUserinfo,
-};
+use rclash_core::models::{Override, OverrideKind, Profile, ProfileKind, SubscriptionUserinfo};
 use rclash_core::CoreError;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -43,9 +41,10 @@ impl ProfileStore {
     pub fn profile_file_path(&self, profile: &Profile) -> PathBuf {
         match &profile.kind {
             ProfileKind::Local { file_name } => self.paths.profiles_dir().join(file_name),
-            ProfileKind::Subscription { .. } => {
-                self.paths.profiles_dir().join(format!("{}.yaml", profile.id))
-            }
+            ProfileKind::Subscription { .. } => self
+                .paths
+                .profiles_dir()
+                .join(format!("{}.yaml", profile.id)),
         }
     }
 
@@ -61,11 +60,15 @@ impl ProfileStore {
     ) -> Result<(), CoreError> {
         let yaml = self.profile_file_path(removed);
         if !remaining.profiles.iter().any(|p| {
-            self.profile_file_path(p).as_os_str().eq_ignore_ascii_case(yaml.as_os_str())
+            self.profile_file_path(p)
+                .as_os_str()
+                .eq_ignore_ascii_case(yaml.as_os_str())
         }) {
             remove_managed_file(&self.paths.profiles_dir(), &yaml)?;
         }
-        let mut retained = remaining.global_overrides.iter()
+        let mut retained = remaining
+            .global_overrides
+            .iter()
             .chain(remaining.profiles.iter().flat_map(|p| &p.overrides))
             .map(|ov| ov.file_name.to_ascii_lowercase())
             .collect::<std::collections::HashSet<_>>();
@@ -83,7 +86,9 @@ impl ProfileStore {
         name: impl Into<String>,
         yaml_content: &str,
     ) -> Result<Profile, CoreError> {
-        let profile = self.stage_local_profile(index, name.into(), yaml_content)?.clone();
+        let profile = self
+            .stage_local_profile(index, name.into(), yaml_content)?
+            .clone();
         self.save_index(index)?;
         Ok(profile)
     }
@@ -126,9 +131,17 @@ impl ProfileStore {
         update_interval_mins: Option<u64>,
         user_agent: Option<String>,
     ) -> Result<Profile, CoreError> {
-        let profile = self.stage_subscription_profile(
-            index, name.into(), url.into(), yaml_content, userinfo, update_interval_mins, user_agent,
-        )?.clone();
+        let profile = self
+            .stage_subscription_profile(
+                index,
+                name.into(),
+                url.into(),
+                yaml_content,
+                userinfo,
+                update_interval_mins,
+                user_agent,
+            )?
+            .clone();
         self.save_index(index)?;
         Ok(profile)
     }
@@ -182,7 +195,10 @@ impl ProfileStore {
         });
         let ext = override_ext(kind);
         let file_name = format!("global_{id}.{ext}");
-        write_atomic_secure(&self.paths.overrides_dir().join(&file_name), source.as_bytes())?;
+        write_atomic_secure(
+            &self.paths.overrides_dir().join(&file_name),
+            source.as_bytes(),
+        )?;
         let ov = Override {
             id,
             name,
@@ -215,7 +231,10 @@ impl ProfileStore {
         });
         let ext = override_ext(kind);
         let file_name = format!("{profile_id}_{id}.{ext}");
-        write_atomic_secure(&self.paths.overrides_dir().join(&file_name), source.as_bytes())?;
+        write_atomic_secure(
+            &self.paths.overrides_dir().join(&file_name),
+            source.as_bytes(),
+        )?;
         let ov = Override {
             id,
             name,

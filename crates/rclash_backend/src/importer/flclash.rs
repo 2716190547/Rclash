@@ -26,7 +26,8 @@ fn read_preferences(dir: &Path) -> Option<Value> {
     if detect_flclash_dir().as_deref() == Some(dir) {
         let output = std::process::Command::new("/usr/bin/defaults")
             .args(["read", "com.follow.clash", "flutter.config"])
-            .output().ok()?;
+            .output()
+            .ok()?;
         return serde_json::from_slice(&output.stdout).ok();
     }
     None
@@ -44,7 +45,11 @@ fn profile(id: String, label: &str, url: &str) -> SourceItem {
     let url = url.trim();
     let remote = url.starts_with("https://") || url.starts_with("http://");
     SourceItem {
-        name: Some(if label.trim().is_empty() { format!("FlClash {id}") } else { label.to_owned() }),
+        name: Some(if label.trim().is_empty() {
+            format!("FlClash {id}")
+        } else {
+            label.to_owned()
+        }),
         item_type: Some((if remote { "remote" } else { "local" }).into()),
         url: remote.then(|| url.to_owned()),
         uid: Some(id),
@@ -62,14 +67,20 @@ fn read_database(path: &Path) -> rusqlite::Result<Vec<SourceItem>> {
         let url: String = row.get("url")?;
         let kind = row.get::<_, String>("type").unwrap_or_default();
         let mut item = profile(id, &label, if kind == "file" { "" } else { &url });
-        let encrypted = row.get::<_, String>("age_secret_key").is_ok_and(|key| !key.is_empty());
+        let encrypted = row
+            .get::<_, String>("age_secret_key")
+            .is_ok_and(|key| !key.is_empty());
         if kind == "custom" || encrypted {
             item.item_type = Some("unsupported".into());
         }
-        item.extra = row.get::<_, String>("subscription_info").ok()
+        item.extra = row
+            .get::<_, String>("subscription_info")
+            .ok()
             .and_then(|json| serde_json::from_str::<SourceExtra>(&json).ok());
         item.option = Some(SourceOptions {
-            update_interval: row.get::<_, u64>("auto_update_duration_millis").ok()
+            update_interval: row
+                .get::<_, u64>("auto_update_duration_millis")
+                .ok()
                 .filter(|&ms| ms >= 60_000 && row.get::<_, bool>("auto_update").unwrap_or(true))
                 .map(|ms| ms / 60_000),
             user_agent: row.get("user_agent").ok(),
@@ -98,13 +109,17 @@ pub(super) fn read_profiles(dir: &Path) -> Result<SourceProfiles, CoreError> {
             .map_err(|err| CoreError::Import(format!("FlClash database.sqlite: {err}")))?;
     } else if let Some(profiles) = prefs.get("profiles").and_then(Value::as_array) {
         for raw in profiles {
-            let Some(id) = profile_id(&raw["id"]) else { continue };
+            let Some(id) = profile_id(&raw["id"]) else {
+                continue;
+            };
             let mut item = profile(
                 id,
                 raw["label"].as_str().unwrap_or_default(),
                 raw["url"].as_str().unwrap_or_default(),
             );
-            if raw["type"] == "custom" || raw["ageSecretKey"].as_str().is_some_and(|s| !s.is_empty()) {
+            if raw["type"] == "custom"
+                || raw["ageSecretKey"].as_str().is_some_and(|s| !s.is_empty())
+            {
                 item.item_type = Some("unsupported".into());
             }
             item.extra = serde_json::from_value(raw["subscriptionInfo"].clone()).ok();
@@ -115,5 +130,9 @@ pub(super) fn read_profiles(dir: &Path) -> Result<SourceProfiles, CoreError> {
             "Select a Clash Verge folder containing profiles.yaml or a FlClash data folder".into(),
         ));
     }
-    Ok(SourceProfiles { current, items, chain: None })
+    Ok(SourceProfiles {
+        current,
+        items,
+        chain: None,
+    })
 }

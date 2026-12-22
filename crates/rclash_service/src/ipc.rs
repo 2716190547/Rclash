@@ -36,7 +36,9 @@ pub async fn write_frame<W: AsyncWrite + Unpin>(
     Ok(())
 }
 
-pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Option<Vec<u8>>, CoreError> {
+pub async fn read_frame<R: AsyncRead + Unpin>(
+    reader: &mut R,
+) -> Result<Option<Vec<u8>>, CoreError> {
     let mut len_buf = [0u8; 4];
     match reader.read_exact(&mut len_buf).await {
         Ok(_) => {}
@@ -197,12 +199,10 @@ impl ActiveSession {
         let forced_tun_kill = if self.tun_enabled {
             // Ask the controller to close the Wintun adapter and restore routes/DNS synchronously
             // before TerminateProcess touches the core.
-            let graceful = send_controller_disable_tun(
-                &self.controller_addr,
-                &self.controller_secret,
-            )
-            .await
-            .is_ok();
+            let graceful =
+                send_controller_disable_tun(&self.controller_addr, &self.controller_secret)
+                    .await
+                    .is_ok();
             !graceful
         } else {
             false
@@ -249,9 +249,9 @@ async fn send_controller_reload(
     );
 
     tokio::time::timeout(Duration::from_secs(5), async {
-        let mut stream = tokio::net::TcpStream::connect(addr)
-            .await
-            .map_err(|e| CoreError::Transport(format!("controller connect failed ({addr}): {e}")))?;
+        let mut stream = tokio::net::TcpStream::connect(addr).await.map_err(|e| {
+            CoreError::Transport(format!("controller connect failed ({addr}): {e}"))
+        })?;
         stream.write_all(req.as_bytes()).await?;
         stream.flush().await?;
 
@@ -594,8 +594,9 @@ impl ServiceDaemon {
                     }
                 };
 
-                let stderr_tail: StderrTail =
-                    Arc::new(std::sync::Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LIMIT)));
+                let stderr_tail: StderrTail = Arc::new(std::sync::Mutex::new(
+                    VecDeque::with_capacity(STDERR_TAIL_LIMIT),
+                ));
                 let stderr_drain_task = child.stderr.take().map(|mut stderr| {
                     let tail = stderr_tail.clone();
                     tokio::spawn(async move {
@@ -685,7 +686,8 @@ impl ServiceDaemon {
                     )
                 };
 
-                if let Err(e) = send_controller_reload(&ctrl_addr, &ctrl_secret, &config_file).await {
+                if let Err(e) = send_controller_reload(&ctrl_addr, &ctrl_secret, &config_file).await
+                {
                     return ServiceResponse::Error {
                         code: "RELOAD_FAILED".into(),
                         message: e.to_string(),
@@ -933,7 +935,9 @@ impl Drop for OwnedWinHandle {
 }
 
 #[cfg(windows)]
-fn extract_sid_from_token(token: windows_sys::Win32::Foundation::HANDLE) -> Result<String, CoreError> {
+fn extract_sid_from_token(
+    token: windows_sys::Win32::Foundation::HANDLE,
+) -> Result<String, CoreError> {
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
     use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_USER};
@@ -1081,7 +1085,9 @@ fn extract_windows_pipe_peer_identity_impersonate(
 }
 
 #[cfg(unix)]
-pub fn extract_unix_peer_identity(stream: &tokio::net::UnixStream) -> Result<PeerIdentity, CoreError> {
+pub fn extract_unix_peer_identity(
+    stream: &tokio::net::UnixStream,
+) -> Result<PeerIdentity, CoreError> {
     use std::os::unix::io::AsRawFd;
     let fd = stream.as_raw_fd();
 
@@ -1158,7 +1164,9 @@ mod tests {
     #[test]
     fn yaml_tun_enabled_reads_nested_enable_flag() {
         assert!(yaml_tun_enabled("mixed-port: 7890\ntun:\n  enable: true\n"));
-        assert!(!yaml_tun_enabled("mixed-port: 7890\ntun:\n  enable: false\n"));
+        assert!(!yaml_tun_enabled(
+            "mixed-port: 7890\ntun:\n  enable: false\n"
+        ));
         assert!(!yaml_tun_enabled("mixed-port: 7890\nmode: rule\n"));
     }
 
@@ -1171,9 +1179,11 @@ mod tests {
             let mut buf = vec![0u8; 4096];
             let n = sock.read(&mut buf).await.unwrap();
             let req = String::from_utf8_lossy(&buf[..n]).to_string();
-            sock.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                .await
-                .unwrap();
+            sock.write_all(
+                b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .unwrap();
             req
         });
 

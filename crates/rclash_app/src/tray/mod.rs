@@ -6,12 +6,12 @@ use rclash_core::models::RoutingMode;
 use rclash_core::BackendCapabilities;
 use std::collections::HashMap;
 
+#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
-#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-mod linux;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TraySnapshot {
@@ -58,8 +58,11 @@ pub fn build_tray_tooltip(snapshot: &TraySnapshot) -> String {
         i18n.tray_tip_off.to_string()
     } else if snapshot.tun_enabled && snapshot.sysproxy_enabled {
         if snapshot.mixed_port > 0 {
-            format!("{} (:{} )", i18n.tray_tip_tun_and_sysproxy, snapshot.mixed_port)
-                .replace(" )", ")")
+            format!(
+                "{} (:{} )",
+                i18n.tray_tip_tun_and_sysproxy, snapshot.mixed_port
+            )
+            .replace(" )", ")")
         } else {
             i18n.tray_tip_tun_and_sysproxy.to_string()
         }

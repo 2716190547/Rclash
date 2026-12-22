@@ -5,8 +5,8 @@ use futures::stream::{self, BoxStream, StreamExt};
 use hyper::Method;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use rclash_core::models::{
-    ConnectionSnapshot, CoreConfig, CoreConfigPatch, CoreEndpoint, CoreVersion, LogEntry,
-    LogLevel, MemorySample, ProxiesSnapshot, ProxyItem, ProxyProvider, RuleEntry, RuleProvider,
+    ConnectionSnapshot, CoreConfig, CoreConfigPatch, CoreEndpoint, CoreVersion, LogEntry, LogLevel,
+    MemorySample, ProxiesSnapshot, ProxyItem, ProxyProvider, RuleEntry, RuleProvider,
     TrafficSample,
 };
 use rclash_core::url_encode::encode_path_segment;
@@ -73,18 +73,24 @@ impl MihomoClient {
     }
 
     pub async fn get_version(&self) -> Result<CoreVersion, CoreError> {
-        let bytes = self.transport.request(Method::GET, "/version", None).await?;
+        let bytes = self
+            .transport
+            .request(Method::GET, "/version", None)
+            .await?;
         serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))
     }
 
     pub async fn get_configs(&self) -> Result<CoreConfig, CoreError> {
-        let bytes = self.transport.request(Method::GET, "/configs", None).await?;
+        let bytes = self
+            .transport
+            .request(Method::GET, "/configs", None)
+            .await?;
         serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))
     }
 
     pub async fn patch_configs(&self, patch: &CoreConfigPatch) -> Result<(), CoreError> {
-        let body = serde_json::to_vec(patch)
-            .map_err(|e| CoreError::Serialization(e.to_string()))?;
+        let body =
+            serde_json::to_vec(patch).map_err(|e| CoreError::Serialization(e.to_string()))?;
         self.transport
             .request(Method::PATCH, "/configs", Some(body))
             .await?;
@@ -92,9 +98,12 @@ impl MihomoClient {
     }
 
     pub async fn get_proxies(&self) -> Result<ProxiesSnapshot, CoreError> {
-        let bytes = self.transport.request(Method::GET, "/proxies", None).await?;
-        let resp: ProxiesResponse = serde_json::from_slice(&bytes)
-            .map_err(|e| CoreError::Serialization(e.to_string()))?;
+        let bytes = self
+            .transport
+            .request(Method::GET, "/proxies", None)
+            .await?;
+        let resp: ProxiesResponse =
+            serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))?;
         Ok(ProxiesSnapshot::from_mihomo_map(resp.proxies))
     }
 
@@ -135,8 +144,8 @@ impl MihomoClient {
             encode_path_segment(name)
         );
         let bytes = self.transport.request(Method::GET, &path, None).await?;
-        let resp: DelayResponse = serde_json::from_slice(&bytes)
-            .map_err(|e| CoreError::Serialization(e.to_string()))?;
+        let resp: DelayResponse =
+            serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))?;
         Ok(resp.delay)
     }
 
@@ -145,8 +154,8 @@ impl MihomoClient {
             .transport
             .request(Method::GET, "/providers/proxies", None)
             .await?;
-        let resp: ProxyProvidersResponse = serde_json::from_slice(&bytes)
-            .map_err(|e| CoreError::Serialization(e.to_string()))?;
+        let resp: ProxyProvidersResponse =
+            serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))?;
         Ok(resp
             .providers
             .into_iter()
@@ -188,8 +197,8 @@ impl MihomoClient {
 
     pub async fn get_rules(&self) -> Result<Vec<RuleEntry>, CoreError> {
         let bytes = self.transport.request(Method::GET, "/rules", None).await?;
-        let resp: RulesResponse = serde_json::from_slice(&bytes)
-            .map_err(|e| CoreError::Serialization(e.to_string()))?;
+        let resp: RulesResponse =
+            serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))?;
         Ok(resp.rules)
     }
 
@@ -198,8 +207,8 @@ impl MihomoClient {
             .transport
             .request(Method::GET, "/providers/rules", None)
             .await?;
-        let resp: RuleProvidersResponse = serde_json::from_slice(&bytes)
-            .map_err(|e| CoreError::Serialization(e.to_string()))?;
+        let resp: RuleProvidersResponse =
+            serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))?;
         Ok(resp
             .providers
             .into_iter()
@@ -219,11 +228,13 @@ impl MihomoClient {
     }
 
     pub fn subscribe_traffic(&self) -> BoxStream<'static, Result<TrafficSample, CoreError>> {
-        self.ws_frames("/traffic").map(|frame| {
-            let mut sample: TrafficSample = decode_frame(frame)?;
-            sample.timestamp_secs = now_unix_secs();
-            Ok(sample)
-        }).boxed()
+        self.ws_frames("/traffic")
+            .map(|frame| {
+                let mut sample: TrafficSample = decode_frame(frame)?;
+                sample.timestamp_secs = now_unix_secs();
+                Ok(sample)
+            })
+            .boxed()
     }
 
     pub fn subscribe_memory(&self) -> BoxStream<'static, Result<MemorySample, CoreError>> {
@@ -234,16 +245,23 @@ impl MihomoClient {
         &self,
     ) -> BoxStream<'static, Result<ConnectionSnapshot, CoreError>> {
         // Discard superseded frames before allocating connection records and metadata.
-        throttle_frames(self.ws_frames("/connections")).map(decode_frame).boxed()
+        throttle_frames(self.ws_frames("/connections"))
+            .map(decode_frame)
+            .boxed()
     }
 
-    pub fn subscribe_logs(&self, level: LogLevel) -> BoxStream<'static, Result<LogEntry, CoreError>> {
+    pub fn subscribe_logs(
+        &self,
+        level: LogLevel,
+    ) -> BoxStream<'static, Result<LogEntry, CoreError>> {
         let path = format!("/logs?level={}", level.as_mihomo_str());
-        self.ws_frames(&path).map(|frame| {
-            let mut entry: LogEntry = decode_frame(frame)?;
-            entry.timestamp_secs = now_unix_secs();
-            Ok(entry)
-        }).boxed()
+        self.ws_frames(&path)
+            .map(|frame| {
+                let mut entry: LogEntry = decode_frame(frame)?;
+                entry.timestamp_secs = now_unix_secs();
+                Ok(entry)
+            })
+            .boxed()
     }
 
     fn ws_frames(&self, path: &str) -> BoxStream<'static, Result<Bytes, CoreError>> {
@@ -283,7 +301,8 @@ impl MihomoClient {
                 sub.retries += 1;
                 tokio::time::sleep(delay).await;
             }
-        }).boxed()
+        })
+        .boxed()
     }
 }
 
@@ -304,7 +323,9 @@ fn retry_delay(error: &CoreError, retries: u32) -> Option<Duration> {
     }
 }
 
-fn decode_frame<T: serde::de::DeserializeOwned>(frame: Result<Bytes, CoreError>) -> Result<T, CoreError> {
+fn decode_frame<T: serde::de::DeserializeOwned>(
+    frame: Result<Bytes, CoreError>,
+) -> Result<T, CoreError> {
     let bytes = frame?;
     serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))
 }
@@ -324,13 +345,16 @@ mod tests {
 
     #[test]
     fn last_delay_including_timeout_wins() {
-        let response: ProxiesResponse = serde_json::from_str(r#"{
+        let response: ProxiesResponse = serde_json::from_str(
+            r#"{
             "proxies": {
                 "a": {"history": [{"delay": 5}, {"delay": 9}]},
                 "b": {"history": [{"delay": 5}, {"delay": 0}]},
                 "c": {"history": []}, "d": {"history": null}, "e": {}
             }
-        }"#).unwrap();
+        }"#,
+        )
+        .unwrap();
         assert_eq!(response.proxies["a"].delay, Some(9));
         for key in ["b", "c", "d", "e"] {
             assert_eq!(response.proxies[key].delay, None);
@@ -339,11 +363,14 @@ mod tests {
 
     #[test]
     fn connection_fields_preserve_wire_names_and_nullable_chains() {
-        let snapshot: ConnectionSnapshot = serde_json::from_str(r#"{"connections":[
+        let snapshot: ConnectionSnapshot = serde_json::from_str(
+            r#"{"connections":[
             {"metadata":{"network":"tcp","type":"HTTPS","destinationIP":"::1","sourcePort":"443"},
              "chains":["节点", "Proxy"],"rulePayload":"example.com"},
             {"metadata":{"host":"a-very-long-host-name.example.org"},"chains":null}
-        ]}"#).unwrap();
+        ]}"#,
+        )
+        .unwrap();
         let first = &snapshot.connections[0];
         assert_eq!(first.metadata.conn_type, "HTTPS");
         assert_eq!(first.metadata.destination_ip, "::1");
@@ -352,17 +379,26 @@ mod tests {
         assert!(!first.rule_payload.is_heap_allocated());
         assert_eq!(first.chains.join(" → "), "节点 → Proxy");
         assert!(snapshot.connections[1].chains.is_empty());
-        assert_eq!(snapshot.connections[1].metadata.host, "a-very-long-host-name.example.org");
+        assert_eq!(
+            snapshot.connections[1].metadata.host,
+            "a-very-long-host-name.example.org"
+        );
         let json = serde_json::to_vec(&snapshot).unwrap();
-        assert_eq!(serde_json::from_slice::<ConnectionSnapshot>(&json).unwrap(), snapshot);
+        assert_eq!(
+            serde_json::from_slice::<ConnectionSnapshot>(&json).unwrap(),
+            snapshot
+        );
     }
 
     #[test]
     fn rule_fields_inline_short_labels_and_preserve_long_utf8_text() {
-        let response: RulesResponse = serde_json::from_str(r#"{"rules":[
+        let response: RulesResponse = serde_json::from_str(
+            r#"{"rules":[
             {"type":"DOMAIN-SUFFIX","payload":"example.com","proxy":"DIRECT","size":1},
             {"type":"MATCH","proxy":"香港节点组 · 自动选择很长的名字"}, {}
-        ]}"#).unwrap();
+        ]}"#,
+        )
+        .unwrap();
         let rule = &response.rules[0];
         assert!(!rule.rule_type.is_heap_allocated());
         assert!(!rule.proxy.is_heap_allocated());
@@ -371,18 +407,24 @@ mod tests {
         assert_eq!(response.rules[1].proxy, "香港节点组 · 自动选择很长的名字");
         assert_eq!(response.rules[2], RuleEntry::default());
         let json = serde_json::to_vec(&response.rules).unwrap();
-        assert_eq!(serde_json::from_slice::<Vec<RuleEntry>>(&json).unwrap(), response.rules);
+        assert_eq!(
+            serde_json::from_slice::<Vec<RuleEntry>>(&json).unwrap(),
+            response.rules
+        );
     }
 
     #[test]
     fn provider_counts_nodes_without_decoding_their_history() {
-        let response: ProxyProvidersResponse = serde_json::from_str(r#"{
+        let response: ProxyProvidersResponse = serde_json::from_str(
+            r#"{
             "providers": {
                 "a": {"proxies": [{"history": [{"delay": 5}]}, {"name": "B"}]},
                 "b": {"proxies": null},
                 "c": {}
             }
-        }"#).unwrap();
+        }"#,
+        )
+        .unwrap();
         assert_eq!(response.providers["a"].proxy_count, 2);
         assert_eq!(response.providers["b"].proxy_count, 0);
         assert_eq!(response.providers["c"].proxy_count, 0);

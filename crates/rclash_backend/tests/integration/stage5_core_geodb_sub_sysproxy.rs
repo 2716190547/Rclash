@@ -1,8 +1,8 @@
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use futures::StreamExt;
+use http_body_util::{BodyExt, Full};
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
@@ -92,7 +92,10 @@ async fn concord_managed_proxy_auth_selection_and_reload() {
     .await
     .unwrap();
     let managed = ManagedCoreBackend::from_supervisor(supervisor);
-    managed.wait_for_mixed_port(mixed_addr.port()).await.unwrap();
+    managed
+        .wait_for_mixed_port(mixed_addr.port())
+        .await
+        .unwrap();
     let unauthenticated = MihomoClient::new(CoreEndpoint {
         secret: None,
         ..endpoint
@@ -130,12 +133,19 @@ async fn concord_managed_proxy_auth_selection_and_reload() {
         .await
         .unwrap();
     assert_eq!(managed.get_rules().await.unwrap()[0].proxy, "DIRECT");
-    managed.wait_for_mixed_port(mixed_addr.port()).await.unwrap();
-    let mut socks = tokio::net::TcpStream::connect(("127.0.0.1", compat_port)).await.unwrap();
+    managed
+        .wait_for_mixed_port(mixed_addr.port())
+        .await
+        .unwrap();
+    let mut socks = tokio::net::TcpStream::connect(("127.0.0.1", compat_port))
+        .await
+        .unwrap();
     socks.write_all(&[5, 1, 0]).await.unwrap();
     let mut reply = [0; 2];
     tokio::time::timeout(Duration::from_secs(2), socks.read_exact(&mut reply))
-        .await.unwrap().unwrap();
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(reply, [5, 0]);
     let mut samples = managed.subscribe_traffic();
     assert!(tokio::time::timeout(Duration::from_secs(4), samples.next())
@@ -298,7 +308,10 @@ fn collision_detector_tracks_macos_listeners_through_time_wait() {
     assert_eq!(probe.bind(addr).unwrap_err().kind(), ErrorKind::AddrInUse);
     for allow_lan in [false, true] {
         let report = detect_collisions(addr.port(), allow_lan, false, Some(&verge_socket));
-        assert!(!report.has_collisions(), "allow_lan={allow_lan}: {report:?}");
+        assert!(
+            !report.has_collisions(),
+            "allow_lan={allow_lan}: {report:?}"
+        );
     }
 }
 
@@ -344,7 +357,9 @@ async fn managed_core_backend_capabilities_and_rest_smoke() {
                     let _ = req.into_body().collect().await;
                     let body = match path.as_str() {
                         "/version" => r#"{"meta":true,"version":"v1.19.10"}"#,
-                        "/configs" => r#"{"mixed-port":7890,"mode":"rule","log-level":"info","tun":{"enable":true,"device":"Meta","stack":"system"}}"#,
+                        "/configs" => {
+                            r#"{"mixed-port":7890,"mode":"rule","log-level":"info","tun":{"enable":true,"device":"Meta","stack":"system"}}"#
+                        }
                         _ => "{}",
                     };
                     Ok::<_, hyper::Error>(
@@ -629,7 +644,11 @@ fn resolve_core_binary_priority_order_env_custom_downloaded_bundled() {
     let bundle_root = dir.path().join("bundle");
     let sidecar_dir = bundle_root.join("sidecar");
     fs::create_dir_all(&sidecar_dir).unwrap();
-    let bundled_bin = sidecar_dir.join(if cfg!(windows) { "mihomo.exe" } else { "mihomo" });
+    let bundled_bin = sidecar_dir.join(if cfg!(windows) {
+        "mihomo.exe"
+    } else {
+        "mihomo"
+    });
     fs::write(&bundled_bin, b"bundled").unwrap();
 
     // 1. Bundled fallback when nothing else exists
@@ -803,7 +822,13 @@ exit 2
     let pipeline = OverridePipeline::new(store.clone());
 
     let ok_out = pipeline
-        .apply_and_commit(&index, &prof, &RuntimeInjection::default(), &engine, &validator)
+        .apply_and_commit(
+            &index,
+            &prof,
+            &RuntimeInjection::default(),
+            &engine,
+            &validator,
+        )
         .await;
     assert!(ok_out.success);
 
@@ -812,7 +837,13 @@ exit 2
         .write_profile_yaml(&prof, "mixed-port: 7890\nBAD_CONFIG: true\n")
         .unwrap();
     let bad_out = pipeline
-        .apply_and_commit(&index, &prof, &RuntimeInjection::default(), &engine, &validator)
+        .apply_and_commit(
+            &index,
+            &prof,
+            &RuntimeInjection::default(),
+            &engine,
+            &validator,
+        )
         .await;
     assert!(!bad_out.success);
     assert!(bad_out.rolled_back_to_last_good);
@@ -854,7 +885,9 @@ exit 2
                 Ok::<_, hyper::Error>(
                     Response::builder()
                         .status(StatusCode::OK)
-                        .body(Full::new(Bytes::from(r#"{"meta":true,"version":"v1.19.34"}"#)))
+                        .body(Full::new(Bytes::from(
+                            r#"{"meta":true,"version":"v1.19.34"}"#,
+                        )))
                         .unwrap(),
                 )
             });
@@ -960,7 +993,12 @@ fn crash_safe_sysproxy_rolls_back_on_failure_and_preserves_backup_on_port_sync()
                 bypass_domains: Vec::new(),
             }])
         }
-        fn apply_proxy(&self, _host: &str, _port: u16, _bypass: &[String]) -> Result<(), CoreError> {
+        fn apply_proxy(
+            &self,
+            _host: &str,
+            _port: u16,
+            _bypass: &[String],
+        ) -> Result<(), CoreError> {
             Err(CoreError::Transport("all interfaces failed".into()))
         }
         fn restore_snapshot(&self, _snapshot: &[NicProxySnapshot]) -> Result<(), CoreError> {
@@ -981,7 +1019,9 @@ fn crash_safe_sysproxy_rolls_back_on_failure_and_preserves_backup_on_port_sync()
     };
     let failing = CrashSafeSystemProxy::new(
         paths.clone(),
-        Arc::new(FailingDriver { fail_restore: false }),
+        Arc::new(FailingDriver {
+            fail_restore: false,
+        }),
     );
     assert!(failing.set_system_proxy("127.0.0.1", 7890, &[]).is_err());
     assert!(!failing.is_dirty());
@@ -991,7 +1031,9 @@ fn crash_safe_sysproxy_rolls_back_on_failure_and_preserves_backup_on_port_sync()
         paths.clone(),
         Arc::new(FailingDriver { fail_restore: true }),
     );
-    assert!(rollback_failure.set_system_proxy("127.0.0.1", 7890, &[]).is_err());
+    assert!(rollback_failure
+        .set_system_proxy("127.0.0.1", 7890, &[])
+        .is_err());
     assert!(rollback_failure.is_dirty());
     assert!(paths.sysproxy_backup_file().is_file());
     failing.recover_if_dirty().unwrap();
@@ -1042,14 +1084,18 @@ fn windows_proxy_resync_replaces_only_rclash_rules_and_restores_the_original_lis
     }];
     let driver = Arc::new(MockSystemProxyDriver::new(original.clone()));
     let proxy = CrashSafeSystemProxy::new(paths.clone(), driver.clone());
-    proxy.set_system_proxy("127.0.0.1", 7897, &["10.0.0.0/8".into()]).unwrap();
+    proxy
+        .set_system_proxy("127.0.0.1", 7897, &["10.0.0.0/8".into()])
+        .unwrap();
     assert_eq!(
         driver.state.lock().unwrap().nics[0].bypass_domains,
         ["*.ts.net", "100.*", "<local>", "10.*"]
     );
     let backup = proxy.current_backup_json();
     let restarted = CrashSafeSystemProxy::new(paths, driver.clone());
-    restarted.set_system_proxy("127.0.0.1", 7898, &["192.168.0.0/16".into()]).unwrap();
+    restarted
+        .set_system_proxy("127.0.0.1", 7898, &["192.168.0.0/16".into()])
+        .unwrap();
     assert_eq!(
         driver.state.lock().unwrap().nics[0].bypass_domains,
         ["*.ts.net", "100.*", "<local>", "192.168.*"]

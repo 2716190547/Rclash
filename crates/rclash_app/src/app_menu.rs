@@ -73,9 +73,8 @@ pub fn build_app_menus(snapshot: &AppMenuSnapshot) -> Vec<Menu> {
             );
         }
         if snapshot.can_control_tun {
-            proxy_items.push(
-                MenuItem::action(i18n.tray_tun, ToggleTun).checked(snapshot.tun_enabled),
-            );
+            proxy_items
+                .push(MenuItem::action(i18n.tray_tun, ToggleTun).checked(snapshot.tun_enabled));
         }
     }
 
@@ -162,9 +161,7 @@ pub fn build_dock_menu(snapshot: &AppMenuSnapshot) -> Vec<MenuItem> {
             );
         }
         if snapshot.can_control_tun {
-            items.push(
-                MenuItem::action(i18n.tray_tun, ToggleTun).checked(snapshot.tun_enabled),
-            );
+            items.push(MenuItem::action(i18n.tray_tun, ToggleTun).checked(snapshot.tun_enabled));
         }
     }
 
@@ -390,7 +387,11 @@ pub fn register_global_menu_actions(store: Entity<AppStore>, cx: &mut App) {
 mod tests {
     use super::*;
 
-    fn sample_snapshot(locale: SupportedLocale, is_managed: bool, connected: bool) -> AppMenuSnapshot {
+    fn sample_snapshot(
+        locale: SupportedLocale,
+        is_managed: bool,
+        connected: bool,
+    ) -> AppMenuSnapshot {
         AppMenuSnapshot {
             locale,
             connected,

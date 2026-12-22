@@ -17,8 +17,7 @@ use crate::theme::ThemeColors;
 use crate::tokens as tk;
 use crate::views::components::{
     render_ios_toggle, render_loading_primary_button, render_loading_secondary_button,
-    render_page_header, render_segment,
-    render_segmented,
+    render_page_header, render_segment, render_segmented,
 };
 use crate::views::{motion, pill, svg_icon, ui_rem, with_tooltip};
 
@@ -68,12 +67,7 @@ impl ProfilesInputs {
         }
     }
 
-    pub fn sync_placeholders(
-        &self,
-        i18n: &'static I18nStrings,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    pub fn sync_placeholders(&self, i18n: &'static I18nStrings, window: &mut Window, cx: &mut App) {
         for (input, text) in [
             (&self.endpoint_name, i18n.profiles_endpoint_name),
             (&self.endpoint_url, i18n.profiles_endpoint_url),
@@ -96,12 +90,24 @@ pub(super) fn render_import_actions(
 ) -> Div {
     let store = entity.read(cx);
     let reduce_motion = store.preferences.reduce_motion;
-    let mut row = div().flex().flex_wrap().items_center().gap(ui_rem(tk::GAP_COMPACT));
+    let mut row = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(ui_rem(tk::GAP_COMPACT));
     if store.importing_profiles {
-        return row.child(render_loading_secondary_button(
-            "profiles-import-busy", "icons/download.svg", i18n.profiles_importing,
-            true, reduce_motion, theme, |_, _, _| {},
-        ).cursor_default());
+        return row.child(
+            render_loading_secondary_button(
+                "profiles-import-busy",
+                "icons/download.svg",
+                i18n.profiles_importing,
+                true,
+                reduce_motion,
+                theme,
+                |_, _, _| {},
+            )
+            .cursor_default(),
+        );
     }
     for (client, dir) in &store.import_sources {
         let handle = entity.clone();
@@ -113,21 +119,39 @@ pub(super) fn render_import_actions(
         };
         let button = if store.profile_index.profiles.is_empty() {
             render_loading_primary_button(
-                id, "icons/download.svg", label, false, reduce_motion, theme, import,
+                id,
+                "icons/download.svg",
+                label,
+                false,
+                reduce_motion,
+                theme,
+                import,
             )
         } else {
             render_loading_secondary_button(
-                id, "icons/download.svg", label, false, reduce_motion, theme, import,
+                id,
+                "icons/download.svg",
+                label,
+                false,
+                reduce_motion,
+                theme,
+                import,
             )
         };
         row = row.child(with_tooltip(
-            button, dir.display().to_string(), None, theme.tooltip_colors(),
+            button,
+            dir.display().to_string(),
+            None,
+            theme.tooltip_colors(),
         ));
     }
     if show_picker {
         let handle = entity.clone();
         row = row.child(action_btn(
-            "profiles-import-folder", i18n.profiles_import_dir, false, theme,
+            "profiles-import-folder",
+            i18n.profiles_import_dir,
+            false,
+            theme,
             move |_, _, cx| handle.update(cx, |store, cx| store.choose_import_directory(cx)),
         ));
     }
@@ -158,10 +182,15 @@ pub fn render_profiles(
         editor.update(cx, |ed, cx| ed.set_value(content, window, cx));
     }
     if inputs.synced_diff_rev.replace(diff_rev) != diff_rev {
-        let files = store_entity.read(cx).last_diff_preview.as_ref()
+        let files = store_entity
+            .read(cx)
+            .last_diff_preview
+            .as_ref()
             .and_then(|d| DiffFile::parse(&d.unified_patch).ok())
             .unwrap_or_default();
-        inputs.diff_state.update(cx, |ds, cx| ds.set_files(files, cx));
+        inputs
+            .diff_state
+            .update(cx, |ds, cx| ds.set_files(files, cx));
     }
 
     let tab_idx = match tab {
@@ -233,14 +262,7 @@ pub fn render_profiles(
             )
         });
     let body = match tab {
-        ProfilesTab::Managed => render_managed_tab(
-            store_entity,
-            inputs,
-            layout,
-            theme,
-            i18n,
-            cx,
-        ),
+        ProfilesTab::Managed => render_managed_tab(store_entity, inputs, layout, theme, i18n, cx),
         ProfilesTab::Endpoints => {
             render_endpoints_tab(store_entity, inputs, layout, theme, i18n, cx)
         }
@@ -258,11 +280,14 @@ pub fn render_profiles(
             theme,
         ))
         .child(motion::animated(
-            div().w_full().child(body)
-                .when(store.importing_profiles && tab == ProfilesTab::Managed, |el| {
-                    el.relative().opacity(0.5)
+            div().w_full().child(body).when(
+                store.importing_profiles && tab == ProfilesTab::Managed,
+                |el| {
+                    el.relative()
+                        .opacity(0.5)
                         .child(div().absolute().inset_0().block_mouse_except_scroll())
-                }),
+                },
+            ),
             reduce_motion,
             format!("profiles-tab-body-{tab:?}"),
             150,
@@ -281,7 +306,10 @@ fn render_managed_tab(
 ) -> AnyElement {
     let store = store_entity.read(cx);
     let profiles = &store.profile_index.profiles;
-    let active_profile_id = store.profile_index.active_profile_or_first().map(|p| p.id.as_str());
+    let active_profile_id = store
+        .profile_index
+        .active_profile_or_first()
+        .map(|p| p.id.as_str());
     let selected_profile_id = store.selected_profile_id.as_deref();
     let selected_profile = selected_profile_id.and_then(|id| profiles.iter().find(|p| p.id == id));
     let editing_target = store.editing_target.clone();
@@ -323,7 +351,8 @@ fn render_managed_tab(
         .w_full()
         // Subscription Fetch Bar
         .child(
-            layout.card(theme)
+            layout
+                .card(theme)
                 .w_full()
                 .flex()
                 .flex_wrap()
@@ -356,7 +385,10 @@ fn render_managed_tab(
                                 SubscriptionProxyMode::AutoFallback,
                                 i18n.profiles_sub_proxy_auto,
                             ),
-                            (SubscriptionProxyMode::Direct, i18n.profiles_sub_proxy_direct),
+                            (
+                                SubscriptionProxyMode::Direct,
+                                i18n.profiles_sub_proxy_direct,
+                            ),
                             (SubscriptionProxyMode::ViaProxy, i18n.profiles_sub_proxy_via),
                         ]
                         .into_iter()
@@ -380,28 +412,32 @@ fn render_managed_tab(
                         }),
                     ),
                 )
-                .child(render_loading_primary_button(
-                    "add-subscription-btn",
-                    "icons/plus.svg",
-                    i18n.profiles_sub_add,
-                    adding,
-                    reduce_motion,
-                    theme,
-                    move |_, _, cx| {
-                        let url = sub_url_in.read(cx).value().to_string();
-                        let name = sub_name_in.read(cx).value().to_string();
-                        store_sub_add.update(cx, |s, cx| {
-                            s.add_subscription(name, url, sub_proxy_mode, cx);
-                        });
-                    },
-                ).when(subscription_task.is_some() && !adding, |el| {
-                    el.opacity(0.5).cursor_default()
-                })),
+                .child(
+                    render_loading_primary_button(
+                        "add-subscription-btn",
+                        "icons/plus.svg",
+                        i18n.profiles_sub_add,
+                        adding,
+                        reduce_motion,
+                        theme,
+                        move |_, _, cx| {
+                            let url = sub_url_in.read(cx).value().to_string();
+                            let name = sub_name_in.read(cx).value().to_string();
+                            store_sub_add.update(cx, |s, cx| {
+                                s.add_subscription(name, url, sub_proxy_mode, cx);
+                            });
+                        },
+                    )
+                    .when(subscription_task.is_some() && !adding, |el| {
+                        el.opacity(0.5).cursor_default()
+                    }),
+                ),
         )
         // Import Report banner (collapsible)
         .child({
             let import_card = import_report.map(|rep| {
-                layout.card(theme)
+                layout
+                    .card(theme)
                     .flex()
                     .flex_col()
                     .gap(ui_rem(6.0))
@@ -424,8 +460,10 @@ fn render_managed_tab(
                                 theme.accent,
                                 format!(
                                     "{} {} · {} {} · {} GeoDB",
-                                    rep.imported_profiles.len(), i18n.profiles_count_label,
-                                    rep.imported_overrides.len(), i18n.profiles_overrides_label,
+                                    rep.imported_profiles.len(),
+                                    i18n.profiles_count_label,
+                                    rep.imported_overrides.len(),
+                                    i18n.profiles_overrides_label,
                                     rep.imported_geodb.len()
                                 ),
                             )),
@@ -466,7 +504,8 @@ fn render_managed_tab(
         })
         // Responsive Workspace: Profiles & Overrides + Editor / Diff / Console
         .child({
-            let profiles_list_card = layout.card(theme)
+            let profiles_list_card = layout
+                .card(theme)
                 .p(ui_rem(tk::GAP_COMPACT))
                 .w_full()
                 .flex()
@@ -525,7 +564,11 @@ fn render_managed_tab(
                                     });
                                 }
                             })
-                            .child(svg_icon("icons/trash.svg", tk::TEXT_LABEL, theme.destructive_text())),
+                            .child(svg_icon(
+                                "icons/trash.svg",
+                                tk::TEXT_LABEL,
+                                theme.destructive_text(),
+                            )),
                         format!("{} · {}", i18n.profiles_delete, prof.name),
                         blocked.map(str::to_owned),
                         theme.tooltip_colors(),
@@ -542,7 +585,9 @@ fn render_managed_tab(
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.selection_text())
                                 .gap(ui_rem(tk::TITLE_GAP))
-                                .when(subscription_task.is_some() && !refreshing, |el| el.opacity(0.5))
+                                .when(subscription_task.is_some() && !refreshing, |el| {
+                                    el.opacity(0.5)
+                                })
                                 .on_click(move |_, _, cx| {
                                     cx.stop_propagation();
                                     s_ref.update(cx, |s, cx| {
@@ -575,8 +620,8 @@ fn render_managed_tab(
                             userinfo: Some(u), ..
                         } if u.total > 0 => {
                             let used = u.used_bytes();
-                            let pct = ((used as f64 / u.total as f64) * 100.0).clamp(0.0, 100.0)
-                                as f32;
+                            let pct =
+                                ((used as f64 / u.total as f64) * 100.0).clamp(0.0, 100.0) as f32;
                             Some((used, u.total, pct))
                         }
                         _ => None,
@@ -755,7 +800,8 @@ fn render_managed_tab(
             let diff_card = if show_diff {
                 let trunc = diff_preview.as_ref().is_some_and(|d| d.truncated);
                 Some(
-                    layout.card(theme)
+                    layout
+                        .card(theme)
                         .w_full()
                         .flex()
                         .flex_col()
@@ -775,7 +821,8 @@ fn render_managed_tab(
                 None
             };
             let outcome_card = outcome.map(|out| {
-                layout.card(theme)
+                layout
+                    .card(theme)
                     .w_full()
                     .flex()
                     .flex_col()
@@ -824,7 +871,8 @@ fn render_managed_tab(
             } else {
                 "YAML"
             };
-            let editor_card = layout.card(theme)
+            let editor_card = layout
+                .card(theme)
                 .w_full()
                 .min_h(ui_rem(340.0))
                 .when(split_workspace, |el| el.flex_grow(1.0).max_h(ui_rem(640.0)))
@@ -905,9 +953,7 @@ fn render_managed_tab(
                                         false,
                                         theme,
                                         move |_, _, cx| {
-                                            store_ext
-                                                .read(cx)
-                                                .open_editing_in_external_editor();
+                                            store_ext.read(cx).open_editing_in_external_editor();
                                         },
                                     ),
                                     i18n.profiles_open_external_tip,
@@ -917,9 +963,11 @@ fn render_managed_tab(
                         ),
                 )
                 .child(
-                    div().flex_1().min_h_0().w_full().child(
-                        Editor::new(&active_editor).h(relative(1.0)).bordered(false),
-                    ),
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .child(Editor::new(&active_editor).h(relative(1.0)).bordered(false)),
                 );
 
             let right_panel = div()
@@ -981,7 +1029,8 @@ fn render_override_group(
     let next_n = overrides.len() + 1;
     let prefix = if global { "global" } else { "prof" };
 
-    layout.card(theme)
+    layout
+        .card(theme)
         .w_full()
         .flex()
         .flex_col()
@@ -1083,19 +1132,22 @@ fn render_override_group(
                     None,
                     theme.tooltip_colors(),
                 ))
-                .child(render_ios_toggle(
-                    format!("tog-ov-{}", gpui::hash(&ov.file_name)),
-                    ov.enabled,
-                    false,
-                    reduce_motion,
-                    theme,
-                    move |_, _, cx| {
-                        cx.stop_propagation();
-                        s_tog.update(cx, |s, cx| {
-                            s.toggle_override(global, &oid_tog, cx);
-                        });
-                    },
-                ).flex_shrink_0())
+                .child(
+                    render_ios_toggle(
+                        format!("tog-ov-{}", gpui::hash(&ov.file_name)),
+                        ov.enabled,
+                        false,
+                        reduce_motion,
+                        theme,
+                        move |_, _, cx| {
+                            cx.stop_propagation();
+                            s_tog.update(cx, |s, cx| {
+                                s.toggle_override(global, &oid_tog, cx);
+                            });
+                        },
+                    )
+                    .flex_shrink_0(),
+                )
         }))
 }
 
@@ -1178,7 +1230,8 @@ fn render_endpoints_tab(
     let secret_prompt_card = if store.health == EndpointHealth::RequiresSecret {
         let active_ep = store.active_endpoint.clone();
         Some(
-            layout.card(theme)
+            layout
+                .card(theme)
                 .flex()
                 .flex_col()
                 .gap(ui_rem(10.0))
@@ -1268,7 +1321,8 @@ fn render_endpoints_tab(
                 )
                 .child({
                     let ep_count = all_endpoints.len();
-                    layout.card(theme)
+                    layout
+                        .card(theme)
                         .w_full()
                         .flex()
                         .flex_col()
@@ -1420,7 +1474,8 @@ fn render_endpoints_tab(
                         .child(i18n.profiles_add_endpoint),
                 )
                 .child(
-                    layout.card(theme)
+                    layout
+                        .card(theme)
                         .w_full()
                         .flex()
                         .flex_wrap()
@@ -1491,7 +1546,8 @@ fn render_endpoints_tab(
                         .child(i18n.profiles_runtime_config),
                 )
                 .child(
-                    layout.card(theme)
+                    layout
+                        .card(theme)
                         .w_full()
                         .grid()
                         .grid_cols(if layout_w >= 640.0 { 4 } else { 2 })

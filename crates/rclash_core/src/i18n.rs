@@ -983,7 +983,8 @@ pub const ZH_CN: I18nStrings = I18nStrings {
     cancel: "取消",
     profiles_delete: "删除",
     profiles_delete_confirm: "删除配置“{name}”？",
-    profiles_delete_detail: "将永久删除 Rclash 中的配置文件和专属覆写。共享覆写和原始导入文件会保留。",
+    profiles_delete_detail:
+        "将永久删除 Rclash 中的配置文件和专属覆写。共享覆写和原始导入文件会保留。",
     profiles_delete_in_use: "此配置正在使用。请先启用其他配置或停止托管内核。",
     profiles_delete_busy: "配置正在更新，请稍后再试。",
     profiles_delete_cleanup_failed: "配置已移除，但部分文件未能删除。",
@@ -1084,7 +1085,8 @@ pub const ZH_CN: I18nStrings = I18nStrings {
     settings_tray_section: "托盘与窗口",
     settings_menubar_speed: "macOS 菜单栏实时网速",
     settings_hide_dock_when_closed: "关闭窗口进入轻量模式（隐藏 Dock 图标）",
-    settings_linux_no_watcher_notice: "未检测到 StatusNotifierWatcher，系统托盘不可用；关闭主窗口将直接退出应用。",
+    settings_linux_no_watcher_notice:
+        "未检测到 StatusNotifierWatcher，系统托盘不可用；关闭主窗口将直接退出应用。",
     settings_about: "关于与诊断",
     update_beta_channel: "接收 Beta 测试版更新",
     update_check: "检查更新",
@@ -1808,8 +1810,16 @@ mod tests {
                 table.profiles_open_external_tip,
                 table.profiles_sub_refresh_tip,
             ];
-            assert_eq!(table.update_install_tip.matches("{}").count(), 1, "{locale:?}");
-            assert_eq!(table.profiles_delete_confirm.matches("{name}").count(), 1, "{locale:?}");
+            assert_eq!(
+                table.update_install_tip.matches("{}").count(),
+                1,
+                "{locale:?}"
+            );
+            assert_eq!(
+                table.profiles_delete_confirm.matches("{name}").count(),
+                1,
+                "{locale:?}"
+            );
             assert!(fields.iter().all(|s| !s.trim().is_empty()));
         }
     }

@@ -59,11 +59,15 @@ pub fn tray_icon_rgba_for_mode_and_theme(
     let png_bytes: &[u8] = {
         let _ = theme;
         match mode {
-            TrayIconMode::Off => include_bytes!("../../../assets/brand/rclash-tray-template-off-44.png"),
+            TrayIconMode::Off => {
+                include_bytes!("../../../assets/brand/rclash-tray-template-off-44.png")
+            }
             TrayIconMode::SystemProxy => {
                 include_bytes!("../../../assets/brand/rclash-tray-template-44.png")
             }
-            TrayIconMode::Tun => include_bytes!("../../../assets/brand/rclash-tray-template-tun-44.png"),
+            TrayIconMode::Tun => {
+                include_bytes!("../../../assets/brand/rclash-tray-template-tun-44.png")
+            }
         }
     };
     #[cfg(not(target_os = "macos"))]
@@ -109,8 +113,8 @@ pub fn tray_icon_rgba() -> (Vec<u8>, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::{
-        tray_icon_rgba, tray_icon_rgba_for_mode, AppAssets, TrayIconMode,
-        BRAND_SYMBOL_BRIDGE_PATH, BRAND_SYMBOL_INK_PATH,
+        tray_icon_rgba, tray_icon_rgba_for_mode, AppAssets, TrayIconMode, BRAND_SYMBOL_BRIDGE_PATH,
+        BRAND_SYMBOL_INK_PATH,
     };
     use gpui::AssetSource;
 
@@ -184,14 +188,14 @@ mod tests {
         }
 
         fn avg_fg_luma(rgba: &[u8]) -> f64 {
-            let (sum, count) = rgba
-                .chunks_exact(4)
-                .filter(|px| px[3] >= 180)
-                .fold((0.0_f64, 0_usize), |(acc, n), px| {
+            let (sum, count) = rgba.chunks_exact(4).filter(|px| px[3] >= 180).fold(
+                (0.0_f64, 0_usize),
+                |(acc, n), px| {
                     let luma =
                         0.2126 * px[0] as f64 + 0.7152 * px[1] as f64 + 0.0722 * px[2] as f64;
                     (acc + luma, n + 1)
-                });
+                },
+            );
             assert!(count > 0, "expected foreground pixels");
             sum / count as f64
         }

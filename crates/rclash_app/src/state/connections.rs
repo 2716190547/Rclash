@@ -15,7 +15,11 @@ impl AppStore {
         changed
     }
 
-    pub(super) fn apply_connection_snapshot(&mut self, snap: ConnectionSnapshot, cx: &mut Context<Self>) {
+    pub(super) fn apply_connection_snapshot(
+        &mut self,
+        snap: ConnectionSnapshot,
+        cx: &mut Context<Self>,
+    ) {
         let previous = self.connections_tracker.totals();
         let rows_changed = self.ingest_connections_snapshot(snap);
         if self.nav_page == NavPage::Connections && rows_changed {
@@ -87,13 +91,18 @@ impl AppStore {
     }
 
     pub fn set_connections_search(&mut self, query: String, cx: &mut Context<Self>) {
-        let changed = !self.connections_search.trim().eq_ignore_ascii_case(query.trim());
+        let changed = !self
+            .connections_search
+            .trim()
+            .eq_ignore_ascii_case(query.trim());
         self.connections_search = query;
         if !changed || !self.window_open || self.nav_page != NavPage::Connections {
             return;
         }
         self.connection_query = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(SEARCH_DEBOUNCE_MS)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(SEARCH_DEBOUNCE_MS))
+                .await;
             let _ = this.update(cx, |store, cx| store.recompute_connection_rows(cx));
         }));
     }
@@ -107,7 +116,9 @@ impl AppStore {
     }
 
     fn close_connections(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        let Some(backend) = self.backend.clone() else { return };
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
         if id.is_none() || self.selected_connection_id == id {
             self.selected_connection_id = None;
         }
@@ -137,6 +148,7 @@ impl AppStore {
                     cx.notify();
                 }
             });
-        }).detach();
+        })
+        .detach();
     }
 }

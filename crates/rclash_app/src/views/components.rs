@@ -322,8 +322,16 @@ pub fn render_delay_value(
     reduce_motion: bool,
     theme: &ThemeColors,
 ) -> AnyElement {
-    render_delay_label(id_prefix, delay, is_testing, generation, reduce_motion,
-        theme.delay_color(delay), tk::TEXT_SMALL, theme.accent)
+    render_delay_label(
+        id_prefix,
+        delay,
+        is_testing,
+        generation,
+        reduce_motion,
+        theme.delay_color(delay),
+        tk::TEXT_SMALL,
+        theme.accent,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

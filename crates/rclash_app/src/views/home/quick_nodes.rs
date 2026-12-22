@@ -35,7 +35,8 @@ impl QuickNodes {
         scroll: UniformListScrollHandle,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.subscribe(store, |_, _, _: &ProxyNodesUpdated, cx| cx.notify()).detach();
+        cx.subscribe(store, |_, _, _: &ProxyNodesUpdated, cx| cx.notify())
+            .detach();
         let node_bg = theme.canvas_bg();
         let selected_bg = theme.control_selection_bg();
         let node_hover = node_bg.blend(theme.hover_bg());
@@ -128,21 +129,29 @@ impl QuickNodes {
                         .items_center()
                         .justify_between()
                         .gap(ui_rem(6.0))
-                        .child(quick_node_label(node_name, nested, selected, node_theme, selection_text))
+                        .child(quick_node_label(
+                            node_name,
+                            nested,
+                            selected,
+                            node_theme,
+                            selection_text,
+                        ))
                         .when(selected && !testable, |el| {
-                            el.child(svg_icon("icons/check.svg", tk::TEXT_SECTION, selection_text))
+                            el.child(svg_icon(
+                                "icons/check.svg",
+                                tk::TEXT_SECTION,
+                                selection_text,
+                            ))
                         })
                         .when(testable, |el| {
                             el.child(
                                 div()
                                     .id(("home-node-delay-btn", pair_hash))
-                                    .w(ui_rem(
-                                        if delay.is_some() || node_testing {
-                                            tk::QUICK_NODE_DELAY_W
-                                        } else {
-                                            tk::CONTROL_H
-                                        },
-                                    ))
+                                    .w(ui_rem(if delay.is_some() || node_testing {
+                                        tk::QUICK_NODE_DELAY_W
+                                    } else {
+                                        tk::CONTROL_H
+                                    }))
                                     .h(ui_rem(tk::CONTROL_H))
                                     .flex_shrink_0()
                                     .px(ui_rem(4.0))
@@ -153,12 +162,19 @@ impl QuickNodes {
                                     .justify_end()
                                     .hover(|s| s.bg(node_theme.control_bg()))
                                     .tooltip(move |_, cx| {
-                                        cx.new(|_| TooltipView::new(tip.to_string(), tooltip_colors)).into()
+                                        cx.new(|_| {
+                                            TooltipView::new(tip.to_string(), tooltip_colors)
+                                        })
+                                        .into()
                                     })
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
                                     .on_click(move |_, _, cx| {
                                         cx.stop_propagation();
-                                        test_store.update(cx, |s, cx| s.test_single_proxy_delay(test_target.to_string(), cx));
+                                        test_store.update(cx, |s, cx| {
+                                            s.test_single_proxy_delay(test_target.to_string(), cx)
+                                        });
                                     })
                                     .child(if node_testing || delay.is_some() {
                                         render_delay_label(
@@ -175,13 +191,30 @@ impl QuickNodes {
                                         div()
                                             .relative()
                                             .when(selected, |el| {
-                                                el.child(div().absolute().inset_0()
-                                                    .group_hover("quick-node", |s| s.opacity(0.))
-                                                    .child(svg_icon("icons/check.svg", tk::TEXT_NAV, selection_text)))
+                                                el.child(
+                                                    div()
+                                                        .absolute()
+                                                        .inset_0()
+                                                        .group_hover("quick-node", |s| {
+                                                            s.opacity(0.)
+                                                        })
+                                                        .child(svg_icon(
+                                                            "icons/check.svg",
+                                                            tk::TEXT_NAV,
+                                                            selection_text,
+                                                        )),
+                                                )
                                             })
-                                            .child(div().opacity(0.)
-                                                .group_hover("quick-node", |s| s.opacity(1.))
-                                                .child(svg_icon("icons/gauge.svg", tk::TEXT_SUBTITLE, node_theme.text_muted)))
+                                            .child(
+                                                div()
+                                                    .opacity(0.)
+                                                    .group_hover("quick-node", |s| s.opacity(1.))
+                                                    .child(svg_icon(
+                                                        "icons/gauge.svg",
+                                                        tk::TEXT_SUBTITLE,
+                                                        node_theme.text_muted,
+                                                    )),
+                                            )
                                             .into_any_element()
                                     }),
                             )
@@ -197,7 +230,12 @@ impl QuickNodes {
 impl Render for QuickNodes {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let store = self.store.read(cx);
-        let Some(active_group) = store.proxies.groups.iter().find(|g| g.name == self.group_name) else {
+        let Some(active_group) = store
+            .proxies
+            .groups
+            .iter()
+            .find(|g| g.name == self.group_name)
+        else {
             return div().into_any_element();
         };
         let nodes = store.quick_node_indices(active_group);
@@ -221,33 +259,56 @@ impl Render for QuickNodes {
         } else {
             self.columns
         };
-        let grid = move || div().w_full().grid().grid_cols(quick_node_cols as u16)
-            .gap_x(ui_rem(tk::GAP_TOOLBAR));
+        let grid = move || {
+            div()
+                .w_full()
+                .grid()
+                .grid_cols(quick_node_cols as u16)
+                .gap_x(ui_rem(tk::GAP_TOOLBAR))
+        };
         let content = if row_count <= tk::QUICK_NODE_ROWS {
-            grid().gap_y(ui_rem(tk::GAP_COMPACT))
-                .children(nodes.iter().map(|&i| self.render_node(store, active_group, &active_group.all[i])))
+            grid()
+                .gap_y(ui_rem(tk::GAP_COMPACT))
+                .children(
+                    nodes
+                        .iter()
+                        .map(|&i| self.render_node(store, active_group, &active_group.all[i])),
+                )
                 .into_any_element()
         } else {
             let scroll = self.scroll.0.borrow().base_handle.clone();
             let view = cx.entity();
-            uniform_list(("home-proxy-nodes-scroll", g_hash), row_count, move |range, _, cx| {
-                let grid_view = view.read(cx);
-                let store = grid_view.store.read(cx);
-                let Some(group) = store.proxies.groups.iter().find(|g| g.name == grid_view.group_name) else {
-                    return Vec::new();
-                };
-                range.map(|row| {
-                    let start = row * quick_node_cols;
-                    let end = (start + quick_node_cols).min(nodes.len());
-                    grid().h(ui_rem(tk::QUICK_NODE_H + tk::GAP_COMPACT))
-                        .pb(ui_rem(tk::GAP_COMPACT))
-                        .children(nodes[start..end].iter().filter_map(|&i| {
-                            Some(grid_view.render_node(store, group, group.all.get(i)?))
-                        }))
-                }).collect()
-            })
+            uniform_list(
+                ("home-proxy-nodes-scroll", g_hash),
+                row_count,
+                move |range, _, cx| {
+                    let grid_view = view.read(cx);
+                    let store = grid_view.store.read(cx);
+                    let Some(group) = store
+                        .proxies
+                        .groups
+                        .iter()
+                        .find(|g| g.name == grid_view.group_name)
+                    else {
+                        return Vec::new();
+                    };
+                    range
+                        .map(|row| {
+                            let start = row * quick_node_cols;
+                            let end = (start + quick_node_cols).min(nodes.len());
+                            grid()
+                                .h(ui_rem(tk::QUICK_NODE_H + tk::GAP_COMPACT))
+                                .pb(ui_rem(tk::GAP_COMPACT))
+                                .children(nodes[start..end].iter().filter_map(|&i| {
+                                    Some(grid_view.render_node(store, group, group.all.get(i)?))
+                                }))
+                        })
+                        .collect()
+                },
+            )
             .track_scroll(&self.scroll)
-            .w_full().h(ui_rem(tk::QUICK_GRID_H))
+            .w_full()
+            .h(ui_rem(tk::QUICK_GRID_H))
             .on_scroll(move |event, window, cx| {
                 let dy = event.delta.pixel_delta(window.line_height()).y;
                 let offset = scroll.offset().y;

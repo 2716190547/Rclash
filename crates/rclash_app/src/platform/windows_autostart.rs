@@ -9,7 +9,8 @@ use windows::Win32::Security::{
     TOKEN_QUERY, TOKEN_USER,
 };
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+    COINIT_APARTMENTTHREADED,
 };
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ,
@@ -29,7 +30,9 @@ static USER_CHANGED_SETTING: Mutex<bool> = Mutex::new(false);
 
 pub(super) fn sync_on_startup() {
     std::thread::spawn(|| {
-        let changed = USER_CHANGED_SETTING.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = USER_CHANGED_SETTING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if *changed || (std::env::args_os().any(|a| a == "--autostart") && !has_run_entry()) {
             return;
         }
@@ -41,14 +44,14 @@ pub(super) fn sync_on_startup() {
 
 pub(super) fn is_enabled() -> bool {
     has_run_entry()
-        || with_task(|folder, name, _| unsafe {
-            Ok(folder.GetTask(name)?.Enabled()?.as_bool())
-        })
-        .unwrap_or(false)
+        || with_task(|folder, name, _| unsafe { Ok(folder.GetTask(name)?.Enabled()?.as_bool()) })
+            .unwrap_or(false)
 }
 
 pub(super) fn set_enabled(enabled: bool) -> Result<(), String> {
-    let mut changed = USER_CHANGED_SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut changed = USER_CHANGED_SETTING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     *changed = true;
     if enabled {
         return enable();
@@ -61,7 +64,8 @@ pub(super) fn set_enabled(enabled: bool) -> Result<(), String> {
         }
     });
     let run = remove_run_entry();
-    task.and(run).map_err(|e| format!("Failed to remove Windows autostart: {e}"))
+    task.and(run)
+        .map_err(|e| format!("Failed to remove Windows autostart: {e}"))
 }
 
 fn enable() -> Result<(), String> {
@@ -83,14 +87,13 @@ fn enable() -> Result<(), String> {
         Ok(()) => remove_run_entry().map_err(|e| format!("Failed to remove legacy Run entry: {e}")),
         Err(err) => {
             eprintln!("[rclash] Logon task unavailable ({err}), using HKCU Run");
-            set_run_entry(&exe).map_err(|e| format!("Logon task failed: {err}. HKCU Run failed: {e}"))
+            set_run_entry(&exe)
+                .map_err(|e| format!("Logon task failed: {err}. HKCU Run failed: {e}"))
         }
     }
 }
 
-fn with_task<T>(
-    action: impl FnOnce(&ITaskFolder, &BSTR, &str) -> WinResult<T>,
-) -> WinResult<T> {
+fn with_task<T>(action: impl FnOnce(&ITaskFolder, &BSTR, &str) -> WinResult<T>) -> WinResult<T> {
     let sid = current_sid()?;
     let name = BSTR::from(format!("Rclash-{sid}"));
     unsafe {
@@ -100,7 +103,8 @@ fn with_task<T>(
             init.ok()?;
         }
         let result = (|| {
-            let service: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
+            let service: ITaskService =
+                CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
             let empty = VARIANT::default();
             service.Connect(&empty, &empty, &empty, &empty)?;
             let folder = service.GetFolder(&BSTR::from("\\"))?;
@@ -147,7 +151,16 @@ fn current_sid() -> WinResult<String> {
 
 fn has_run_entry() -> bool {
     unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, RUN, VALUE, RRF_RT_REG_SZ, None, None, None).is_ok()
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUN,
+            VALUE,
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            None,
+        )
+        .is_ok()
     }
 }
 
@@ -160,7 +173,9 @@ fn remove_run_entry() -> WinResult<()> {
 }
 
 fn set_run_entry(exe: &Path) -> WinResult<()> {
-    let cmd: Vec<u16> = format!("\"{}\" --autostart\0", exe.display()).encode_utf16().collect();
+    let cmd: Vec<u16> = format!("\"{}\" --autostart\0", exe.display())
+        .encode_utf16()
+        .collect();
     unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -169,6 +184,7 @@ fn set_run_entry(exe: &Path) -> WinResult<()> {
             REG_SZ.0,
             Some(cmd.as_ptr().cast()),
             (cmd.len() * 2) as u32,
-        ).ok()
+        )
+        .ok()
     }
 }

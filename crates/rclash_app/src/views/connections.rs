@@ -464,9 +464,9 @@ pub fn render_connections(
         )
         // Table + Responsive Detail Drawer (inline on wide, overlay on compact)
         .child({
-            let drawer = selected_row
-                .as_ref()
-                .map(|row| render_detail_drawer(store_entity, row, layout, theme, i18n).into_any_element());
+            let drawer = selected_row.as_ref().map(|row| {
+                render_detail_drawer(store_entity, row, layout, theme, i18n).into_any_element()
+            });
             let table_card = card(theme)
                 .flex_1()
                 .min_w_0()
@@ -575,7 +575,8 @@ fn render_detail_drawer(
         )
     };
 
-    layout.card(theme)
+    layout
+        .card(theme)
         .w_full()
         .h_full()
         .flex()
@@ -632,7 +633,11 @@ fn render_detail_drawer(
                 .child(detail_field(
                     theme,
                     i18n.connections_detail_process,
-                    if process.is_empty() { "—".into() } else { process },
+                    if process.is_empty() {
+                        "—".into()
+                    } else {
+                        process
+                    },
                 ))
                 .child(detail_field(theme, i18n.connections_detail_source, source))
                 .child(detail_field(

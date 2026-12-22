@@ -57,7 +57,10 @@ fn installation() -> Option<PathBuf> {
         if exe == root.join(EXE)
             && root.join("Uninstall.exe").is_file()
             && root.parent().is_some()
-            && root.file_name().and_then(|n| n.to_str()).is_some_and(valid_root_name)
+            && root
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(valid_root_name)
         {
             return Some(root.to_owned());
         }
@@ -86,7 +89,10 @@ fn ensure(ok: bool, message: &str) -> io::Result<()> {
 }
 
 fn update_log_path() -> PathBuf {
-    AppPaths::resolve().data_dir.join("updates").join("update.log")
+    AppPaths::resolve()
+        .data_dir
+        .join("updates")
+        .join("update.log")
 }
 
 pub fn log_event(stage: &str, message: impl std::fmt::Display) {
@@ -295,7 +301,10 @@ pub fn run_helper() -> io::Result<()> {
             &live
         };
         let _ = prefs.save_atomic(&AppPaths::resolve().preferences_file());
-        log_event("rollback", format!("launching fallback={}", fallback.display()));
+        log_event(
+            "rollback",
+            format!("launching fallback={}", fallback.display()),
+        );
         launch(fallback, dir, env!("CARGO_PKG_VERSION"), &prefs, true)?;
         log_event("rollback", "fallback acknowledged ready");
         if fallback == &backup {
@@ -438,19 +447,49 @@ fn swap(
 ) -> io::Result<()> {
     rename(live, backup)?;
     if let Err(err) = rename(staged, live) {
-        log_event("swap", format!("restoring backup after staged rename error: {}", format_io_error(&err)));
+        log_event(
+            "swap",
+            format!(
+                "restoring backup after staged rename error: {}",
+                format_io_error(&err)
+            ),
+        );
         if let Err(restore_err) = rename(backup, live) {
-            log_event("swap", format!("failed to restore backup: {}", format_io_error(&restore_err)));
+            log_event(
+                "swap",
+                format!(
+                    "failed to restore backup: {}",
+                    format_io_error(&restore_err)
+                ),
+            );
         }
         return Err(err);
     }
     if let Err(err) = start() {
-        log_event("swap", format!("reverting swap after launch error: {}", format_io_error(&err)));
+        log_event(
+            "swap",
+            format!(
+                "reverting swap after launch error: {}",
+                format_io_error(&err)
+            ),
+        );
         if let Err(revert_err) = rename(live, staged) {
-            log_event("swap", format!("failed to move failed build aside: {}", format_io_error(&revert_err)));
+            log_event(
+                "swap",
+                format!(
+                    "failed to move failed build aside: {}",
+                    format_io_error(&revert_err)
+                ),
+            );
         }
         if let Err(restore_err) = rename(backup, live) {
-            log_event("swap", format!("failed to restore backup: {}", format_io_error(&restore_err)));
+            log_event(
+                "swap",
+                format!(
+                    "failed to restore backup: {}",
+                    format_io_error(&restore_err)
+                ),
+            );
         }
         return Err(err);
     }

@@ -110,18 +110,23 @@ impl ShellView {
         let search_sub = cx.observe(&proxy_search, |_this, _in, cx| {
             cx.notify();
         });
-        let conn_search_sub = cx.subscribe(&connections_search, |this, state, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                let q = state.read(cx).value().to_string();
-                this.store.update(cx, |s, cx| s.set_connections_search(q, cx));
-            }
-        });
-        let rules_search_sub = cx.subscribe(&rules_search, |this, state, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                let q = state.read(cx).value().to_string();
-                this.store.update(cx, |s, cx| s.set_rules_search(q, cx));
-            }
-        });
+        let conn_search_sub = cx.subscribe(
+            &connections_search,
+            |this, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let q = state.read(cx).value().to_string();
+                    this.store
+                        .update(cx, |s, cx| s.set_connections_search(q, cx));
+                }
+            },
+        );
+        let rules_search_sub =
+            cx.subscribe(&rules_search, |this, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let q = state.read(cx).value().to_string();
+                    this.store.update(cx, |s, cx| s.set_rules_search(q, cx));
+                }
+            });
         let logs_search_sub = cx.subscribe(&logs_search, |this, state, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 let q = state.read(cx).value().to_string();
@@ -130,7 +135,9 @@ impl ShellView {
         });
         let table_sub = cx.subscribe(&connections_table, |this, _, event: &TableEvent, cx| {
             if let TableEvent::SelectRow(row_ix) = event {
-                let id = this.store.read(cx)
+                let id = this
+                    .store
+                    .read(cx)
                     .connections_rows
                     .get(*row_ix)
                     .map(|r| r.record.id.clone());
@@ -193,10 +200,12 @@ impl ShellView {
         let now = cx.background_executor().now();
         if drag_w < 124.0 {
             let expanded_w = self.store.read(cx).preferences.clamped_sidebar_width();
-            let frac = ((drag_w - collapsed_w) / (expanded_w - collapsed_w).max(1.0)).clamp(0.0, 1.0);
+            let frac =
+                ((drag_w - collapsed_w) / (expanded_w - collapsed_w).max(1.0)).clamp(0.0, 1.0);
             self.sidebar_spring.seed_position(frac, now);
             self.sidebar_logo_hovered = false;
-            self.store.update(cx, |s, cx| s.set_sidebar_collapsed(true, cx));
+            self.store
+                .update(cx, |s, cx| s.set_sidebar_collapsed(true, cx));
         } else {
             let final_w = drag_w.clamp(tk::SIDEBAR_MIN_EXPANDED_W, tk::SIDEBAR_MAX_W);
             let frac = ((drag_w - collapsed_w) / (final_w - collapsed_w).max(1.0)).clamp(0.0, 1.0);
@@ -446,7 +455,10 @@ impl ShellView {
 
 impl Render for ShellView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let system_dark = matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
+        let system_dark = matches!(
+            window.appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        );
         // Navigation depends on the viewport, never on the animated sidebar width.
         let viewport_w: f32 = window.viewport_size().width.into();
         let zoom = self.store.read(cx).preferences.clamped_zoom();
@@ -504,11 +516,16 @@ impl Render for ShellView {
         if self.synced_locale != locale {
             for (input, placeholder) in [
                 (&self.proxy_search, i18n.proxies_search_placeholder),
-                (&self.connections_search, i18n.connections_search_placeholder),
+                (
+                    &self.connections_search,
+                    i18n.connections_search_placeholder,
+                ),
                 (&self.rules_search, i18n.rules_search_placeholder),
                 (&self.logs_search, i18n.logs_search_placeholder),
             ] {
-                input.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
+                input.update(cx, |input, cx| {
+                    input.set_placeholder(placeholder, window, cx)
+                });
             }
             if let Some(inputs) = &self.profiles_inputs {
                 inputs.sync_placeholders(i18n, window, cx);
@@ -532,7 +549,12 @@ impl Render for ShellView {
         };
         let sidebar_limit = (viewport_w - tk::WINDOW_MIN_W * zoom)
             .clamp(tk::SIDEBAR_MIN_EXPANDED_W, tk::SIDEBAR_MAX_W);
-        let expanded_w = self.store.read(cx).preferences.clamped_sidebar_width().min(sidebar_limit);
+        let expanded_w = self
+            .store
+            .read(cx)
+            .preferences
+            .clamped_sidebar_width()
+            .min(sidebar_limit);
 
         let (sidebar_w, label_opacity, show_expanded_chrome) = if self.sidebar_resizing {
             if let Some(drag_w) = self.sidebar_drag_width {
@@ -601,7 +623,8 @@ impl Render for ShellView {
             }
             NavPage::Profiles => render_profiles(
                 &self.store,
-                self.profiles_inputs.get_or_insert_with(|| ProfilesInputs::new(i18n, window, cx)),
+                self.profiles_inputs
+                    .get_or_insert_with(|| ProfilesInputs::new(i18n, window, cx)),
                 layout,
                 &theme,
                 i18n,
@@ -621,14 +644,9 @@ impl Render for ShellView {
                 render_rules(&self.store, &self.rules_search, layout, &theme, i18n, cx)
             }
             NavPage::Logs => render_logs(&self.store, &self.logs_search, layout, &theme, i18n, cx),
-            NavPage::Settings => render_settings(
-                &self.store,
-                &self.settings_inputs,
-                layout,
-                &theme,
-                i18n,
-                cx,
-            ),
+            NavPage::Settings => {
+                render_settings(&self.store, &self.settings_inputs, layout, &theme, i18n, cx)
+            }
         };
 
         let store_nav = self.store.clone();
@@ -750,10 +768,7 @@ impl Render for ShellView {
                             .truncate()
                             .text_size(ui_rem(tk::TEXT_BODY))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(ThemeColors::readable_on(
-                                theme.text_primary,
-                                sidebar_bgs,
-                            ))
+                            .text_color(ThemeColors::readable_on(theme.text_primary, sidebar_bgs))
                             .child(health_label),
                     )
                     .child(
@@ -771,7 +786,10 @@ impl Render for ShellView {
                         format_speed(traffic.up),
                         format_speed(traffic.down)
                     );
-                    cx.new(|_| TooltipView::with_subtitle(endpoint.clone(), Some(tip), tooltip_colors)).into()
+                    cx.new(|_| {
+                        TooltipView::with_subtitle(endpoint.clone(), Some(tip), tooltip_colors)
+                    })
+                    .into()
                 })
         };
         let navigation = || {
@@ -811,74 +829,72 @@ impl Render for ShellView {
                     .gap(tk::NAV_GAP)
                     .reduce_motion(reduce_motion),
                 )
-                .children(nav_items.clone().map(
-                    |(idx, item_page)| {
-                        let (label, icon_path) = Self::nav_item(item_page, i18n);
-                        let active = active_tab == item_page;
-                        let s_c = store_nav.clone();
-                        let hover_bg = theme.sidebar_hover_bg();
-                        let tip_label = format!(
-                            "{label} ({})",
-                            platform::shortcut_hint(&(idx + 1).to_string())
-                        );
-                        div()
-                            .id(("nav", item_page as usize))
-                            .debug_selector(|| format!("nav-{item_page:?}"))
-                            .when(bottom_nav, |el| el.flex_1().min_w_0().h_full())
-                            .when(!bottom_nav, |el| {
-                                el.w_full().h(ui_rem(tk::NAV_ITEM_H)).flex_shrink_0()
+                .children(nav_items.clone().map(|(idx, item_page)| {
+                    let (label, icon_path) = Self::nav_item(item_page, i18n);
+                    let active = active_tab == item_page;
+                    let s_c = store_nav.clone();
+                    let hover_bg = theme.sidebar_hover_bg();
+                    let tip_label = format!(
+                        "{label} ({})",
+                        platform::shortcut_hint(&(idx + 1).to_string())
+                    );
+                    div()
+                        .id(("nav", item_page as usize))
+                        .debug_selector(|| format!("nav-{item_page:?}"))
+                        .when(bottom_nav, |el| el.flex_1().min_w_0().h_full())
+                        .when(!bottom_nav, |el| {
+                            el.w_full().h(ui_rem(tk::NAV_ITEM_H)).flex_shrink_0()
+                        })
+                        .focusable()
+                        .tab_stop(true)
+                        .border_1()
+                        .border_color(transparent_black())
+                        .focus_visible(|s| s.border_color(nav_active))
+                        .px(ui_rem(sidebar_inset))
+                        .rounded(ui_rem(nav_radius))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .when(!show_expanded_chrome, |el| el.justify_center().px(px(0.0)))
+                        .gap(ui_rem(sidebar_inset))
+                        .when(!active, |el| {
+                            el.hover(move |s| s.bg(hover_bg).text_color(theme.text_primary))
+                        })
+                        .when(bottom_nav || collapsed || tight_sidebar, |el| {
+                            let t = tip_label.clone();
+                            el.tooltip(move |_w, cx| {
+                                let text = t.clone();
+                                cx.new(|_| TooltipView::new(text, tooltip_colors)).into()
                             })
-                            .focusable()
-                            .tab_stop(true)
-                            .border_1()
-                            .border_color(transparent_black())
-                            .focus_visible(|s| s.border_color(nav_active))
-                            .px(ui_rem(sidebar_inset))
-                            .rounded(ui_rem(nav_radius))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .when(!show_expanded_chrome, |el| el.justify_center().px(px(0.0)))
-                            .gap(ui_rem(sidebar_inset))
-                            .when(!active, |el| {
-                                el.hover(move |s| s.bg(hover_bg).text_color(theme.text_primary))
-                            })
-                            .when(bottom_nav || collapsed || tight_sidebar, |el| {
-                                let t = tip_label.clone();
-                                el.tooltip(move |_w, cx| {
-                                    let text = t.clone();
-                                    cx.new(|_| TooltipView::new(text, tooltip_colors)).into()
-                                })
-                            })
-                            .on_click(move |_, _, cx| {
-                                s_c.update(cx, |s, cx| {
-                                    s.set_nav_page(item_page, cx);
-                                });
-                            })
-                            .child(svg_icon(
-                                icon_path,
-                                tk::SIDEBAR_NAV_ICON,
-                                if active { nav_active } else { nav_text },
-                            ))
-                            .when(show_expanded_chrome, |el| {
-                                el.child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .opacity(label_opacity)
-                                        .text_size(ui_rem(tk::TEXT_NAV))
-                                        .font_weight(if active {
-                                            FontWeight::SEMIBOLD
-                                        } else {
-                                            FontWeight::NORMAL
-                                        })
-                                        .text_color(if active { nav_active } else { nav_text })
-                                        .whitespace_nowrap()
-                                        .child(label),
-                                )
-                            })
-                    },
-                ))
+                        })
+                        .on_click(move |_, _, cx| {
+                            s_c.update(cx, |s, cx| {
+                                s.set_nav_page(item_page, cx);
+                            });
+                        })
+                        .child(svg_icon(
+                            icon_path,
+                            tk::SIDEBAR_NAV_ICON,
+                            if active { nav_active } else { nav_text },
+                        ))
+                        .when(show_expanded_chrome, |el| {
+                            el.child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .opacity(label_opacity)
+                                    .text_size(ui_rem(tk::TEXT_NAV))
+                                    .font_weight(if active {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(if active { nav_active } else { nav_text })
+                                    .whitespace_nowrap()
+                                    .child(label),
+                            )
+                        })
+                }))
         };
 
         div()
@@ -911,8 +927,7 @@ impl Render for ShellView {
                         this.store
                             .update(cx, |s, cx| s.set_sidebar_collapsed(true, cx));
                     } else {
-                        this.sidebar_drag_width =
-                            Some(x.clamp(collapse_threshold, sidebar_limit));
+                        this.sidebar_drag_width = Some(x.clamp(collapse_threshold, sidebar_limit));
                     }
                 } else if x > 128.0 {
                     this.store
@@ -956,21 +971,35 @@ impl Render for ShellView {
                 ))
             })
             // Keep the macOS titlebar clear when the sidebar moves below the page.
-            .when(bottom_nav && cfg!(target_os = "macos"), |root| root.child(
-                div().id("compact-titlebar").w_full().h(top_safe_pt).flex_shrink_0()
-                    .flex().items_center().pr(ui_rem(tk::GAP_COMPACT))
-                    .child(attach_titlebar_drag(
-                        div().id("compact-drag").flex_1().h_full(),
-                    ))
-                    .child(div().w(ui_rem(tk::SIDEBAR_MIN_EXPANDED_W)).child(status_anchor(true)))
-            ))
+            .when(bottom_nav && cfg!(target_os = "macos"), |root| {
+                root.child(
+                    div()
+                        .id("compact-titlebar")
+                        .w_full()
+                        .h(top_safe_pt)
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .pr(ui_rem(tk::GAP_COMPACT))
+                        .child(attach_titlebar_drag(
+                            div().id("compact-drag").flex_1().h_full(),
+                        ))
+                        .child(
+                            div()
+                                .w(ui_rem(tk::SIDEBAR_MIN_EXPANDED_W))
+                                .child(status_anchor(true)),
+                        ),
+                )
+            })
             // Main content
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .when(show_client_controls && !has_top_banners, |el| el.pt(px(32.0)))
+                    .when(show_client_controls && !has_top_banners, |el| {
+                        el.pt(px(32.0))
+                    })
                     .when(!bottom_nav, |el| el.h_full())
                     .when(bottom_nav, |el| el.w_full())
                     .bg(theme.canvas_bg())
@@ -982,12 +1011,23 @@ impl Render for ShellView {
                             .clone()
                             .map(|err| error_banner(&self.store, err, layout, &theme, i18n));
                         let collision_banner = collision_report.clone().map(|rep| {
-                            collision_banner(&self.store, rep, can_control_tun, layout, &theme, i18n)
+                            collision_banner(
+                                &self.store,
+                                rep,
+                                can_control_tun,
+                                layout,
+                                &theme,
+                                i18n,
+                            )
                         });
                         div()
                             .px(ui_rem(layout.pad))
-                            .when(show_client_controls && has_top_banners, |el| el.pt(px(36.0)))
-                            .when(!show_client_controls && has_top_banners, |el| el.pt(ui_rem(10.0)))
+                            .when(show_client_controls && has_top_banners, |el| {
+                                el.pt(px(36.0))
+                            })
+                            .when(!show_client_controls && has_top_banners, |el| {
+                                el.pt(ui_rem(10.0))
+                            })
                             .flex()
                             .flex_col()
                             .child(
@@ -1023,8 +1063,10 @@ impl Render for ShellView {
                         )
                     })
                     .child({
-                        if page == NavPage::Settings && self.store.read(cx).settings_scroll_to_about {
-                            self.store.update(cx, |s, _| s.settings_scroll_to_about = false);
+                        if page == NavPage::Settings && self.store.read(cx).settings_scroll_to_about
+                        {
+                            self.store
+                                .update(cx, |s, _| s.settings_scroll_to_about = false);
                             self.main_scroll.scroll_to_bottom();
                         }
                         div()
@@ -1072,24 +1114,33 @@ impl Render for ShellView {
                                 .flex()
                                 .items_center()
                                 .child(attach_titlebar_drag(
-                                    div()
-                                        .id("client-caption-drag")
-                                        .flex_1()
-                                        .h_full(),
+                                    div().id("client-caption-drag").flex_1().h_full(),
                                 ))
                                 .child(render_caption_buttons(window, &theme, i18n)),
                         )
                     }),
             )
-            .when(bottom_nav, |root| root.child(
-                div().w_full().flex_shrink_0()
-                    .p(ui_rem(tk::GAP_COMPACT))
-                    .bg(sidebar).border_t_1().border_color(theme.card_border())
-                    .child(navigation())
-            ))
+            .when(bottom_nav, |root| {
+                root.child(
+                    div()
+                        .w_full()
+                        .flex_shrink_0()
+                        .p(ui_rem(tk::GAP_COMPACT))
+                        .bg(sidebar)
+                        .border_t_1()
+                        .border_color(theme.card_border())
+                        .child(navigation()),
+                )
+            })
             // Floating auto-dismissing crash recovery toast
             .when_some(recovery_notice, |el, _| {
-                el.child(recovery_toast(&self.store, bottom_nav, reduce_motion, &theme, i18n))
+                el.child(recovery_toast(
+                    &self.store,
+                    bottom_nav,
+                    reduce_motion,
+                    &theme,
+                    i18n,
+                ))
             })
             // Global Command Palette Modal
             .when(palette_open, |el| {
@@ -1101,15 +1152,17 @@ impl Render for ShellView {
 impl ShellView {
     /// Keyboard shortcuts for navigation, routing mode and the sidebar toggle.
     fn bind_actions(root: Stateful<Div>, bottom_nav: bool, cx: &Context<Self>) -> Stateful<Div> {
-        root
-        .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
+        root.on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
             this.toggle_palette(window, cx);
         }))
-        .when(!bottom_nav, |el| el.on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
-            this.store.update(cx, |s, cx| s.toggle_sidebar(cx));
-        })))
+        .when(!bottom_nav, |el| {
+            el.on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+                this.store.update(cx, |s, cx| s.toggle_sidebar(cx));
+            }))
+        })
         .on_action(cx.listener(|this, _: &NavigateHome, _, cx| {
-            this.store.update(cx, |s, cx| s.set_nav_page(NavPage::Home, cx));
+            this.store
+                .update(cx, |s, cx| s.set_nav_page(NavPage::Home, cx));
         }))
         .on_action(cx.listener(|this, _: &NavigateProxies, _, cx| {
             this.store
@@ -1128,7 +1181,8 @@ impl ShellView {
                 .update(cx, |s, cx| s.set_nav_page(NavPage::Rules, cx));
         }))
         .on_action(cx.listener(|this, _: &NavigateLogs, _, cx| {
-            this.store.update(cx, |s, cx| s.set_nav_page(NavPage::Logs, cx));
+            this.store
+                .update(cx, |s, cx| s.set_nav_page(NavPage::Logs, cx));
         }))
         .on_action(cx.listener(|this, _: &NavigateSettings, _, cx| {
             this.store
@@ -1198,10 +1252,7 @@ impl ShellView {
                                     .flex()
                                     .flex_col()
                                     .child(attach_titlebar_drag(
-                                        div()
-                                            .id("sidebar-top-drag")
-                                            .w_full()
-                                            .h(top_safe_pt),
+                                        div().id("sidebar-top-drag").w_full().h(top_safe_pt),
                                     ))
                                     .child(
                                         div()
@@ -1243,147 +1294,151 @@ impl ShellView {
                                                                     .child("Rclash"),
                                                             ),
                                                     ))
-                                            .child(render_icon_button_sized(
-                                                "toggle-sidebar-btn",
-                                                "icons/panel-left-close.svg",
-                                                tk::SIDEBAR_TOGGLE_ICON,
-                                                tip,
-                                                false,
-                                                theme,
-                                                move |_, _, cx| {
-                                                    s_tog.update(cx, |s, cx| {
-                                                        s.toggle_sidebar(cx);
-                                                    });
-                                                },
-                                            ))
-                                    })
-                                    .when(!show_expanded_chrome, |el| {
-                                        let tip = toggle_tip.clone();
-                                        let hover_bg = theme.sidebar_hover_bg();
-                                        el.justify_center().child(
-                                            div()
-                                                .id("toggle-sidebar-btn")
-                                                .size(ui_rem(tk::NAV_ITEM_H))
-                                                .rounded(ui_rem(tk::RADIUS))
-                                                .relative()
-                                                .cursor_pointer()
-                                                .bg(if self.sidebar_logo_hovered {
-                                                    hover_bg
-                                                } else {
-                                                    transparent_black()
-                                                })
-                                                .on_hover(cx.listener(
-                                                    |this, hovered: &bool, _, cx| {
-                                                        this.sidebar_logo_hovered =
-                                                            *hovered;
-                                                        cx.notify();
-                                                    },
-                                                ))
-                                                .tooltip(move |_w, cx| {
-                                                    let t = tip.clone();
-                                                    cx.new(|_| {
-                                                        TooltipView::new(t, tooltip_colors)
-                                                    })
-                                                    .into()
-                                                })
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    cx.listener(|this, _, _, cx| {
-                                                        this.sidebar_logo_hovered = false;
-                                                        this.store.update(cx, |s, cx| {
-                                                            s.toggle_sidebar(cx);
-                                                        });
-                                                    }),
-                                                )
-                                                .child(
+                                                    .child(render_icon_button_sized(
+                                                        "toggle-sidebar-btn",
+                                                        "icons/panel-left-close.svg",
+                                                        tk::SIDEBAR_TOGGLE_ICON,
+                                                        tip,
+                                                        false,
+                                                        theme,
+                                                        move |_, _, cx| {
+                                                            s_tog.update(cx, |s, cx| {
+                                                                s.toggle_sidebar(cx);
+                                                            });
+                                                        },
+                                                    ))
+                                            })
+                                            .when(!show_expanded_chrome, |el| {
+                                                let tip = toggle_tip.clone();
+                                                let hover_bg = theme.sidebar_hover_bg();
+                                                el.justify_center().child(
                                                     div()
-                                                        .absolute()
-                                                        .inset_0()
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .opacity(1.0 - logo_hover_t)
-                                                        .child(render_brand_symbol(
-                                                            tk::SIDEBAR_BRAND_ICON,
-                                                            theme,
-                                                        )),
+                                                        .id("toggle-sidebar-btn")
+                                                        .size(ui_rem(tk::NAV_ITEM_H))
+                                                        .rounded(ui_rem(tk::RADIUS))
+                                                        .relative()
+                                                        .cursor_pointer()
+                                                        .bg(if self.sidebar_logo_hovered {
+                                                            hover_bg
+                                                        } else {
+                                                            transparent_black()
+                                                        })
+                                                        .on_hover(cx.listener(
+                                                            |this, hovered: &bool, _, cx| {
+                                                                this.sidebar_logo_hovered =
+                                                                    *hovered;
+                                                                cx.notify();
+                                                            },
+                                                        ))
+                                                        .tooltip(move |_w, cx| {
+                                                            let t = tip.clone();
+                                                            cx.new(|_| {
+                                                                TooltipView::new(t, tooltip_colors)
+                                                            })
+                                                            .into()
+                                                        })
+                                                        .on_mouse_down(
+                                                            MouseButton::Left,
+                                                            cx.listener(|this, _, _, cx| {
+                                                                this.sidebar_logo_hovered = false;
+                                                                this.store.update(cx, |s, cx| {
+                                                                    s.toggle_sidebar(cx);
+                                                                });
+                                                            }),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .absolute()
+                                                                .inset_0()
+                                                                .flex()
+                                                                .items_center()
+                                                                .justify_center()
+                                                                .opacity(1.0 - logo_hover_t)
+                                                                .child(render_brand_symbol(
+                                                                    tk::SIDEBAR_BRAND_ICON,
+                                                                    theme,
+                                                                )),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .absolute()
+                                                                .inset_0()
+                                                                .flex()
+                                                                .items_center()
+                                                                .justify_center()
+                                                                .opacity(logo_hover_t)
+                                                                .child(svg_icon(
+                                                                    "icons/panel-left-open.svg",
+                                                                    tk::SIDEBAR_TOGGLE_ICON,
+                                                                    theme.text_primary,
+                                                                )),
+                                                        ),
                                                 )
-                                                .child(
-                                                    div()
-                                                        .absolute()
-                                                        .inset_0()
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .opacity(logo_hover_t)
-                                                        .child(svg_icon(
-                                                            "icons/panel-left-open.svg",
-                                                            tk::SIDEBAR_TOGGLE_ICON,
-                                                            theme.text_primary,
-                                                        )),
-                                                    ),
-                                            )
-                                        })
+                                            }),
                                     ),
                             )
-                    .child(div().px(ui_rem(tk::GAP_COMPACT)).flex().justify_center().child(navigation))
-            )
-            .child(
-                div().p(ui_rem(tk::GAP_COMPACT))
-                    .border_t_1().border_color(theme.card_border())
-                    .child(status)
-            ),
+                            .child(
+                                div()
+                                    .px(ui_rem(tk::GAP_COMPACT))
+                                    .flex()
+                                    .justify_center()
+                                    .child(navigation),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .p(ui_rem(tk::GAP_COMPACT))
+                            .border_t_1()
+                            .border_color(theme.card_border())
+                            .child(status),
+                    ),
             )
             // Right-edge resize handle
-            .child(
-                with_tooltip(
-                    div()
-                        .id("sidebar-resize-handle")
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right(px(-4.0))
-                        .w(px(8.0))
-                        .cursor(CursorStyle::ResizeLeftRight)
-                        .flex()
-                        .justify_center()
-                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                            this.sidebar_handle_hovered = *hovered;
-                            cx.notify();
-                        }))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                if ev.click_count >= 2 {
-                                    this.sidebar_resizing = false;
-                                    this.sidebar_drag_width = None;
-                                    this.store.update(cx, |s, cx| {
-                                        s.set_sidebar_width(tk::SIDEBAR_W, cx);
-                                        s.set_sidebar_collapsed(false, cx);
-                                    });
-                                    cx.notify();
-                                } else {
-                                    this.sidebar_resizing = true;
-                                    this.sidebar_drag_width = Some(sidebar_w);
-                                    cx.notify();
-                                }
-                            }),
-                        )
-                        .child(
-                            div().w(px(2.0)).h_full().bg(if self.sidebar_resizing {
-                                theme.accent.opacity(0.8)
-                            } else if self.sidebar_handle_hovered {
-                                theme.accent.opacity(0.42)
+            .child(with_tooltip(
+                div()
+                    .id("sidebar-resize-handle")
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(px(-4.0))
+                    .w(px(8.0))
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .flex()
+                    .justify_center()
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        this.sidebar_handle_hovered = *hovered;
+                        cx.notify();
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            if ev.click_count >= 2 {
+                                this.sidebar_resizing = false;
+                                this.sidebar_drag_width = None;
+                                this.store.update(cx, |s, cx| {
+                                    s.set_sidebar_width(tk::SIDEBAR_W, cx);
+                                    s.set_sidebar_collapsed(false, cx);
+                                });
+                                cx.notify();
                             } else {
-                                transparent_black()
-                            }),
-                        ),
-                    resize_tip,
-                    None,
-                    tooltip_colors,
-                ),
-            )
+                                this.sidebar_resizing = true;
+                                this.sidebar_drag_width = Some(sidebar_w);
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .child(div().w(px(2.0)).h_full().bg(if self.sidebar_resizing {
+                        theme.accent.opacity(0.8)
+                    } else if self.sidebar_handle_hovered {
+                        theme.accent.opacity(0.42)
+                    } else {
+                        transparent_black()
+                    })),
+                resize_tip,
+                None,
+                tooltip_colors,
+            ))
     }
 }
 
@@ -1406,7 +1461,8 @@ fn error_banner(
     i18n: &'static I18nStrings,
 ) -> AnyElement {
     let s_err_dismiss = store.clone();
-    layout.card(theme)
+    layout
+        .card(theme)
         .id("global-error-banner")
         .w_full()
         .border_color(theme.health_error.opacity(0.35))
@@ -1490,7 +1546,8 @@ fn collision_banner(
     let s_retry_tun = store.clone();
     let s_ext = store.clone();
     let s_dismiss = store.clone();
-    layout.card(theme)
+    layout
+        .card(theme)
         .w_full()
         .flex()
         .flex_wrap()
@@ -1527,16 +1584,11 @@ fn collision_banner(
                 .when(has_port_in_use, |btns| {
                     btns.child(render_primary_button(
                         "collision-switch-port",
-                        format!(
-                            "{} ({suggested})",
-                            i18n.home_collision_switch_port
-                        ),
+                        format!("{} ({suggested})", i18n.home_collision_switch_port),
                         theme,
                         move |_, _, cx| {
                             s_switch.update(cx, |s, cx| {
-                                s.resolve_collision_switch_port(
-                                    suggested, cx,
-                                );
+                                s.resolve_collision_switch_port(suggested, cx);
                             });
                         },
                     ))
@@ -1593,7 +1645,11 @@ fn recovery_toast(
     let s_toast_dismiss = store.clone();
     div()
         .absolute()
-        .bottom(ui_rem(if bottom_nav { tk::HEADER_H + 3.0 * tk::GAP_COMPACT } else { 18.0 }))
+        .bottom(ui_rem(if bottom_nav {
+            tk::HEADER_H + 3.0 * tk::GAP_COMPACT
+        } else {
+            18.0
+        }))
         .right(ui_rem(20.0))
         .max_w(ui_rem(380.0))
         .child(motion::animated(
@@ -1741,14 +1797,24 @@ fn render_caption_buttons(
             if use_native_hit_test {
                 el.child(min_btn)
             } else {
-                el.child(with_tooltip(min_btn, i18n.menu_window_minimize, None, tooltip_colors))
+                el.child(with_tooltip(
+                    min_btn,
+                    i18n.menu_window_minimize,
+                    None,
+                    tooltip_colors,
+                ))
             }
         })
         .when(use_native_hit_test || controls.maximize, |el| {
             if use_native_hit_test {
                 el.child(max_btn)
             } else {
-                el.child(with_tooltip(max_btn, i18n.menu_window_zoom, None, tooltip_colors))
+                el.child(with_tooltip(
+                    max_btn,
+                    i18n.menu_window_zoom,
+                    None,
+                    tooltip_colors,
+                ))
             }
         })
         .child(if use_native_hit_test {

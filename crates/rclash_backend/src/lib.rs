@@ -17,6 +17,8 @@ pub mod transport;
 pub mod tun_service;
 
 pub use client::MihomoClient;
+#[cfg(unix)]
+pub use core_supervisor::verge_controller_socket_candidates;
 pub use core_supervisor::{
     current_target_os_arch, detect_active_tun_collision, detect_active_verge_controller,
     detect_collisions, install_core_binary, install_core_binary_for_engine,
@@ -28,8 +30,6 @@ pub use core_supervisor::{
     CoreBinarySource, CoreReleaseAsset, CoreReleaseManager, CoreSupervisor, ManagedCoreBackend,
     ManagedCoreConfig, ManagedRuntimeHandle, ResolvedCoreBinary,
 };
-#[cfg(unix)]
-pub use core_supervisor::verge_controller_socket_candidates;
 pub use diff::{
     compute_yaml_diff, compute_yaml_diff_async, DiffPreview, MAX_PREVIEW_HUNKS,
     MAX_SYNC_DIFF_BYTES, MAX_SYNC_DIFF_LINES,
@@ -65,9 +65,9 @@ pub use transport::MihomoTransport;
 pub use tun_service::{
     applescript_escape, is_path_on_nosuid_mount, linux_setcap_command, service_install_command,
     service_install_command_for_engine, service_sync_core_command, service_sync_mihomo_command,
-    service_uninstall_command, sh_single_quote, trusted_service_bin_dir,
-    trusted_service_core_path, trusted_service_mihomo_path, DualTrackTunManager,
-    ServiceIpcClient, ServiceStartedSession, TunTrackStatus, LINUX_MIHOMO_CAPS,
+    service_uninstall_command, sh_single_quote, trusted_service_bin_dir, trusted_service_core_path,
+    trusted_service_mihomo_path, DualTrackTunManager, ServiceIpcClient, ServiceStartedSession,
+    TunTrackStatus, LINUX_MIHOMO_CAPS,
 };
 
 #[cfg(windows)]

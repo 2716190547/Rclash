@@ -66,7 +66,9 @@ fn binary_policy_rejects_untrusted_symlink_writable_traversal_and_bad_sha256() {
     assert_eq!(verified.sha256, valid_sha);
 
     // SHA-256 mismatch rejected
-    assert!(policy.verify_core_binary(&valid_bin, Some("deadbeef")).is_err());
+    assert!(policy
+        .verify_core_binary(&valid_bin, Some("deadbeef"))
+        .is_err());
 
     // Untrusted directory rejected
     let bad_dir_bin = untrusted.join("mihomo");
@@ -74,7 +76,9 @@ fn binary_policy_rejects_untrusted_symlink_writable_traversal_and_bad_sha256() {
     assert!(policy.verify_core_binary(&bad_dir_bin, None).is_err());
 
     // Relative / '..' traversal rejected
-    assert!(policy.verify_core_binary(Path::new("relative/mihomo"), None).is_err());
+    assert!(policy
+        .verify_core_binary(Path::new("relative/mihomo"), None)
+        .is_err());
     let trav = trusted.join("..").join("user_bin").join("mihomo");
     assert!(policy.verify_core_binary(&trav, None).is_err());
 
@@ -350,7 +354,8 @@ fn service_descriptors_and_windows_hkey_users_sid_validation() {
         Path::new("/usr/local/bin/rclash_service"),
         Path::new("/var/run/rclash-service.sock"),
     );
-    assert!(unit.contains("ExecStart=/usr/local/bin/rclash_service --socket /var/run/rclash-service.sock"));
+    assert!(unit
+        .contains("ExecStart=/usr/local/bin/rclash_service --socket /var/run/rclash-service.sock"));
 
     let sc = windows_sc_create_args(Path::new(r"C:\ProgramData\Rclash\rclash_service.exe"));
     assert_eq!(sc[0], "create");
@@ -466,7 +471,9 @@ async fn start_core_negotiates_controller_secret_and_reload_sends_put_configs() 
             let n = sock.read(&mut buf).await.unwrap_or(0);
             *seen_clone.lock().unwrap() = String::from_utf8_lossy(&buf[..n]).to_string();
             let _ = sock
-                .write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .write_all(
+                    b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
                 .await;
         }
     });
@@ -507,7 +514,10 @@ async fn start_core_negotiates_controller_secret_and_reload_sends_put_configs() 
         },
     )
     .await;
-    assert!(matches!(reloaded, ServiceResponse::Reloaded), "got {reloaded:?}");
+    assert!(
+        matches!(reloaded, ServiceResponse::Reloaded),
+        "got {reloaded:?}"
+    );
     ctrl_task.await.unwrap();
     let captured = seen_req.lock().unwrap().clone();
     assert!(captured.starts_with("PUT /configs?force=true HTTP/1.1"));
@@ -620,7 +630,10 @@ async fn stale_connection_stop_core_does_not_kill_newer_session() {
     let real_stop = roundtrip(&mut new_client, &ServiceRequest::StopCore).await;
     assert!(matches!(real_stop, ServiceResponse::Stopped));
     let st_after = roundtrip(&mut new_client, &ServiceRequest::Status).await;
-    assert!(matches!(st_after, ServiceResponse::Status { running: false, .. }));
+    assert!(matches!(
+        st_after,
+        ServiceResponse::Status { running: false, .. }
+    ));
 
     drop(old_client);
     drop(new_client);

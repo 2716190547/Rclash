@@ -204,7 +204,8 @@ pub fn render_logs(
                         count,
                         move |range: Range<usize>, _window, cx| {
                             let entries = log_store.read(cx).visible_logs();
-                            range.take_while(|&ix| ix < entries.len())
+                            range
+                                .take_while(|&ix| ix < entries.len())
                                 .map(|ix| {
                                     let entry = &entries[ix];
                                     let (l_bg, l_fg) = match entry.level {

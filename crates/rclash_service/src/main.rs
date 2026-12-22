@@ -118,7 +118,11 @@ fn main() {
                 .or_else(|| std::env::current_exe().ok())
                 .ok_or_else(|| "Unable to locate rclash_service.exe".to_string());
             svc_src.and_then(|src| {
-                rclash_service::install_windows_service(&src, core_src.as_deref(), core_dst.as_deref())
+                rclash_service::install_windows_service(
+                    &src,
+                    core_src.as_deref(),
+                    core_dst.as_deref(),
+                )
             })
         } else if uninstall_service {
             rclash_service::uninstall_windows_service()
@@ -198,8 +202,7 @@ mod windows_scm {
     use std::sync::{Arc, OnceLock};
     use tokio::sync::watch;
     use windows_sys::Win32::Foundation::{
-        GetLastError, ERROR_CALL_NOT_IMPLEMENTED, ERROR_FAILED_SERVICE_CONTROLLER_CONNECT,
-        NO_ERROR,
+        GetLastError, ERROR_CALL_NOT_IMPLEMENTED, ERROR_FAILED_SERVICE_CONTROLLER_CONNECT, NO_ERROR,
     };
     use windows_sys::Win32::System::Services::{
         RegisterServiceCtrlHandlerExW, SetServiceStatus, StartServiceCtrlDispatcherW,
@@ -263,10 +266,7 @@ mod windows_scm {
         }
     }
 
-    unsafe extern "system" fn service_main(
-        _argc: u32,
-        _argv: *mut windows_sys::core::PWSTR,
-    ) {
+    unsafe extern "system" fn service_main(_argc: u32, _argv: *mut windows_sys::core::PWSTR) {
         let Some(cfg) = CONFIG.get() else {
             return;
         };
@@ -281,11 +281,7 @@ mod windows_scm {
         });
         let ctx_ptr = Box::into_raw(ctx);
         let status_handle = unsafe {
-            RegisterServiceCtrlHandlerExW(
-                svc_name.as_ptr(),
-                Some(ctrl_handler),
-                ctx_ptr.cast(),
-            )
+            RegisterServiceCtrlHandlerExW(svc_name.as_ptr(), Some(ctrl_handler), ctx_ptr.cast())
         };
         if status_handle.is_null() {
             unsafe {

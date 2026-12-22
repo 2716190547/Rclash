@@ -37,7 +37,11 @@ impl RgbColor {
         static LINEAR: LazyLock<[f64; 256]> = LazyLock::new(|| {
             std::array::from_fn(|channel| {
                 let c = channel as f64 / 255.0;
-                if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
             })
         });
         let linear = &*LINEAR;
@@ -156,7 +160,11 @@ impl PaletteSpec {
         let route_proxy = readable(self.accent, &backgrounds, 4.5);
         let chart_download = self.accent;
         let upload_base = if self.id == "claude" {
-            if self.is_dark { 0x6DA69C } else { 0x4A7C74 }
+            if self.is_dark {
+                0x6DA69C
+            } else {
+                0x4A7C74
+            }
         } else if self.is_dark {
             0xD99366
         } else {
@@ -532,7 +540,11 @@ mod tests {
     fn luminance_matches_the_srgb_curve_for_every_channel_value() {
         for value in 0..=u8::MAX {
             let c = f64::from(value) / 255.0;
-            let expected = if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+            let expected = if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            };
             let gray = RgbColor::new(value, value, value);
             assert!((gray.relative_luminance() - expected).abs() < 1e-12);
         }

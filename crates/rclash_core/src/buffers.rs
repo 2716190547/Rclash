@@ -140,7 +140,11 @@ impl LogBuffer {
     }
 
     pub fn filtered(&self, level: LogLevel, query: &str) -> VecDeque<Arc<LogEntry>> {
-        self.items.iter().filter(|e| matches_log(e, level, query)).cloned().collect()
+        self.items
+            .iter()
+            .filter(|e| matches_log(e, level, query))
+            .cloned()
+            .collect()
     }
 }
 
@@ -262,9 +266,16 @@ mod tests {
     fn incremental_log_view_matches_full_filter_across_evictions() {
         let mut logs = LogBuffer::new(3);
         let mut view = Arc::new(VecDeque::new());
-        for (i, payload) in ["hello", "SKIP", "Hello", "HELLO", "skip", "skip", "skip"].iter().enumerate() {
+        for (i, payload) in ["hello", "SKIP", "Hello", "HELLO", "skip", "skip", "skip"]
+            .iter()
+            .enumerate()
+        {
             let entry = LogEntry {
-                level: if i == 2 { LogLevel::Debug } else { LogLevel::Info },
+                level: if i == 2 {
+                    LogLevel::Debug
+                } else {
+                    LogLevel::Info
+                },
                 payload: payload.to_string(),
                 timestamp_secs: i as u64,
             };

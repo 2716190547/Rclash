@@ -16,8 +16,9 @@ fn test_paths(root: &std::path::Path) -> AppPaths {
 }
 
 fn runner_engine() -> SubprocessScriptEngine {
-    let bin = discover_runner_binary()
-        .expect("rclash_script_runner binary must be built (`cargo build -p rclash_script_runner`)");
+    let bin = discover_runner_binary().expect(
+        "rclash_script_runner binary must be built (`cargo build -p rclash_script_runner`)",
+    );
     SubprocessScriptEngine::new(bin)
 }
 
@@ -74,15 +75,21 @@ delete-rules:
         .unwrap();
 
     // 420+ line Clash Verge Script.js fixture
-    let script_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/verge_style_script.js");
+    let script_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/verge_style_script.js");
     let script_src = fs::read_to_string(&script_path).unwrap();
     assert!(
         script_src.lines().count() >= 420,
         "verge_style_script.js must be >= 420 lines"
     );
     store
-        .add_profile_override(&mut index, &profile.id, "Verge Script", OverrideKind::JsScript, &script_src)
+        .add_profile_override(
+            &mut index,
+            &profile.id,
+            "Verge Script",
+            OverrideKind::JsScript,
+            &script_src,
+        )
         .unwrap();
     let prof_updated = index.profiles[0].clone();
 
@@ -180,7 +187,10 @@ function main(config) {
             "bomb",
         )
         .await;
-    assert!(bomb_res.is_err(), "memory bomb must be aborted by 256 MiB cap");
+    assert!(
+        bomb_res.is_err(),
+        "memory bomb must be aborted by 256 MiB cap"
+    );
 }
 
 #[tokio::test]

@@ -1,11 +1,11 @@
 mod managed_core;
 mod updates;
 pub(crate) use updates::AppUpdate;
-mod proxies;
-mod subscriptions;
-mod profiles;
 mod logs;
+mod profiles;
+mod proxies;
 mod rules;
+mod subscriptions;
 pub use rules::RuleSnapshot;
 mod connections;
 mod telemetry;
@@ -17,9 +17,8 @@ use rclash_backend::{
     detect_active_verge_controller, detect_collisions, detect_proxy_env_conflicts,
     discover_local_endpoints, fetch_url, filter_rules_indices, format_proxy_env_conflict_summary,
     managed_controller_endpoint, probe_url_via_proxy, resolve_core_binary_for_engine,
-    service_install_command_for_engine, service_uninstall_command,
-    sha256_file, shell_proxy_export_snippet,
-    ClashVergeImporter, CollisionKind, CollisionReport,
+    service_install_command_for_engine, service_uninstall_command, sha256_file,
+    shell_proxy_export_snippet, ClashVergeImporter, CollisionKind, CollisionReport,
     ConcordCliValidator, ConnectionsTracker, CoreReleaseManager, CoreSupervisor,
     CrashSafeSystemProxy, DiffPreview, DualTrackTunManager, ExternalCoreBackend, GeoDbFileStatus,
     GeoDbManager, ImportReport, ManagedCoreBackend, ManagedCoreConfig, MihomoCliValidator,
@@ -37,10 +36,10 @@ use rclash_core::config::{
 use rclash_core::formatting::format_speed_fixed;
 use rclash_core::i18n::I18nStrings;
 use rclash_core::models::{
-    ConnectionRow, ConnectionSnapshot, ConnectionSortColumn, ConnectionStatusFilter,
-    CoreConfig, CoreConfigPatch, CoreEndpoint, CoreVersion, DiscoveredEndpoint,
-    EndpointDiscoveryState, EndpointHealth, EndpointTransport, LogEntry, LogLevel, MemorySample,
-    OverrideKind, ProfileKind, ProxiesSnapshot, ProxyGroup, ProxyProvider, RoutingMode, RuleEntry, RuleProvider,
+    ConnectionRow, ConnectionSnapshot, ConnectionSortColumn, ConnectionStatusFilter, CoreConfig,
+    CoreConfigPatch, CoreEndpoint, CoreVersion, DiscoveredEndpoint, EndpointDiscoveryState,
+    EndpointHealth, EndpointTransport, LogEntry, LogLevel, MemorySample, OverrideKind, ProfileKind,
+    ProxiesSnapshot, ProxyGroup, ProxyProvider, RoutingMode, RuleEntry, RuleProvider,
     SortDirection, TrafficSample,
 };
 use rclash_core::traits::CoreBackend;
@@ -429,7 +428,10 @@ impl AppStore {
             import_sources: [
                 ("Clash Verge", ClashVergeImporter::detect_source_dir()),
                 ("FlClash", rclash_backend::importer::detect_flclash_dir()),
-            ].into_iter().filter_map(|(name, dir)| dir.map(|path| (name, path))).collect(),
+            ]
+            .into_iter()
+            .filter_map(|(name, dir)| dir.map(|path| (name, path)))
+            .collect(),
             importing_profiles: false,
             last_import_report: None,
             sysproxy_enabled: false,
@@ -534,7 +536,13 @@ impl AppStore {
             .iter()
             .filter(|g| !g.hidden && g.is_selector() && g.name != "GLOBAL")
             .take(8)
-            .map(|g| (g.name.clone(), g.now.clone(), g.all.iter().take(40).cloned().collect()))
+            .map(|g| {
+                (
+                    g.name.clone(),
+                    g.now.clone(),
+                    g.all.iter().take(40).cloned().collect(),
+                )
+            })
             .collect();
         let connected = matches!(self.health, EndpointHealth::Connected);
         let active_outbound = if connected {
@@ -722,7 +730,8 @@ impl AppStore {
     }
 
     pub fn sidebar_collapsed(&self) -> bool {
-        self.compact_sidebar_collapsed.unwrap_or(self.preferences.sidebar_collapsed)
+        self.compact_sidebar_collapsed
+            .unwrap_or(self.preferences.sidebar_collapsed)
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -930,16 +939,19 @@ impl AppStore {
             || self.managed_stopping
         {
             self.last_error = Some(if self.managed_stopping {
-                "Wait for the managed core to finish stopping before connecting another endpoint.".into()
+                "Wait for the managed core to finish stopping before connecting another endpoint."
+                    .into()
             } else {
-                "Wait for the managed core start to finish before connecting another endpoint.".into()
+                "Wait for the managed core start to finish before connecting another endpoint."
+                    .into()
             });
             cx.notify();
             return;
         }
         match ExternalCoreBackend::new(endpoint.clone()) {
             Ok(backend) => {
-                self.collision_recheck_generation = self.collision_recheck_generation.wrapping_add(1);
+                self.collision_recheck_generation =
+                    self.collision_recheck_generation.wrapping_add(1);
                 self.collision_recheck_running = false;
                 self.collision_report = None;
                 if self.managed_core_status.as_deref() == Some("Starting...")
@@ -1038,21 +1050,19 @@ impl AppStore {
             })
             .detach();
         } else {
-            cx.spawn(async move |this, cx| {
-                match fut_spawn().await {
-                    Ok(()) => {
-                        if mode_changed {
-                            let _ = this.update(cx, |store, cx| {
-                                store.schedule_exit_ip_refresh_after_route_change(cx);
-                            });
-                        }
-                    }
-                    Err(err) => {
+            cx.spawn(async move |this, cx| match fut_spawn().await {
+                Ok(()) => {
+                    if mode_changed {
                         let _ = this.update(cx, |store, cx| {
-                            store.last_error = Some(err.to_string());
-                            cx.notify();
+                            store.schedule_exit_ip_refresh_after_route_change(cx);
                         });
                     }
+                }
+                Err(err) => {
+                    let _ = this.update(cx, |store, cx| {
+                        store.last_error = Some(err.to_string());
+                        cx.notify();
+                    });
                 }
             })
             .detach();
@@ -1239,7 +1249,9 @@ impl AppStore {
         self.lan_ip_copied = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(1500)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
             let _ = this.update(cx, |store, cx| {
                 store.lan_ip_copied = false;
                 cx.notify();
@@ -1271,7 +1283,9 @@ impl AppStore {
         cx.notify();
 
         let task = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(180)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(180))
+                .await;
             let _ = this.update(cx, |store, cx| {
                 if store.telemetry_epoch != epoch || store.exit_ip_generation != gen {
                     return;
@@ -1382,7 +1396,9 @@ impl AppStore {
         cx.notify();
 
         let local_proxy = self.local_proxy_addr();
-        let target_node = self.active_outbound().map_or("DIRECT", |resolved| resolved.leaf());
+        let target_node = self
+            .active_outbound()
+            .map_or("DIRECT", |resolved| resolved.leaf());
         let timeout_ms = self.preferences.delay_test_timeout_ms.clamp(1000, 8000);
         let epoch = self.telemetry_epoch;
 
@@ -1490,14 +1506,15 @@ impl AppStore {
                             store.preferences.sysproxy_enabled = enabled;
                             store.last_error = None;
                             let write = store.preference_write();
-                            cx.background_executor().spawn(async move { write() }).detach();
+                            cx.background_executor()
+                                .spawn(async move { write() })
+                                .detach();
                             store.notify_tray(cx);
                         }
                         if enabled {
                             if OsSystemProxyDriver.needs_shell_export_fallback() {
-                                store.sysproxy_shell_export_hint = Some(shell_proxy_export_snippet(
-                                    "127.0.0.1", port, &bypass,
-                                ));
+                                store.sysproxy_shell_export_hint =
+                                    Some(shell_proxy_export_snippet("127.0.0.1", port, &bypass));
                             }
                             let action = if changed { "enabled" } else { "synced" };
                             store.push_app_log(
@@ -1553,7 +1570,11 @@ impl AppStore {
         if self.managed_core_status.as_deref() == Some("Starting...") || self.managed_stopping {
             return;
         }
-        if !self.capabilities.can_control_tun || self.tun_busy || self.sysproxy_busy || self.service_busy {
+        if !self.capabilities.can_control_tun
+            || self.tun_busy
+            || self.sysproxy_busy
+            || self.service_busy
+        {
             return;
         }
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
@@ -1615,11 +1636,14 @@ impl AppStore {
         let prep_paths = paths.clone();
         let preparation = bridge.spawn_blocking(move || {
             let bin = resolve_core_binary_for_engine(
-                &prep_paths, engine, channel, custom_path.as_deref(),
+                &prep_paths,
+                engine,
+                channel,
+                custom_path.as_deref(),
             )
             .ok_or_else(|| format!("No {} binary found for TUN mode.", engine.display_name()))?;
-            let endpoint = managed_controller_endpoint(&prep_paths, engine)
-                .map_err(|err| err.to_string())?;
+            let endpoint =
+                managed_controller_endpoint(&prep_paths, engine).map_err(|err| err.to_string())?;
             let backup = if next {
                 CrashSafeSystemProxy::new(prep_paths, Arc::new(OsSystemProxyDriver))
                     .current_backup_json()
@@ -1871,9 +1895,10 @@ impl AppStore {
         });
 
         cx.spawn(async move |this, cx| {
-            let outcome = rx.recv().await.unwrap_or_else(|err| {
-                TunTransitionOutcome::PreparationFailed(err.to_string())
-            });
+            let outcome = rx
+                .recv()
+                .await
+                .unwrap_or_else(|err| TunTransitionOutcome::PreparationFailed(err.to_string()));
             let _ = this.update(cx, |store, cx| {
                 store.tun_busy = false;
                 if matches!(
@@ -1946,7 +1971,8 @@ impl AppStore {
                         store.last_error = Some(message);
                     }
                     TunTransitionOutcome::RolledBack { managed, error } => {
-                        store.tun_enabled = managed.as_ref().is_some_and(|m| m.is_service_elevated());
+                        store.tun_enabled =
+                            managed.as_ref().is_some_and(|m| m.is_service_elevated());
                         store.preferences.tun_enabled = store.tun_enabled;
                         store.last_error = Some(error);
                         if let Some(m) = managed {
@@ -1996,7 +2022,9 @@ impl AppStore {
         cx.notify();
 
         let task = bridge.spawn(async move {
-            let res = mgr.update_all_default(proxy_addr.as_deref(), proxy_mode).await;
+            let res = mgr
+                .update_all_default(proxy_addr.as_deref(), proxy_mode)
+                .await;
             (res, mgr.statuses())
         });
 
@@ -2081,11 +2109,8 @@ impl AppStore {
         }
         let core_bin = self.resolved_core_binary().map(|r| r.path);
         let engine = self.preferences.core_engine;
-        let cmd_args = service_install_command_for_engine(
-            &service_bin,
-            engine,
-            core_bin.as_deref(),
-        );
+        let cmd_args =
+            service_install_command_for_engine(&service_bin, engine, core_bin.as_deref());
         let sock_override = self.tun_service_socket_override.clone();
 
         self.service_busy = true;
@@ -2209,7 +2234,8 @@ impl AppStore {
 
     pub fn copy_shell_proxy_export(&self, cx: &mut App) {
         let port = self.proxy_port();
-        let snippet = shell_proxy_export_snippet("127.0.0.1", port, &self.preferences.sysproxy_bypass);
+        let snippet =
+            shell_proxy_export_snippet("127.0.0.1", port, &self.preferences.sysproxy_bypass);
         cx.write_to_clipboard(ClipboardItem::new_string(snippet));
     }
 }
@@ -2316,7 +2342,8 @@ pub fn open_or_focus_main_window(cx: &mut App) {
     };
 
     let opening = cx.open_window(window_options, move |window, cx| {
-        let view = cx.new(|cx| crate::views::shell::ShellView::new(store_entity.clone(), window, cx));
+        let view =
+            cx.new(|cx| crate::views::shell::ShellView::new(store_entity.clone(), window, cx));
         let focus = view.read(cx).focus_handle.clone();
         window.focus(&focus, cx);
 
@@ -2493,16 +2520,17 @@ async fn resolve_trusted_core(
         }
     }
     if !allow_prompt {
-        return Err(CoreError::Privilege("Trusted core changed during update".into()));
+        return Err(CoreError::Privilege(
+            "Trusted core changed during update".into(),
+        ));
     }
     let alternate = running == Some(trusted_core_slot(engine, false).as_path());
     let trusted = trusted_core_slot(engine, alternate);
     let command = service_sync_core_slot_command(engine, binary, alternate);
-    let sync_res = tokio::task::spawn_blocking(move || {
-        crate::platform::run_elevated_command(&command)
-    })
-    .await
-    .map_err(|err| CoreError::Privilege(err.to_string()))?;
+    let sync_res =
+        tokio::task::spawn_blocking(move || crate::platform::run_elevated_command(&command))
+            .await
+            .map_err(|err| CoreError::Privilege(err.to_string()))?;
     if sync_res.is_err() || !sha256_file(&trusted).is_ok_and(|sha| sha == expected) {
         return Err(CoreError::Privilege(format!(
             "Administrator authorization cancelled or failed while syncing {} to trusted service directory.",
@@ -2704,7 +2732,13 @@ mod tests {
         for path in [&old_path, &new_path] {
             fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let free_port = || TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let free_port = || {
+            TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port()
+        };
         let old_port = free_port();
         let preferences = Preferences {
             core_engine: CoreEngine::Mihomo,
@@ -2720,7 +2754,9 @@ mod tests {
         let wait_for_start = |cx: &mut gpui::TestAppContext| {
             for _ in 0..600 {
                 cx.run_until_parked();
-                if cx.update(|cx| store.read(cx).managed_core_status.as_deref() != Some("Starting...")) {
+                if cx.update(|cx| {
+                    store.read(cx).managed_core_status.as_deref() != Some("Starting...")
+                }) {
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(25));
@@ -2742,8 +2778,15 @@ mod tests {
         wait_for_start(cx);
         cx.update(|cx| {
             store.update(cx, |store, cx| {
-                assert!(store.last_error.as_deref().unwrap().contains("fixture launch failure"));
-                assert!(!Arc::ptr_eq(store.managed_backend.as_ref().unwrap(), &previous));
+                assert!(store
+                    .last_error
+                    .as_deref()
+                    .unwrap()
+                    .contains("fixture launch failure"));
+                assert!(!Arc::ptr_eq(
+                    store.managed_backend.as_ref().unwrap(),
+                    &previous
+                ));
                 assert_eq!(store.preferences.custom_core_path.as_ref(), Some(&old_path));
                 assert_eq!(store.preferences.managed_mixed_port, old_port);
                 assert_eq!(store.proxy_port(), old_port);
@@ -2820,7 +2863,10 @@ mod tests {
         cx.run_until_parked();
         cx.update(|cx| {
             let store = store.read(cx);
-            assert_eq!(store.active_endpoint.as_ref().map(|ep| ep.id.as_str()), Some("external"));
+            assert_eq!(
+                store.active_endpoint.as_ref().map(|ep| ep.id.as_str()),
+                Some("external")
+            );
             assert!(store.collision_report.is_none());
             assert!(store.managed_backend.is_none());
         });

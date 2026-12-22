@@ -59,8 +59,7 @@ struct ThreadState {
 
 impl ThreadState {
     fn apply_icon(&self) {
-        let (rgba, w, h) =
-            tray_icon_rgba_for_mode_and_theme(self.current_mode, self.current_theme);
+        let (rgba, w, h) = tray_icon_rgba_for_mode_and_theme(self.current_mode, self.current_theme);
         if let Ok(icon) = Icon::from_rgba(rgba, w, h) {
             let _ = self.tray.set_icon(Some(icon));
         }
@@ -292,7 +291,9 @@ impl WindowsTray {
                     ) {
                         let now = Instant::now();
                         let allow = if let Ok(mut guard) = last_left_click.lock() {
-                            if guard.is_some_and(|prev| now.duration_since(prev) < Duration::from_millis(150)) {
+                            if guard.is_some_and(|prev| {
+                                now.duration_since(prev) < Duration::from_millis(150)
+                            }) {
                                 false
                             } else {
                                 *guard = Some(now);
@@ -336,9 +337,7 @@ impl WindowsTray {
             })
             .map_err(|e| e.to_string())?;
 
-        let hwnd_raw = init_rx
-            .recv()
-            .map_err(|e| e.to_string())??;
+        let hwnd_raw = init_rx.recv().map_err(|e| e.to_string())??;
 
         Ok(Self {
             cmd_tx,
@@ -348,7 +347,11 @@ impl WindowsTray {
     }
 
     pub fn update_menu(&mut self, snapshot: TraySnapshot) {
-        if self.cmd_tx.try_send(TrayCommand::UpdateMenu(snapshot)).is_ok() {
+        if self
+            .cmd_tx
+            .try_send(TrayCommand::UpdateMenu(snapshot))
+            .is_ok()
+        {
             unsafe {
                 PostMessageW(self.hwnd_raw as HWND, WM_TRAY_WAKE, 0, 0);
             }
@@ -364,7 +367,11 @@ impl WindowsTray {
     }
 
     pub fn update_tooltip(&mut self, tooltip: String) {
-        if self.cmd_tx.try_send(TrayCommand::UpdateTooltip(tooltip)).is_ok() {
+        if self
+            .cmd_tx
+            .try_send(TrayCommand::UpdateTooltip(tooltip))
+            .is_ok()
+        {
             unsafe {
                 PostMessageW(self.hwnd_raw as HWND, WM_TRAY_WAKE, 0, 0);
             }

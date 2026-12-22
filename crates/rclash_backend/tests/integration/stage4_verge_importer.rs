@@ -40,7 +40,11 @@ fn snapshot_tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
             if path.is_dir() {
                 walk(base, &path, out);
             } else {
-                let rel = path.strip_prefix(base).unwrap().to_string_lossy().to_string();
+                let rel = path
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string();
                 out.insert(rel, fs::read(&path).unwrap());
             }
         }
@@ -187,7 +191,10 @@ theme_setting:
     }
 
     let after = snapshot_tree(&verge_dir);
-    assert_eq!(before, after, "Clash Verge source directory must never be mutated");
+    assert_eq!(
+        before, after,
+        "Clash Verge source directory must never be mutated"
+    );
 
     assert_eq!(report.imported_profiles.len(), 2);
     assert_eq!(report.imported_overrides.len(), 3);
@@ -327,14 +334,18 @@ fn legacy_verge_null_chain_and_reimport_preserve_the_existing_selection_and_edit
         data_dir: root.path().join("data"),
     };
     fs::create_dir_all(src.join("profiles")).unwrap();
-    fs::write(src.join("profiles.yaml"), r#"
+    fs::write(
+        src.join("profiles.yaml"),
+        r#"
 current: sub
 chain: null
 items:
   - { uid: Merge, type: merge, file: Merge.yaml }
   - { uid: office, type: local, name: Office }
   - { uid: sub, type: remote, name: Main, url: 'https://example.org/sub' }
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     fs::write(src.join("profiles/Merge.yaml"), "ipv6: true\n").unwrap();
     fs::write(src.join("profiles/office.yaml"), "mode: direct\n").unwrap();
     fs::write(src.join("profiles/sub.yaml"), "mode: rule\n").unwrap();
@@ -344,7 +355,9 @@ items:
     assert_eq!(index.active_profile_or_first().unwrap().name, "Main");
     index.active_profile_id = Some(index.profiles[0].id.clone());
     store.save_index(&index).unwrap();
-    store.write_override_source(&index.global_overrides[0], "ipv6: false\n").unwrap();
+    store
+        .write_override_source(&index.global_overrides[0], "ipv6: false\n")
+        .unwrap();
     let before = snapshot_tree(root.path());
     let report = ClashVergeImporter::import_from_dir(&src, &paths).unwrap();
     assert!(report.imported_profiles.is_empty());
@@ -363,7 +376,8 @@ fn flclash_sqlite_preserves_subscriptions_and_skips_missing_or_custom_profiles()
     };
     fs::create_dir_all(src.join("profiles")).unwrap();
     let db = rusqlite::Connection::open(src.join("database.sqlite")).unwrap();
-    db.execute_batch(r#"
+    db.execute_batch(
+        r#"
         CREATE TABLE profiles (id INTEGER PRIMARY KEY, type TEXT, label TEXT, url TEXT,
             auto_update_duration_millis INTEGER, subscription_info TEXT);
         INSERT INTO profiles VALUES
@@ -371,8 +385,14 @@ fn flclash_sqlite_preserves_subscriptions_and_skips_missing_or_custom_profiles()
             (2, 'url', 'Main', 'https://example.org/sub', 7200000, '{"total":500}'),
             (3, 'custom', 'Custom', '', NULL, NULL),
             (4, 'file', 'Missing', '', NULL, NULL);
-    "#).unwrap();
-    fs::write(src.join("shared_preferences.json"), r#"{"flutter.config":"{\"currentProfileId\":2}"}"#).unwrap();
+    "#,
+    )
+    .unwrap();
+    fs::write(
+        src.join("shared_preferences.json"),
+        r#"{"flutter.config":"{\"currentProfileId\":2}"}"#,
+    )
+    .unwrap();
     fs::write(src.join("profiles/1.yaml"), "mode: direct\n").unwrap();
     fs::write(src.join("profiles/2.yaml"), "mode: rule\n").unwrap();
     let before = snapshot_tree(&src);
@@ -382,13 +402,22 @@ fn flclash_sqlite_preserves_subscriptions_and_skips_missing_or_custom_profiles()
     assert_eq!(report.warnings.len(), 2);
     let active = index.active_profile_or_first().unwrap();
     assert_eq!(active.name, "Main");
-    let ProfileKind::Subscription { url, update_interval_mins, userinfo, .. } = &active.kind else {
+    let ProfileKind::Subscription {
+        url,
+        update_interval_mins,
+        userinfo,
+        ..
+    } = &active.kind
+    else {
         panic!("FlClash URL profile lost its subscription");
     };
     assert_eq!(url, "https://example.org/sub");
     assert_eq!(*update_interval_mins, Some(120));
     assert_eq!(userinfo.as_ref().unwrap().total, 500);
-    assert_eq!(ProfileStore::new(paths).read_profile_yaml(active).unwrap(), "mode: rule\n");
+    assert_eq!(
+        ProfileStore::new(paths).read_profile_yaml(active).unwrap(),
+        "mode: rule\n"
+    );
 }
 
 #[test]
@@ -400,11 +429,15 @@ fn no_usable_profile_does_not_install_an_override_or_seed_settings() {
         data_dir: root.path().join("data"),
     };
     fs::create_dir_all(src.join("profiles")).unwrap();
-    fs::write(src.join("profiles.yaml"), r#"
+    fs::write(
+        src.join("profiles.yaml"),
+        r#"
 items:
   - { uid: Merge, type: merge, file: Merge.yaml }
   - { uid: missing, type: local }
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     fs::write(src.join("profiles/Merge.yaml"), "ipv6: true\n").unwrap();
     fs::write(src.join("config.yaml"), "allow-lan: true\n").unwrap();
     let report = ClashVergeImporter::import_from_dir(&src, &paths).unwrap();

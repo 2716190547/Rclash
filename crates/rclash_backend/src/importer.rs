@@ -3,10 +3,10 @@ mod flclash;
 pub use flclash::detect_flclash_dir;
 
 use crate::storage::{copy_file_secure, override_ext, unique_id, unix_timestamp_str, ProfileStore};
-use rclash_core::config::{migrate_profiles_toml, AppPaths, Preferences, ProfileIndex, DEFAULT_MIXED_PORT};
-use rclash_core::models::{
-    LogLevel, Override, OverrideKind, ProfileKind, SubscriptionUserinfo,
+use rclash_core::config::{
+    migrate_profiles_toml, AppPaths, Preferences, ProfileIndex, DEFAULT_MIXED_PORT,
 };
+use rclash_core::models::{LogLevel, Override, OverrideKind, ProfileKind, SubscriptionUserinfo};
 use rclash_core::CoreError;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -106,10 +106,7 @@ struct SourceOptions {
 /// Standard locations for Clash Verge Rev and the original Clash Verge.
 pub fn default_clash_verge_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    for name in [
-        "io.github.clash-verge-rev.clash-verge-rev",
-        "clash-verge",
-    ] {
+    for name in ["io.github.clash-verge-rev.clash-verge-rev", "clash-verge"] {
         for base in [dirs::data_dir(), dirs::config_dir()].into_iter().flatten() {
             let path = base.join(name);
             if !dirs.contains(&path) {
@@ -136,7 +133,10 @@ impl ClashVergeImporter {
             .find(|d| d.join("profiles.yaml").is_file())
     }
 
-    pub fn import_from_dir(source_dir: &Path, target_paths: &AppPaths) -> Result<ImportReport, CoreError> {
+    pub fn import_from_dir(
+        source_dir: &Path,
+        target_paths: &AppPaths,
+    ) -> Result<ImportReport, CoreError> {
         let source = read_verge_profiles(source_dir)?;
         import_source(source_dir, target_paths, source, true).map(|(report, _)| report)
     }
@@ -200,11 +200,16 @@ fn import_source(
     let mut pending = Vec::new();
     for item in &source.items {
         let remote = match item.item_type.as_deref() {
-            Some("remote") => item.url.as_deref().is_some_and(|url| !url.trim().is_empty()),
+            Some("remote") => item
+                .url
+                .as_deref()
+                .is_some_and(|url| !url.trim().is_empty()),
             Some("local") => false,
             Some("unsupported") => {
                 let name = item.name.as_deref().unwrap_or_default();
-                report.warnings.push(format!("FlClash custom/encrypted profile: {name}"));
+                report
+                    .warnings
+                    .push(format!("FlClash custom/encrypted profile: {name}"));
                 continue;
             }
             _ => continue,
@@ -213,7 +218,9 @@ fn import_source(
         let name = item.name.as_deref().unwrap_or(uid);
         let file = item.file.clone().unwrap_or_else(|| format!("{uid}.yaml"));
         let Some(path) = profile_path(&file) else {
-            report.warnings.push(format!("missing profile file for {name}: {file}"));
+            report
+                .warnings
+                .push(format!("missing profile file for {name}: {file}"));
             continue;
         };
         let yaml = fs::read_to_string(path)?;
@@ -230,8 +237,11 @@ fn import_source(
                 remote && !url.is_empty() && item.url.as_ref() == Some(url) && profile.name == name
             }
             ProfileKind::Local { .. } => {
-                !remote && profile.name == name
-                    && store.read_profile_yaml(profile).is_ok_and(|text| text == yaml)
+                !remote
+                    && profile.name == name
+                    && store
+                        .read_profile_yaml(profile)
+                        .is_ok_and(|text| text == yaml)
             }
         });
         if duplicate {
@@ -242,7 +252,9 @@ fn import_source(
     }
     if pending.is_empty() {
         if report.warnings.is_empty() {
-            return Err(CoreError::Import("No local or remote profiles found".into()));
+            return Err(CoreError::Import(
+                "No local or remote profiles found".into(),
+            ));
         }
         report.active_profile_id = index.active_profile_id.clone();
         return Ok((report, index));
@@ -256,10 +268,19 @@ fn import_source(
             "script" => OverrideKind::JsScript,
             _ => continue,
         };
-        let Some(uid) = item.uid.as_deref() else { continue };
-        let name = item.name.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(uid);
+        let Some(uid) = item.uid.as_deref() else {
+            continue;
+        };
+        let name = item
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(uid);
         let Some(path) = item.file.as_deref().and_then(profile_path) else {
-            report.warnings.push(format!("missing override file: {name}"));
+            report
+                .warnings
+                .push(format!("missing override file: {name}"));
             continue;
         };
         let mut content = fs::read_to_string(path)?;
@@ -278,7 +299,12 @@ fn import_source(
         .chain(source.chain.iter().flatten().map(String::as_str))
     {
         if let Some(ov) = imported_override_by_uid.get(uid) {
-            if !index.global_overrides.iter().chain(&chain).any(|o| o.id == ov.id) {
+            if !index
+                .global_overrides
+                .iter()
+                .chain(&chain)
+                .any(|o| o.id == ov.id)
+            {
                 chain.push(ov.clone());
             }
         }
@@ -291,8 +317,15 @@ fn import_source(
     for (item, name, remote, yaml_content) in pending {
         let mut profile_overrides = chain.clone();
         if let Some(opt) = &item.option {
-            for ov_uid in [&opt.merge, &opt.script, &opt.rules, &opt.proxies, &opt.groups]
-                .into_iter().flatten()
+            for ov_uid in [
+                &opt.merge,
+                &opt.script,
+                &opt.rules,
+                &opt.proxies,
+                &opt.groups,
+            ]
+            .into_iter()
+            .flatten()
             {
                 if let Some(ov) = imported_override_by_uid.get(ov_uid) {
                     profile_overrides.push(ov.clone());
@@ -389,7 +422,12 @@ fn resolve_safe_child(base: &Path, rel: &str) -> Option<PathBuf> {
         return None;
     }
     let candidate = base.join(rel);
-    if candidate.is_file() && candidate.canonicalize().ok()?.starts_with(base.canonicalize().ok()?) {
+    if candidate.is_file()
+        && candidate
+            .canonicalize()
+            .ok()?
+            .starts_with(base.canonicalize().ok()?)
+    {
         Some(candidate)
     } else {
         None

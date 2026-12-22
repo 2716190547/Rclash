@@ -123,9 +123,8 @@ pub mod windows_manage {
             }
         }
         if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent).map_err(|e| {
-                format!("Failed to create directory {}: {e}", parent.display())
-            })?;
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create directory {}: {e}", parent.display()))?;
         }
         let mut last_err = None;
         for attempt in 0..20 {
@@ -201,12 +200,10 @@ pub mod windows_manage {
         core_src: Option<&Path>,
         core_dst: Option<&Path>,
     ) -> Result<(), String> {
-        fs::create_dir_all(WINDOWS_TRUSTED_BIN_DIR).map_err(|e| {
-            format!("Failed to create {WINDOWS_TRUSTED_BIN_DIR}: {e}")
-        })?;
-        fs::create_dir_all(WINDOWS_RUNTIME_DIR).map_err(|e| {
-            format!("Failed to create {WINDOWS_RUNTIME_DIR}: {e}")
-        })?;
+        fs::create_dir_all(WINDOWS_TRUSTED_BIN_DIR)
+            .map_err(|e| format!("Failed to create {WINDOWS_TRUSTED_BIN_DIR}: {e}"))?;
+        fs::create_dir_all(WINDOWS_RUNTIME_DIR)
+            .map_err(|e| format!("Failed to create {WINDOWS_RUNTIME_DIR}: {e}"))?;
 
         apply_acl(
             WINDOWS_PROGRAM_DATA_ROOT,
@@ -221,9 +218,7 @@ pub mod windows_manage {
             &["*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"],
         )?;
 
-        let scm_raw = unsafe {
-            OpenSCManagerW(ptr::null(), ptr::null(), SC_MANAGER_ALL_ACCESS)
-        };
+        let scm_raw = unsafe { OpenSCManagerW(ptr::null(), ptr::null(), SC_MANAGER_ALL_ACCESS) };
         if scm_raw.is_null() {
             let code = unsafe { GetLastError() };
             return Err(format!("OpenSCManagerW failed (error {code})"));
@@ -349,7 +344,9 @@ pub mod windows_manage {
         for _ in 0..80 {
             if unsafe { QueryServiceStatus(svc_handle.0, &mut status) } == 0 {
                 let code = unsafe { GetLastError() };
-                return Err(format!("QueryServiceStatus after start failed (error {code})"));
+                return Err(format!(
+                    "QueryServiceStatus after start failed (error {code})"
+                ));
             }
             if status.dwCurrentState == SERVICE_RUNNING {
                 return Ok(());
@@ -367,9 +364,7 @@ pub mod windows_manage {
     }
 
     pub fn uninstall_windows_service() -> Result<(), String> {
-        let scm_raw = unsafe {
-            OpenSCManagerW(ptr::null(), ptr::null(), SC_MANAGER_ALL_ACCESS)
-        };
+        let scm_raw = unsafe { OpenSCManagerW(ptr::null(), ptr::null(), SC_MANAGER_ALL_ACCESS) };
         if scm_raw.is_null() {
             let code = unsafe { GetLastError() };
             return Err(format!("OpenSCManagerW failed (error {code})"));
@@ -405,17 +400,15 @@ pub mod windows_manage {
                 dst.display()
             ));
         }
-        fs::create_dir_all(WINDOWS_TRUSTED_BIN_DIR).map_err(|e| {
-            format!("Failed to create {WINDOWS_TRUSTED_BIN_DIR}: {e}")
-        })?;
+        fs::create_dir_all(WINDOWS_TRUSTED_BIN_DIR)
+            .map_err(|e| format!("Failed to create {WINDOWS_TRUSTED_BIN_DIR}: {e}"))?;
         let canonical_trusted = fs::canonicalize(WINDOWS_TRUSTED_BIN_DIR)
             .unwrap_or_else(|_| PathBuf::from(WINDOWS_TRUSTED_BIN_DIR));
         let target_parent = dst
             .parent()
             .ok_or_else(|| format!("Invalid destination path: {}", dst.display()))?;
-        fs::create_dir_all(target_parent).map_err(|e| {
-            format!("Failed to create {}: {e}", target_parent.display())
-        })?;
+        fs::create_dir_all(target_parent)
+            .map_err(|e| format!("Failed to create {}: {e}", target_parent.display()))?;
         let canonical_parent = fs::canonicalize(target_parent)
             .map_err(|e| format!("Cannot canonicalize {}: {e}", target_parent.display()))?;
         if !canonical_parent.starts_with(&canonical_trusted) {

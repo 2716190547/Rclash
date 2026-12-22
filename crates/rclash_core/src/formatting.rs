@@ -23,7 +23,11 @@ fn format_rate_slot(bps: u64) -> String {
 
 /// Fixed-width speed string for macOS menu bar (`"↑  12.4K ↓  1.82M"` style, constant char width).
 pub fn format_speed_fixed(up_bps: u64, down_bps: u64) -> String {
-    format!("↑{} ↓{}", format_rate_slot(up_bps), format_rate_slot(down_bps))
+    format!(
+        "↑{} ↓{}",
+        format_rate_slot(up_bps),
+        format_rate_slot(down_bps)
+    )
 }
 
 pub fn format_speed(bps: u64) -> String {
@@ -104,8 +108,11 @@ pub fn split_speed_parts(bps: u64) -> (String, &'static str) {
 
 /// Case-insensitive for ASCII, exact for other UTF-8 bytes. Callers decide how to trim.
 pub fn contains_ignore_ascii_case(text: &str, query: &str) -> bool {
-    query.is_empty() || text.as_bytes().windows(query.len())
-        .any(|part| part.eq_ignore_ascii_case(query.as_bytes()))
+    query.is_empty()
+        || text
+            .as_bytes()
+            .windows(query.len())
+            .any(|part| part.eq_ignore_ascii_case(query.as_bytes()))
 }
 
 /// Returns true if a proxy entry name is an airport subscription metadata pseudo-node
@@ -195,7 +202,10 @@ mod tests {
 
         assert_eq!(split_speed_parts(0), ("0".to_string(), "B/s"));
         assert_eq!(split_speed_parts(1536), ("1.5".to_string(), "KB/s"));
-        assert_eq!(split_bytes_parts(212 * 1024 * 1024), ("212.00".to_string(), "MB"));
+        assert_eq!(
+            split_bytes_parts(212 * 1024 * 1024),
+            ("212.00".to_string(), "MB")
+        );
     }
 
     #[test]

@@ -121,7 +121,9 @@ impl ConfigValidator for YamlSyntaxValidator {
                     "runtime config missing mixed-port or port".into(),
                 ));
             }
-            if map.get(Value::String("invalid-force-fail".into())).and_then(|v| v.as_bool())
+            if map
+                .get(Value::String("invalid-force-fail".into()))
+                .and_then(|v| v.as_bool())
                 == Some(true)
             {
                 return Err(CoreError::Validation(
@@ -191,7 +193,8 @@ pub fn apply_yaml_merge(base: &mut Value, patch: &Value) {
     // First apply regular keys recursively (excluding list-operator keys)
     for (k, v) in patch_map {
         if let Some(ks) = k.as_str() {
-            if ks.starts_with("prepend-") || ks.starts_with("append-") || ks.starts_with("delete-") {
+            if ks.starts_with("prepend-") || ks.starts_with("append-") || ks.starts_with("delete-")
+            {
                 continue;
             }
         }
@@ -387,7 +390,10 @@ impl OverridePipeline {
 
         // Keep the exact bytes under validation private to this invocation.
         let runtime_dir = self.store.paths().runtime_dir();
-        let candidate = match tempfile::Builder::new().suffix(".yaml").tempfile_in(&runtime_dir) {
+        let candidate = match tempfile::Builder::new()
+            .suffix(".yaml")
+            .tempfile_in(&runtime_dir)
+        {
             Ok(file) => file.into_temp_path(),
             Err(e) => return self.rollback_outcome(e.to_string(), console_logs, base_yaml),
         };
@@ -396,10 +402,7 @@ impl OverridePipeline {
         }
 
         // Stage 7: Validate candidate and atomically commit or roll back to last_good
-        if let Err(err) = validator
-            .validate(&runtime_dir, &candidate)
-            .await
-        {
+        if let Err(err) = validator.validate(&runtime_dir, &candidate).await {
             return self.rollback_outcome(err.to_string(), console_logs, base_yaml);
         }
 
@@ -426,7 +429,11 @@ impl OverridePipeline {
         }
     }
 
-    fn apply_yaml_overrides(&self, doc: &mut Value, overrides: &[Override]) -> Result<(), CoreError> {
+    fn apply_yaml_overrides(
+        &self,
+        doc: &mut Value,
+        overrides: &[Override],
+    ) -> Result<(), CoreError> {
         for ov in overrides
             .iter()
             .filter(|o| o.enabled && o.kind == OverrideKind::YamlMerge)
@@ -435,9 +442,9 @@ impl OverridePipeline {
             let mut patch: Value = serde_yaml_ng::from_str(&raw).map_err(|e| {
                 CoreError::Validation(format!("invalid YAML merge '{}': {e}", ov.name))
             })?;
-            patch
-                .apply_merge()
-                .map_err(|e| CoreError::Validation(format!("YAML anchor error in '{}': {e}", ov.name)))?;
+            patch.apply_merge().map_err(|e| {
+                CoreError::Validation(format!("YAML anchor error in '{}': {e}", ov.name))
+            })?;
             apply_yaml_merge(doc, &patch);
         }
         Ok(())
@@ -700,11 +707,13 @@ proxies:
         inject_runtime_params(&mut doc, &inj);
         let map = doc.as_mapping().unwrap();
         assert_eq!(
-            map.get(Value::String("mmdb".into())).and_then(Value::as_str),
+            map.get(Value::String("mmdb".into()))
+                .and_then(Value::as_str),
             Some("Country.mmdb")
         );
         assert_eq!(
-            map.get(Value::String("geosite".into())).and_then(Value::as_str),
+            map.get(Value::String("geosite".into()))
+                .and_then(Value::as_str),
             Some("geosite.dat")
         );
         let proxies = map

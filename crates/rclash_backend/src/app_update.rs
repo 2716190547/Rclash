@@ -27,8 +27,10 @@ pub fn website_url(locale: rclash_core::config::SupportedLocale) -> &'static str
     }
 }
 const MIRROR: &str = "https://gitee.com/zeng_sc/rclash-releases/releases";
-const MIRROR_LATEST: &str = "https://gitee.com/api/v5/repos/zeng_sc/rclash-releases/releases/latest";
-const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/2716190547/Rclash/releases?per_page=10";
+const MIRROR_LATEST: &str =
+    "https://gitee.com/api/v5/repos/zeng_sc/rclash-releases/releases/latest";
+const GITHUB_RELEASES_API: &str =
+    "https://api.github.com/repos/2716190547/Rclash/releases?per_page=10";
 const DEFAULT_KEY: &str = "0794bc82b29f1995b064583dbd751183236df558e6579f226193527f4c252a24";
 const KEY: Option<&str> = match option_env!("RCLASH_UPDATE_PUBLIC_KEY") {
     Some(key) if !key.is_empty() => Some(key),
@@ -384,13 +386,16 @@ pub async fn check(proxy: Option<&str>, include_beta: bool) -> Result<Option<Rel
     let installed = env!("CARGO_PKG_VERSION");
 
     if include_beta {
-        if let Ok((metadata, _)) =
-            fetch(GITHUB_RELEASES_API, proxy, MAX_API_METADATA, || Ok(Vec::new())).await
+        if let Ok((metadata, _)) = fetch(GITHUB_RELEASES_API, proxy, MAX_API_METADATA, || {
+            Ok(Vec::new())
+        })
+        .await
         {
             match latest_beta_tag(&metadata, installed) {
                 Ok(Some(tag)) => {
                     let url = format!("{RELEASES}/download/{tag}/Rclash-update.json");
-                    if let Ok((bytes, _)) = fetch(&url, proxy, MAX_MANIFEST, || Ok(Vec::new())).await
+                    if let Ok((bytes, _)) =
+                        fetch(&url, proxy, MAX_MANIFEST, || Ok(Vec::new())).await
                     {
                         if let Ok(Some(release)) = verify(&bytes, &key, installed, true) {
                             if release.version == &tag[1..] {
@@ -540,7 +545,13 @@ mod tests {
         assert!(verify(&bytes, public, "0.3.0", false).unwrap().is_none());
         assert!(verify(&bytes, &[0; 32], "0.2.9", false).is_err());
         signed["payload"] = payload.replace("10", "11").into();
-        assert!(verify(&serde_json::to_vec(&signed).unwrap(), public, "0.2.9", false).is_err());
+        assert!(verify(
+            &serde_json::to_vec(&signed).unwrap(),
+            public,
+            "0.2.9",
+            false
+        )
+        .is_err());
         for bad in ["1.0", "1.0.0-beta", "01.0.0", "1.0.0.0", "+1.0.0"] {
             assert!(version(bad).is_err());
         }
@@ -566,8 +577,12 @@ mod tests {
         let bytes = serde_json::to_vec(&signed).unwrap();
         assert!(verify(&bytes, public, "0.2.6", false).is_err());
         assert!(verify(&bytes, public, "0.2.6", true).unwrap().is_some());
-        assert!(verify(&bytes, public, "0.2.7-beta.1", true).unwrap().is_some());
-        assert!(verify(&bytes, public, "0.2.7-beta.2", true).unwrap().is_none());
+        assert!(verify(&bytes, public, "0.2.7-beta.1", true)
+            .unwrap()
+            .is_some());
+        assert!(verify(&bytes, public, "0.2.7-beta.2", true)
+            .unwrap()
+            .is_none());
         assert!(verify(&bytes, public, "0.2.7", true).unwrap().is_none());
 
         let api = br#"[
@@ -576,7 +591,10 @@ mod tests {
             {"tag_name":"v0.2.7-beta.2","draft":false},
             {"tag_name":"v0.2.6","draft":false}
         ]"#;
-        assert_eq!(latest_beta_tag(api, "0.2.6").unwrap().as_deref(), Some("v0.2.7-beta.2"));
+        assert_eq!(
+            latest_beta_tag(api, "0.2.6").unwrap().as_deref(),
+            Some("v0.2.7-beta.2")
+        );
         assert_eq!(latest_beta_tag(api, "0.2.7-beta.2").unwrap(), None);
         assert_eq!(latest_beta_tag(api, "0.2.7").unwrap(), None);
     }

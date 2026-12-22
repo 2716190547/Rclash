@@ -18,11 +18,11 @@ use crate::state::{AppStore, AppUpdate, NavPage};
 use crate::theme::{ThemeColors, TooltipColors};
 use crate::tokens as tk;
 use crate::views::components::{
-    palette_preview_theme, render_icon_button, render_install_update_button, render_ios_toggle, render_loading_primary_button,
-    render_loading_secondary_button, render_page_header, render_palette_card,
-    render_primary_button, render_secondary_button, render_section, render_section_title,
-    render_segment, render_segmented, render_setting_group_with_padding, render_setting_row,
-    render_zoom_stepper,
+    palette_preview_theme, render_icon_button, render_install_update_button, render_ios_toggle,
+    render_loading_primary_button, render_loading_secondary_button, render_page_header,
+    render_palette_card, render_primary_button, render_secondary_button, render_section,
+    render_section_title, render_segment, render_segmented, render_setting_group_with_padding,
+    render_setting_row, render_zoom_stepper,
 };
 use crate::views::{motion, svg_icon, ui_px, ui_rem, with_tooltip};
 
@@ -126,7 +126,8 @@ pub fn render_settings(
         // Linux missing StatusNotifierWatcher notice
         .when(!store.tray_available, |el| {
             el.child(
-                layout.card(theme)
+                layout
+                    .card(theme)
                     .text_size(ui_rem(tk::TEXT_BODY))
                     .text_color(theme.health_reconnecting)
                     .child(i18n.settings_linux_no_watcher_notice),
@@ -139,7 +140,15 @@ pub fn render_settings(
         .child(managed_core_section(&p))
         .child(geodb_section(&p))
         .child(service_section(&p))
-        .child(about_settings(store_entity, store, core_ver_label, wide_settings, layout, theme, i18n))
+        .child(about_settings(
+            store_entity,
+            store,
+            core_ver_label,
+            wide_settings,
+            layout,
+            theme,
+            i18n,
+        ))
         .into_any_element()
 }
 
@@ -157,15 +166,33 @@ struct SettingsPage<'a> {
 }
 
 fn appearance_section(p: &SettingsPage) -> impl IntoElement {
-    let SettingsPage { store_entity, store, layout, theme, i18n, reduce_motion, .. } = *p;
+    let SettingsPage {
+        store_entity,
+        store,
+        layout,
+        theme,
+        i18n,
+        reduce_motion,
+        ..
+    } = *p;
     let prefs = &store.preferences;
     let active_locale = prefs.effective_locale();
     let modes = [
-        (ThemeMode::System, "theme-mode-system", i18n.settings_theme_system),
-        (ThemeMode::Light, "theme-mode-light", i18n.settings_theme_light),
+        (
+            ThemeMode::System,
+            "theme-mode-system",
+            i18n.settings_theme_system,
+        ),
+        (
+            ThemeMode::Light,
+            "theme-mode-light",
+            i18n.settings_theme_light,
+        ),
         (ThemeMode::Dark, "theme-mode-dark", i18n.settings_theme_dark),
     ];
-    let mode_idx = modes.iter().position(|(mode, ..)| *mode == prefs.theme_mode);
+    let mode_idx = modes
+        .iter()
+        .position(|(mode, ..)| *mode == prefs.theme_mode);
     let locale_store = store_entity.clone();
     let s_zoom = store_entity.clone();
     let on_set_zoom: Arc<dyn Fn(f32, &mut Window, &mut App)> = Arc::new(move |z, _w, cx| {
@@ -238,11 +265,13 @@ fn appearance_section(p: &SettingsPage) -> impl IntoElement {
                             .scrollable(true);
                         for locale in SupportedLocale::ALL {
                             let store = locale_store.clone();
-                            menu = menu.item(PopupMenuItem::new(locale.native_name())
-                                .checked(active_locale == locale)
-                                .on_click(move |_, _, cx| {
-                                    store.update(cx, |s, cx| s.set_locale(locale, cx));
-                                }));
+                            menu = menu.item(
+                                PopupMenuItem::new(locale.native_name())
+                                    .checked(active_locale == locale)
+                                    .on_click(move |_, _, cx| {
+                                        store.update(cx, |s, cx| s.set_locale(locale, cx));
+                                    }),
+                            );
                         }
                         menu
                     }),
@@ -256,7 +285,16 @@ fn appearance_section(p: &SettingsPage) -> impl IntoElement {
 }
 
 fn palette_section(p: &SettingsPage) -> impl IntoElement {
-    let SettingsPage { store_entity, store, inputs, layout, theme, i18n, reduce_motion, .. } = *p;
+    let SettingsPage {
+        store_entity,
+        store,
+        inputs,
+        layout,
+        theme,
+        i18n,
+        reduce_motion,
+        ..
+    } = *p;
     let prefs = &store.preferences;
     let is_custom = prefs.palette == CUSTOM_PALETTE_ID;
     let store_custom_save = store_entity.clone();
@@ -319,7 +357,8 @@ fn palette_section(p: &SettingsPage) -> impl IntoElement {
                 Some(
                     render_section(
                         Some(i18n.settings_custom_theme.into()),
-                        layout.card(theme)
+                        layout
+                            .card(theme)
                             .flex()
                             .flex_col()
                             .gap(ui_rem(10.0))
@@ -346,32 +385,18 @@ fn palette_section(p: &SettingsPage) -> impl IntoElement {
                                         move |_, _, cx| {
                                             let vals = [
                                                 ("bg", c_bg.read(cx).value().to_string()),
-                                                (
-                                                    "surface",
-                                                    c_surf.read(cx).value().to_string(),
-                                                ),
-                                                (
-                                                    "border",
-                                                    c_brd.read(cx).value().to_string(),
-                                                ),
+                                                ("surface", c_surf.read(cx).value().to_string()),
+                                                ("border", c_brd.read(cx).value().to_string()),
                                                 (
                                                     "text_primary",
                                                     c_txt.read(cx).value().to_string(),
                                                 ),
-                                                (
-                                                    "text_muted",
-                                                    c_mut.read(cx).value().to_string(),
-                                                ),
-                                                (
-                                                    "accent",
-                                                    c_acc.read(cx).value().to_string(),
-                                                ),
+                                                ("text_muted", c_mut.read(cx).value().to_string()),
+                                                ("accent", c_acc.read(cx).value().to_string()),
                                             ];
                                             store_custom_save.update(cx, |s, cx| {
                                                 for (k, v) in vals {
-                                                    s.set_custom_theme_field(
-                                                        theme_dark, k, &v, cx,
-                                                    );
+                                                    s.set_custom_theme_field(theme_dark, k, &v, cx);
                                                 }
                                             });
                                         },
@@ -439,7 +464,16 @@ fn palette_section(p: &SettingsPage) -> impl IntoElement {
 }
 
 fn delay_test_section(p: &SettingsPage) -> impl IntoElement {
-    let SettingsPage { store_entity, store, inputs, layout, theme, i18n, reduce_motion, .. } = *p;
+    let SettingsPage {
+        store_entity,
+        store,
+        inputs,
+        layout,
+        theme,
+        i18n,
+        reduce_motion,
+        ..
+    } = *p;
     let delay_url_in = inputs.delay_url.clone();
     let delay_timeout_in = inputs.delay_timeout.clone();
     let store_delay = store_entity.clone();
@@ -475,7 +509,11 @@ fn delay_test_section(p: &SettingsPage) -> impl IntoElement {
                     .flex()
                     .items_center()
                     .gap(ui_rem(8.0))
-                    .child(div().w(ui_rem(120.0)).child(Input::new(&inputs.delay_timeout)))
+                    .child(
+                        div()
+                            .w(ui_rem(120.0))
+                            .child(Input::new(&inputs.delay_timeout)),
+                    )
                     .child(render_primary_button(
                         "save-delay-cfg",
                         i18n.settings_save,
@@ -499,8 +537,11 @@ fn delay_test_section(p: &SettingsPage) -> impl IntoElement {
             render_setting_row(
                 i18n.home_lan_proxy,
                 Some(
-                    format!("{} ({}: {lan_ip_text})", i18n.settings_lan_proxy_desc, i18n.home_lan_ip)
-                        .into(),
+                    format!(
+                        "{} ({}: {lan_ip_text})",
+                        i18n.settings_lan_proxy_desc, i18n.home_lan_ip
+                    )
+                    .into(),
                 ),
                 div()
                     .flex()
@@ -571,7 +612,15 @@ fn delay_test_section(p: &SettingsPage) -> impl IntoElement {
 }
 
 fn tray_section(p: &SettingsPage) -> impl IntoElement {
-    let SettingsPage { store_entity, store, layout, theme, i18n, reduce_motion, .. } = *p;
+    let SettingsPage {
+        store_entity,
+        store,
+        layout,
+        theme,
+        i18n,
+        reduce_motion,
+        ..
+    } = *p;
     let prefs = &store.preferences;
     render_setting_group_with_padding(
         Some(i18n.settings_tray_section.into()),
@@ -665,7 +714,17 @@ fn tray_section(p: &SettingsPage) -> impl IntoElement {
 }
 
 fn managed_core_section(p: &SettingsPage) -> impl IntoElement {
-    let SettingsPage { store_entity, store, inputs, layout, theme, i18n, reduce_motion, tooltip_colors, .. } = *p;
+    let SettingsPage {
+        store_entity,
+        store,
+        inputs,
+        layout,
+        theme,
+        i18n,
+        reduce_motion,
+        tooltip_colors,
+        ..
+    } = *p;
     let prefs = &store.preferences;
     let (active_core_channel, selected_path) = store.selected_core_settings();
     let store_managed_toggle = store_entity.clone();
@@ -682,7 +741,10 @@ fn managed_core_section(p: &SettingsPage) -> impl IntoElement {
     let core_download_busy = store.core_download_busy;
     let core_download_status = store.core_download_status.clone();
     let resolved_core = resolve_core_binary_for_engine(
-        &store.paths, prefs.core_engine, active_core_channel, selected_path,
+        &store.paths,
+        prefs.core_engine,
+        active_core_channel,
+        selected_path,
     );
     let core_source_desc = match &resolved_core {
         Some(r) => {
@@ -846,7 +908,11 @@ fn managed_core_section(p: &SettingsPage) -> impl IntoElement {
                     .flex()
                     .items_center()
                     .gap(ui_rem(8.0))
-                    .child(div().w(ui_rem(120.0)).child(Input::new(&inputs.managed_port)))
+                    .child(
+                        div()
+                            .w(ui_rem(120.0))
+                            .child(Input::new(&inputs.managed_port)),
+                    )
                     .child(render_primary_button(
                         "save-managed-core-cfg",
                         i18n.settings_save,
@@ -897,8 +963,7 @@ fn managed_core_section(p: &SettingsPage) -> impl IntoElement {
                             reduce_motion,
                             theme,
                             move |_, _, cx| {
-                                store_core_download
-                                    .update(cx, |s, cx| s.download_core_binary(cx));
+                                store_core_download.update(cx, |s, cx| s.download_core_binary(cx));
                             },
                         ),
                         i18n.settings_core_download_tip,
@@ -964,7 +1029,16 @@ fn managed_core_section(p: &SettingsPage) -> impl IntoElement {
 }
 
 fn geodb_section(p: &SettingsPage) -> impl IntoElement {
-    let SettingsPage { store_entity, store, layout, theme, i18n, reduce_motion, tooltip_colors, .. } = *p;
+    let SettingsPage {
+        store_entity,
+        store,
+        layout,
+        theme,
+        i18n,
+        reduce_motion,
+        tooltip_colors,
+        ..
+    } = *p;
     let store_geodb = store_entity.clone();
     let geodb_busy = store.geodb_busy;
     let layout_w = layout.width;
@@ -972,7 +1046,8 @@ fn geodb_section(p: &SettingsPage) -> impl IntoElement {
     let geodb_list = store.geodb_statuses.clone();
     render_section(
         Some(i18n.settings_geodb_section.into()),
-        layout.card(theme)
+        layout
+            .card(theme)
             .flex()
             .flex_col()
             .gap(ui_rem(10.0))
@@ -1019,30 +1094,37 @@ fn geodb_section(p: &SettingsPage) -> impl IntoElement {
                             )
                     })),
             )
-            .child(
-                div().flex().justify_end().child(with_tooltip(
-                    render_loading_secondary_button(
-                        "settings-update-geodb",
-                        "icons/refresh-cw.svg",
-                        i18n.settings_geodb_update,
-                        geodb_busy,
-                        reduce_motion,
-                        theme,
-                        move |_, _, cx| {
-                            store_geodb.update(cx, |s, cx| s.update_geodb(cx));
-                        },
-                    ),
-                    i18n.settings_geodb_update_tip,
-                    None,
-                    tooltip_colors,
-                )),
-            ),
+            .child(div().flex().justify_end().child(with_tooltip(
+                render_loading_secondary_button(
+                    "settings-update-geodb",
+                    "icons/refresh-cw.svg",
+                    i18n.settings_geodb_update,
+                    geodb_busy,
+                    reduce_motion,
+                    theme,
+                    move |_, _, cx| {
+                        store_geodb.update(cx, |s, cx| s.update_geodb(cx));
+                    },
+                ),
+                i18n.settings_geodb_update_tip,
+                None,
+                tooltip_colors,
+            ))),
         theme,
     )
 }
 
 fn service_section(p: &SettingsPage) -> impl IntoElement {
-    let SettingsPage { store_entity, store, layout, theme, i18n, reduce_motion, tooltip_colors, .. } = *p;
+    let SettingsPage {
+        store_entity,
+        store,
+        layout,
+        theme,
+        i18n,
+        reduce_motion,
+        tooltip_colors,
+        ..
+    } = *p;
     let store_svc_install = store_entity.clone();
     let store_svc_uninstall = store_entity.clone();
     let store_copy_export = store_entity.clone();
@@ -1051,7 +1133,8 @@ fn service_section(p: &SettingsPage) -> impl IntoElement {
     let shell_hint = store.sysproxy_shell_export_hint.clone();
     render_section(
         Some(i18n.settings_service_section.into()),
-        layout.card(theme)
+        layout
+            .card(theme)
             .flex()
             .flex_col()
             .gap(ui_rem(10.0))

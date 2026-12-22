@@ -171,8 +171,12 @@ impl SubprocessScriptEngine {
                         resp.console_logs.clone(),
                     )
                 })?;
-                let out_json = serde_json::to_string(&cfg)
-                    .map_err(|e| (CoreError::Serialization(e.to_string()), resp.console_logs.clone()))?;
+                let out_json = serde_json::to_string(&cfg).map_err(|e| {
+                    (
+                        CoreError::Serialization(e.to_string()),
+                        resp.console_logs.clone(),
+                    )
+                })?;
                 return Ok(ScriptExecutionOutput {
                     config_json: out_json,
                     console_logs: resp.console_logs,

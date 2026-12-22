@@ -99,13 +99,20 @@ impl HttpUrl {
         // The authority ends at the first `/`, `?` or `#`, e.g. `https://host?token=x`.
         let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
         let tail = tail.split('#').next().unwrap_or_default();
-        let path_and_query = if tail.starts_with('/') { tail.to_owned() } else { format!("/{tail}") };
+        let path_and_query = if tail.starts_with('/') {
+            tail.to_owned()
+        } else {
+            format!("/{tail}")
+        };
 
         let default_port = if is_https { 443 } else { 80 };
         let port = |p: &str| p.parse::<u16>().map_err(|_| "invalid port in URL");
         let (host, port) = if let Some(v6) = authority.strip_prefix('[') {
             let (host, after) = v6.split_once(']').ok_or("invalid IPv6 host in URL")?;
-            (host, after.strip_prefix(':').map_or(Ok(default_port), port)?)
+            (
+                host,
+                after.strip_prefix(':').map_or(Ok(default_port), port)?,
+            )
         } else if let Some((host, p)) = authority.rsplit_once(':') {
             (host, port(p)?)
         } else {
@@ -114,7 +121,12 @@ impl HttpUrl {
         if host.is_empty() {
             return Err("missing host in URL");
         }
-        Ok(Self { is_https, host: host.to_owned(), port, path_and_query })
+        Ok(Self {
+            is_https,
+            host: host.to_owned(),
+            port,
+            path_and_query,
+        })
     }
 
     /// `host:port` with IPv6 brackets, as required by `CONNECT`.
@@ -155,7 +167,9 @@ fn tls_builder() -> Result<rustls::ConfigBuilder<ClientConfig, rustls::WantsVeri
 }
 
 fn webpki_roots() -> RootCertStore {
-    RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() }
+    RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    }
 }
 
 /// Shared WebPKI client config. Building the root store once avoids rework on every HTTPS connection.
@@ -164,7 +178,11 @@ pub(crate) fn system_tls_config() -> Result<Arc<ClientConfig>, CoreError> {
     if let Some(cfg) = CONFIG.get() {
         return Ok(cfg.clone());
     }
-    let cfg = Arc::new(tls_builder()?.with_root_certificates(webpki_roots()).with_no_client_auth());
+    let cfg = Arc::new(
+        tls_builder()?
+            .with_root_certificates(webpki_roots())
+            .with_no_client_auth(),
+    );
     Ok(CONFIG.get_or_init(|| cfg).clone())
 }
 
@@ -174,7 +192,9 @@ fn build_tls_config(mode: &TlsMode) -> Result<Arc<ClientConfig>, CoreError> {
         TlsMode::CustomCaPem { pem_path } => {
             let mut roots = webpki_roots();
             load_pem_certs(pem_path, &mut roots)?;
-            tls_builder()?.with_root_certificates(roots).with_no_client_auth()
+            tls_builder()?
+                .with_root_certificates(roots)
+                .with_no_client_auth()
         }
         TlsMode::InsecureLan => tls_builder()?
             .dangerous()
@@ -225,13 +245,19 @@ impl MihomoTransport {
                 let url = HttpUrl::parse(base_url).map_err(|msg| {
                     CoreError::Transport(format!("invalid controller URL ({msg}): {base_url}"))
                 })?;
-                let tls = url.is_https.then(|| build_tls_config(tls_mode)).transpose()?;
+                let tls = url
+                    .is_https
+                    .then(|| build_tls_config(tls_mode))
+                    .transpose()?;
                 (Some(url), tls)
             }
             _ => (None, None),
         };
         let (base_path, host_header) = match &http {
-            Some(url) => (url.path_and_query.trim_end_matches('/').to_owned(), url.host_header()),
+            Some(url) => (
+                url.path_and_query.trim_end_matches('/').to_owned(),
+                url.host_header(),
+            ),
             None => (String::new(), "localhost".to_owned()),
         };
         Ok(Self {
@@ -270,14 +296,12 @@ impl MihomoTransport {
             EndpointTransport::UnixSocket { path } => {
                 #[cfg(unix)]
                 {
-                    let stream = tokio::net::UnixStream::connect(path)
-                        .await
-                        .map_err(|e| {
-                            CoreError::Transport(format!(
-                                "unix socket connect failed ({}): {e}",
-                                path.display()
-                            ))
-                        })?;
+                    let stream = tokio::net::UnixStream::connect(path).await.map_err(|e| {
+                        CoreError::Transport(format!(
+                            "unix socket connect failed ({}): {e}",
+                            path.display()
+                        ))
+                    })?;
                     Ok(Box::new(stream))
                 }
                 #[cfg(not(unix))]
@@ -410,7 +434,9 @@ impl MihomoTransport {
             }
         }
 
-        Err(CoreError::Transport("http request failed after retry".into()))
+        Err(CoreError::Transport(
+            "http request failed after retry".into(),
+        ))
     }
 
     pub async fn connect_ws(
@@ -418,8 +444,15 @@ impl MihomoTransport {
         path_and_query: &str,
     ) -> Result<BoxStream<'static, Result<Bytes, CoreError>>, CoreError> {
         let stream = self.connect_stream().await?;
-        let scheme = if self.tls_config.is_some() { "wss" } else { "ws" };
-        let mut ws_url = format!("{scheme}://{}{}{path_and_query}", self.host_header, self.base_path);
+        let scheme = if self.tls_config.is_some() {
+            "wss"
+        } else {
+            "ws"
+        };
+        let mut ws_url = format!(
+            "{scheme}://{}{}{path_and_query}",
+            self.host_header, self.base_path
+        );
         append_token_query(&mut ws_url, self.endpoint.secret.as_deref());
 
         let mut req = ws_url
@@ -432,19 +465,25 @@ impl MihomoTransport {
             req.headers_mut().insert(AUTHORIZATION, val);
         }
 
-        let (ws_stream, _resp) = tokio_tungstenite::client_async(req, stream)
-            .await
-            .map_err(|e| match e {
-                tokio_tungstenite::tungstenite::Error::Http(resp)
-                    if resp.status() == StatusCode::UNAUTHORIZED =>
-                {
-                    CoreError::Unauthorized
-                }
-                tokio_tungstenite::tungstenite::Error::Http(resp) if resp.status().is_client_error() => {
-                    CoreError::HttpStatus { status: resp.status().as_u16(), body: String::new() }
-                }
-                other => CoreError::Transport(format!("ws handshake failed: {other}")),
-            })?;
+        let (ws_stream, _resp) =
+            tokio_tungstenite::client_async(req, stream)
+                .await
+                .map_err(|e| match e {
+                    tokio_tungstenite::tungstenite::Error::Http(resp)
+                        if resp.status() == StatusCode::UNAUTHORIZED =>
+                    {
+                        CoreError::Unauthorized
+                    }
+                    tokio_tungstenite::tungstenite::Error::Http(resp)
+                        if resp.status().is_client_error() =>
+                    {
+                        CoreError::HttpStatus {
+                            status: resp.status().as_u16(),
+                            body: String::new(),
+                        }
+                    }
+                    other => CoreError::Transport(format!("ws handshake failed: {other}")),
+                })?;
 
         let stream = ws_stream.filter_map(|msg| async move {
             match msg {
@@ -470,7 +509,14 @@ mod tests {
             (u.host_header(), u.authority(), u.path_and_query)
         };
         let query = parts("https://sub.example.com?token=abc#x");
-        assert_eq!(query, ("sub.example.com".into(), "sub.example.com:443".into(), "/?token=abc".into()));
+        assert_eq!(
+            query,
+            (
+                "sub.example.com".into(),
+                "sub.example.com:443".into(),
+                "/?token=abc".into()
+            )
+        );
         assert_eq!(parts("http://h:8080#frag").2, "/");
         assert_eq!(parts("http://[::1]:9090/api/").0, "[::1]:9090");
         assert_eq!(parts(" https://[::1]/s?a=1 ").1, "[::1]:443");

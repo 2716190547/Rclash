@@ -130,9 +130,8 @@ fn parse_loopback_proxy_port(raw: &str) -> Option<u16> {
         host_port.rsplit_once(':')?
     };
 
-    let is_loopback = host == "127.0.0.1"
-        || host.eq_ignore_ascii_case("localhost")
-        || host == "::1";
+    let is_loopback =
+        host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost") || host == "::1";
     if !is_loopback {
         return None;
     }
@@ -310,7 +309,12 @@ impl<D: SystemProxyDriver> CrashSafeSystemProxy<D> {
 }
 
 impl<D: SystemProxyDriver> CrashSafeSystemProxy<D> {
-    pub fn set_system_proxy(&self, host: &str, port: u16, bypass: &[String]) -> Result<(), CoreError> {
+    pub fn set_system_proxy(
+        &self,
+        host: &str,
+        port: u16,
+        bypass: &[String],
+    ) -> Result<(), CoreError> {
         ensure_secure_dir(&self.paths.runtime_dir())?;
         let lock_path = self.paths.sysproxy_dirty_lock_file();
         let backup_path = self.paths.sysproxy_backup_file();
@@ -340,11 +344,15 @@ impl<D: SystemProxyDriver> CrashSafeSystemProxy<D> {
                 Some(backup) => backup,
                 None => {
                     saved = serde_json::from_slice::<SystemProxyBackup>(&fs::read(&backup_path)?)
-                        .map_err(|e| CoreError::Serialization(format!("invalid sysproxy backup: {e}")))?;
+                        .map_err(|e| {
+                        CoreError::Serialization(format!("invalid sysproxy backup: {e}"))
+                    })?;
                     &saved
                 }
             };
-            let original = backup.interfaces.first()
+            let original = backup
+                .interfaces
+                .first()
                 .map(|nic| nic.bypass_domains.as_slice())
                 .unwrap_or_default();
             windows_bypass::merge(bypass, original)
@@ -365,9 +373,13 @@ impl<D: SystemProxyDriver> CrashSafeSystemProxy<D> {
         if let Err(err) = self.driver.apply_proxy(host, port, bypass) {
             if let Some(backup) = initial_backup {
                 // Leave the dirty lock and original snapshot for recovery if rollback fails.
-                self.driver.restore_snapshot(&backup.interfaces).map_err(|rollback| {
-                    CoreError::Transport(format!("{err}; system proxy rollback failed: {rollback}"))
-                })?;
+                self.driver
+                    .restore_snapshot(&backup.interfaces)
+                    .map_err(|rollback| {
+                        CoreError::Transport(format!(
+                            "{err}; system proxy rollback failed: {rollback}"
+                        ))
+                    })?;
                 let _ = fs::remove_file(&lock_path);
                 let _ = fs::remove_file(&backup_path);
             }
@@ -713,9 +725,11 @@ mod os_impl {
                     return String::from_utf16(value.strip_suffix(&[0]).unwrap_or(value))
                         .map_err(|e| CoreError::Serialization(format!("Invalid {name}: {e}")));
                 }
-                _ => return Err(CoreError::Transport(format!(
-                    "Cannot back up {name} (registry error {rc}, type {kind})"
-                ))),
+                _ => {
+                    return Err(CoreError::Transport(format!(
+                        "Cannot back up {name} (registry error {rc}, type {kind})"
+                    )))
+                }
             }
         }
     }
@@ -782,7 +796,8 @@ mod os_impl {
         fn capture_snapshot(&self) -> Result<Vec<NicProxySnapshot>, CoreError> {
             let wsub = to_wide(SUBKEY);
             let mut hkey: HKEY = std::ptr::null_mut();
-            let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wsub.as_ptr(), 0, KEY_READ, &mut hkey) };
+            let rc =
+                unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wsub.as_ptr(), 0, KEY_READ, &mut hkey) };
             if rc != ERROR_SUCCESS {
                 return Err(CoreError::Transport(format!("RegOpenKeyExW failed: {rc}")));
             }
@@ -817,7 +832,8 @@ mod os_impl {
         fn apply_proxy(&self, host: &str, port: u16, bypass: &[String]) -> Result<(), CoreError> {
             let wsub = to_wide(SUBKEY);
             let mut hkey: HKEY = std::ptr::null_mut();
-            let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wsub.as_ptr(), 0, KEY_WRITE, &mut hkey) };
+            let rc =
+                unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wsub.as_ptr(), 0, KEY_WRITE, &mut hkey) };
             if rc != ERROR_SUCCESS {
                 return Err(CoreError::Transport(format!("RegOpenKeyExW failed: {rc}")));
             }
@@ -838,7 +854,8 @@ mod os_impl {
         fn restore_snapshot(&self, snapshot: &[NicProxySnapshot]) -> Result<(), CoreError> {
             let wsub = to_wide(SUBKEY);
             let mut hkey: HKEY = std::ptr::null_mut();
-            let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wsub.as_ptr(), 0, KEY_WRITE, &mut hkey) };
+            let rc =
+                unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wsub.as_ptr(), 0, KEY_WRITE, &mut hkey) };
             if rc != ERROR_SUCCESS {
                 return Err(CoreError::Transport(format!("RegOpenKeyExW failed: {rc}")));
             }
@@ -964,20 +981,48 @@ mod os_impl {
                     Ok(())
                 }
                 LinuxDesktopProxyKind::Kde => {
-                    let tool = if Command::new("kwriteconfig6").arg("--version").output().is_ok() {
+                    let tool = if Command::new("kwriteconfig6")
+                        .arg("--version")
+                        .output()
+                        .is_ok()
+                    {
                         "kwriteconfig6"
                     } else {
                         "kwriteconfig5"
                     };
                     let url = format!("http://{host}:{port}");
                     let _ = Command::new(tool)
-                        .args(["--file", "kioslaverc", "--group", "Proxy Settings", "--key", "ProxyType", "1"])
+                        .args([
+                            "--file",
+                            "kioslaverc",
+                            "--group",
+                            "Proxy Settings",
+                            "--key",
+                            "ProxyType",
+                            "1",
+                        ])
                         .status();
                     let _ = Command::new(tool)
-                        .args(["--file", "kioslaverc", "--group", "Proxy Settings", "--key", "httpProxy", &url])
+                        .args([
+                            "--file",
+                            "kioslaverc",
+                            "--group",
+                            "Proxy Settings",
+                            "--key",
+                            "httpProxy",
+                            &url,
+                        ])
                         .status();
                     let _ = Command::new(tool)
-                        .args(["--file", "kioslaverc", "--group", "Proxy Settings", "--key", "httpsProxy", &url])
+                        .args([
+                            "--file",
+                            "kioslaverc",
+                            "--group",
+                            "Proxy Settings",
+                            "--key",
+                            "httpsProxy",
+                            &url,
+                        ])
                         .status();
                     Ok(())
                 }
@@ -999,13 +1044,25 @@ mod os_impl {
                     Ok(())
                 }
                 LinuxDesktopProxyKind::Kde => {
-                    let tool = if Command::new("kwriteconfig6").arg("--version").output().is_ok() {
+                    let tool = if Command::new("kwriteconfig6")
+                        .arg("--version")
+                        .output()
+                        .is_ok()
+                    {
                         "kwriteconfig6"
                     } else {
                         "kwriteconfig5"
                     };
                     let _ = Command::new(tool)
-                        .args(["--file", "kioslaverc", "--group", "Proxy Settings", "--key", "ProxyType", "0"])
+                        .args([
+                            "--file",
+                            "kioslaverc",
+                            "--group",
+                            "Proxy Settings",
+                            "--key",
+                            "ProxyType",
+                            "0",
+                        ])
                         .status();
                     Ok(())
                 }

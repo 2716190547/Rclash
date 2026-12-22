@@ -11,7 +11,11 @@ impl AppStore {
         self.apply_managed_collisions(report, cx)
     }
 
-    pub(super) fn apply_managed_collisions(&mut self, report: CollisionReport, cx: &mut Context<Self>) -> bool {
+    pub(super) fn apply_managed_collisions(
+        &mut self,
+        report: CollisionReport,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let has_blocking = report.collisions.iter().any(|c| {
             matches!(
                 c,
@@ -27,30 +31,28 @@ impl AppStore {
             self.collision_recheck_running = true;
             self.collision_recheck_generation = self.collision_recheck_generation.wrapping_add(1);
             let generation = self.collision_recheck_generation;
-            cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor().timer(Duration::from_secs(2)).await;
-                    let keep_checking = this.update(cx, |store, cx| {
-                        if generation != store.collision_recheck_generation {
-                            return false;
-                        }
-                        if store.collision_report.is_none()
-                            || store.managed_backend.is_some()
-                            || store.managed_stopping
-                        {
-                            store.collision_recheck_running = false;
-                            return false;
-                        }
-                        if store.check_managed_collisions(cx) {
-                            return true;
-                        }
-                        store.collision_recheck_running = false;
-                        store.start_managed_core_force(cx);
-                        false
-                    });
-                    if !matches!(keep_checking, Ok(true)) {
-                        break;
+            cx.spawn(async move |this, cx| loop {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                let keep_checking = this.update(cx, |store, cx| {
+                    if generation != store.collision_recheck_generation {
+                        return false;
                     }
+                    if store.collision_report.is_none()
+                        || store.managed_backend.is_some()
+                        || store.managed_stopping
+                    {
+                        store.collision_recheck_running = false;
+                        return false;
+                    }
+                    if store.check_managed_collisions(cx) {
+                        return true;
+                    }
+                    store.collision_recheck_running = false;
+                    store.start_managed_core_force(cx);
+                    false
+                });
+                if !matches!(keep_checking, Ok(true)) {
+                    break;
                 }
             })
             .detach();
@@ -72,9 +74,11 @@ impl AppStore {
             return;
         }
         if self.collision_report.as_ref().is_some_and(|report| {
-            report.suggested_port == port && report.collisions.iter().all(|collision| {
-                !matches!(collision, CollisionKind::TunInterfaceInUse { .. })
-            })
+            report.suggested_port == port
+                && report
+                    .collisions
+                    .iter()
+                    .all(|collision| !matches!(collision, CollisionKind::TunInterfaceInUse { .. }))
         }) {
             self.start_managed_core_inner(false, self.preferences.core_engine, port, cx);
         }
@@ -106,7 +110,10 @@ impl AppStore {
         {
             return;
         }
-        let path = custom_path.as_deref().map(str::trim).filter(|path| !path.is_empty());
+        let path = custom_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|path| !path.is_empty());
         self.core_download_status = None;
         if self.managed_backend.is_some() {
             self.pending_core_settings = Some((channel, path.map(Into::into)));
@@ -122,7 +129,10 @@ impl AppStore {
     pub(crate) fn selected_core_settings(&self) -> (CoreChannel, Option<&std::path::Path>) {
         match &self.pending_core_settings {
             Some((channel, path)) => (*channel, path.as_deref()),
-            None => (self.preferences.core_channel, self.preferences.custom_core_path.as_deref()),
+            None => (
+                self.preferences.core_channel,
+                self.preferences.custom_core_path.as_deref(),
+            ),
         }
     }
 
@@ -163,7 +173,9 @@ impl AppStore {
     }
 
     pub fn set_managed_mixed_port(&mut self, port: u16, cx: &mut Context<Self>) {
-        let path = self.selected_core_settings().1
+        let path = self
+            .selected_core_settings()
+            .1
             .map(|path| path.display().to_string())
             .unwrap_or_default();
         self.save_managed_core_settings(path, port, cx);
@@ -201,7 +213,13 @@ impl AppStore {
 
         let task = bridge.spawn(async move {
             CoreReleaseManager::for_engine(engine)
-                .download_and_install_for_engine(&paths, engine, channel, proxy_addr.as_deref(), proxy_mode)
+                .download_and_install_for_engine(
+                    &paths,
+                    engine,
+                    channel,
+                    proxy_addr.as_deref(),
+                    proxy_mode,
+                )
                 .await
         });
 
@@ -476,11 +494,18 @@ impl AppStore {
             return;
         };
 
-        let (channel, selected_custom_path) = self.pending_core_settings.take().unwrap_or_else(|| {
-            (self.preferences.core_channel, self.preferences.custom_core_path.clone())
-        });
+        let (channel, selected_custom_path) =
+            self.pending_core_settings.take().unwrap_or_else(|| {
+                (
+                    self.preferences.core_channel,
+                    self.preferences.custom_core_path.clone(),
+                )
+            });
         let Some(resolved) = resolve_core_binary_for_engine(
-            &paths, engine, channel, selected_custom_path.as_deref(),
+            &paths,
+            engine,
+            channel,
+            selected_custom_path.as_deref(),
         ) else {
             self.last_error = Some(format!(
                 "No {} sidecar or custom core binary found. Configure a path in Settings.",
@@ -544,26 +569,35 @@ impl AppStore {
             let _guard = config_lock.lock().await;
             let runtime_path = paths.runtime_config_file();
             let previous_config = if let Some(managed) = &prev_managed {
-                managed.running_binary_path().await.zip(managed.endpoint()).map(|(binary_path, endpoint)| {
-                    ManagedCoreConfig {
+                managed
+                    .running_binary_path()
+                    .await
+                    .zip(managed.endpoint())
+                    .map(|(binary_path, endpoint)| ManagedCoreConfig {
                         engine: previous_engine,
                         paths: paths.clone(),
                         binary_path,
                         runtime_config_path: runtime_path.clone(),
                         controller_endpoint: endpoint.clone(),
-                    }
-                })
+                    })
             } else {
                 None
             };
-            let previous_yaml = prev_managed.as_ref().and_then(|_| std::fs::read(&runtime_path).ok());
+            let previous_yaml = prev_managed
+                .as_ref()
+                .and_then(|_| std::fs::read(&runtime_path).ok());
             let mut stopped = false;
             let mut tun_guidance = None;
             let result = async {
-                if prev_managed.is_some() && (previous_yaml.is_none()
-                    || !previous_config.as_ref().is_some_and(|config| config.binary_path.is_file()))
+                if prev_managed.is_some()
+                    && (previous_yaml.is_none()
+                        || !previous_config
+                            .as_ref()
+                            .is_some_and(|config| config.binary_path.is_file()))
                 {
-                    return Err(CoreError::Validation("Cannot prepare managed core rollback".into()));
+                    return Err(CoreError::Validation(
+                        "Cannot prepare managed core rollback".into(),
+                    ));
                 }
                 GeoDbManager::new(paths.clone()).initialize_from_bundled(None)?;
                 let use_elevated = if want_tun {
@@ -589,7 +623,9 @@ impl AppStore {
                     false
                 };
                 let launch_path = if use_elevated && tun_sock_override.is_none() {
-                    let running = previous_config.as_ref().map(|config| config.binary_path.as_path());
+                    let running = previous_config
+                        .as_ref()
+                        .map(|config| config.binary_path.as_path());
                     resolve_trusted_core(engine, &binary_path, running, allow_prompt).await?
                 } else {
                     binary_path.clone()
@@ -815,8 +851,8 @@ impl AppStore {
                 self.managed_core_status = Some("Stopping...".into());
                 let task = bridge.spawn(async move {
                     let _guard = config_lock.lock().await;
-                    let _ = tokio::time::timeout(Duration::from_secs(6), managed.stop_managed())
-                        .await;
+                    let _ =
+                        tokio::time::timeout(Duration::from_secs(6), managed.stop_managed()).await;
                 });
                 cx.spawn(async move |this, cx| {
                     let _ = task.await;

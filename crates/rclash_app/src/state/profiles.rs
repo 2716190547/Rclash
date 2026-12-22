@@ -62,18 +62,32 @@ impl AppStore {
 
     pub fn confirm_delete_profile(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let i18n = I18nStrings::for_locale(self.preferences.effective_locale());
-        let active = self.profile_index.active_profile_or_first().is_some_and(|p| p.id == id);
+        let active = self
+            .profile_index
+            .active_profile_or_first()
+            .is_some_and(|p| p.id == id);
         if self.profile_delete_blocker(active, i18n).is_some() {
             return;
         }
-        let Some(profile) = self.profile_index.profiles.iter().find(|p| p.id == id).cloned() else {
+        let Some(profile) = self
+            .profile_index
+            .profiles
+            .iter()
+            .find(|p| p.id == id)
+            .cloned()
+        else {
             return;
         };
         let answer = window.prompt(
             PromptLevel::Warning,
-            &i18n.profiles_delete_confirm.replace("{name}", &profile.name),
+            &i18n
+                .profiles_delete_confirm
+                .replace("{name}", &profile.name),
             Some(i18n.profiles_delete_detail),
-            &[PromptButton::cancel(i18n.cancel), PromptButton::new(i18n.profiles_delete)],
+            &[
+                PromptButton::cancel(i18n.cancel),
+                PromptButton::new(i18n.profiles_delete),
+            ],
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -90,7 +104,10 @@ impl AppStore {
 
     pub fn delete_profile(&mut self, id: &str, cx: &mut Context<Self>) {
         let i18n = I18nStrings::for_locale(self.preferences.effective_locale());
-        let active = self.profile_index.active_profile_or_first().is_some_and(|p| p.id == id);
+        let active = self
+            .profile_index
+            .active_profile_or_first()
+            .is_some_and(|p| p.id == id);
         if let Some(reason) = self.profile_delete_blocker(active, i18n) {
             self.last_error = Some(reason.into());
             cx.notify();
@@ -132,7 +149,8 @@ impl AppStore {
         self.diff_revision = self.diff_revision.wrapping_add(1);
 
         let files = ProfileStore::new(self.paths.clone());
-        self.last_error = files.remove_profile_files(&removed, &self.profile_index)
+        self.last_error = files
+            .remove_profile_files(&removed, &self.profile_index)
             .err()
             .map(|err| format!("{} {err}", i18n.profiles_delete_cleanup_failed));
         cx.notify();
@@ -195,21 +213,23 @@ impl AppStore {
         }
     }
 
-    pub fn toggle_override(
-        &mut self,
-        global: bool,
-        override_id: &str,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn toggle_override(&mut self, global: bool, override_id: &str, cx: &mut Context<Self>) {
         let mut index = self.profile_index.clone();
         let overrides = if global {
             &mut index.global_overrides
         } else {
-            let Some(profile) = index.profiles.iter_mut()
-                .find(|p| Some(&p.id) == self.selected_profile_id.as_ref()) else { return };
+            let Some(profile) = index
+                .profiles
+                .iter_mut()
+                .find(|p| Some(&p.id) == self.selected_profile_id.as_ref())
+            else {
+                return;
+            };
             &mut profile.overrides
         };
-        let Some(ov) = overrides.iter_mut().find(|o| o.id == override_id) else { return };
+        let Some(ov) = overrides.iter_mut().find(|o| o.id == override_id) else {
+            return;
+        };
         ov.enabled = !ov.enabled;
         if !self.save_profile_index(index, cx) {
             return;
@@ -313,9 +333,10 @@ impl AppStore {
             self.editing_content = new_content;
             let affects_active = match &target {
                 EditorTarget::GlobalOverride(_) => true,
-                EditorTarget::Profile(pid) | EditorTarget::ProfileOverride { profile_id: pid, .. } => {
-                    self.profile_index.active_profile_id.as_deref() == Some(pid.as_str())
-                }
+                EditorTarget::Profile(pid)
+                | EditorTarget::ProfileOverride {
+                    profile_id: pid, ..
+                } => self.profile_index.active_profile_id.as_deref() == Some(pid.as_str()),
             };
             if affects_active && self.capabilities.is_managed && self.managed_backend.is_some() {
                 self.reload_managed_core_config(cx);
@@ -384,9 +405,7 @@ impl AppStore {
             let mut outcome = outcome;
             let base = std::mem::take(&mut outcome.base_yaml);
             let diff = if let Some(rt) = outcome.runtime_yaml.take() {
-                compute_yaml_diff_async(base, rt)
-                    .await
-                    .ok()
+                compute_yaml_diff_async(base, rt).await.ok()
             } else {
                 None
             };
@@ -447,7 +466,8 @@ impl AppStore {
                     cx.notify();
                 }
             });
-        }).detach();
+        })
+        .detach();
     }
 
     pub fn import_profiles(&mut self, dir: std::path::PathBuf, cx: &mut Context<Self>) {
@@ -461,9 +481,10 @@ impl AppStore {
         cx.notify();
 
         let paths = self.paths.clone();
-        let task = cx.background_spawn(async move {
-            rclash_backend::importer::import_profiles(&dir, &paths)
-        });
+        let task =
+            cx.background_spawn(
+                async move { rclash_backend::importer::import_profiles(&dir, &paths) },
+            );
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |store, cx| {
@@ -474,7 +495,9 @@ impl AppStore {
                             let initial = store.profile_index.profiles.is_empty();
                             store.profile_index = index;
                             if initial {
-                                report.imported_settings.apply_to(&mut store.preferences, false);
+                                report
+                                    .imported_settings
+                                    .apply_to(&mut store.preferences, false);
                                 store.save_preferences();
                                 if let Some(id) = report.active_profile_id.clone() {
                                     store.select_profile(id, cx);
@@ -488,7 +511,8 @@ impl AppStore {
                 }
                 cx.notify();
             });
-        }).detach();
+        })
+        .detach();
     }
 
     pub fn open_editing_in_external_editor(&self) {

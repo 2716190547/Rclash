@@ -218,7 +218,10 @@ fn execute_script(req: RunnerRequest) -> RunnerResponse {
         };
     }
 
-    let main_fn = match context.global_object().get(js_string!("main"), &mut context) {
+    let main_fn = match context
+        .global_object()
+        .get(js_string!("main"), &mut context)
+    {
         Ok(val) => match val.as_callable() {
             Some(obj) => obj,
             None => {
@@ -253,7 +256,11 @@ fn execute_script(req: RunnerRequest) -> RunnerResponse {
     };
     let profile_js = JsValue::from(js_string!(req.profile_name));
 
-    let result = match main_fn.call(&JsValue::undefined(), &[config_js, profile_js], &mut context) {
+    let result = match main_fn.call(
+        &JsValue::undefined(),
+        &[config_js, profile_js],
+        &mut context,
+    ) {
         Ok(v) => v,
         Err(err) => {
             return RunnerResponse {
@@ -296,7 +303,9 @@ fn execute_script(req: RunnerRequest) -> RunnerResponse {
 fn main() {
     if let Ok(mb_str) = std::env::var("RCLASH_SCRIPT_HEAP_LIMIT_MB") {
         if let Ok(mb) = mb_str.trim().parse::<usize>() {
-            let bytes = mb.saturating_mul(1024 * 1024).clamp(16 * 1024 * 1024, MAX_HARD_HEAP_BYTES);
+            let bytes = mb
+                .saturating_mul(1024 * 1024)
+                .clamp(16 * 1024 * 1024, MAX_HARD_HEAP_BYTES);
             HEAP_LIMIT_BYTES.store(bytes, Ordering::Relaxed);
         }
     }

@@ -13,9 +13,9 @@ use rclash_app::tray::{build_menu_spec, TrayMenuSpec, TraySnapshot};
 use rclash_app::views::shell::ShellView;
 use rclash_core::config::{AppPaths, Preferences, SupportedLocale};
 use rclash_core::models::{
-    ConnectionSnapshot, CoreConfig, CoreConfigPatch, CoreEndpoint, CoreVersion,
-    EndpointTransport, LogEntry, LogLevel, MemorySample, ProxiesSnapshot, ProxyGroup, ProxyNode,
-    ProxyProvider, RoutingMode, RuleEntry, RuleProvider, TrafficSample,
+    ConnectionSnapshot, CoreConfig, CoreConfigPatch, CoreEndpoint, CoreVersion, EndpointTransport,
+    LogEntry, LogLevel, MemorySample, ProxiesSnapshot, ProxyGroup, ProxyNode, ProxyProvider,
+    RoutingMode, RuleEntry, RuleProvider, TrafficSample,
 };
 use rclash_core::traits::CoreBackend;
 use rclash_core::{BackendCapabilities, CoreError};
@@ -140,7 +140,10 @@ impl CoreBackend for FakeCoreBackend {
     fn subscribe_traffic(&self) -> BoxStream<'static, Result<TrafficSample, CoreError>> {
         self.traffic_subscriptions.fetch_add(1, Ordering::Relaxed);
         Box::pin(futures::StreamExt::chain(
-            stream::iter([Ok(TrafficSample { up: 42, ..Default::default() })]),
+            stream::iter([Ok(TrafficSample {
+                up: 42,
+                ..Default::default()
+            })]),
             stream::pending(),
         ))
     }
@@ -197,11 +200,21 @@ fn platform_chrome_and_assets_contracts() {
     let client = Decorations::Client {
         tiling: gpui::Tiling::default(),
     };
-    assert!(!should_render_client_window_controls(true, false, server, false));
-    assert!(should_render_client_window_controls(false, true, server, false));
-    assert!(!should_render_client_window_controls(false, false, server, false));
-    assert!(should_render_client_window_controls(false, false, client, false));
-    assert!(!should_render_client_window_controls(false, false, client, true));
+    assert!(!should_render_client_window_controls(
+        true, false, server, false
+    ));
+    assert!(should_render_client_window_controls(
+        false, true, server, false
+    ));
+    assert!(!should_render_client_window_controls(
+        false, false, server, false
+    ));
+    assert!(should_render_client_window_controls(
+        false, false, client, false
+    ));
+    assert!(!should_render_client_window_controls(
+        false, false, client, true
+    ));
 
     if cfg!(target_os = "macos") {
         let opts = titlebar_options("Rclash", 12.0).unwrap();
@@ -250,7 +263,13 @@ fn tray_menu_builds_without_sysproxy_in_phase1() {
     assert_eq!(spec.len(), 7);
 }
 
-fn refresh_fixture(cx: &mut TestAppContext) -> (gpui::Entity<AppStore>, Arc<FakeCoreBackend>, tempfile::TempDir) {
+fn refresh_fixture(
+    cx: &mut TestAppContext,
+) -> (
+    gpui::Entity<AppStore>,
+    Arc<FakeCoreBackend>,
+    tempfile::TempDir,
+) {
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths {
@@ -271,13 +290,18 @@ fn refresh_fixture(cx: &mut TestAppContext) -> (gpui::Entity<AppStore>, Arc<Fake
 }
 
 #[gpui::test]
-async fn successful_refresh_restores_missing_streams_without_replacing_live_ones(cx: &mut TestAppContext) {
+async fn successful_refresh_restores_missing_streams_without_replacing_live_ones(
+    cx: &mut TestAppContext,
+) {
     let (store, backend, _dir) = refresh_fixture(cx);
     store.update(cx, |s, cx| {
         s.nav_page = NavPage::Home;
         s.refresh_all_snapshot(cx);
     });
-    cx.condition(&store, |s, _| !s.refreshing_snapshot() && s.latest_traffic.up == 42).await;
+    cx.condition(&store, |s, _| {
+        !s.refreshing_snapshot() && s.latest_traffic.up == 42
+    })
+    .await;
     store.update(cx, |s, cx| {
         assert!(s.current_stream_plan.traffic_ws);
         s.refresh_all_snapshot(cx);
@@ -299,9 +323,12 @@ async fn provider_refreshes_deduplicate_by_kind_and_name(cx: &mut TestAppContext
         assert_eq!(s.refreshing_rule_providers.len(), 2);
     });
     cx.condition(&store, |s, _| {
-        s.refreshing_proxy_providers.is_empty() && s.refreshing_rule_providers.is_empty()
-            && !s.refreshing_snapshot() && !s.refreshing_rules()
-    }).await;
+        s.refreshing_proxy_providers.is_empty()
+            && s.refreshing_rule_providers.is_empty()
+            && !s.refreshing_snapshot()
+            && !s.refreshing_rules()
+    })
+    .await;
     assert_eq!(backend.proxy_updates.load(Ordering::Relaxed), 1);
     assert_eq!(backend.rule_updates.load(Ordering::Relaxed), 2);
     assert_eq!(backend.version_requests.load(Ordering::Relaxed), 1);
@@ -329,7 +356,9 @@ async fn rules_refresh_coalesces_bursts_and_cancels_on_close(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-async fn snapshot_refresh_coalesces_bursts_and_drops_pending_work_on_reset(cx: &mut TestAppContext) {
+async fn snapshot_refresh_coalesces_bursts_and_drops_pending_work_on_reset(
+    cx: &mut TestAppContext,
+) {
     let (store, backend, _dir) = refresh_fixture(cx);
     cx.update(|cx| {
         store.update(cx, |s, cx| {
@@ -360,7 +389,12 @@ async fn snapshot_refresh_coalesces_bursts_and_drops_pending_work_on_reset(cx: &
     });
     cx.condition(&store, |s, _| !s.refreshing_snapshot()).await;
     assert_eq!(replacement.version_requests.load(Ordering::Relaxed), 1);
-    cx.update(|cx| assert_eq!(store.read(cx).version.as_ref().unwrap().version, "Replacement"));
+    cx.update(|cx| {
+        assert_eq!(
+            store.read(cx).version.as_ref().unwrap().version,
+            "Replacement"
+        )
+    });
 }
 
 #[gpui::test]
@@ -433,10 +467,7 @@ fn shell_store_navigation_and_window_close_stream_suspension(cx: &mut TestAppCon
             store.set_command_palette_open(true, cx);
         });
         assert!(store_entity.read(cx).command_palette_open);
-        assert_eq!(
-            store_entity.read(cx).proxies.groups[0].now,
-            "US-West-01"
-        );
+        assert_eq!(store_entity.read(cx).proxies.groups[0].now, "US-West-01");
     });
 
     cx.run_until_parked();
@@ -459,12 +490,15 @@ fn shell_store_navigation_and_window_close_stream_suspension(cx: &mut TestAppCon
                 payload: "transient log".into(),
                 timestamp_secs: 0,
             });
-            store.rules = Arc::new(vec![RuleEntry {
-                rule_type: "DOMAIN".into(),
-                payload: "example.com".into(),
-                proxy: "DIRECT".into(),
-                size: Some(0),
-            }].into());
+            store.rules = Arc::new(
+                vec![RuleEntry {
+                    rule_type: "DOMAIN".into(),
+                    payload: "example.com".into(),
+                    proxy: "DIRECT".into(),
+                    size: Some(0),
+                }]
+                .into(),
+            );
             store.filtered_rule_indices = Some(Arc::new(vec![0]));
             store.rule_providers.push(RuleProvider::default());
         });
@@ -475,7 +509,10 @@ fn shell_store_navigation_and_window_close_stream_suspension(cx: &mut TestAppCon
         store_entity.update(cx, |store, cx| {
             store.set_window_open(false, cx);
         });
-        assert_eq!(store_entity.read(cx).current_stream_plan.active_ws_count(), 0);
+        assert_eq!(
+            store_entity.read(cx).current_stream_plan.active_ws_count(),
+            0
+        );
         assert!(store_entity.read(cx).log_buffer.is_empty());
         assert!(store_entity.read(cx).rules.is_empty());
         assert!(store_entity.read(cx).filtered_rule_indices.is_none());

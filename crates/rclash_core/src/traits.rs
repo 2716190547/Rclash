@@ -1,9 +1,8 @@
 use crate::capabilities::BackendCapabilities;
 use crate::error::CoreError;
 use crate::models::{
-    ConnectionSnapshot, CoreConfig, CoreConfigPatch, CoreEndpoint, CoreVersion, LogEntry,
-    LogLevel, MemorySample, ProxiesSnapshot, ProxyProvider, RuleEntry, RuleProvider,
-    TrafficSample,
+    ConnectionSnapshot, CoreConfig, CoreConfigPatch, CoreEndpoint, CoreVersion, LogEntry, LogLevel,
+    MemorySample, ProxiesSnapshot, ProxyProvider, RuleEntry, RuleProvider, TrafficSample,
 };
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;

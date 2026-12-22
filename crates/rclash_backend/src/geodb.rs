@@ -1,7 +1,9 @@
 use crate::core_supervisor::sha256_file;
 use crate::storage::copy_file_secure;
 use crate::subscription::fetch_url;
-use rclash_core::config::{ensure_secure_dir, write_atomic_secure, AppPaths, SubscriptionProxyMode};
+use rclash_core::config::{
+    ensure_secure_dir, write_atomic_secure, AppPaths, SubscriptionProxyMode,
+};
 use rclash_core::CoreError;
 use ring::digest;
 use std::fs;
@@ -18,22 +20,26 @@ pub const GEODB_ASSETS: &[GeoDbAssetSpec] = &[
     GeoDbAssetSpec {
         name: "Country.mmdb",
         required: true,
-        default_url: "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb",
+        default_url:
+            "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb",
     },
     GeoDbAssetSpec {
         name: "geoip.dat",
         required: true,
-        default_url: "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat",
+        default_url:
+            "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat",
     },
     GeoDbAssetSpec {
         name: "geosite.dat",
         required: true,
-        default_url: "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat",
+        default_url:
+            "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat",
     },
     GeoDbAssetSpec {
         name: "ASN.mmdb",
         required: false,
-        default_url: "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb",
+        default_url:
+            "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb",
     },
 ];
 
@@ -96,7 +102,9 @@ impl GeoDbManager {
             let dst = self.paths.runtime_dir().join(spec.name);
             if src.is_file() {
                 let need_copy = match (fs::metadata(&src), fs::metadata(&dst)) {
-                    (Ok(sm), Ok(dm)) => sm.len() != dm.len() || sha256_file(&src).ok() != sha256_file(&dst).ok(),
+                    (Ok(sm), Ok(dm)) => {
+                        sm.len() != dm.len() || sha256_file(&src).ok() != sha256_file(&dst).ok()
+                    }
                     (Ok(_), Err(_)) => true,
                     _ => false,
                 };

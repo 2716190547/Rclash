@@ -1,8 +1,8 @@
 use futures::stream::{self, BoxStream, StreamExt};
 use rclash_core::formatting::contains_ignore_ascii_case;
 use rclash_core::models::{
-    ConnectionRecord, ConnectionRow, ConnectionSnapshot, ConnectionSortColumn, ConnectionStatusFilter, LogEntry,
-    RuleEntry, SortDirection,
+    ConnectionRecord, ConnectionRow, ConnectionSnapshot, ConnectionSortColumn,
+    ConnectionStatusFilter, LogEntry, RuleEntry, SortDirection,
 };
 use rclash_core::CoreError;
 use std::cmp::Ordering;
@@ -85,12 +85,23 @@ impl ConnectionsTracker {
         self.ingest_at(snap, now_secs, Instant::now())
     }
 
-    fn ingest_at(&mut self, snap: ConnectionSnapshot, now_secs: u64, now: Instant) -> ConnectionChanges {
-        let elapsed = self.last_sample.replace(now)
+    fn ingest_at(
+        &mut self,
+        snap: ConnectionSnapshot,
+        now_secs: u64,
+        now: Instant,
+    ) -> ConnectionChanges {
+        let elapsed = self
+            .last_sample
+            .replace(now)
             .map(|prev| now.saturating_duration_since(prev).as_secs_f64())
             .unwrap_or_default();
         let rate = |bytes: u64| {
-            if elapsed > 0.0 { (bytes as f64 / elapsed).round() as u64 } else { 0 }
+            if elapsed > 0.0 {
+                (bytes as f64 / elapsed).round() as u64
+            } else {
+                0
+            }
         };
         self.upload_total = snap.upload_total;
         self.download_total = snap.download_total;
@@ -100,11 +111,18 @@ impl ConnectionsTracker {
         let seen = self.generation;
         let mut missing = self.active.len();
         let mut changes = ConnectionChanges::Unchanged;
-        self.active.reserve(snap.connections.len().saturating_sub(missing));
+        self.active
+            .reserve(snap.connections.len().saturating_sub(missing));
         for record in snap.connections {
             let Some(entry) = self.active.get_mut(record.id.as_str()) else {
                 let id = Box::from(record.id.as_str());
-                self.active.insert(id, ActiveConnection { row: active_row(record, 0, 0), seen });
+                self.active.insert(
+                    id,
+                    ActiveConnection {
+                        row: active_row(record, 0, 0),
+                        seen,
+                    },
+                );
                 changes = ConnectionChanges::ActiveOnly;
                 continue;
             };
@@ -120,7 +138,8 @@ impl ConnectionsTracker {
                     rate(record.download.saturating_sub(previous.record.download)),
                 )
             };
-            if previous.upload_speed == up && previous.download_speed == down
+            if previous.upload_speed == up
+                && previous.download_speed == down
                 && previous.record == record
             {
                 continue;
@@ -178,7 +197,11 @@ impl ConnectionsTracker {
     }
 }
 
-fn active_row(record: ConnectionRecord, upload_speed: u64, download_speed: u64) -> Arc<ConnectionRow> {
+fn active_row(
+    record: ConnectionRecord,
+    upload_speed: u64,
+    download_speed: u64,
+) -> Arc<ConnectionRow> {
     Arc::new(ConnectionRow {
         record,
         active: true,
@@ -198,9 +221,12 @@ pub fn filter_and_sort_rows(
     if !query.is_empty() {
         rows.retain(|row| {
             let record = &row.record;
-            matches(row.display_host()) || matches(&record.metadata.process)
-                || matches(&record.rule) || matches(&record.rule_payload)
-                || record.chains.iter().any(|c| matches(c)) || matches(&record.metadata.network)
+            matches(row.display_host())
+                || matches(&record.metadata.process)
+                || matches(&record.rule)
+                || matches(&record.rule_payload)
+                || record.chains.iter().any(|c| matches(c))
+                || matches(&record.metadata.network)
         });
     }
 
@@ -227,14 +253,17 @@ fn compare_connection_rows(
         let ord = match col {
             ConnectionSortColumn::Host => a
                 .display_host()
-                .bytes().map(|c| c.to_ascii_lowercase())
+                .bytes()
+                .map(|c| c.to_ascii_lowercase())
                 .cmp(b.display_host().bytes().map(|c| c.to_ascii_lowercase())),
-            ConnectionSortColumn::Network => a
+            ConnectionSortColumn::Network => {
+                a.record.metadata.network.cmp(&b.record.metadata.network)
+            }
+            ConnectionSortColumn::Chain => a
                 .record
-                .metadata
-                .network
-                .cmp(&b.record.metadata.network),
-            ConnectionSortColumn::Chain => a.record.chains.first().map_or("", |s| s.as_str())
+                .chains
+                .first()
+                .map_or("", |s| s.as_str())
                 .cmp(b.record.chains.first().map_or("", |s| s.as_str())),
             ConnectionSortColumn::Rule => a.record.rule.cmp(&b.record.rule),
             ConnectionSortColumn::Upload => a.record.upload.cmp(&b.record.upload),
@@ -261,24 +290,28 @@ pub(crate) fn throttle_frames<T: Send + 'static>(
     use tokio::time::{sleep_until, Instant};
 
     let interval = Duration::from_millis(CONNECTIONS_THROTTLE_MS);
-    stream::unfold((upstream.fuse(), None), move |(mut upstream, deadline)| async move {
-        let mut item = upstream.next().await?;
-        if let Some(due) = deadline {
-            let timer = sleep_until(due);
-            tokio::pin!(timer);
-            while item.is_ok() && Instant::now() < due {
-                tokio::select! {
-                    biased;
-                    _ = &mut timer => break,
-                    next = upstream.next() => match next {
-                        Some(latest) => item = latest,
-                        None => break,
-                    },
+    stream::unfold(
+        (upstream.fuse(), None),
+        move |(mut upstream, deadline)| async move {
+            let mut item = upstream.next().await?;
+            if let Some(due) = deadline {
+                let timer = sleep_until(due);
+                tokio::pin!(timer);
+                while item.is_ok() && Instant::now() < due {
+                    tokio::select! {
+                        biased;
+                        _ = &mut timer => break,
+                        next = upstream.next() => match next {
+                            Some(latest) => item = latest,
+                            None => break,
+                        },
+                    }
                 }
             }
-        }
-        Some((item, (upstream, Some(Instant::now() + interval))))
-    }).boxed()
+            Some((item, (upstream, Some(Instant::now() + interval))))
+        },
+    )
+    .boxed()
 }
 
 pub fn throttle_connections_stream(
@@ -292,36 +325,40 @@ pub fn throttle_connections_stream(
 pub fn batch_logs_stream(
     upstream: BoxStream<'static, Result<LogEntry, CoreError>>,
 ) -> BoxStream<'static, Result<Vec<LogEntry>, CoreError>> {
-    stream::unfold((Some(upstream), None), |(upstream, pending_error)| async move {
-        let mut upstream = upstream?;
-        let first = match pending_error {
-            Some(error) => Err(error),
-            None => upstream.next().await?,
-        };
-        let mut batch = match first {
-            Ok(entry) => vec![entry],
-            Err(error) => {
-                // A malformed frame does not close the underlying WebSocket.
-                let resume = matches!(error, CoreError::Serialization(_)).then_some(upstream);
-                return Some((Err(error), (resume, None)));
+    stream::unfold(
+        (Some(upstream), None),
+        |(upstream, pending_error)| async move {
+            let mut upstream = upstream?;
+            let first = match pending_error {
+                Some(error) => Err(error),
+                None => upstream.next().await?,
+            };
+            let mut batch = match first {
+                Ok(entry) => vec![entry],
+                Err(error) => {
+                    // A malformed frame does not close the underlying WebSocket.
+                    let resume = matches!(error, CoreError::Serialization(_)).then_some(upstream);
+                    return Some((Err(error), (resume, None)));
+                }
+            };
+            let timer = tokio::time::sleep(Duration::from_millis(LOGS_THROTTLE_MS));
+            tokio::pin!(timer);
+            while batch.len() < MAX_LOG_BATCH_ITEMS {
+                tokio::select! {
+                    biased;
+                    _ = &mut timer => break,
+                    item = upstream.next() => match item {
+                        Some(Ok(entry)) => batch.push(entry),
+                        // Deliver all buffered entries before reporting the error.
+                        Some(Err(error)) => return Some((Ok(batch), (Some(upstream), Some(error)))),
+                        None => return Some((Ok(batch), (None, None))),
+                    },
+                }
             }
-        };
-        let timer = tokio::time::sleep(Duration::from_millis(LOGS_THROTTLE_MS));
-        tokio::pin!(timer);
-        while batch.len() < MAX_LOG_BATCH_ITEMS {
-            tokio::select! {
-                biased;
-                _ = &mut timer => break,
-                item = upstream.next() => match item {
-                    Some(Ok(entry)) => batch.push(entry),
-                    // Deliver all buffered entries before reporting the error.
-                    Some(Err(error)) => return Some((Ok(batch), (Some(upstream), Some(error)))),
-                    None => return Some((Ok(batch), (None, None))),
-                },
-            }
-        }
-        Some((Ok(batch), (Some(upstream), None)))
-    }).boxed()
+            Some((Ok(batch), (Some(upstream), None)))
+        },
+    )
+    .boxed()
 }
 
 /// Fast background-safe index filter for 100k-scale rule tables without cloning `RuleEntry`s.
@@ -349,9 +386,18 @@ mod tests {
     #[test]
     fn rule_search_matches_fields_in_original_order_without_folding_non_ascii() {
         let rules = [
-            RuleEntry { rule_type: "DOMAIN".into(), ..Default::default() },
-            RuleEntry { payload: "sub.domain.例子".into(), ..Default::default() },
-            RuleEntry { proxy: "节点-Domain-Ä".into(), ..Default::default() },
+            RuleEntry {
+                rule_type: "DOMAIN".into(),
+                ..Default::default()
+            },
+            RuleEntry {
+                payload: "sub.domain.例子".into(),
+                ..Default::default()
+            },
+            RuleEntry {
+                proxy: "节点-Domain-Ä".into(),
+                ..Default::default()
+            },
         ];
         assert_eq!(filter_rules_indices(&rules, " DoMaIn "), [0, 1, 2]);
         assert_eq!(filter_rules_indices(&rules, "节点-d"), [2]);
@@ -363,8 +409,17 @@ mod tests {
     #[test]
     fn filtered_rows_share_records_and_preserve_previous_state_on_close() {
         let mut tracker = ConnectionsTracker::new();
-        let record = ConnectionRecord { rule: "Example".into(), ..Default::default() };
-        tracker.ingest(ConnectionSnapshot { connections: vec![record], ..Default::default() }, 10);
+        let record = ConnectionRecord {
+            rule: "Example".into(),
+            ..Default::default()
+        };
+        tracker.ingest(
+            ConnectionSnapshot {
+                connections: vec![record],
+                ..Default::default()
+            },
+            10,
+        );
         let rows = tracker.filter_and_sort(ConnectionStatusFilter::All, "AMP", &[]);
         assert!(Arc::ptr_eq(&rows[0], &tracker.active[""].row));
         tracker.ingest(ConnectionSnapshot::default(), 11);
@@ -376,7 +431,10 @@ mod tests {
     fn stationary_rows_are_shared_but_changed_metadata_is_published() {
         let mut tracker = ConnectionsTracker::new();
         let sample = |rule: &str| ConnectionSnapshot {
-            connections: vec![ConnectionRecord { rule: rule.into(), ..Default::default() }],
+            connections: vec![ConnectionRecord {
+                rule: rule.into(),
+                ..Default::default()
+            }],
             ..Default::default()
         };
         tracker.ingest(sample("first"), 1);
@@ -394,11 +452,18 @@ mod tests {
         let mut tracker = ConnectionsTracker::new();
         let start = Instant::now();
         let mut sample = |seconds, bytes, total| {
-            tracker.ingest_at(ConnectionSnapshot {
-                download_total: total,
-                connections: vec![ConnectionRecord { download: bytes, ..Default::default() }],
-                ..Default::default()
-            }, seconds, start + Duration::from_secs(seconds))
+            tracker.ingest_at(
+                ConnectionSnapshot {
+                    download_total: total,
+                    connections: vec![ConnectionRecord {
+                        download: bytes,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                seconds,
+                start + Duration::from_secs(seconds),
+            )
         };
         assert!(sample(0, 0, 0).affects(Active));
         assert!(!sample(1, 0, 10).affects(All));
@@ -409,7 +474,9 @@ mod tests {
         assert!(!sample(4, 10, 20).affects(All));
         let closed = tracker.ingest(ConnectionSnapshot::default(), 5);
         assert!(closed.affects(Active) && closed.affects(Closed));
-        assert!(!tracker.ingest(ConnectionSnapshot::default(), 6).affects(All));
+        assert!(!tracker
+            .ingest(ConnectionSnapshot::default(), 6)
+            .affects(All));
         assert_eq!(tracker.closed_count(), 1);
     }
 
@@ -417,9 +484,14 @@ mod tests {
     fn duplicate_ids_do_not_hide_closed_connections() {
         let mut tracker = ConnectionsTracker::new();
         let sample = |records: &[(&str, u64)]| ConnectionSnapshot {
-            connections: records.iter().map(|&(id, upload)| ConnectionRecord {
-                id: id.into(), upload, ..Default::default()
-            }).collect(),
+            connections: records
+                .iter()
+                .map(|&(id, upload)| ConnectionRecord {
+                    id: id.into(),
+                    upload,
+                    ..Default::default()
+                })
+                .collect(),
             ..Default::default()
         };
         tracker.ingest(sample(&[("a", 1), ("b", 2)]), 1);
@@ -435,12 +507,18 @@ mod tests {
     #[test]
     fn mass_close_caps_history_and_releases_the_active_table() {
         let mut tracker = ConnectionsTracker::new();
-        tracker.ingest(ConnectionSnapshot {
-            connections: (0..MAX_CLOSED_CONNECTIONS + 100).map(|id| ConnectionRecord {
-                id: id.to_string(), ..Default::default()
-            }).collect(),
-            ..Default::default()
-        }, 1);
+        tracker.ingest(
+            ConnectionSnapshot {
+                connections: (0..MAX_CLOSED_CONNECTIONS + 100)
+                    .map(|id| ConnectionRecord {
+                        id: id.to_string(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            },
+            1,
+        );
         let snapshot = tracker.rows_for_status(ConnectionStatusFilter::Active);
         tracker.ingest(ConnectionSnapshot::default(), 2);
         assert_eq!(tracker.closed_count(), MAX_CLOSED_CONNECTIONS);
@@ -452,9 +530,17 @@ mod tests {
     fn connection_rates_follow_elapsed_time() {
         let mut tracker = ConnectionsTracker::new();
         let start = Instant::now();
-        for (ms, bytes, expected) in [(0, 0, 0), (500, 1000, 2000), (3500, 4000, 1000), (4000, 0, 0)] {
+        for (ms, bytes, expected) in [
+            (0, 0, 0),
+            (500, 1000, 2000),
+            (3500, 4000, 1000),
+            (4000, 0, 0),
+        ] {
             let snap = ConnectionSnapshot {
-                connections: vec![ConnectionRecord { download: bytes, ..Default::default() }],
+                connections: vec![ConnectionRecord {
+                    download: bytes,
+                    ..Default::default()
+                }],
                 ..Default::default()
             };
             tracker.ingest_at(snap, ms / 1000, start + Duration::from_millis(ms));
@@ -473,29 +559,43 @@ mod tests {
 
     #[tokio::test]
     async fn logs_flush_full_and_partial_batches_before_terminal_error() {
-        let logs = (0..=MAX_LOG_BATCH_ITEMS).map(|i| Ok(LogEntry {
-            timestamp_secs: i as u64,
-            ..Default::default()
-        }));
-        let input = stream::iter(logs.chain([Err(CoreError::Unauthorized), Ok(LogEntry::default())]));
+        let logs = (0..=MAX_LOG_BATCH_ITEMS).map(|i| {
+            Ok(LogEntry {
+                timestamp_secs: i as u64,
+                ..Default::default()
+            })
+        });
+        let input =
+            stream::iter(logs.chain([Err(CoreError::Unauthorized), Ok(LogEntry::default())]));
         let mut batches = batch_logs_stream(input.boxed());
         let first = batches.next().await.unwrap().unwrap();
         assert_eq!(first.len(), MAX_LOG_BATCH_ITEMS);
         let last = batches.next().await.unwrap().unwrap();
         assert_eq!(last.len(), 1);
         assert_eq!(last[0].timestamp_secs, MAX_LOG_BATCH_ITEMS as u64);
-        assert!(matches!(batches.next().await, Some(Err(CoreError::Unauthorized))));
+        assert!(matches!(
+            batches.next().await,
+            Some(Err(CoreError::Unauthorized))
+        ));
         assert!(batches.next().await.is_none());
     }
 
     #[tokio::test]
     async fn malformed_logs_report_errors_without_ending_the_subscription() {
         let invalid = || Err(CoreError::Serialization("bad frame".into()));
-        let log = |time| Ok(LogEntry { timestamp_secs: time, ..Default::default() });
+        let log = |time| {
+            Ok(LogEntry {
+                timestamp_secs: time,
+                ..Default::default()
+            })
+        };
         let input = stream::iter([invalid(), log(1), invalid(), log(2)]);
         let mut batches = batch_logs_stream(input.boxed());
         for time in [1, 2] {
-            assert!(matches!(batches.next().await, Some(Err(CoreError::Serialization(_)))));
+            assert!(matches!(
+                batches.next().await,
+                Some(Err(CoreError::Serialization(_)))
+            ));
             let batch = batches.next().await.unwrap().unwrap();
             assert_eq!(batch.len(), 1);
             assert_eq!(batch[0].timestamp_secs, time);
@@ -513,6 +613,8 @@ mod tests {
             while !logs.is_closed() || !connections.is_closed() {
                 tokio::task::yield_now().await;
             }
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
     }
 }

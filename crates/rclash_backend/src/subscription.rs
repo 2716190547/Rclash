@@ -85,7 +85,10 @@ async fn connect_tunnel(stream: &mut TcpStream, url: &HttpUrl) -> Result<(), Cor
     let mut line = String::new();
     reader.read_line(&mut line).await.map_err(io_err)?;
     if line.split_whitespace().nth(1) != Some("200") {
-        return Err(CoreError::Transport(format!("proxy CONNECT rejected: {}", line.trim())));
+        return Err(CoreError::Transport(format!(
+            "proxy CONNECT rejected: {}",
+            line.trim()
+        )));
     }
     loop {
         line.clear();
@@ -173,16 +176,21 @@ pub async fn probe_url_via_proxy(
         let response = async {
             let (mut sender, target) = handshake(&parsed, stream, true).await?;
             let request = build_request(method, &target, &parsed, "Rclash/1.0")?;
-            sender.send_request(request).await.map_err(|e| CoreError::Transport(e.to_string()))
+            sender
+                .send_request(request)
+                .await
+                .map_err(|e| CoreError::Transport(e.to_string()))
         };
         match response.await {
-            Ok(resp) if resp.status().as_u16() < 500 => {
-                ProxyProbeOutcome::Ok(started.elapsed().as_millis().clamp(1, u32::MAX as u128) as u32)
-            }
+            Ok(resp) if resp.status().as_u16() < 500 => ProxyProbeOutcome::Ok(
+                started.elapsed().as_millis().clamp(1, u32::MAX as u128) as u32,
+            ),
             _ => ProxyProbeOutcome::Failed,
         }
     };
-    timeout(limit, probe).await.unwrap_or(ProxyProbeOutcome::Failed)
+    timeout(limit, probe)
+        .await
+        .unwrap_or(ProxyProbeOutcome::Failed)
 }
 
 /// Sends a GET and returns once the response headers arrive, or fails after `STALL_TIMEOUT`.
@@ -301,7 +309,9 @@ pub async fn fetch_url(
         }
         SubscriptionProxyMode::ViaProxy => {
             let proxy = proxy_addr.filter(|p| !p.trim().is_empty()).ok_or_else(|| {
-                CoreError::Transport("proxy mode selected but no local proxy port is available".into())
+                CoreError::Transport(
+                    "proxy mode selected but no local proxy port is available".into(),
+                )
             })?;
             fetch_following_redirects(url, ua, Some(proxy), FetchRoute::ViaProxy).await
         }
@@ -318,7 +328,9 @@ pub async fn fetch_url(
                                 )))
                             })
                     } else {
-                        Err(CoreError::Transport(redact_secrets(&direct_err.to_string())))
+                        Err(CoreError::Transport(redact_secrets(
+                            &direct_err.to_string(),
+                        )))
                     }
                 }
             }
@@ -379,7 +391,6 @@ impl SubscriptionFetcher {
             route: resp.route,
         })
     }
-
 }
 
 impl SubscriptionFetchResult {
@@ -419,8 +430,12 @@ impl SubscriptionFetchResult {
             .find(|profile| profile.id == profile_id)
             .ok_or_else(|| CoreError::NotFound(format!("profile {profile_id}")))?;
         match &mut profile.kind {
-            ProfileKind::Subscription { url, userinfo, update_interval_mins, .. }
-                if url == source_url => {
+            ProfileKind::Subscription {
+                url,
+                userinfo,
+                update_interval_mins,
+                ..
+            } if url == source_url => {
                 if self.userinfo.is_some() {
                     *userinfo = self.userinfo;
                 }
@@ -477,11 +492,7 @@ mod tests {
             )
             .unwrap();
         let local = store
-            .create_local_profile(
-                &mut index,
-                "Added during download",
-                "mixed-port: 7891\n",
-            )
+            .create_local_profile(&mut index, "Added during download", "mixed-port: 7891\n")
             .unwrap();
         index.active_profile_id = Some(local.id.clone());
         store.save_index(&index).unwrap();

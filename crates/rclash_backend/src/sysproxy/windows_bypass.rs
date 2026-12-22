@@ -28,9 +28,9 @@ pub(super) fn merge(configured: &[String], original: &[String]) -> Vec<String> {
 }
 
 fn expand_ipv4(rule: &str, add: &mut impl FnMut(String)) {
-    let cidr = rule.split_once('/').and_then(|(ip, bits)| {
-        Some((ip.parse::<Ipv4Addr>().ok()?, bits.parse::<u8>().ok()?))
-    });
+    let cidr = rule
+        .split_once('/')
+        .and_then(|(ip, bits)| Some((ip.parse::<Ipv4Addr>().ok()?, bits.parse::<u8>().ok()?)));
     let Some((ip, bits @ 0..=32)) = cidr else {
         add(rule.to_owned());
         return;
@@ -62,8 +62,22 @@ mod tests {
     fn defaults_preserve_existing_exceptions_and_expand_private_networks() {
         let original = ["*.ts.net", "100.*", " <LOCAL> ", "192.168.*", "10.*"].map(String::from);
         let rules = merge(&default_sysproxy_bypass(), &original);
-        for rule in ["*.ts.net", "100.*", "<local>", "127.*", "192.168.*", "10.*", "::1"] {
-            assert_eq!(rules.iter().filter(|s| s.eq_ignore_ascii_case(rule)).count(), 1);
+        for rule in [
+            "*.ts.net",
+            "100.*",
+            "<local>",
+            "127.*",
+            "192.168.*",
+            "10.*",
+            "::1",
+        ] {
+            assert_eq!(
+                rules
+                    .iter()
+                    .filter(|s| s.eq_ignore_ascii_case(rule))
+                    .count(),
+                1
+            );
         }
         for n in 16..=31 {
             assert!(rules.contains(&format!("172.{n}.*")));
@@ -82,7 +96,16 @@ mod tests {
         assert_eq!(rules[0], "100.64.*");
         assert_eq!(rules[63], "100.127.*");
         let rules = merge(&["10.2.5.7/23; 192.0.2.9/31;192.0.2.10/32".into()], &[]);
-        assert_eq!(rules, ["10.2.4.*", "10.2.5.*", "192.0.2.8", "192.0.2.9", "192.0.2.10"]);
+        assert_eq!(
+            rules,
+            [
+                "10.2.4.*",
+                "10.2.5.*",
+                "192.0.2.8",
+                "192.0.2.9",
+                "192.0.2.10"
+            ]
+        );
         let rules = merge(&["0.0.0.0/0".into()], &[]);
         assert_eq!(rules.len(), 256);
         assert_eq!(rules[0], "0.*");

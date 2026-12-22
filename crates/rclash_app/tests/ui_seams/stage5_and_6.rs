@@ -1,9 +1,7 @@
 use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream};
 use gpui::{px, size, AppContext as _, TestAppContext};
-use rclash_app::state::{
-    AppStore, ExitIpInfo, NavPage, ProfilesTab, ServiceProbeStatus,
-};
+use rclash_app::state::{AppStore, ExitIpInfo, NavPage, ProfilesTab, ServiceProbeStatus};
 use rclash_app::theme;
 use rclash_app::tray::{build_menu_spec, TrayEvent, TrayMenuSpec, TraySnapshot};
 use rclash_app::views::shell::ShellView;
@@ -478,12 +476,15 @@ fn disconnect_and_stop_reset_all_runtime_telemetry_and_render_home(cx: &mut Test
             nodes,
         };
         store.selected_proxy_group = Some("Proxy".into());
-        store.rules = Arc::new(vec![RuleEntry {
-            rule_type: "MATCH".into(),
-            payload: Default::default(),
-            proxy: "Proxy".into(),
-            size: None,
-        }].into());
+        store.rules = Arc::new(
+            vec![RuleEntry {
+                rule_type: "MATCH".into(),
+                payload: Default::default(),
+                proxy: "Proxy".into(),
+                size: None,
+            }]
+            .into(),
+        );
         store.filtered_rule_indices = Some(Arc::new(vec![0]));
         store.ingest_connections_snapshot(ConnectionSnapshot {
             download_total: 4096,
@@ -551,7 +552,8 @@ fn disconnect_and_stop_reset_all_runtime_telemetry_and_render_home(cx: &mut Test
     let ext_store = cx.update(|cx| {
         theme::init_components(cx);
         cx.new(|_| {
-            let mut s = AppStore::new_with_backend(Preferences::default(), paths.clone(), ext_backend);
+            let mut s =
+                AppStore::new_with_backend(Preferences::default(), paths.clone(), ext_backend);
             s.capabilities = BackendCapabilities::default();
             populate_runtime(&mut s);
             s
@@ -616,15 +618,18 @@ fn proxy_group_drag_sets_default_and_persists_order(cx: &mut TestAppContext) {
 
     impl Render for GroupRows {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().flex().flex_col().children(["First", "Second"].map(|name| {
-                reorderable_proxy_group(
-                    div().id(name).w(px(140.)).h(px(40.)).child(name),
-                    name,
-                    &self.store,
-                    &self.colors,
-                    true,
-                )
-            }))
+            div()
+                .flex()
+                .flex_col()
+                .children(["First", "Second"].map(|name| {
+                    reorderable_proxy_group(
+                        div().id(name).w(px(140.)).h(px(40.)).child(name),
+                        name,
+                        &self.store,
+                        &self.colors,
+                        true,
+                    )
+                }))
         }
     }
 
@@ -644,13 +649,13 @@ fn proxy_group_drag_sets_default_and_persists_order(cx: &mut TestAppContext) {
                 ("Second", "Selector"),
                 ("GLOBAL", "Selector"),
             ]
-                .into_iter()
-                .map(|(name, group_type)| ProxyGroup {
-                    name: name.into(),
-                    group_type: group_type.into(),
-                    ..Default::default()
-                })
-                .collect();
+            .into_iter()
+            .map(|(name, group_type)| ProxyGroup {
+                name: name.into(),
+                group_type: group_type.into(),
+                ..Default::default()
+            })
+            .collect();
             store.selected_proxy_group = Some("First".into());
             store
         })
@@ -761,11 +766,10 @@ fn toggle_tun_missing_or_outdated_service_shows_guidance(cx: &mut TestAppContext
     {
         use rclash_service::{read_frame, write_frame, ServiceRequest, ServiceResponse};
 
-        let bridge = window.update(|_, cx| {
-            cx.global::<rclash_app::tokio_bridge::TokioBridge>().clone()
-        });
-        let listener = bridge
-            .block_on(async { tokio::net::UnixListener::bind(service_socket).unwrap() });
+        let bridge =
+            window.update(|_, cx| cx.global::<rclash_app::tokio_bridge::TokioBridge>().clone());
+        let listener =
+            bridge.block_on(async { tokio::net::UnixListener::bind(service_socket).unwrap() });
         bridge.spawn(async move {
             let (mut client, _) = listener.accept().await.unwrap();
             let frame = read_frame(&mut client).await.unwrap().unwrap();
@@ -795,7 +799,11 @@ fn toggle_tun_missing_or_outdated_service_shows_guidance(cx: &mut TestAppContext
             assert!(!store.tun_enabled);
             assert!(store.service_running);
             assert!(store.last_error.is_none());
-            assert!(store.tun_guidance.as_deref().unwrap().contains("新版 TUN 服务"));
+            assert!(store
+                .tun_guidance
+                .as_deref()
+                .unwrap()
+                .contains("新版 TUN 服务"));
             assert!(matches!(store.health, EndpointHealth::Connected));
         });
     }
@@ -805,9 +813,9 @@ fn toggle_tun_missing_or_outdated_service_shows_guidance(cx: &mut TestAppContext
 #[tokio::test]
 async fn toggle_tun_service_reachable_transitions_and_rolls_back_on_failure() {
     use rclash_backend::{
-        CoreSupervisor, DualTrackTunManager, ManagedCoreBackend, ManagedCoreConfig, MihomoClient,
-        MihomoCliValidator, OverridePipeline, ProfileStore, RuntimeInjection, ServiceIpcClient,
-        SubprocessScriptEngine,
+        CoreSupervisor, DualTrackTunManager, ManagedCoreBackend, ManagedCoreConfig,
+        MihomoCliValidator, MihomoClient, OverridePipeline, ProfileStore, RuntimeInjection,
+        ServiceIpcClient, SubprocessScriptEngine,
     };
     use rclash_core::config::ProfileIndex;
     use rclash_service::{BinaryPolicy, CrashRecoveryHandler, PeerIdentity, ServiceDaemon};
@@ -990,7 +998,10 @@ async fn toggle_tun_service_reachable_transitions_and_rolls_back_on_failure() {
         started.isolated_runtime_dir,
     );
     assert!(managed_elev.is_service_elevated());
-    assert_eq!(managed_elev.get_version().await.unwrap().version, "v1.19.34");
+    assert_eq!(
+        managed_elev.get_version().await.unwrap().version,
+        "v1.19.34"
+    );
 
     // 3. Transition ServiceElevated -> Unprivileged
     managed_elev.stop_managed().await.unwrap();
@@ -1063,7 +1074,8 @@ fn global_error_collision_variants_and_managed_onboarding_seams(cx: &mut TestApp
             store.last_error = Some("Test error visibility".into());
             store.collision_report = Some(CollisionReport {
                 collisions: vec![CollisionKind::ClashVergeRunning {
-                    endpoint_hint: "/var/run/clash-verge-service/users/501/verge-mihomo.sock".into(),
+                    endpoint_hint: "/var/run/clash-verge-service/users/501/verge-mihomo.sock"
+                        .into(),
                 }],
                 suggested_port: 7890,
             });
@@ -1153,18 +1165,16 @@ async fn outbound_chain_default_probes_single_node_test_and_motion_render(cx: &m
                         delay: None,
                     },
                 ],
-                nodes: [
-                    (
-                        "LeafA".into(),
-                        ProxyNode {
-                            name: "LeafA".into(),
-                            node_type: "Shadowsocks".into(),
-                            alive: true,
-                            udp: true,
-                            delay: Some(128),
-                        },
-                    ),
-                ]
+                nodes: [(
+                    "LeafA".into(),
+                    ProxyNode {
+                        name: "LeafA".into(),
+                        node_type: "Shadowsocks".into(),
+                        alive: true,
+                        udp: true,
+                        delay: Some(128),
+                    },
+                )]
                 .into_iter()
                 .collect(),
             };
@@ -1182,14 +1192,20 @@ async fn outbound_chain_default_probes_single_node_test_and_motion_render(cx: &m
         let outbound = s.active_outbound().unwrap();
         assert_eq!(outbound.chain(), ["Sanmao", "Auto", "LeafA"]);
         assert_eq!(outbound.delay, Some(128));
-        assert_eq!(s.tray_snapshot().active_outbound.as_deref(), Some("Sanmao → LeafA"));
+        assert_eq!(
+            s.tray_snapshot().active_outbound.as_deref(),
+            Some("Sanmao → LeafA")
+        );
     });
 
     // Global & Direct routing modes
     cx.update(|cx| {
         store_entity.update(cx, |s, _| {
             s.core_config.mode = RoutingMode::Global;
-            assert_eq!(s.active_outbound().unwrap().chain(), ["GLOBAL", "Sanmao", "Auto", "LeafA"]);
+            assert_eq!(
+                s.active_outbound().unwrap().chain(),
+                ["GLOBAL", "Sanmao", "Auto", "LeafA"]
+            );
 
             s.core_config.mode = RoutingMode::Direct;
             assert!(s.active_outbound().is_none());
@@ -1216,7 +1232,8 @@ async fn outbound_chain_default_probes_single_node_test_and_motion_render(cx: &m
     window.update(|_, cx| {
         store_entity.update(cx, |s, cx| {
             s.preferences.reduce_motion = true;
-            s.testing_groups.insert("Sanmao".into(), gpui::Task::ready(()));
+            s.testing_groups
+                .insert("Sanmao".into(), gpui::Task::ready(()));
             s.testing_nodes.insert("LeafA".into());
             s.service_probes[0].status = ServiceProbeStatus::Probing;
             s.service_probes[1].status = ServiceProbeStatus::Ok(180);
@@ -1359,7 +1376,8 @@ async fn group_delay_streams_fast_nodes_before_slow_nodes_finish(cx: &mut TestAp
     let store = cx.update(|cx| {
         cx.set_global(rclash_app::tokio_bridge::TokioBridge::new().unwrap());
         cx.new(|_| {
-            let mut s = AppStore::new_with_backend(Preferences::default(), paths, Arc::new(backend));
+            let mut s =
+                AppStore::new_with_backend(Preferences::default(), paths, Arc::new(backend));
             s.proxies = ProxiesSnapshot {
                 groups: vec![ProxyGroup {
                     name: "Proxy".into(),
@@ -1423,9 +1441,7 @@ async fn group_delay_streams_fast_nodes_before_slow_nodes_finish(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn single_node_test_supports_nested_group_fallback_and_skips_non_testable(
-    cx: &mut TestAppContext,
-) {
+fn single_node_test_supports_nested_group_fallback_and_skips_non_testable(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     struct NestedGroupFallbackBackend {
         endpoint: CoreEndpoint,
@@ -1554,7 +1570,8 @@ fn single_node_test_supports_nested_group_fallback_and_skips_non_testable(
     let store = cx.update(|cx| {
         cx.set_global(rclash_app::tokio_bridge::TokioBridge::new().unwrap());
         cx.new(|_| {
-            let mut s = AppStore::new_with_backend(Preferences::default(), paths, Arc::new(backend));
+            let mut s =
+                AppStore::new_with_backend(Preferences::default(), paths, Arc::new(backend));
             s.proxies = ProxiesSnapshot {
                 groups: vec![ProxyGroup {
                     name: "Auto".into(),
@@ -1578,7 +1595,10 @@ fn single_node_test_supports_nested_group_fallback_and_skips_non_testable(
     // GPUI's virtual timer can expire before the real Tokio worker gets scheduled.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     while cx.update(|cx| !store.read(cx).testing_nodes.is_empty()) {
-        assert!(std::time::Instant::now() < deadline, "nested probe timed out");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "nested probe timed out"
+        );
         std::thread::sleep(std::time::Duration::from_millis(5));
         cx.run_until_parked();
     }

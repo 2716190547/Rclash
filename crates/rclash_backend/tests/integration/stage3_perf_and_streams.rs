@@ -123,7 +123,10 @@ async fn connections_stream_throttles_to_at_most_2hz() {
         emitted += 1;
     }
     // 11 * 30ms = 330ms total -> first item immediate + at most 1 coalesced flush = <= 3
-    assert!(emitted <= 3, "expected <= 3 emissions at 2Hz, got {emitted}");
+    assert!(
+        emitted <= 3,
+        "expected <= 3 emissions at 2Hz, got {emitted}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -155,7 +158,10 @@ async fn logs_stream_batches_at_4hz_and_ring_buffer_caps_at_5000() {
         }
     }
     assert_eq!(total, 120);
-    assert!((4..=5).contains(&batches), "expected 4–5 batches for 120 items, got {batches}");
+    assert!(
+        (4..=5).contains(&batches),
+        "expected 4–5 batches for 120 items, got {batches}"
+    );
 
     for i in 0..5_500 {
         ring.push(LogEntry {

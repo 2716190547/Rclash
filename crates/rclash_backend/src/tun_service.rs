@@ -1,8 +1,10 @@
 use rclash_core::config::{CoreEngine, TunPrivilegeTrack, CONCORD_TUN_SERVICE_PROTOCOL};
-use rclash_core::CoreError;
 #[cfg(windows)]
 use rclash_core::service_ipc::DEFAULT_WINDOWS_PIPE;
-use rclash_core::service_ipc::{ServiceRequest, ServiceResponse, DEFAULT_UNIX_SOCKET, MAX_FRAME_BYTES};
+use rclash_core::service_ipc::{
+    ServiceRequest, ServiceResponse, DEFAULT_UNIX_SOCKET, MAX_FRAME_BYTES,
+};
+use rclash_core::CoreError;
 use std::path::{Path, PathBuf};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -52,10 +54,15 @@ impl ServiceIpcClient {
     #[cfg(windows)]
     pub async fn connect_pipe(pipe_name: &str) -> Result<Self, CoreError> {
         use tokio::net::windows::named_pipe::ClientOptions;
-        let client = crate::retry::retry_on_pipe_busy(|| async move { ClientOptions::new().open(pipe_name) })
+        let client =
+            crate::retry::retry_on_pipe_busy(
+                || async move { ClientOptions::new().open(pipe_name) },
+            )
             .await
             .map_err(|e| CoreError::Transport(format!("failed to open pipe {pipe_name}: {e}")))?;
-        Ok(Self { stream: Box::new(client) })
+        Ok(Self {
+            stream: Box::new(client),
+        })
     }
 
     pub async fn connect_default() -> Result<Self, CoreError> {
@@ -73,8 +80,7 @@ impl ServiceIpcClient {
         &mut self,
         req: &ServiceRequest,
     ) -> Result<ServiceResponse, CoreError> {
-        let bytes =
-            serde_json::to_vec(req).map_err(|e| CoreError::Serialization(e.to_string()))?;
+        let bytes = serde_json::to_vec(req).map_err(|e| CoreError::Serialization(e.to_string()))?;
         if bytes.len() > MAX_FRAME_BYTES {
             return Err(CoreError::Transport("IPC request too large".into()));
         }
@@ -372,7 +378,11 @@ pub fn service_install_command_for_engine(
         let svc_src = sh_single_quote(&service_bin.display().to_string());
 
         let mut parts = vec![
-            format!("mkdir -p {} {}", sh_single_quote(bin_dir), sh_single_quote(runtime_dir)),
+            format!(
+                "mkdir -p {} {}",
+                sh_single_quote(bin_dir),
+                sh_single_quote(runtime_dir)
+            ),
             format!(
                 "chown root:wheel {} {} {} {}",
                 sh_single_quote(app_support_dir),
@@ -393,8 +403,14 @@ pub fn service_install_command_for_engine(
         ];
         if let Some(m_bin) = core_bin {
             let m_src = sh_single_quote(&m_bin.display().to_string());
-            parts.push(format!("cp -f {m_src} {}", sh_single_quote(&installed_core)));
-            parts.push(format!("chown root:wheel {}", sh_single_quote(&installed_core)));
+            parts.push(format!(
+                "cp -f {m_src} {}",
+                sh_single_quote(&installed_core)
+            ));
+            parts.push(format!(
+                "chown root:wheel {}",
+                sh_single_quote(&installed_core)
+            ));
             parts.push(format!("chmod 755 {}", sh_single_quote(&installed_core)));
         }
         parts.push(format!(
@@ -408,7 +424,10 @@ pub fn service_install_command_for_engine(
             "(launchctl bootout system {} 2>/dev/null || true; sleep 0.2)",
             sh_single_quote(plist)
         ));
-        parts.push(format!("launchctl bootstrap system {}", sh_single_quote(plist)));
+        parts.push(format!(
+            "launchctl bootstrap system {}",
+            sh_single_quote(plist)
+        ));
 
         let shell_cmd = parts.join(" && ");
         vec![
@@ -458,7 +477,12 @@ pub fn service_install_command_for_engine(
         ));
         parts.push("systemctl daemon-reload".into());
         parts.push("systemctl enable --now rclash-service".into());
-        vec!["pkexec".into(), "sh".into(), "-c".into(), parts.join(" && ")]
+        vec![
+            "pkexec".into(),
+            "sh".into(),
+            "-c".into(),
+            parts.join(" && "),
+        ]
     }
 }
 
@@ -468,13 +492,19 @@ pub fn service_sync_core_command(engine: CoreEngine, core_bin: &Path) -> Vec<Str
 
 pub fn trusted_core_slot(engine: CoreEngine, alternate: bool) -> PathBuf {
     if alternate {
-        trusted_service_bin_dir().join("alternate").join(engine.executable_name())
+        trusted_service_bin_dir()
+            .join("alternate")
+            .join(engine.executable_name())
     } else {
         trusted_service_core_path(engine)
     }
 }
 
-pub fn service_sync_core_slot_command(engine: CoreEngine, core_bin: &Path, alternate: bool) -> Vec<String> {
+pub fn service_sync_core_slot_command(
+    engine: CoreEngine,
+    core_bin: &Path,
+    alternate: bool,
+) -> Vec<String> {
     let installed_core_path = trusted_core_slot(engine, alternate);
     let directory = installed_core_path.parent().unwrap().display().to_string();
     #[cfg(target_os = "macos")]
@@ -564,10 +594,7 @@ pub fn service_uninstall_command() -> Vec<String> {
             .and_then(|p| p.parent().map(|d| d.join("rclash_service.exe")))
             .filter(|p| p.is_file())
         {
-            return vec![
-                sibling.display().to_string(),
-                "--uninstall-service".into(),
-            ];
+            return vec![sibling.display().to_string(), "--uninstall-service".into()];
         }
         vec![
             "cmd".into(),

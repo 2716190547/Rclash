@@ -40,9 +40,21 @@ impl PageLayout {
             content_w,
             width,
             narrow,
-            pad: if narrow { tk::NARROW_CONTENT_PAD } else { tk::CONTENT_PAD },
-            card_px: if narrow { tk::NARROW_CARD_PX } else { tk::CARD_PX },
-            section_gap: if narrow { tk::NARROW_SECTION_GAP } else { tk::SECTION_GAP },
+            pad: if narrow {
+                tk::NARROW_CONTENT_PAD
+            } else {
+                tk::CONTENT_PAD
+            },
+            card_px: if narrow {
+                tk::NARROW_CARD_PX
+            } else {
+                tk::CARD_PX
+            },
+            section_gap: if narrow {
+                tk::NARROW_SECTION_GAP
+            } else {
+                tk::SECTION_GAP
+            },
         }
     }
 
@@ -62,7 +74,10 @@ impl PageLayout {
             return segment;
         }
         with_tooltip(
-            segment.min_w_0().px(ui_rem(tk::GAP_INLINE)).overflow_hidden(),
+            segment
+                .min_w_0()
+                .px(ui_rem(tk::GAP_INLINE))
+                .overflow_hidden(),
             label,
             None,
             theme.tooltip_colors(),

@@ -1,18 +1,18 @@
 use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream};
 use gpui::{px, size, AppContext as _, TestAppContext};
+use rclash_app::state::{AppStore, EditorTarget, NavPage, ProfilesTab, SubscriptionTask};
+use rclash_app::theme::{self, ThemeColors};
+use rclash_app::views::shell::ShellView;
 use rclash_backend::{
     compute_yaml_diff, ImportReport, ImportedCoreSettings, PipelineOutcome, ProfileStore,
     SkippedImportItem,
 };
-use rclash_app::state::{AppStore, EditorTarget, NavPage, ProfilesTab, SubscriptionTask};
-use rclash_app::theme::{self, ThemeColors};
-use rclash_app::views::shell::ShellView;
 use rclash_core::config::{AppPaths, Preferences, CUSTOM_PALETTE_ID};
 use rclash_core::models::{
     ConnectionMetadata, ConnectionRecord, ConnectionSnapshot, CoreConfig, CoreConfigPatch,
-    CoreEndpoint, CoreVersion, EndpointTransport, LogEntry, LogLevel, MemorySample,
-    OverrideKind, ProxiesSnapshot, ProxyProvider, RoutingMode, RuleEntry, RuleProvider, SubscriptionUserinfo,
+    CoreEndpoint, CoreVersion, EndpointTransport, LogEntry, LogLevel, MemorySample, OverrideKind,
+    ProxiesSnapshot, ProxyProvider, RoutingMode, RuleEntry, RuleProvider, SubscriptionUserinfo,
     TrafficSample,
 };
 use rclash_core::traits::CoreBackend;
@@ -133,7 +133,10 @@ fn rule_filters_follow_the_latest_input_and_snapshot(cx: &mut TestAppContext) {
         data_dir: dir.path().join("data"),
     };
     let store = cx.new(|_| AppStore::new(Preferences::default(), paths));
-    let rule = |payload: &str| RuleEntry { payload: payload.into(), ..Default::default() };
+    let rule = |payload: &str| RuleEntry {
+        payload: payload.into(),
+        ..Default::default()
+    };
     let debounce = std::time::Duration::from_millis(rclash_backend::SEARCH_DEBOUNCE_MS);
     store.update(cx, |s, cx| {
         s.set_rules(vec![rule("one"), rule("two")], cx);
@@ -174,11 +177,20 @@ fn rule_filters_follow_the_latest_input_and_snapshot(cx: &mut TestAppContext) {
 #[gpui::test]
 fn log_refresh_follows_visible_changes_and_live_count(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let store = cx.new(|_| AppStore::new(Preferences::default(), AppPaths {
-        config_dir: dir.path().join("cfg"),
-        data_dir: dir.path().join("data"),
-    }));
-    let log = |text: &str| LogEntry { level: LogLevel::Info, payload: text.into(), timestamp_secs: 0 };
+    let store = cx.new(|_| {
+        AppStore::new(
+            Preferences::default(),
+            AppPaths {
+                config_dir: dir.path().join("cfg"),
+                data_dir: dir.path().join("data"),
+            },
+        )
+    });
+    let log = |text: &str| LogEntry {
+        level: LogLevel::Info,
+        payload: text.into(),
+        timestamp_secs: 0,
+    };
     store.update(cx, |s, cx| {
         s.log_buffer = rclash_core::buffers::LogBuffer::new(2);
         s.set_log_search("hit".into(), cx);
@@ -429,7 +441,9 @@ fn profile_deletion_requires_confirmation_and_protects_the_running_core(cx: &mut
     };
     let files = ProfileStore::new(paths.clone());
     let mut index = files.load_index();
-    let profile = files.create_local_profile(&mut index, "Local", "mode: rule\n").unwrap();
+    let profile = files
+        .create_local_profile(&mut index, "Local", "mode: rule\n")
+        .unwrap();
     let preferences = Preferences::default();
     let labels = rclash_core::i18n::I18nStrings::for_locale(preferences.effective_locale());
     let entity = cx.update(|cx| {
@@ -437,25 +451,31 @@ fn profile_deletion_requires_confirmation_and_protects_the_running_core(cx: &mut
         cx.new(|_| AppStore::new(preferences, paths))
     });
     let (_view, window) = cx.add_window_view(|w, cx| ShellView::new(entity.clone(), w, cx));
-    window.update(|w, cx| entity.update(cx, |s, cx| {
-        s.select_profile(profile.id.clone(), cx);
-        s.managed_core_status = Some("Running".into());
-        s.confirm_delete_profile(&profile.id, w, cx);
-    }));
+    window.update(|w, cx| {
+        entity.update(cx, |s, cx| {
+            s.select_profile(profile.id.clone(), cx);
+            s.managed_core_status = Some("Running".into());
+            s.confirm_delete_profile(&profile.id, w, cx);
+        })
+    });
     assert!(!window.has_pending_prompt());
-    window.update(|w, cx| entity.update(cx, |s, cx| {
-        s.managed_core_status = None;
-        s.confirm_delete_profile(&profile.id, w, cx);
-    }));
+    window.update(|w, cx| {
+        entity.update(cx, |s, cx| {
+            s.managed_core_status = None;
+            s.confirm_delete_profile(&profile.id, w, cx);
+        })
+    });
     assert!(window.pending_prompt().unwrap().0.contains("Local"));
     window.simulate_prompt_answer(labels.cancel);
     window.run_until_parked();
     assert_eq!(files.load_index(), index);
     assert!(files.profile_file_path(&profile).exists());
 
-    window.update(|w, cx| entity.update(cx, |s, cx| {
-        s.confirm_delete_profile(&profile.id, w, cx);
-    }));
+    window.update(|w, cx| {
+        entity.update(cx, |s, cx| {
+            s.confirm_delete_profile(&profile.id, w, cx);
+        })
+    });
     window.simulate_prompt_answer(labels.profiles_delete);
     window.run_until_parked();
     window.update(|_, cx| {
@@ -478,39 +498,73 @@ fn deleting_a_subscription_keeps_shared_overrides_and_restores_the_editor(cx: &m
     };
     let files = ProfileStore::new(paths.clone());
     let mut index = files.load_index();
-    let local = files.create_local_profile(&mut index, "Local", "mode: rule\n").unwrap();
-    let sub = files.create_subscription_profile(
-        &mut index, "Sub", "https://example.com/sub", "mode: global\n", None, None, None,
-    ).unwrap();
-    let shared = files.add_profile_override(
-        &mut index, &local.id, "Shared", OverrideKind::YamlMerge, "{}",
-    ).unwrap();
-    let global = files.add_global_override(&mut index, "Global", OverrideKind::YamlMerge, "{}").unwrap();
-    index.profiles[1].overrides.extend([shared.clone(), global.clone()]);
-    let private = files.add_profile_override(
-        &mut index, &sub.id, "Private", OverrideKind::JsScript, "function main(c) { return c; }",
-    ).unwrap();
+    let local = files
+        .create_local_profile(&mut index, "Local", "mode: rule\n")
+        .unwrap();
+    let sub = files
+        .create_subscription_profile(
+            &mut index,
+            "Sub",
+            "https://example.com/sub",
+            "mode: global\n",
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    let shared = files
+        .add_profile_override(
+            &mut index,
+            &local.id,
+            "Shared",
+            OverrideKind::YamlMerge,
+            "{}",
+        )
+        .unwrap();
+    let global = files
+        .add_global_override(&mut index, "Global", OverrideKind::YamlMerge, "{}")
+        .unwrap();
+    index.profiles[1]
+        .overrides
+        .extend([shared.clone(), global.clone()]);
+    let private = files
+        .add_profile_override(
+            &mut index,
+            &sub.id,
+            "Private",
+            OverrideKind::JsScript,
+            "function main(c) { return c; }",
+        )
+        .unwrap();
     let entity = cx.update(|cx| cx.new(|_| AppStore::new(Preferences::default(), paths)));
-    cx.update(|cx| entity.update(cx, |s, cx| {
-        s.select_profile(sub.id.clone(), cx);
-        s.open_editor_target(EditorTarget::ProfileOverride {
-            profile_id: sub.id.clone(),
-            override_id: private.id.clone(),
-        }, cx);
-        s.last_diff_preview = Some(compute_yaml_diff("a", "b"));
-        s.show_diff_preview = true;
-        s.subscription_task = Some(SubscriptionTask::Refresh(sub.id.clone()));
-        s.delete_profile(&sub.id, cx);
-        assert_eq!(files.load_index(), index);
-        s.subscription_task = None;
-        s.delete_profile(&sub.id, cx);
-        assert_eq!(s.profile_index, files.load_index());
-        assert_eq!(s.profile_index.active_profile_id.as_ref(), Some(&local.id));
-        assert_eq!(s.selected_profile_id.as_ref(), Some(&local.id));
-        assert_eq!(s.editing_target, Some(EditorTarget::Profile(local.id.clone())));
-        assert_eq!(s.editing_content, "mode: rule\n");
-        assert!(!s.show_diff_preview && s.last_diff_preview.is_none());
-    }));
+    cx.update(|cx| {
+        entity.update(cx, |s, cx| {
+            s.select_profile(sub.id.clone(), cx);
+            s.open_editor_target(
+                EditorTarget::ProfileOverride {
+                    profile_id: sub.id.clone(),
+                    override_id: private.id.clone(),
+                },
+                cx,
+            );
+            s.last_diff_preview = Some(compute_yaml_diff("a", "b"));
+            s.show_diff_preview = true;
+            s.subscription_task = Some(SubscriptionTask::Refresh(sub.id.clone()));
+            s.delete_profile(&sub.id, cx);
+            assert_eq!(files.load_index(), index);
+            s.subscription_task = None;
+            s.delete_profile(&sub.id, cx);
+            assert_eq!(s.profile_index, files.load_index());
+            assert_eq!(s.profile_index.active_profile_id.as_ref(), Some(&local.id));
+            assert_eq!(s.selected_profile_id.as_ref(), Some(&local.id));
+            assert_eq!(
+                s.editing_target,
+                Some(EditorTarget::Profile(local.id.clone()))
+            );
+            assert_eq!(s.editing_content, "mode: rule\n");
+            assert!(!s.show_diff_preview && s.last_diff_preview.is_none());
+        })
+    });
     assert!(!files.profile_file_path(&sub).exists());
     assert!(!files.override_file_path(&private).exists());
     assert!(files.override_file_path(&shared).exists());
@@ -526,19 +580,23 @@ fn failed_index_save_preserves_the_profile_and_editor(cx: &mut TestAppContext) {
     };
     let files = ProfileStore::new(paths.clone());
     let mut index = files.load_index();
-    let profile = files.create_local_profile(&mut index, "Local", "mode: rule\n").unwrap();
+    let profile = files
+        .create_local_profile(&mut index, "Local", "mode: rule\n")
+        .unwrap();
     let entity = cx.update(|cx| cx.new(|_| AppStore::new(Preferences::default(), paths.clone())));
     // A directory at the index path prevents atomic replacement on all platforms.
     std::fs::rename(paths.profiles_file(), root.path().join("backup.toml")).unwrap();
     std::fs::create_dir(paths.profiles_file()).unwrap();
-    cx.update(|cx| entity.update(cx, |s, cx| {
-        s.select_profile(profile.id.clone(), cx);
-        s.delete_profile(&profile.id, cx);
-        assert!(s.last_error.is_some());
-        assert_eq!(s.profile_index, index);
-        assert_eq!(s.editing_content, "mode: rule\n");
-        assert_eq!(files.read_profile_yaml(&profile).unwrap(), "mode: rule\n");
-    }));
+    cx.update(|cx| {
+        entity.update(cx, |s, cx| {
+            s.select_profile(profile.id.clone(), cx);
+            s.delete_profile(&profile.id, cx);
+            assert!(s.last_error.is_some());
+            assert_eq!(s.profile_index, index);
+            assert_eq!(s.editing_content, "mode: rule\n");
+            assert_eq!(files.read_profile_yaml(&profile).unwrap(), "mode: rule\n");
+        })
+    });
 }
 
 #[gpui::test]
@@ -552,34 +610,59 @@ fn import_folder_cancellation_and_first_migration_keep_proxy_switches_unchanged(
     };
     let src = root.path().join("portable");
     std::fs::create_dir_all(src.join("profiles")).unwrap();
-    std::fs::write(src.join("profiles.yaml"), "items: [{ uid: main, type: local }]\n").unwrap();
+    std::fs::write(
+        src.join("profiles.yaml"),
+        "items: [{ uid: main, type: local }]\n",
+    )
+    .unwrap();
     std::fs::write(src.join("profiles/main.yaml"), "mode: rule\n").unwrap();
-    std::fs::write(src.join("verge.yaml"), "enable_tun_mode: true\nenable_system_proxy: true\n").unwrap();
-    let entity = cx.update(|cx| cx.new(|_| AppStore::new(Preferences {
-        tun_enabled: false,
-        sysproxy_enabled: false,
-        managed_mode_enabled: false,
-        ..Default::default()
-    }, paths)));
+    std::fs::write(
+        src.join("verge.yaml"),
+        "enable_tun_mode: true\nenable_system_proxy: true\n",
+    )
+    .unwrap();
+    let entity = cx.update(|cx| {
+        cx.new(|_| {
+            AppStore::new(
+                Preferences {
+                    tun_enabled: false,
+                    sysproxy_enabled: false,
+                    managed_mode_enabled: false,
+                    ..Default::default()
+                },
+                paths,
+            )
+        })
+    });
     cx.update(|cx| entity.update(cx, |s, cx| s.choose_import_directory(cx)));
     cx.simulate_path_prompt_response(|options| {
         assert!(options.directories && !options.files && !options.multiple);
         None
     });
     cx.run_until_parked();
-    cx.update(|cx| entity.update(cx, |s, cx| {
-        assert!(s.last_error.is_none() && s.last_import_report.is_none());
-        s.import_profiles(src.clone(), cx);
-        s.import_profiles(src, cx);
-        assert!(s.importing_profiles);
-    }));
+    cx.update(|cx| {
+        entity.update(cx, |s, cx| {
+            assert!(s.last_error.is_none() && s.last_import_report.is_none());
+            s.import_profiles(src.clone(), cx);
+            s.import_profiles(src, cx);
+            assert!(s.importing_profiles);
+        })
+    });
     cx.run_until_parked();
     cx.update(|cx| {
         let store = entity.read(cx);
         assert!(!store.importing_profiles);
         assert_eq!(store.nav_page, NavPage::Profiles);
         assert_eq!(store.profiles_tab, ProfilesTab::Managed);
-        assert_eq!(store.last_import_report.as_ref().unwrap().imported_profiles.len(), 1);
+        assert_eq!(
+            store
+                .last_import_report
+                .as_ref()
+                .unwrap()
+                .imported_profiles
+                .len(),
+            1
+        );
         assert_eq!(store.editing_content, "mode: rule\n");
         assert!(!store.preferences.tun_enabled && !store.preferences.sysproxy_enabled);
         assert!(!store.preferences.managed_mode_enabled);

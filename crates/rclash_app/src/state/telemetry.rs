@@ -48,10 +48,17 @@ impl SnapshotRefresh {
     }
 
     pub(super) fn new(backend: &Arc<dyn CoreBackend>, task: Task<()>) -> Self {
-        Self { backend: backend.clone(), pending: false, _task: task }
+        Self {
+            backend: backend.clone(),
+            pending: false,
+            _task: task,
+        }
     }
 
-    pub(super) fn finish(slot: &mut Option<Self>, backend: Option<&Arc<dyn CoreBackend>>) -> Option<bool> {
+    pub(super) fn finish(
+        slot: &mut Option<Self>,
+        backend: Option<&Arc<dyn CoreBackend>>,
+    ) -> Option<bool> {
         let current = slot.take()?;
         Arc::ptr_eq(backend?, &current.backend).then_some(current.pending)
     }
@@ -86,8 +93,12 @@ impl AppStore {
         if kind.tasks(self).contains_key(&name) {
             return;
         }
-        let Some(backend) = self.backend.clone() else { return };
-        let Some(bridge) = cx.try_global::<TokioBridge>() else { return };
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let Some(bridge) = cx.try_global::<TokioBridge>() else {
+            return;
+        };
         // Let the requested write finish even if its UI result is discarded.
         let target = name.clone();
         let request = bridge.spawn(async move {
@@ -122,7 +133,11 @@ impl AppStore {
         let Some(backend) = self.backend.as_ref() else {
             return;
         };
-        if self.snapshot_refresh.as_mut().is_some_and(|r| r.queue_followup(backend)) {
+        if self
+            .snapshot_refresh
+            .as_mut()
+            .is_some_and(|r| r.queue_followup(backend))
+        {
             return;
         }
         let Some(bridge) = cx.try_global::<TokioBridge>() else {
@@ -145,9 +160,9 @@ impl AppStore {
                 if store.telemetry_epoch != epoch {
                     return;
                 }
-                let Some(pending) = SnapshotRefresh::finish(
-                    &mut store.snapshot_refresh, store.backend.as_ref(),
-                ) else {
+                let Some(pending) =
+                    SnapshotRefresh::finish(&mut store.snapshot_refresh, store.backend.as_ref())
+                else {
                     return;
                 };
                 cx.notify();
@@ -180,17 +195,15 @@ impl AppStore {
                     if let Ok(p) = proxies {
                         store.replace_proxies(p);
                         cx.emit(ProxyNodesUpdated);
-                        if store
-                            .selected_proxy_group
-                            .as_ref()
-                            .is_none_or(|sel| {
-                                !store.proxies.groups.iter().any(|g| !g.hidden && &g.name == sel)
-                            })
-                        {
-                            store.selected_proxy_group = store
-                                .ordered_proxy_groups()
-                                .first()
-                                .map(|g| g.name.clone());
+                        if store.selected_proxy_group.as_ref().is_none_or(|sel| {
+                            !store
+                                .proxies
+                                .groups
+                                .iter()
+                                .any(|g| !g.hidden && &g.name == sel)
+                        }) {
+                            store.selected_proxy_group =
+                                store.ordered_proxy_groups().first().map(|g| g.name.clone());
                         }
                     }
                     if let Ok(prov) = providers {
@@ -224,13 +237,14 @@ impl AppStore {
         let level = self.log_level;
         self.active_streams.retain(|stream| {
             // A finished producer can still have a final batch queued for the UI.
-            !stream.consumer.is_ready() && match stream.kind {
-                StreamKind::Traffic => plan.traffic_ws,
-                StreamKind::Memory => plan.memory_ws,
-                StreamKind::HomePoll => plan.home_connections_poll_3s,
-                StreamKind::Connections => plan.connections_ws,
-                StreamKind::Logs(l) => plan.logs_ws && l == level,
-            }
+            !stream.consumer.is_ready()
+                && match stream.kind {
+                    StreamKind::Traffic => plan.traffic_ws,
+                    StreamKind::Memory => plan.memory_ws,
+                    StreamKind::HomePoll => plan.home_connections_poll_3s,
+                    StreamKind::Connections => plan.connections_ws,
+                    StreamKind::Logs(l) => plan.logs_ws && l == level,
+                }
         });
 
         let Some(backend) = self.backend.clone() else {
@@ -243,7 +257,9 @@ impl AppStore {
         if plan.traffic_ws {
             let b = backend.clone();
             self.forward_stream(
-                StreamKind::Traffic, &bridge, cx,
+                StreamKind::Traffic,
+                &bridge,
+                cx,
                 move || b.subscribe_traffic(),
                 AppStore::apply_traffic,
             );
@@ -251,10 +267,18 @@ impl AppStore {
         if plan.memory_ws {
             let b = backend.clone();
             self.forward_stream(
-                StreamKind::Memory, &bridge, cx,
-                move || b.subscribe_memory().map(|result| {
-                    result.map(|sample| (sample, crate::platform::current_process_rss_bytes()))
-                }).boxed(),
+                StreamKind::Memory,
+                &bridge,
+                cx,
+                move || {
+                    b.subscribe_memory()
+                        .map(|result| {
+                            result.map(|sample| {
+                                (sample, crate::platform::current_process_rss_bytes())
+                            })
+                        })
+                        .boxed()
+                },
                 |store, (sample, bytes), cx| {
                     store.latest_memory = sample;
                     store.app_memory_bytes = bytes;
@@ -264,28 +288,41 @@ impl AppStore {
         }
         if plan.connections_ws || plan.home_connections_poll_3s {
             let b = backend.clone();
-            let kind = if plan.connections_ws { StreamKind::Connections } else { StreamKind::HomePoll };
-            self.forward_stream(kind, &bridge, cx, move || {
-                if plan.connections_ws {
-                    let initial = futures::stream::once(async move {
-                        let snap = b.get_connections().await;
-                        let updates = b.subscribe_connections();
-                        futures::stream::iter([snap]).chain(updates)
-                    });
-                    initial.flatten().boxed()
-                } else {
-                    futures::stream::unfold((b, true), |(b, first)| async move {
-                        if !first {
-                            tokio::time::sleep(Duration::from_secs(3)).await;
-                        }
-                        Some((b.get_connections().await, (b, false)))
-                    }).boxed()
-                }
-            }, AppStore::apply_connection_snapshot);
+            let kind = if plan.connections_ws {
+                StreamKind::Connections
+            } else {
+                StreamKind::HomePoll
+            };
+            self.forward_stream(
+                kind,
+                &bridge,
+                cx,
+                move || {
+                    if plan.connections_ws {
+                        let initial = futures::stream::once(async move {
+                            let snap = b.get_connections().await;
+                            let updates = b.subscribe_connections();
+                            futures::stream::iter([snap]).chain(updates)
+                        });
+                        initial.flatten().boxed()
+                    } else {
+                        futures::stream::unfold((b, true), |(b, first)| async move {
+                            if !first {
+                                tokio::time::sleep(Duration::from_secs(3)).await;
+                            }
+                            Some((b.get_connections().await, (b, false)))
+                        })
+                        .boxed()
+                    }
+                },
+                AppStore::apply_connection_snapshot,
+            );
         }
         if plan.logs_ws {
             self.forward_stream(
-                StreamKind::Logs(level), &bridge, cx,
+                StreamKind::Logs(level),
+                &bridge,
+                cx,
                 move || batch_logs_stream(backend.subscribe_logs(level)),
                 |store, batch, cx| {
                     if store.ingest_log_batch(batch) {
@@ -322,7 +359,9 @@ impl AppStore {
         kind: StreamKind,
         bridge: &TokioBridge,
         cx: &mut Context<Self>,
-        subscribe: impl FnOnce() -> futures::stream::BoxStream<'static, Result<T, CoreError>> + Send + 'static,
+        subscribe: impl FnOnce() -> futures::stream::BoxStream<'static, Result<T, CoreError>>
+            + Send
+            + 'static,
         apply: impl Fn(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
         if self.active_streams.iter().any(|stream| stream.kind == kind) {
@@ -341,11 +380,18 @@ impl AppStore {
         });
         let consumer = cx.spawn(async move |this, cx| {
             while let Ok(value) = rx.recv().await {
-                if this.update(cx, |store, cx| apply(store, value, cx)).is_err() {
+                if this
+                    .update(cx, |store, cx| apply(store, value, cx))
+                    .is_err()
+                {
                     break;
                 }
             }
         });
-        self.active_streams.push(ActiveStream { kind, _producer: producer, consumer });
+        self.active_streams.push(ActiveStream {
+            kind,
+            _producer: producer,
+            consumer,
+        });
     }
 }

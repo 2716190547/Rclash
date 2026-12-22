@@ -304,7 +304,10 @@ fn latest_delay<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u32
             Ok(None)
         }
 
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
             let mut last = None;
             while let Some(reading) = seq.next_element::<Reading>()? {
                 last = Some(reading.delay);
@@ -397,23 +400,29 @@ impl ProxiesSnapshot {
             }
             let is_group = !item.all.is_empty() || item.now.is_some();
             if is_group {
-                group_items.insert(key.clone(), ProxyGroup {
-                    name: item.name.clone(),
-                    group_type: item.proxy_type.clone(),
-                    now: item.now.unwrap_or_default(),
-                    all: item.all,
-                    hidden: item.hidden,
-                    icon: item.icon,
-                    delay: item.delay,
-                });
+                group_items.insert(
+                    key.clone(),
+                    ProxyGroup {
+                        name: item.name.clone(),
+                        group_type: item.proxy_type.clone(),
+                        now: item.now.unwrap_or_default(),
+                        all: item.all,
+                        hidden: item.hidden,
+                        icon: item.icon,
+                        delay: item.delay,
+                    },
+                );
             }
-            nodes.insert(key, ProxyNode {
-                name: item.name,
-                node_type: item.proxy_type,
-                alive: item.alive,
-                udp: item.udp,
-                delay: item.delay,
-            });
+            nodes.insert(
+                key,
+                ProxyNode {
+                    name: item.name,
+                    node_type: item.proxy_type,
+                    alive: item.alive,
+                    udp: item.udp,
+                    delay: item.delay,
+                },
+            );
         }
 
         let mut groups = Vec::with_capacity(group_items.len());
@@ -434,7 +443,11 @@ impl ProxiesSnapshot {
     }
 
     pub fn resolve_proxy<'a>(&'a self, name: &'a str) -> ResolvedProxy<'a> {
-        ProxyResolver { snapshot: self, groups: None }.resolve(name)
+        ProxyResolver {
+            snapshot: self,
+            groups: None,
+        }
+        .resolve(name)
     }
 
     /// Share a borrowed index across a batch. Tiny group lists use the linear path.
@@ -447,11 +460,18 @@ impl ProxiesSnapshot {
             }
             index
         });
-        ProxyResolver { snapshot: self, groups }
+        ProxyResolver {
+            snapshot: self,
+            groups,
+        }
     }
 
     pub fn resolve_group_chain(&self, group_name: &str) -> Vec<String> {
-        self.resolve_proxy(group_name).chain().iter().map(|&name| name.to_owned()).collect()
+        self.resolve_proxy(group_name)
+            .chain()
+            .iter()
+            .map(|&name| name.to_owned())
+            .collect()
     }
 
     pub fn resolve_node_delay(&self, name: &str) -> Option<u32> {
@@ -462,7 +482,10 @@ impl ProxiesSnapshot {
     pub fn recompute_group_delays(&mut self) {
         let delays: Vec<_> = {
             let resolver = self.batch_resolver();
-            self.groups.iter().map(|group| resolver.resolve(&group.name).delay).collect()
+            self.groups
+                .iter()
+                .map(|group| resolver.resolve(&group.name).delay)
+                .collect()
         };
         for (group, delay) in self.groups.iter_mut().zip(delays) {
             group.delay = delay;
@@ -790,7 +813,13 @@ pub struct RuntimeConfig {
 mod tests {
     use super::*;
 
-    fn make_item(name: &str, proxy_type: &str, now: Option<&str>, all: Vec<&str>, delay: Option<u32>) -> ProxyItem {
+    fn make_item(
+        name: &str,
+        proxy_type: &str,
+        now: Option<&str>,
+        all: Vec<&str>,
+        delay: Option<u32>,
+    ) -> ProxyItem {
         ProxyItem {
             name: name.to_string(),
             proxy_type: proxy_type.to_string(),
@@ -808,14 +837,28 @@ mod tests {
     fn global_order_uses_map_keys_once_and_keeps_unlisted_groups_sorted() {
         let mut map = BTreeMap::new();
         for name in ["B", "A", "C"] {
-            map.insert(name.to_owned(), make_item(name, "Selector", Some("Leaf"), vec![], None));
+            map.insert(
+                name.to_owned(),
+                make_item(name, "Selector", Some("Leaf"), vec![], None),
+            );
         }
-        map.insert("D".into(), make_item("Alias", "Selector", Some("Leaf"), vec![], None));
-        map.insert("Leaf".into(), make_item("Leaf", "VLESS", None, vec![], Some(34)));
+        map.insert(
+            "D".into(),
+            make_item("Alias", "Selector", Some("Leaf"), vec![], None),
+        );
+        map.insert(
+            "Leaf".into(),
+            make_item("Leaf", "VLESS", None, vec![], Some(34)),
+        );
         map.insert(
             "GLOBAL".into(),
-            make_item("GLOBAL", "Selector", Some("C"),
-                vec!["D", "Leaf", "GLOBAL", "C", "D", "missing"], None),
+            make_item(
+                "GLOBAL",
+                "Selector",
+                Some("C"),
+                vec!["D", "Leaf", "GLOBAL", "C", "D", "missing"],
+                None,
+            ),
         );
         let snapshot = ProxiesSnapshot::from_mihomo_map(map);
         let names: Vec<_> = snapshot.groups.iter().map(|g| g.name.as_str()).collect();
@@ -828,11 +871,23 @@ mod tests {
         let mut map = BTreeMap::new();
         map.insert(
             "Sanmao".to_string(),
-            make_item("Sanmao", "Selector", Some("Auto"), vec!["Auto", "LeafA"], None),
+            make_item(
+                "Sanmao",
+                "Selector",
+                Some("Auto"),
+                vec!["Auto", "LeafA"],
+                None,
+            ),
         );
         map.insert(
             "Auto".to_string(),
-            make_item("Auto", "URLTest", Some("LeafA"), vec!["LeafA", "LeafB"], None),
+            make_item(
+                "Auto",
+                "URLTest",
+                Some("LeafA"),
+                vec!["LeafA", "LeafB"],
+                None,
+            ),
         );
         map.insert(
             "LeafA".to_string(),
@@ -857,29 +912,41 @@ mod tests {
     #[test]
     fn nested_group_depth_keeps_the_last_hop_and_nearest_available_delay() {
         let mut snapshot = ProxiesSnapshot::default();
-        snapshot.groups = (0..10).map(|i| ProxyGroup {
-            name: i.to_string(),
-            now: format!(" {} ", i + 1),
-            delay: Some(100 + i),
-            ..Default::default()
-        }).collect();
+        snapshot.groups = (0..10)
+            .map(|i| ProxyGroup {
+                name: i.to_string(),
+                now: format!(" {} ", i + 1),
+                delay: Some(100 + i),
+                ..Default::default()
+            })
+            .collect();
         let resolved = snapshot.resolve_proxy("0");
         assert_eq!(resolved.chain().len(), 9);
         assert_eq!(resolved.leaf(), "8");
         assert_eq!(resolved.delay, Some(107));
         snapshot.groups[7].delay = None;
         assert_eq!(snapshot.resolve_node_delay("0"), Some(106));
-        snapshot.nodes.insert("7".into(), ProxyNode { delay: Some(42), ..Default::default() });
+        snapshot.nodes.insert(
+            "7".into(),
+            ProxyNode {
+                delay: Some(42),
+                ..Default::default()
+            },
+        );
         assert_eq!(snapshot.resolve_node_delay("0"), Some(42));
     }
 
     #[test]
     fn indexed_batch_matches_single_lookups_including_aliases_and_cycles() {
         let mut snapshot = ProxiesSnapshot::default();
-        snapshot.groups = (0..16).map(|i| ProxyGroup {
-            name: i.to_string(), now: ((i + 1) % 16).to_string(), delay: Some(i),
-            ..Default::default()
-        }).collect();
+        snapshot.groups = (0..16)
+            .map(|i| ProxyGroup {
+                name: i.to_string(),
+                now: ((i + 1) % 16).to_string(),
+                delay: Some(i),
+                ..Default::default()
+            })
+            .collect();
         snapshot.groups[4].now = "2".into();
         snapshot.groups[12].name = "3".into();
         let resolver = snapshot.batch_resolver();

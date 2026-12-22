@@ -659,7 +659,9 @@ mod tests {
         prefs.silent_start = true;
         prefs.routing_mode = RoutingMode::Global;
         prefs.selected_proxy_group = Some("Proxy".into());
-        prefs.selected_proxies.insert("Proxy".into(), "HK-01".into());
+        prefs
+            .selected_proxies
+            .insert("Proxy".into(), "HK-01".into());
         prefs.endpoints.push(CoreEndpoint {
             id: "local".into(),
             name: "Local".into(),

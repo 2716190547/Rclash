@@ -1,5 +1,5 @@
-use super::*;
 use super::telemetry::SnapshotRefresh;
+use super::*;
 
 /// Keep the catch-all index with its immutable rows, including when the table is reset.
 #[derive(Default)]
@@ -11,9 +11,13 @@ pub struct RuleSnapshot {
 impl From<Vec<RuleEntry>> for RuleSnapshot {
     fn from(rows: Vec<RuleEntry>) -> Self {
         let catch_all = rows.iter().position(|rule| {
-            rule.rule_type.eq_ignore_ascii_case("Match") || rule.rule_type.eq_ignore_ascii_case("Final")
+            rule.rule_type.eq_ignore_ascii_case("Match")
+                || rule.rule_type.eq_ignore_ascii_case("Final")
         });
-        Self { rows: rows.into_boxed_slice(), catch_all }
+        Self {
+            rows: rows.into_boxed_slice(),
+            catch_all,
+        }
     }
 }
 
@@ -45,7 +49,12 @@ impl AppStore {
         let Some(backend) = self.backend.as_ref() else {
             return;
         };
-        if !self.window_open || self.rules_refresh.as_mut().is_some_and(|r| r.queue_followup(backend)) {
+        if !self.window_open
+            || self
+                .rules_refresh
+                .as_mut()
+                .is_some_and(|r| r.queue_followup(backend))
+        {
             return;
         }
         let Some(bridge) = cx.try_global::<TokioBridge>() else {
@@ -59,9 +68,9 @@ impl AppStore {
         let task = cx.spawn(async move |this, cx| {
             let result = request.join().await;
             let _ = this.update(cx, |store, cx| {
-                let Some(pending) = SnapshotRefresh::finish(
-                    &mut store.rules_refresh, store.backend.as_ref(),
-                ) else {
+                let Some(pending) =
+                    SnapshotRefresh::finish(&mut store.rules_refresh, store.backend.as_ref())
+                else {
                     return;
                 };
                 if let Ok((rules, providers)) = result {
@@ -107,11 +116,13 @@ impl AppStore {
         let query = self.rules_search.clone();
         self.rules_query = Some(cx.spawn(async move |this, cx| {
             if debounce {
-                cx.background_executor().timer(Duration::from_millis(SEARCH_DEBOUNCE_MS)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(SEARCH_DEBOUNCE_MS))
+                    .await;
             }
-            let indices = cx.background_spawn(async move {
-                filter_rules_indices(&rules, &query)
-            }).await;
+            let indices = cx
+                .background_spawn(async move { filter_rules_indices(&rules, &query) })
+                .await;
             let _ = this.update(cx, |store, cx| {
                 store.rules_query = None;
                 store.filtered_rule_indices = Some(Arc::new(indices));

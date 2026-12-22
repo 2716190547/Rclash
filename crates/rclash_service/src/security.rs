@@ -25,7 +25,9 @@ impl Default for BinaryPolicy {
 pub fn default_trusted_binary_dirs() -> Vec<PathBuf> {
     #[cfg(target_os = "macos")]
     {
-        vec![PathBuf::from("/Library/Application Support/Rclash/service/bin")]
+        vec![PathBuf::from(
+            "/Library/Application Support/Rclash/service/bin",
+        )]
     }
     #[cfg(target_os = "windows")]
     {
@@ -83,10 +85,7 @@ impl BinaryPolicy {
 
         // Reject symlinks on the target binary itself
         let sym_meta = fs::symlink_metadata(binary_path).map_err(|e| {
-            CoreError::Privilege(format!(
-                "cannot stat binary {}: {e}",
-                binary_path.display()
-            ))
+            CoreError::Privilege(format!("cannot stat binary {}: {e}", binary_path.display()))
         })?;
         if sym_meta.file_type().is_symlink() {
             return Err(CoreError::Privilege(format!(

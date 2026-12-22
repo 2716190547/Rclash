@@ -51,7 +51,8 @@ impl AppStore {
         self.proxy_list.get_mut().take();
         if !self.node_delay_gen.is_empty() || !self.group_delay_gen.is_empty() {
             let groups: HashSet<_> = snapshot.groups.iter().map(|g| g.name.as_str()).collect();
-            self.group_delay_gen.retain(|name, _| groups.contains(name.as_str()));
+            self.group_delay_gen
+                .retain(|name, _| groups.contains(name.as_str()));
             self.node_delay_gen.retain(|name, _| {
                 snapshot.nodes.contains_key(name) || groups.contains(name.as_str())
             });
@@ -71,7 +72,10 @@ impl AppStore {
                 return indices.clone();
             }
         }
-        let mut indices: Vec<_> = group.all.iter().enumerate()
+        let mut indices: Vec<_> = group
+            .all
+            .iter()
+            .enumerate()
             .filter(|(_, name)| !rclash_core::formatting::is_info_pseudo_node(name))
             .map(|(index, _)| index)
             .collect();
@@ -86,9 +90,10 @@ impl AppStore {
     fn refresh_group_delays(&mut self) {
         self.proxies.recompute_group_delays();
         let cached = self.proxy_list.get_mut();
-        if cached.as_ref().is_some_and(|list| {
-            list.hide_unavailable || list.sort == ProxySortMode::DelayAsc
-        }) {
+        if cached
+            .as_ref()
+            .is_some_and(|list| list.hide_unavailable || list.sort == ProxySortMode::DelayAsc)
+        {
             *cached = None;
         }
     }
@@ -109,27 +114,35 @@ impl AppStore {
             return None;
         }
         if let Some(list) = cache.as_ref() {
-            if list.group == group.name && list.query.eq_ignore_ascii_case(query)
-                && list.sort == sort && list.hide_unavailable == hide_unavailable
+            if list.group == group.name
+                && list.query.eq_ignore_ascii_case(query)
+                && list.sort == sort
+                && list.hide_unavailable == hide_unavailable
             {
                 return Some(list.indices.clone());
             }
         }
 
-        let mut indices: Vec<_> = group.all.iter().enumerate()
+        let mut indices: Vec<_> = group
+            .all
+            .iter()
+            .enumerate()
             .filter(|(_, name)| contains_ignore_ascii_case(name, query))
             .filter(|(_, name)| {
                 !hide_unavailable
-                    || self.proxies.nodes.get(name.as_str()).is_none_or(|n| n.alive)
+                    || self
+                        .proxies
+                        .nodes
+                        .get(name.as_str())
+                        .is_none_or(|n| n.alive)
                     || resolver.resolve(name).delay.is_some()
             })
             .map(|(index, _)| index)
             .collect();
         match sort {
             ProxySortMode::Default => {}
-            ProxySortMode::DelayAsc => indices.sort_by_cached_key(|&i| {
-                resolver.resolve(&group.all[i]).delay.unwrap_or(u32::MAX)
-            }),
+            ProxySortMode::DelayAsc => indices
+                .sort_by_cached_key(|&i| resolver.resolve(&group.all[i]).delay.unwrap_or(u32::MAX)),
             ProxySortMode::NameAsc => indices.sort_by_cached_key(|&i| group.all[i].to_lowercase()),
         }
         let indices: Arc<[_]> = indices.into();
@@ -223,9 +236,12 @@ impl AppStore {
         // A valid explicit selection doesn't need the ordered menu on every frame.
         if let Some(name) = &self.selected_proxy_group {
             if name != "GLOBAL" || self.core_config.mode == RoutingMode::Global {
-                if let Some(group) = self.proxies.groups.iter().find(|g| {
-                    &g.name == name && !g.hidden && g.is_selector()
-                }) {
+                if let Some(group) = self
+                    .proxies
+                    .groups
+                    .iter()
+                    .find(|g| &g.name == name && !g.hidden && g.is_selector())
+                {
                     return Some(group);
                 }
             }
@@ -345,8 +361,8 @@ impl AppStore {
             })
             .detach();
         } else {
-            cx.spawn(async move |this, cx| {
-                match backend.select_proxy(g_c, n_c).await {
+            cx.spawn(
+                async move |this, cx| match backend.select_proxy(g_c, n_c).await {
                     Ok(()) => {
                         if should_refresh_ip {
                             let _ = this.update(cx, |store, cx| {
@@ -360,8 +376,8 @@ impl AppStore {
                             cx.notify();
                         });
                     }
-                }
-            })
+                },
+            )
             .detach();
         }
     }
@@ -395,11 +411,13 @@ impl AppStore {
     }
 
     pub fn is_group_delay_testing(&self, group_name: &str) -> bool {
-        self.group_delay_state(self.proxies.resolve_proxy(group_name).chain()).0
+        self.group_delay_state(self.proxies.resolve_proxy(group_name).chain())
+            .0
     }
 
     pub fn group_delay_generation(&self, group_name: &str) -> u64 {
-        self.group_delay_state(self.proxies.resolve_proxy(group_name).chain()).1
+        self.group_delay_state(self.proxies.resolve_proxy(group_name).chain())
+            .1
     }
 
     fn bump_node_delay(&mut self, name: &str) {
@@ -502,7 +520,8 @@ impl AppStore {
             let producer = bridge.spawn_cancellable(async move {
                 let results = futures::stream::iter(nodes_to_test)
                     .map(|name| {
-                        let request = backend.test_proxy_delay(name.to_string(), url.clone(), timeout_ms);
+                        let request =
+                            backend.test_proxy_delay(name.to_string(), url.clone(), timeout_ms);
                         async move { (name, request.await) }
                     })
                     .buffer_unordered(GROUP_DELAY_TEST_CONCURRENCY);
@@ -523,8 +542,10 @@ impl AppStore {
                                     (ms > 0).then_some(ms)
                                 }
                                 Err(err) => {
-                                    if matches!(err, CoreError::Unauthorized | CoreError::Transport(_))
-                                        && first_fatal_err.is_none()
+                                    if matches!(
+                                        err,
+                                        CoreError::Unauthorized | CoreError::Transport(_)
+                                    ) && first_fatal_err.is_none()
                                     {
                                         first_fatal_err = Some(err.to_string());
                                     }
@@ -627,8 +648,8 @@ impl AppStore {
         Self::notify_proxy_nodes(cx);
 
         let leaf = self.proxies.resolve_proxy(&node_name).leaf();
-        let leaf_fallback = (leaf != node_name && Self::is_proxy_delay_testable(leaf))
-            .then(|| leaf.to_owned());
+        let leaf_fallback =
+            (leaf != node_name && Self::is_proxy_delay_testable(leaf)).then(|| leaf.to_owned());
 
         let url = self.preferences.delay_test_url.clone();
         let timeout_ms = self.preferences.delay_test_timeout_ms;
@@ -654,7 +675,8 @@ impl AppStore {
                         let delay = match res {
                             Ok(ms) => (ms > 0).then_some(ms),
                             Err(err) => {
-                                if matches!(err, CoreError::Unauthorized | CoreError::Transport(_)) {
+                                if matches!(err, CoreError::Unauthorized | CoreError::Transport(_))
+                                {
                                     store.last_error = Some(err.to_string());
                                 }
                                 None
@@ -678,16 +700,31 @@ impl AppStore {
         let group = match self.core_config.mode {
             RoutingMode::Direct => None,
             RoutingMode::Global => named("GLOBAL").or_else(first_visible),
-            RoutingMode::Rule => self.rules.catch_all_target().and_then(named)
-                .or_else(|| self.preferences.pinned_proxy_groups.iter().find_map(|pin| named(pin)))
-                .or_else(|| groups.iter().find(|g| !g.hidden && g.is_selector() && g.name != "GLOBAL"))
+            RoutingMode::Rule => self
+                .rules
+                .catch_all_target()
+                .and_then(named)
+                .or_else(|| {
+                    self.preferences
+                        .pinned_proxy_groups
+                        .iter()
+                        .find_map(|pin| named(pin))
+                })
+                .or_else(|| {
+                    groups
+                        .iter()
+                        .find(|g| !g.hidden && g.is_selector() && g.name != "GLOBAL")
+                })
                 .or_else(first_visible),
         };
         group.map(|g| g.name.as_str())
     }
 
     pub fn active_outbound(&self) -> Option<rclash_core::models::ResolvedProxy<'_>> {
-        Some(self.proxies.resolve_proxy(self.primary_outbound_group_name()?))
+        Some(
+            self.proxies
+                .resolve_proxy(self.primary_outbound_group_name()?),
+        )
     }
 
     pub fn select_proxy_group(&mut self, group_name: String, cx: &mut Context<Self>) {
@@ -705,19 +742,27 @@ impl AppStore {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppPaths, AppStore, Arc, Preferences, ProxyGroup, ProxySortMode, RoutingMode, RuleEntry};
+    use super::{
+        AppPaths, AppStore, Arc, Preferences, ProxyGroup, ProxySortMode, RoutingMode, RuleEntry,
+    };
 
     fn store_with_selectors() -> AppStore {
         let dir = tempfile::tempdir().unwrap();
-        let mut store = AppStore::new(Preferences::default(), AppPaths {
-            config_dir: dir.path().join("cfg"),
-            data_dir: dir.path().join("data"),
-        });
-        store.proxies.groups = ["A", "B", "GLOBAL"].into_iter().map(|name| ProxyGroup {
-            name: name.into(),
-            group_type: "Selector".into(),
-            ..Default::default()
-        }).collect();
+        let mut store = AppStore::new(
+            Preferences::default(),
+            AppPaths {
+                config_dir: dir.path().join("cfg"),
+                data_dir: dir.path().join("data"),
+            },
+        );
+        store.proxies.groups = ["A", "B", "GLOBAL"]
+            .into_iter()
+            .map(|name| ProxyGroup {
+                name: name.into(),
+                group_type: "Selector".into(),
+                ..Default::default()
+            })
+            .collect();
         store
     }
 
@@ -744,9 +789,12 @@ mod tests {
         store.core_config.mode = RoutingMode::Rule;
         store.preferences.pinned_proxy_groups = vec!["GLOBAL".into()];
         let rule = |kind: &str, proxy: &str| RuleEntry {
-            rule_type: kind.into(), proxy: proxy.into(), ..Default::default()
+            rule_type: kind.into(),
+            proxy: proxy.into(),
+            ..Default::default()
         };
-        store.rules = Arc::new(vec![rule("domain", "A"), rule("fINal", "B"), rule("MATCH", "A")].into());
+        store.rules =
+            Arc::new(vec![rule("domain", "A"), rule("fINal", "B"), rule("MATCH", "A")].into());
         assert_eq!(store.primary_outbound_group_name(), Some("B"));
         store.proxies.groups.remove(1);
         assert_eq!(store.primary_outbound_group_name(), Some("GLOBAL"));
@@ -780,7 +828,11 @@ mod tests {
         let mut store = store_with_selectors();
         store.proxies.groups[0].all = vec!["NY-B".into(), "NY-A".into(), "Other".into()];
         let list = |store: &AppStore, query: &str| {
-            store.proxy_list_indices(&store.proxies.groups[0], query, &store.proxies.batch_resolver())
+            store.proxy_list_indices(
+                &store.proxies.groups[0],
+                query,
+                &store.proxies.batch_resolver(),
+            )
         };
         assert!(list(&store, "").is_none());
         store.preferences.proxy_sort_mode = ProxySortMode::NameAsc;
@@ -790,13 +842,20 @@ mod tests {
         assert!(Arc::ptr_eq(&names, &list(&store, "NY").unwrap()));
         store.preferences.proxy_sort_mode = ProxySortMode::DelayAsc;
         assert_eq!(&*list(&store, "ny").unwrap(), &[0, 1]);
-        store.proxies.nodes.insert("NY-A".into(), ProxyNode {
-            delay: Some(12), ..Default::default()
-        });
+        store.proxies.nodes.insert(
+            "NY-A".into(),
+            ProxyNode {
+                delay: Some(12),
+                ..Default::default()
+            },
+        );
         store.refresh_group_delays();
         assert_eq!(&*list(&store, "ny").unwrap(), &[1, 0]);
         store.preferences.hide_unavailable_proxies = true;
-        store.proxies.nodes.insert("NY-B".into(), ProxyNode::default());
+        store
+            .proxies
+            .nodes
+            .insert("NY-B".into(), ProxyNode::default());
         assert_eq!(&*list(&store, "ny").unwrap(), &[1]);
         let mut snapshot = store.proxies.clone();
         snapshot.groups[0].all.reverse();

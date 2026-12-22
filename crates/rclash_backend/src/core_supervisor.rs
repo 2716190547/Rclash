@@ -79,7 +79,11 @@ pub fn detect_collisions(
 }
 
 pub fn is_port_available(port: u16, allow_lan: bool, allow_cross_uid_time_wait: bool) -> bool {
-    let ip = if allow_lan { [0, 0, 0, 0] } else { [127, 0, 0, 1] };
+    let ip = if allow_lan {
+        [0, 0, 0, 0]
+    } else {
+        [127, 0, 0, 1]
+    };
     let addr = SocketAddr::from((ip, port));
 
     // On macOS, an exclusive bind catches overlapping wildcard and loopback listeners.
@@ -382,7 +386,13 @@ pub fn resolve_core_binary_for_engine(
     let env_bin = std::env::var_os(engine.env_override_var()).map(PathBuf::from);
     let bundled_dirs: Vec<PathBuf> = std::env::current_exe()
         .ok()
-        .map(|exe| exe.ancestors().skip(1).take(5).map(Path::to_path_buf).collect())
+        .map(|exe| {
+            exe.ancestors()
+                .skip(1)
+                .take(5)
+                .map(Path::to_path_buf)
+                .collect()
+        })
         .unwrap_or_default();
     resolve_core_binary_with_context_for_engine(
         paths,
@@ -502,19 +512,17 @@ impl CoreReleaseManager {
                         .to_string(),
             },
             CoreEngine::Meow => Self {
-                stable_manifest_url:
-                    "https://api.github.com/repos/meow-rs/meow-rs/releases/latest".to_string(),
+                stable_manifest_url: "https://api.github.com/repos/meow-rs/meow-rs/releases/latest"
+                    .to_string(),
                 alpha_manifest_url:
                     "https://api.github.com/repos/meow-rs/meow-rs/releases/tags/Prerelease-Alpha"
                         .to_string(),
             },
             CoreEngine::ClashRs => Self {
                 stable_manifest_url:
-                    "https://api.github.com/repos/ibigbug/clash-rs/releases/tags/latest"
-                        .to_string(),
+                    "https://api.github.com/repos/ibigbug/clash-rs/releases/tags/latest".to_string(),
                 alpha_manifest_url:
-                    "https://api.github.com/repos/ibigbug/clash-rs/releases/tags/latest"
-                        .to_string(),
+                    "https://api.github.com/repos/ibigbug/clash-rs/releases/tags/latest".to_string(),
             },
             CoreEngine::Concord => Self {
                 stable_manifest_url: String::new(),
@@ -661,7 +669,12 @@ pub fn select_release_asset_for_engine(
     let expected_sha256 = chosen
         .get("digest")
         .and_then(|v| v.as_str())
-        .map(|s| s.trim().strip_prefix("sha256:").unwrap_or(s.trim()).to_ascii_lowercase())
+        .map(|s| {
+            s.trim()
+                .strip_prefix("sha256:")
+                .unwrap_or(s.trim())
+                .to_ascii_lowercase()
+        })
         .filter(|s| !s.is_empty());
 
     let checksums_url = match engine {
@@ -758,7 +771,9 @@ pub fn verify_and_extract_archive_for_engine(
     engine: CoreEngine,
 ) -> Result<Vec<u8>, CoreError> {
     if archive_bytes.is_empty() {
-        return Err(CoreError::Validation("downloaded core archive is empty".into()));
+        return Err(CoreError::Validation(
+            "downloaded core archive is empty".into(),
+        ));
     }
     if let Some(expected) = expected_sha256 {
         let actual = hex::encode(digest::digest(&digest::SHA256, archive_bytes).as_ref());
@@ -773,18 +788,18 @@ pub fn verify_and_extract_archive_for_engine(
     if archive_name.ends_with(".tar.gz") || archive_name.ends_with(".tgz") {
         let mut decoder = GzDecoder::new(archive_bytes);
         let mut tar_bytes = Vec::new();
-        decoder.read_to_end(&mut tar_bytes).map_err(|e| {
-            CoreError::Validation(format!("failed to gunzip {archive_name}: {e}"))
-        })?;
+        decoder
+            .read_to_end(&mut tar_bytes)
+            .map_err(|e| CoreError::Validation(format!("failed to gunzip {archive_name}: {e}")))?;
         return extract_core_from_tar(&tar_bytes, engine);
     }
 
     if archive_name.ends_with(".gz") {
         let mut decoder = GzDecoder::new(archive_bytes);
         let mut out = Vec::new();
-        decoder.read_to_end(&mut out).map_err(|e| {
-            CoreError::Validation(format!("failed to gunzip {archive_name}: {e}"))
-        })?;
+        decoder
+            .read_to_end(&mut out)
+            .map_err(|e| CoreError::Validation(format!("failed to gunzip {archive_name}: {e}")))?;
         if out.is_empty() {
             return Err(CoreError::Validation(format!(
                 "gunzipped payload for {archive_name} is empty"
@@ -913,8 +928,7 @@ fn extract_first_exe_from_zip_for_engine(
         let comp_size = u32::from_le_bytes(data[pos + 20..pos + 24].try_into().unwrap()) as usize;
         let name_len = u16::from_le_bytes(data[pos + 28..pos + 30].try_into().unwrap()) as usize;
         let extra_len = u16::from_le_bytes(data[pos + 30..pos + 32].try_into().unwrap()) as usize;
-        let comment_len =
-            u16::from_le_bytes(data[pos + 32..pos + 34].try_into().unwrap()) as usize;
+        let comment_len = u16::from_le_bytes(data[pos + 32..pos + 34].try_into().unwrap()) as usize;
         let local_hdr_offset =
             u32::from_le_bytes(data[pos + 42..pos + 46].try_into().unwrap()) as usize;
         let name_start = pos + 46;
@@ -1001,9 +1015,8 @@ impl CoreReleaseManager {
             }
         };
         let resp = fetch_url(manifest_url, "Rclash/1.0", proxy_mode, proxy_addr).await?;
-        let manifest_json = String::from_utf8(resp.body).map_err(|e| {
-            CoreError::Serialization(format!("release manifest is not UTF-8: {e}"))
-        })?;
+        let manifest_json = String::from_utf8(resp.body)
+            .map_err(|e| CoreError::Serialization(format!("release manifest is not UTF-8: {e}")))?;
         let (os, arch) = current_target_os_arch();
         let (mut asset, checksums_url) =
             select_release_asset_for_engine(&manifest_json, engine, channel, os, arch)?;
@@ -1049,7 +1062,8 @@ impl CoreReleaseManager {
             asset.expected_sha256.as_deref(),
             engine,
         )?;
-        let installed_path = install_core_binary_for_engine(paths, engine, channel, &binary_bytes, None)?;
+        let installed_path =
+            install_core_binary_for_engine(paths, engine, channel, &binary_bytes, None)?;
         Ok((installed_path, asset.version))
     }
 
@@ -1398,14 +1412,12 @@ impl ManagedCoreBackend {
         Self {
             client,
             capabilities: BackendCapabilities::managed(),
-            runtime: Arc::new(Mutex::new(Some(
-                ManagedRuntimeHandle::ServiceElevated {
-                    ipc,
-                    binary_path,
-                    pid,
-                    isolated_runtime_dir,
-                },
-            ))),
+            runtime: Arc::new(Mutex::new(Some(ManagedRuntimeHandle::ServiceElevated {
+                ipc,
+                binary_path,
+                pid,
+                isolated_runtime_dir,
+            }))),
             elevated: true,
         }
     }
@@ -1416,7 +1428,9 @@ impl ManagedCoreBackend {
 
     pub async fn running_binary_path(&self) -> Option<PathBuf> {
         match self.runtime.lock().await.as_ref()? {
-            ManagedRuntimeHandle::Unprivileged(supervisor) => Some(supervisor.config().binary_path.clone()),
+            ManagedRuntimeHandle::Unprivileged(supervisor) => {
+                Some(supervisor.config().binary_path.clone())
+            }
             ManagedRuntimeHandle::ServiceElevated { binary_path, .. } => Some(binary_path.clone()),
         }
     }
@@ -1436,8 +1450,13 @@ impl ManagedCoreBackend {
     pub async fn wait_for_mixed_port(&self, port: u16) -> Result<(), CoreError> {
         let ready = async {
             loop {
-                if self.get_configs().await.is_ok_and(|cfg| cfg.mixed_port == port)
-                    && tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.is_ok()
+                if self
+                    .get_configs()
+                    .await
+                    .is_ok_and(|cfg| cfg.mixed_port == port)
+                    && tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+                        .await
+                        .is_ok()
                 {
                     return;
                 }

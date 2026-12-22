@@ -17,9 +17,8 @@ use crate::theme::{ThemeColors, TooltipColors};
 use crate::tokens as tk;
 use crate::views::components::{
     render_header_refresh_button, render_icon_button_sized, render_install_update_button,
-    render_ios_toggle,
-    render_loading_primary_button, render_loading_secondary_button, render_node_label,
-    render_page_header_sized, render_pending_toggle, render_play_pause_button,
+    render_ios_toggle, render_loading_primary_button, render_loading_secondary_button,
+    render_node_label, render_page_header_sized, render_pending_toggle, render_play_pause_button,
     render_secondary_button, render_segment, render_segmented, render_text_button,
 };
 use crate::views::connection_mark::ConnectionMark;
@@ -129,11 +128,23 @@ pub fn render_home(
         .items_center()
         .gap(ui_rem(tk::GAP_COMPACT))
         .when(show_imports, |row| {
-            row.child(super::profiles::render_import_actions(store_entity, false, theme, i18n, cx))
+            row.child(super::profiles::render_import_actions(
+                store_entity,
+                false,
+                theme,
+                i18n,
+                cx,
+            ))
         })
         .when_some(store.app_update.ready_version(), |row, version| {
             let compact = show_imports || layout_w < tk::HOME_CONTROLS_INLINE_W;
-            row.child(render_install_update_button(store_entity, version, compact, theme, i18n))
+            row.child(render_install_update_button(
+                store_entity,
+                version,
+                compact,
+                theme,
+                i18n,
+            ))
         })
         // Closing without a tray would quit the app instead of keeping the proxy running.
         .when(store.tray_available, |row| {
@@ -162,7 +173,8 @@ pub fn render_home(
     } else {
         card_inner_w
     };
-    let max_node_cols = if !layout.narrow && detail_w >= 2. * tk::QUICK_NODE_MIN_W + tk::GAP_COMPACT {
+    let max_node_cols = if !layout.narrow && detail_w >= 2. * tk::QUICK_NODE_MIN_W + tk::GAP_COMPACT
+    {
         2
     } else {
         1
@@ -223,30 +235,62 @@ pub fn render_home(
     let runtime = runtime_card(&h, lower_split && nodes_card.is_some());
     // Keep the plot (including its hover state) across unrelated animation frames.
     let chart_key = gpui::hash(&(
-        theme.chart_download, theme.chart_upload, theme.text_primary, theme.text_muted,
-        theme.card_bg(), theme.border, theme.is_dark, zoom.to_bits(),
-        store.preferences.effective_locale(), store.telemetry_epoch,
+        theme.chart_download,
+        theme.chart_upload,
+        theme.text_primary,
+        theme.text_muted,
+        theme.card_bg(),
+        theme.border,
+        theme.is_dark,
+        zoom.to_bits(),
+        store.preferences.effective_locale(),
+        store.telemetry_epoch,
     ));
     let traffic_chart = window.use_keyed_state(("home-chart", chart_key), cx, |_, cx| {
-        cx.subscribe(store_entity, |_: &mut HomeChart, _, _: &crate::state::TrafficUpdated, cx| {
-            cx.notify();
-        }).detach();
-        HomeChart { store: store_entity.clone(), theme: theme.clone(), i18n, zoom, download_color }
+        cx.subscribe(
+            store_entity,
+            |_: &mut HomeChart, _, _: &crate::state::TrafficUpdated, cx| {
+                cx.notify();
+            },
+        )
+        .detach();
+        HomeChart {
+            store: store_entity.clone(),
+            theme: theme.clone(),
+            i18n,
+            zoom,
+            download_color,
+        }
     });
     let nodes_card = nodes_card.map(|(panel, group_name, key, rows)| {
         // Keep the scroll offset when the same group changes theme or column count.
-        let scroll = window.use_keyed_state(("quick-scroll", gpui::hash(&group_name)), cx, |_, _| {
-            UniformListScrollHandle::new()
-        });
+        let scroll =
+            window.use_keyed_state(("quick-scroll", gpui::hash(&group_name)), cx, |_, _| {
+                UniformListScrollHandle::new()
+            });
         let grid = window.use_keyed_state(("home-quick-grid", key), cx, |_, cx| {
             let scroll = scroll.read(cx).clone();
             quick_nodes::QuickNodes::new(
-                store_entity, group_name, max_node_cols, theme, i18n, reduce_motion, scroll, cx,
+                store_entity,
+                group_name,
+                max_node_cols,
+                theme,
+                i18n,
+                reduce_motion,
+                scroll,
+                cx,
             )
         });
         let rows = rows.clamp(1, tk::QUICK_NODE_ROWS);
         let height = rows as f32 * (tk::QUICK_NODE_H + tk::GAP_COMPACT) - tk::GAP_COMPACT;
-        panel.child(grid.cached(StyleRefinement::default().w_full().flex_shrink_0().h(ui_rem(height))))
+        panel.child(
+            grid.cached(
+                StyleRefinement::default()
+                    .w_full()
+                    .flex_shrink_0()
+                    .h(ui_rem(height)),
+            ),
+        )
     });
     let logo = mark.update(cx, |mark, cx| {
         mark.render(region.as_deref(), mark_w, theme, reduce_motion, window, cx)
@@ -320,7 +364,6 @@ pub fn render_home(
             .child(controls)
     };
 
-
     let status_column = div()
         .flex()
         .flex_col()
@@ -336,7 +379,13 @@ pub fn render_home(
         .flex_col()
         .gap(ui_rem(tk::GAP_COMPACT))
         .child(home_heading(i18n.home_traffic_chart))
-        .child(traffic_chart.cached(StyleRefinement::default().w_full().h(ui_rem(tk::TRAFFIC_CHART_H))));
+        .child(
+            traffic_chart.cached(
+                StyleRefinement::default()
+                    .w_full()
+                    .h(ui_rem(tk::TRAFFIC_CHART_H)),
+            ),
+        );
 
     div()
         .p(ui_rem(layout.pad))
@@ -365,7 +414,8 @@ pub fn render_home(
             .gap_top(tk::GAP_CARD),
         )
         .child(
-            layout.card(theme)
+            layout
+                .card(theme)
                 .w_full()
                 .overflow_hidden()
                 .when(side_by_side, |el| el.py(ui_rem(tk::HOME_HERO_PAD_Y)))
@@ -379,7 +429,8 @@ pub fn render_home(
                 )),
         )
         .child(
-            layout.card(theme)
+            layout
+                .card(theme)
                 .w_full()
                 .mt(ui_rem(tk::GAP_CARD))
                 .child(home_columns(metrics, trend, split, theme)),
@@ -417,11 +468,20 @@ struct HomeCtx<'a> {
 }
 
 fn tun_guidance_card(h: &HomeCtx, guidance: String) -> AnyElement {
-    let HomeCtx { store_entity, store, layout, theme, i18n, reduce_motion, .. } = *h;
+    let HomeCtx {
+        store_entity,
+        store,
+        layout,
+        theme,
+        i18n,
+        reduce_motion,
+        ..
+    } = *h;
     let service_busy = store.service_busy;
     let s_inst = store_entity.clone();
     let s_dismiss = store_entity.clone();
-    layout.card(theme)
+    layout
+        .card(theme)
         .w_full()
         .flex()
         .flex_wrap()
@@ -678,7 +738,10 @@ fn hero_status(
         let ip = motion::animated(
             ip_row.relative(),
             reduce_motion,
-            format!("home-ip-{}-{}", store.telemetry_epoch, store.exit_ip_revision),
+            format!(
+                "home-ip-{}-{}",
+                store.telemetry_epoch, store.exit_ip_revision
+            ),
             220,
             |el, d| el.opacity(0.18 + 0.82 * d).top(px(4.0 * (1.0 - d))),
         );
@@ -712,7 +775,10 @@ fn hero_status(
                 .when(!compact_mark, |el| el.w_full().min_w_0())
                 .child(org_text),
             reduce_motion,
-            format!("home-org-{}-{}", store.telemetry_epoch, store.exit_ip_revision),
+            format!(
+                "home-org-{}-{}",
+                store.telemetry_epoch, store.exit_ip_revision
+            ),
             240,
             |el, d| el.opacity(0.18 + 0.82 * d).top(px(3.0 * (1.0 - d))),
         );
@@ -792,7 +858,11 @@ fn hero_status(
                     )
                     .child(motion::pulsing_bar(
                         "home-starting-ip-skeleton",
-                        if compact_mark { tk::HERO_ACTION_SIZE } else { 148. },
+                        if compact_mark {
+                            tk::HERO_ACTION_SIZE
+                        } else {
+                            148.
+                        },
                         16.,
                         theme.control_hover_bg(),
                         reduce_motion,
@@ -878,10 +948,18 @@ fn quick_nodes_panel(
     let g_nav = active_group_name.clone();
     let current_group = active_group_name.clone();
 
-    let rows = store.quick_node_indices(active_group).len().div_ceil(max_node_cols);
+    let rows = store
+        .quick_node_indices(active_group)
+        .len()
+        .div_ceil(max_node_cols);
     let grid_key = gpui::hash(&(
-        g_hash, theme, max_node_cols, reduce_motion, zoom.to_bits(),
-        store.preferences.effective_locale(), store.telemetry_epoch,
+        g_hash,
+        theme,
+        max_node_cols,
+        reduce_motion,
+        zoom.to_bits(),
+        store.preferences.effective_locale(),
+        store.telemetry_epoch,
     ));
     let all_proxies = i18n.home_all_proxies;
     let group_store = store_entity.clone();
@@ -895,11 +973,17 @@ fn quick_nodes_panel(
         } else {
             (detail_w - tk::QUICK_NODE_MIN_W).max(tk::CONTROL_H)
         }))
-        .child(render_node_label(active_group_name, tk::TEXT_SECTION,
-            FontWeight::SEMIBOLD, theme.text_primary, theme.accent))
+        .child(render_node_label(
+            active_group_name,
+            tk::TEXT_SECTION,
+            FontWeight::SEMIBOLD,
+            theme.text_primary,
+            theme.accent,
+        ))
         .dropdown_caret(true)
         .dropdown_menu(move |menu, window, cx| {
-            let mut menu = menu.min_w(ui_px(tk::QUICK_NODE_MIN_W, window))
+            let mut menu = menu
+                .min_w(ui_px(tk::QUICK_NODE_MIN_W, window))
                 .max_w(ui_px(tk::HOME_STATUS_W.min(detail_w), window))
                 .max_h(ui_px(tk::QUICK_GRID_H, window))
                 .scrollable(true);
@@ -907,38 +991,76 @@ fn quick_nodes_panel(
                 let name = &group.name;
                 let store = group_store.clone();
                 let target = name.clone();
-                menu = menu.item(PopupMenuItem::new(name.clone())
-                    .checked(name == &current_group)
-                    .on_click(move |_, _, cx| {
-                        store.update(cx, |s, cx| s.select_proxy_group(target.clone(), cx));
-                    }));
+                menu = menu.item(
+                    PopupMenuItem::new(name.clone())
+                        .checked(name == &current_group)
+                        .on_click(move |_, _, cx| {
+                            store.update(cx, |s, cx| s.select_proxy_group(target.clone(), cx));
+                        }),
+                );
             }
             menu
         });
     let testing = store.testing_groups.contains_key(active_group_name);
     let test_store = store_entity.clone();
     let test_group = active_group_name.clone();
-    let view_all = render_text_button("home-all-proxies-btn", all_proxies, theme, move |_, _, cx| {
-        store_nav.update(cx, |s, cx| s.open_proxy_group(g_nav.clone(), cx));
-    })
+    let view_all = render_text_button(
+        "home-all-proxies-btn",
+        all_proxies,
+        theme,
+        move |_, _, cx| {
+            store_nav.update(cx, |s, cx| s.open_proxy_group(g_nav.clone(), cx));
+        },
+    )
     .text_size(ui_rem(tk::TEXT_LABEL))
     .text_color(accent_text)
     .px(ui_rem(tk::GAP_INLINE))
     .gap(ui_rem(tk::GAP_INLINE))
     .child(svg_icon("icons/arrow-right.svg", tk::TEXT_NAV, accent_text));
-    let actions = div().flex().flex_wrap().items_center().gap(ui_rem(tk::GAP_COMPACT))
-        .child(with_tooltip(render_loading_secondary_button(
-            format!("home-test-group-{g_hash}"), "icons/gauge.svg",
-            if testing { i18n.proxies_testing } else { i18n.home_test_group },
-            testing, reduce_motion, theme, move |_, _, cx| {
-                if !testing {
-                    test_store.update(cx, |s, cx| s.test_group_delay(test_group.clone(), cx));
-                }
-            }).bg(transparent_black()).text_color(accent_text).text_size(ui_rem(tk::TEXT_LABEL)).px(ui_rem(tk::GAP_INLINE)),
-            i18n.proxies_test_group_tip, None, tooltip_colors))
-        .child(with_tooltip(view_all, i18n.home_all_proxies_tip, None, tooltip_colors));
+    let actions = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(ui_rem(tk::GAP_COMPACT))
+        .child(with_tooltip(
+            render_loading_secondary_button(
+                format!("home-test-group-{g_hash}"),
+                "icons/gauge.svg",
+                if testing {
+                    i18n.proxies_testing
+                } else {
+                    i18n.home_test_group
+                },
+                testing,
+                reduce_motion,
+                theme,
+                move |_, _, cx| {
+                    if !testing {
+                        test_store.update(cx, |s, cx| s.test_group_delay(test_group.clone(), cx));
+                    }
+                },
+            )
+            .bg(transparent_black())
+            .text_color(accent_text)
+            .text_size(ui_rem(tk::TEXT_LABEL))
+            .px(ui_rem(tk::GAP_INLINE)),
+            i18n.proxies_test_group_tip,
+            None,
+            tooltip_colors,
+        ))
+        .child(with_tooltip(
+            view_all,
+            i18n.home_all_proxies_tip,
+            None,
+            tooltip_colors,
+        ));
     let toolbar = home_toolbar().child(group_title).child(actions);
-    let panel = layout.card(theme).min_w_0().flex().flex_col().gap(ui_rem(layout.card_px))
+    let panel = layout
+        .card(theme)
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(ui_rem(layout.card_px))
         .when(lower_split, |el| el.flex_1())
         .when(!lower_split, |el| el.w_full())
         .child(toolbar);
@@ -999,7 +1121,8 @@ fn service_probe_card(h: &HomeCtx, lower_split: bool) -> Div {
     .text_color(accent_text)
     .text_size(ui_rem(tk::TEXT_LABEL))
     .px(ui_rem(tk::GAP_INLINE));
-    layout.card(theme)
+    layout
+        .card(theme)
         .w_full()
         .flex()
         .flex_col()
@@ -1237,7 +1360,13 @@ fn hero_controls(
 }
 
 fn traffic_metrics(h: &HomeCtx, split: bool, download_color: Hsla) -> Div {
-    let HomeCtx { store, theme, i18n, card_inner_w, .. } = *h;
+    let HomeCtx {
+        store,
+        theme,
+        i18n,
+        card_inner_w,
+        ..
+    } = *h;
     let (up_val, up_unit) = split_speed_parts(store.latest_traffic.up);
     let (down_val, down_unit) = split_speed_parts(store.latest_traffic.down);
     let up_total = format_bytes(store.connections_tracker.upload_total);
@@ -1274,7 +1403,16 @@ fn traffic_metrics(h: &HomeCtx, split: bool, download_color: Hsla) -> Div {
 
 /// Memory, connection count and uptime summary.
 fn runtime_card(h: &HomeCtx, grow: bool) -> Div {
-    let HomeCtx { store_entity, store, layout, theme, i18n, tooltip_colors, card_inner_w, .. } = *h;
+    let HomeCtx {
+        store_entity,
+        store,
+        layout,
+        theme,
+        i18n,
+        tooltip_colors,
+        card_inner_w,
+        ..
+    } = *h;
     let app_mem = store.app_memory_bytes;
     let core_mem = store.latest_memory.inuse;
     let uptime_opt = store
@@ -1330,7 +1468,8 @@ fn runtime_card(h: &HomeCtx, grow: bool) -> Div {
                     }),
             )
     };
-    layout.card(theme)
+    layout
+        .card(theme)
         .w_full()
         .flex()
         .flex_col()
@@ -1387,7 +1526,6 @@ fn runtime_card(h: &HomeCtx, grow: bool) -> Div {
         )
 }
 
-
 struct HomeChart {
     store: Entity<AppStore>,
     theme: ThemeColors,
@@ -1404,7 +1542,9 @@ impl Render for HomeChart {
             &self.store.read(cx).traffic_history,
             self.download_color,
             theme.chart_upload,
-            theme.text_primary.opacity(if theme.is_dark { 0.07 } else { 0.05 }),
+            theme
+                .text_primary
+                .opacity(if theme.is_dark { 0.07 } else { 0.05 }),
             theme.border.opacity(0.65),
             ThemeColors::readable_on(theme.text_muted, [theme.card_bg()]),
             theme.card_bg(),
@@ -1561,7 +1701,9 @@ fn traffic_metric_block(
     total: String,
     theme: &ThemeColors,
 ) -> Div {
-    let rate_ink = theme.text_muted.blend(theme.text_primary.opacity(tk::HOME_RATE_INK_MIX));
+    let rate_ink = theme
+        .text_muted
+        .blend(theme.text_primary.opacity(tk::HOME_RATE_INK_MIX));
     let rate_size = if val.len() > 6 {
         tk::TEXT_TRAFFIC_RATE_LONG
     } else {
@@ -1572,7 +1714,10 @@ fn traffic_metric_block(
         .flex()
         .flex_col()
         .gap(ui_rem(tk::GAP_INLINE))
-        .text_color(ThemeColors::readable_on(theme.text_muted, [theme.card_bg()]))
+        .text_color(ThemeColors::readable_on(
+            theme.text_muted,
+            [theme.card_bg()],
+        ))
         .child(
             div()
                 .flex()

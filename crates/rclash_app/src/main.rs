@@ -15,7 +15,10 @@ use rclash_core::config::{AppPaths, Preferences};
 use std::sync::{Arc, Mutex};
 
 fn main() {
-    if std::env::args_os().nth(1).is_some_and(|a| a == "--update-helper") {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--update-helper")
+    {
         if let Err(err) = rclash_app::updater::run_helper() {
             rclash_app::updater::log_event("helper", format!("fatal error: {err}"));
             eprintln!("Updater: {err}");
@@ -41,7 +44,10 @@ fn main() {
             }
         };
         if report.imported_profiles.is_empty() {
-            eprintln!("No new profiles imported ({} skipped)", report.warnings.len());
+            eprintln!(
+                "No new profiles imported ({} skipped)",
+                report.warnings.len()
+            );
             return;
         }
         let mut prefs = Preferences::load_or_default(&paths.preferences_file());
@@ -63,7 +69,9 @@ fn main() {
         );
         return;
     }
-    let resuming = std::env::args_os().nth(1).is_some_and(|a| a == "--update-resume");
+    let resuming = std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--update-resume");
     let mut instance_guard = platform::acquire_single_instance_lock();
     if instance_guard.is_none() && resuming {
         for _ in 0..50 {
@@ -84,7 +92,10 @@ fn main() {
         return;
     };
     #[cfg(target_os = "windows")]
-    if std::env::args_os().nth(1).is_some_and(|a| a == "--remove-autostart") {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--remove-autostart")
+    {
         if let Err(err) = platform::set_launch_at_login(false) {
             eprintln!("{err}");
             std::process::exit(1);
@@ -98,13 +109,18 @@ fn main() {
     // A macOS LaunchAgent can also be installed outside the running app.
     // Reflect it in Settings so users can disable it with a single click.
     #[cfg(target_os = "macos")]
-    let (preferences, migrated) = if !preferences.launch_at_login
-        && platform::is_launch_at_login_enabled()
-    {
-        (Preferences { launch_at_login: true, ..preferences }, true)
-    } else {
-        (preferences, migrated)
-    };
+    let (preferences, migrated) =
+        if !preferences.launch_at_login && platform::is_launch_at_login_enabled() {
+            (
+                Preferences {
+                    launch_at_login: true,
+                    ..preferences
+                },
+                true,
+            )
+        } else {
+            (preferences, migrated)
+        };
     if migrated {
         let _ = preferences.save_atomic(&paths.preferences_file());
     }

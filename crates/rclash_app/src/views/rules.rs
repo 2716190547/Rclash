@@ -89,8 +89,7 @@ pub fn render_rules(
                 })
         }))
         .child(if matched_count == 0 {
-            render_empty_state("icons/list-filter.svg", i18n.rules_empty, theme)
-                .into_any_element()
+            render_empty_state("icons/list-filter.svg", i18n.rules_empty, theme).into_any_element()
         } else {
             uniform_list(
                 "rules-virtual-list",
@@ -114,10 +113,7 @@ pub fn render_rules(
                                     theme_clone.route_reject,
                                 )
                             } else {
-                                (
-                                    theme_clone.control_selection_bg(),
-                                    theme_clone.route_proxy,
-                                )
+                                (theme_clone.control_selection_bg(), theme_clone.route_proxy)
                             };
                             let index = div()
                                 .flex_shrink_0()
@@ -129,8 +125,12 @@ pub fn render_rules(
                                 theme_clone.control_bg(),
                                 theme_clone.text_primary,
                                 rule.rule_type.as_str(),
-                            ).max_w_full().truncate();
-                            let proxy = pill(p_bg, p_fg, rule.proxy.as_str()).max_w_full().truncate();
+                            )
+                            .max_w_full()
+                            .truncate();
+                            let proxy = pill(p_bg, p_fg, rule.proxy.as_str())
+                                .max_w_full()
+                                .truncate();
                             let payload = div()
                                 .min_w_0()
                                 .font_family(platform::DEFAULT_MONO_FONT)
@@ -151,48 +151,66 @@ pub fn render_rules(
                                     .gap(ui_rem(tk::GAP_COMPACT))
                                     .child(index)
                                     .child(kind.max_w(relative(0.45)))
-                                    .child(div().flex_1().min_w_0().flex().justify_end().child(proxy));
-                                return Some(with_tooltip(
-                                    row.id(("rule-detail", orig_ix))
-                                        .h(ui_rem(tk::RULE_STACKED_ROW_H))
-                                        .px(ui_rem(layout.card_px))
-                                        .flex_col()
-                                        .justify_center()
-                                        .gap(ui_rem(tk::GAP_INLINE))
-                                        .child(meta)
-                                        .child(payload.w_full()),
-                                    rule.payload.as_str(),
-                                    Some(format!("{} → {}", rule.rule_type, rule.proxy)),
-                                    theme_clone.tooltip_colors(),
-                                ).into_any_element());
-                            }
-                            Some(row
-                                .h(ui_rem(tk::TABLE_ROW_H))
-                                .px(ui_rem(14.0))
-                                .items_center()
-                                .gap(ui_rem(tk::GAP_COMPACT))
-                                .child(index.w(ui_rem(col_idx_w)))
-                                .child(div().w(ui_rem(col_type_w)).flex_shrink_0().flex().child(kind))
-                                .child(payload.flex_1())
-                                .child(div().w(ui_rem(col_proxy_w)).flex_shrink_0().flex().child(proxy))
-                                .when(show_size_col, |el| {
-                                    el.child(
-                                        div()
-                                            .w(ui_rem(56.0))
-                                            .flex_shrink_0()
-                                            .text_right()
-                                            .font_family(platform::DEFAULT_MONO_FONT)
-                                            .text_size(ui_rem(tk::TEXT_SMALL))
-                                            .text_color(theme_clone.text_muted)
-                                            .child(
-                                                rule.size
-                                                    .filter(|&s| s >= 0)
-                                                    .map(|s| s.to_string())
-                                                    .unwrap_or_else(|| "—".into()),
-                                            ),
+                                    .child(
+                                        div().flex_1().min_w_0().flex().justify_end().child(proxy),
+                                    );
+                                return Some(
+                                    with_tooltip(
+                                        row.id(("rule-detail", orig_ix))
+                                            .h(ui_rem(tk::RULE_STACKED_ROW_H))
+                                            .px(ui_rem(layout.card_px))
+                                            .flex_col()
+                                            .justify_center()
+                                            .gap(ui_rem(tk::GAP_INLINE))
+                                            .child(meta)
+                                            .child(payload.w_full()),
+                                        rule.payload.as_str(),
+                                        Some(format!("{} → {}", rule.rule_type, rule.proxy)),
+                                        theme_clone.tooltip_colors(),
                                     )
-                                })
-                                .into_any_element())
+                                    .into_any_element(),
+                                );
+                            }
+                            Some(
+                                row.h(ui_rem(tk::TABLE_ROW_H))
+                                    .px(ui_rem(14.0))
+                                    .items_center()
+                                    .gap(ui_rem(tk::GAP_COMPACT))
+                                    .child(index.w(ui_rem(col_idx_w)))
+                                    .child(
+                                        div()
+                                            .w(ui_rem(col_type_w))
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .child(kind),
+                                    )
+                                    .child(payload.flex_1())
+                                    .child(
+                                        div()
+                                            .w(ui_rem(col_proxy_w))
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .child(proxy),
+                                    )
+                                    .when(show_size_col, |el| {
+                                        el.child(
+                                            div()
+                                                .w(ui_rem(56.0))
+                                                .flex_shrink_0()
+                                                .text_right()
+                                                .font_family(platform::DEFAULT_MONO_FONT)
+                                                .text_size(ui_rem(tk::TEXT_SMALL))
+                                                .text_color(theme_clone.text_muted)
+                                                .child(
+                                                    rule.size
+                                                        .filter(|&s| s >= 0)
+                                                        .map(|s| s.to_string())
+                                                        .unwrap_or_else(|| "—".into()),
+                                                ),
+                                        )
+                                    })
+                                    .into_any_element(),
+                            )
                         })
                         .collect()
                 },
@@ -269,7 +287,9 @@ pub fn render_rules(
                                                 .truncate()
                                                 .child(format!(
                                                     "{} · {} · {}",
-                                                    prov.behavior, prov.vehicle_type, prov.rule_count
+                                                    prov.behavior,
+                                                    prov.vehicle_type,
+                                                    prov.rule_count
                                                 )),
                                         ),
                                 )
@@ -293,19 +313,18 @@ pub fn render_rules(
                                         })
                                         .child(if is_ref {
                                             motion::spinning_icon(
-                                                format!("rule-prov-spin-{}", gpui::hash(&prov.name)),
+                                                format!(
+                                                    "rule-prov-spin-{}",
+                                                    gpui::hash(&prov.name)
+                                                ),
                                                 "icons/refresh-cw.svg",
                                                 12.5,
                                                 theme.accent,
                                                 reduce_motion,
                                             )
                                         } else {
-                                            svg_icon(
-                                                "icons/refresh-cw.svg",
-                                                12.5,
-                                                theme.text_muted,
-                                            )
-                                            .into_any_element()
+                                            svg_icon("icons/refresh-cw.svg", 12.5, theme.text_muted)
+                                                .into_any_element()
                                         }),
                                     i18n.rules_provider_refresh_tip,
                                     None,
