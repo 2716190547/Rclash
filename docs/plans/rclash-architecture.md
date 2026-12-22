@@ -1,5 +1,7 @@
 # Rclash 架构与分阶段实施计划（Revision 3）
 
+> 本文记录 GPUI 桌面版的设计基线。后续五端共用 Rust 业务逻辑和 Rune 界面的目标见 [统一客户端规格](../specs/rust-rune.md) 和 [迁移任务表](../specs/rust-rune-tasks.md)。各桌面平台完成切换前继续沿用现有发布路径。
+
 > 本文档为 Rclash 的权威工程规划，已通过独立审查代理三轮对抗式复审（结论：`NO_UNRESOLVED_OBJECTIONS`）。正式技术规格与六阶段任务拆解见 [rclash-v1.md](../specs/rclash-v1.md)（对齐 ZMark 提交 `4a62b35` 的依赖基线），领域术语统一遵循 [GLOSSARY.md](../../GLOSSARY.md)，UI 视觉与控件规范见 [design-system.md](../design/design-system.md)。
 
 ---
