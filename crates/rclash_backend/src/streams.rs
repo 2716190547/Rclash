@@ -1,7 +1,7 @@
 use futures::stream::{self, BoxStream, StreamExt};
 use rclash_core::formatting::contains_ignore_ascii_case;
 use rclash_core::models::{
-    ConnectionRecord, ConnectionRow, ConnectionSnapshot, ConnectionSortColumn,
+    ConnectionKey, ConnectionRecord, ConnectionRow, ConnectionSnapshot, ConnectionSortColumn,
     ConnectionStatusFilter, LogEntry, RuleEntry, SortDirection,
 };
 use rclash_core::CoreError;
@@ -73,6 +73,7 @@ pub struct ConnectionsTracker {
     active: HashMap<Box<str>, ActiveConnection>,
     generation: bool,
     closed: VecDeque<Arc<ConnectionRow>>,
+    closed_sequence: u64,
     pub upload_total: u64,
     pub download_total: u64,
 }
@@ -84,6 +85,22 @@ impl ConnectionsTracker {
 
     pub fn active_row(&self, id: &str) -> Option<&ConnectionRow> {
         self.active.get(id).map(|entry| entry.row.as_ref())
+    }
+
+    pub fn selected_row(&self, key: &ConnectionKey) -> Option<&ConnectionRow> {
+        if key.closed_sequence.is_none() {
+            if let Some(row) = self.active_row(&key.id) {
+                return Some(row);
+            }
+        }
+        self.closed
+            .iter()
+            .rev()
+            .find(|row| {
+                row.record.id == key.id
+                    && (key.closed_sequence.is_none() || key.closed_sequence == row.closed_sequence)
+            })
+            .map(Arc::as_ref)
     }
 
     pub fn active_count(&self) -> usize {
@@ -196,6 +213,8 @@ impl ConnectionsTracker {
             row.upload_speed = 0;
             row.download_speed = 0;
             row.closed_at_secs = Some(now_secs);
+            self.closed_sequence = self.closed_sequence.wrapping_add(1);
+            row.closed_sequence = Some(self.closed_sequence);
             if self.closed.len() >= MAX_CLOSED_CONNECTIONS {
                 self.closed.pop_front();
             }
@@ -238,6 +257,7 @@ fn active_row(
         upload_speed,
         download_speed,
         closed_at_secs: None,
+        closed_sequence: None,
     })
 }
 
@@ -253,6 +273,9 @@ pub fn filter_and_sort_rows(
             let record = &row.record;
             matches(row.display_host())
                 || matches(&record.metadata.process)
+                || matches(&record.metadata.process_path)
+                || matches(&record.metadata.source_ip)
+                || matches(&record.metadata.destination_ip)
                 || matches(&record.rule)
                 || matches(&record.rule_payload)
                 || record.chains.iter().any(|c| matches(c))
@@ -265,7 +288,7 @@ pub fn filter_and_sort_rows(
             b.active
                 .cmp(&a.active)
                 .then_with(|| b.record.start.cmp(&a.record.start))
-                .then_with(|| a.record.id.cmp(&b.record.id))
+                .then_with(|| compare_connection_ties(a, b))
         });
     } else {
         rows.sort_unstable_by(|a, b| compare_connection_rows(a, b, sort));
@@ -309,7 +332,14 @@ fn compare_connection_rows(
             return directed;
         }
     }
-    a.record.id.cmp(&b.record.id)
+    compare_connection_ties(a, b)
+}
+
+fn compare_connection_ties(a: &ConnectionRow, b: &ConnectionRow) -> Ordering {
+    b.active
+        .cmp(&a.active)
+        .then_with(|| a.record.id.cmp(&b.record.id))
+        .then_with(|| b.closed_sequence.cmp(&a.closed_sequence))
 }
 
 /// Deliver the first frame immediately and retain only the latest one per interval.
@@ -532,6 +562,57 @@ mod tests {
         assert_eq!(tracker.closed[0].record.id, "b");
         tracker.ingest(sample(&[("c", 5)]), 3);
         assert_eq!(tracker.closed[1].record.id, "a");
+    }
+
+    #[test]
+    fn closed_selection_survives_id_reuse_and_same_second_closures() {
+        let mut tracker = ConnectionsTracker::new();
+        let frame = |upload| ConnectionSnapshot {
+            connections: vec![ConnectionRecord {
+                id: "one".into(),
+                upload,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        tracker.ingest(frame(5), 1);
+        let live = tracker.active_row("one").unwrap().key();
+        tracker.ingest(ConnectionSnapshot::default(), 2);
+        let closed = tracker.selected_row(&live).unwrap().key();
+        assert_ne!(live, closed);
+        tracker.ingest(frame(9), 2);
+        assert!(tracker.selected_row(&live).unwrap().active);
+        assert!(!tracker.selected_row(&closed).unwrap().active);
+        tracker.ingest(ConnectionSnapshot::default(), 2);
+        assert_eq!(tracker.selected_row(&live).unwrap().record.upload, 9);
+        assert_eq!(tracker.selected_row(&closed).unwrap().record.upload, 5);
+        let rows = tracker.filter_and_sort(ConnectionStatusFilter::Closed, "", &[]);
+        assert_eq!(
+            rows.iter().map(|row| row.record.upload).collect::<Vec<_>>(),
+            [9, 5]
+        );
+        tracker.clear();
+        assert!(tracker.selected_row(&live).is_none());
+    }
+
+    #[test]
+    fn connection_search_matches_detail_metadata() {
+        let row = Arc::new(ConnectionRow {
+            record: ConnectionRecord {
+                metadata: rclash_core::models::ConnectionMetadata {
+                    process_path: "/Applications/Example.app".into(),
+                    source_ip: "192.0.2.8".into(),
+                    destination_ip: "2001:db8::8".into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            active: true,
+            ..Default::default()
+        });
+        for query in ["example.app", "192.0.2", "2001:db8"] {
+            assert_eq!(filter_and_sort_rows(vec![row.clone()], query, &[]).len(), 1);
+        }
     }
 
     #[test]

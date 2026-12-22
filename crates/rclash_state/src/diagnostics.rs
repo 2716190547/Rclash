@@ -1,5 +1,5 @@
 use rclash_core::{
-    models::{RuleEntry, RuleProvider},
+    models::{ConnectionSnapshot, RuleEntry, RuleProvider},
     traits::CoreBackend,
     CoreError,
 };
@@ -61,4 +61,15 @@ impl RuleSnapshot {
     pub fn catch_all_target(&self) -> Option<&str> {
         Some(self.rows[self.catch_all?].proxy.as_str())
     }
+}
+
+pub async fn close_connections(
+    backend: &dyn CoreBackend,
+    id: Option<String>,
+) -> Result<ConnectionSnapshot, CoreError> {
+    match id {
+        Some(id) => backend.close_connection(id).await?,
+        None => backend.close_all_connections().await?,
+    }
+    backend.get_connections().await
 }

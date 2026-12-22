@@ -6,15 +6,19 @@ use rclash_backend::{
 use rclash_core::{
     buffers::{redact_secrets, LogBuffer, TrafficHistory},
     models::{
-        ConnectionSnapshot, LogEntry, MemorySample, ProxyProvider, RuleProvider, TrafficSample,
+        ConnectionKey, ConnectionRow, ConnectionSnapshot, ConnectionSortColumn,
+        ConnectionStatusFilter, LogEntry, LogLevel, MemorySample, ProxyProvider, RuleEntry,
+        RuleProvider, SortDirection, TrafficSample,
     },
     navigation::NavPage,
     CoreError,
 };
 use rclash_state::{ProviderKind, RuleSnapshot};
 use std::{
+    cell::RefCell,
     collections::HashSet,
-    time::{SystemTime, UNIX_EPOCH},
+    sync::Arc,
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Default)]
@@ -27,13 +31,125 @@ pub(super) struct Diagnostics {
     pub rule_providers: Vec<RuleProvider>,
     pub proxy_providers: Vec<ProxyProvider>,
     pub refreshing: HashSet<(ProviderKind, String)>,
-    pub selected_connection: Option<String>,
+    pub selected_connection: Option<ConnectionKey>,
+    pub filter: ConnectionStatusFilter,
+    pub sort: Option<(ConnectionSortColumn, SortDirection)>,
+    pub closing: bool,
+    pub confirm_close_all: bool,
+    pub paused: Option<LogBuffer>,
+    pub selected_log: Option<Arc<LogEntry>>,
+    pub selected_rule: Option<RuleEntry>,
+    last_connection_update: Option<Instant>,
+    cache: RefCell<Option<ConnectionView>>,
     pub error: Option<String>,
+}
+
+struct ConnectionView {
+    query: String,
+    filter: ConnectionStatusFilter,
+    sort: Option<(ConnectionSortColumn, SortDirection)>,
+    rows: Arc<Vec<Arc<ConnectionRow>>>,
+}
+
+impl Diagnostics {
+    fn ingest(&mut self, snapshot: ConnectionSnapshot, received_at: Instant) {
+        self.ingest_at(snapshot, received_at);
+    }
+
+    fn ingest_at(&mut self, snapshot: ConnectionSnapshot, updated_at: Instant) {
+        if self
+            .last_connection_update
+            .is_some_and(|latest| updated_at < latest)
+        {
+            return;
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        self.last_connection_update = Some(updated_at);
+        let changes = self.connections.ingest(snapshot, now);
+        if changes.affects(self.filter) {
+            self.cache.get_mut().take();
+        }
+    }
+
+    fn should_apply_connection_result(&self, completed_at: Instant) -> bool {
+        self.last_connection_update
+            .map_or(true, |updated_at| updated_at <= completed_at)
+    }
+
+    pub fn connection_rows(&self, query: &str) -> Arc<Vec<Arc<ConnectionRow>>> {
+        let mut cache = self.cache.borrow_mut();
+        if let Some(view) = cache.as_ref() {
+            if view.query == query && view.filter == self.filter && view.sort == self.sort {
+                return view.rows.clone();
+            }
+        }
+        let rows = Arc::new(self.connections.filter_and_sort(
+            self.filter,
+            query,
+            self.sort.as_slice(),
+        ));
+        *cache = Some(ConnectionView {
+            query: query.into(),
+            filter: self.filter,
+            sort: self.sort,
+            rows: rows.clone(),
+        });
+        rows
+    }
+
+    pub fn set_filter(&mut self, filter: ConnectionStatusFilter) {
+        self.filter = filter;
+        self.confirm_close_all = false;
+    }
+
+    pub fn cycle_sort_column(&mut self) {
+        let current = self
+            .sort
+            .map(|(column, _)| column)
+            .unwrap_or(ConnectionSortColumn::Start);
+        let next = match current {
+            ConnectionSortColumn::Host => ConnectionSortColumn::Network,
+            ConnectionSortColumn::Network => ConnectionSortColumn::Chain,
+            ConnectionSortColumn::Chain => ConnectionSortColumn::Rule,
+            ConnectionSortColumn::Rule => ConnectionSortColumn::Upload,
+            ConnectionSortColumn::Upload => ConnectionSortColumn::Download,
+            ConnectionSortColumn::Download => ConnectionSortColumn::Speed,
+            ConnectionSortColumn::Speed => ConnectionSortColumn::Start,
+            ConnectionSortColumn::Start => ConnectionSortColumn::Host,
+        };
+        self.sort = Some((next, SortDirection::Descending));
+    }
+
+    pub fn toggle_sort_direction(&mut self) {
+        self.sort = Some(match self.sort {
+            Some((column, SortDirection::Ascending)) => (column, SortDirection::Descending),
+            Some((column, SortDirection::Descending)) => (column, SortDirection::Ascending),
+            None => (ConnectionSortColumn::Start, SortDirection::Ascending),
+        });
+    }
+
+    pub fn toggle_log_pause(&mut self) {
+        if self.paused.take().is_none() {
+            self.paused = Some(self.logs.clone());
+        }
+    }
+
+    pub fn clear_logs(&mut self) {
+        self.logs.clear();
+        if let Some(paused) = &mut self.paused {
+            paused.clear();
+        }
+        self.selected_log = None;
+    }
 }
 
 impl Client {
     pub(super) fn navigate(&mut self, page: NavPage) {
         if self.page != page {
+            self.data.confirm_close_all = false;
             self.page = page;
             self.sync_page();
         }
@@ -59,30 +175,24 @@ impl Client {
         if self.page == NavPage::Home && plan.traffic_ws {
             self.subscribe(
                 backend.subscribe_traffic(),
-                |data, sample: TrafficSample| data.traffic.push(sample),
+                |data, sample: TrafficSample, _| data.traffic.push(sample),
             );
         }
         if plan.memory_ws {
-            self.subscribe(backend.subscribe_memory(), |data, sample| {
+            self.subscribe(backend.subscribe_memory(), |data, sample, _| {
                 data.memory = Some(sample)
             });
         }
         if plan.home_connections_poll_3s || plan.connections_ws {
             self.subscribe(
                 connection_samples(backend.clone(), plan),
-                |data, snapshot: ConnectionSnapshot| {
-                    let now = SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_secs();
-                    data.connections.ingest(snapshot, now);
-                },
+                Diagnostics::ingest,
             );
         }
-        if plan.logs_ws {
+        if plan.logs_ws && self.preferences.managed_log_level != LogLevel::Silent {
             self.subscribe(
                 batch_logs_stream(backend.subscribe_logs(self.preferences.managed_log_level)),
-                |data, entries: Vec<LogEntry>| {
+                |data, entries: Vec<LogEntry>, _| {
                     for mut entry in entries {
                         entry.payload = redact_secrets(&entry.payload);
                         data.logs.push(entry);
@@ -101,7 +211,16 @@ impl Client {
                             return false;
                         }
                         match rules {
-                            Ok(rules) => s.data.rules = rules,
+                            Ok(rules) => {
+                                if s.data
+                                    .selected_rule
+                                    .as_ref()
+                                    .is_some_and(|r| !rules.contains(r))
+                                {
+                                    s.data.selected_rule = None;
+                                }
+                                s.data.rules = rules;
+                            }
                             Err(err) => s.data.error = Some(redact_secrets(&err.to_string())),
                         }
                         if let Ok(providers) = providers {
@@ -118,13 +237,14 @@ impl Client {
     fn subscribe<T: Send + 'static>(
         &mut self,
         mut stream: BoxStream<'static, Result<T, CoreError>>,
-        apply: fn(&mut Diagnostics, T),
+        apply: fn(&mut Diagnostics, T, Instant),
     ) {
         let revision = self.page_revision;
         let app = self.app.clone();
         self.page_tasks.spawn_on(
             async move {
                 while let Some(item) = stream.next().await {
+                    let received_at = Instant::now();
                     // Do not queue unbounded frames if the window stops servicing updates.
                     let (sent, received) = tokio::sync::oneshot::channel();
                     app.update_if(move |s, _| {
@@ -132,7 +252,7 @@ impl Client {
                             return false;
                         }
                         match item {
-                            Ok(item) => apply(&mut s.data, item),
+                            Ok(item) => apply(&mut s.data, item, received_at),
                             Err(err) => s.data.error = Some(redact_secrets(&err.to_string())),
                         }
                         let _ = sent.send(());
@@ -142,6 +262,42 @@ impl Client {
                         break;
                     }
                 }
+            },
+            &self.runtime,
+        );
+    }
+
+    pub(super) fn close_connections(&mut self, id: Option<String>) {
+        if self.data.closing || self.page != NavPage::Connections {
+            return;
+        }
+        let Some(backend) = self.session.backend.clone() else {
+            return;
+        };
+        self.data.closing = true;
+        self.data.confirm_close_all = false;
+        self.data.error = None;
+        let epoch = self.session.epoch;
+        let app = self.app.clone();
+        while self.tasks.try_join_next().is_some() {}
+        self.tasks.spawn_on(
+            async move {
+                let result = rclash_state::close_connections(backend.as_ref(), id).await;
+                let completed_at = Instant::now();
+                app.update_if(move |s, _| {
+                    if epoch != s.session.epoch {
+                        return false;
+                    }
+                    s.data.closing = false;
+                    match result {
+                        Ok(snapshot) if s.data.should_apply_connection_result(completed_at) => {
+                            s.data.ingest_at(snapshot, completed_at);
+                        }
+                        Ok(_) => (),
+                        Err(err) => s.data.error = Some(redact_secrets(&err.to_string())),
+                    }
+                    true
+                });
             },
             &self.runtime,
         );
@@ -177,5 +333,33 @@ impl Client {
             },
             &self.runtime,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn older_connection_sample_does_not_overwrite_a_newer_close_result() {
+        let mut data = Diagnostics::default();
+        let start = Instant::now();
+        let active = || ConnectionSnapshot {
+            connections: vec![rclash_core::models::ConnectionRecord {
+                id: "one".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        data.ingest_at(active(), start);
+        data.ingest_at(
+            ConnectionSnapshot::default(),
+            start + std::time::Duration::from_secs(1),
+        );
+        data.ingest_at(active(), start + std::time::Duration::from_millis(500));
+
+        assert_eq!(data.connections.active_count(), 0);
+        assert_eq!(data.connections.closed_count(), 1);
     }
 }

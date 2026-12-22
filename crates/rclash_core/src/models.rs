@@ -683,6 +683,23 @@ pub enum SortDirection {
     Descending,
 }
 
+/// Live selections follow an ID. A selection made in history stays on the
+/// exact occurrence even if the controller reuses that ID in the same second.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionKey {
+    pub id: String,
+    pub closed_sequence: Option<u64>,
+}
+
+impl From<&str> for ConnectionKey {
+    fn from(id: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            closed_sequence: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ConnectionRow {
     pub record: ConnectionRecord,
@@ -690,9 +707,53 @@ pub struct ConnectionRow {
     pub upload_speed: u64,
     pub download_speed: u64,
     pub closed_at_secs: Option<u64>,
+    pub closed_sequence: Option<u64>,
+}
+
+fn address_label(ip: &str, port: &str) -> String {
+    if ip.is_empty() || port.is_empty() {
+        return ip.to_owned();
+    }
+    if ip.contains(':') && !ip.starts_with('[') {
+        format!("[{ip}]:{port}")
+    } else {
+        format!("{ip}:{port}")
+    }
 }
 
 impl ConnectionRow {
+    pub fn key(&self) -> ConnectionKey {
+        ConnectionKey {
+            id: self.record.id.clone(),
+            closed_sequence: self.closed_sequence,
+        }
+    }
+
+    pub fn process_label(&self) -> String {
+        let meta = &self.record.metadata;
+        if meta.process_path.is_empty() {
+            meta.process.to_string()
+        } else if meta.process.is_empty() {
+            meta.process_path.clone()
+        } else {
+            format!("{} ({})", meta.process, meta.process_path)
+        }
+    }
+
+    pub fn source_label(&self) -> String {
+        let meta = &self.record.metadata;
+        address_label(&meta.source_ip, &meta.source_port)
+    }
+
+    pub fn destination_label(&self) -> String {
+        let meta = &self.record.metadata;
+        if meta.destination_ip.is_empty() {
+            meta.remote_destination.to_string()
+        } else {
+            address_label(&meta.destination_ip, &meta.destination_port)
+        }
+    }
+
     pub fn display_host(&self) -> &str {
         if !self.record.metadata.host.is_empty() {
             &self.record.metadata.host
@@ -831,6 +892,28 @@ mod tests {
             hidden: false,
             icon: String::new(),
         }
+    }
+
+    #[test]
+    fn connection_labels_keep_process_and_ipv6_addresses_readable() {
+        let row = ConnectionRow {
+            record: ConnectionRecord {
+                metadata: ConnectionMetadata {
+                    process: "Safari".into(),
+                    process_path: "/Applications/Safari.app".into(),
+                    source_ip: "192.0.2.8".into(),
+                    source_port: "49152".into(),
+                    destination_ip: "2001:db8::8".into(),
+                    destination_port: "443".into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(row.process_label(), "Safari (/Applications/Safari.app)");
+        assert_eq!(row.source_label(), "192.0.2.8:49152");
+        assert_eq!(row.destination_label(), "[2001:db8::8]:443");
     }
 
     #[test]

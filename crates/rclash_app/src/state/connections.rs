@@ -83,9 +83,9 @@ impl AppStore {
         }
     }
 
-    pub fn select_connection(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        if self.selected_connection_id != id {
-            self.selected_connection_id = id;
+    pub fn select_connection(&mut self, id: Option<ConnectionKey>, cx: &mut Context<Self>) {
+        if self.selected_connection != id {
+            self.selected_connection = id;
             cx.notify();
         }
     }
@@ -119,17 +119,8 @@ impl AppStore {
         let Some(backend) = self.session.backend.clone() else {
             return;
         };
-        if id.is_none() || self.selected_connection_id == id {
-            self.selected_connection_id = None;
-        }
         let epoch = (self.session.epoch, self.window_epoch);
-        let close = async move {
-            match id {
-                Some(id) => backend.close_connection(id).await?,
-                None => backend.close_all_connections().await?,
-            }
-            backend.get_connections().await
-        };
+        let close = async move { rclash_state::close_connections(backend.as_ref(), id).await };
         let task = cx.try_global::<TokioBridge>().cloned();
         cx.spawn(async move |this, cx| {
             let result = match task {

@@ -140,7 +140,7 @@ impl ShellView {
                     .read(cx)
                     .connections_rows
                     .get(*row_ix)
-                    .map(|r| r.record.id.clone());
+                    .map(|r| r.key());
                 this.store.update(cx, |s, cx| s.select_connection(id, cx));
             }
         });

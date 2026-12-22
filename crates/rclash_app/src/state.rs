@@ -36,10 +36,11 @@ use rclash_core::config::{
 use rclash_core::formatting::format_speed_fixed;
 use rclash_core::i18n::I18nStrings;
 use rclash_core::models::{
-    ConnectionRow, ConnectionSnapshot, ConnectionSortColumn, ConnectionStatusFilter, CoreConfig,
-    CoreConfigPatch, CoreEndpoint, DiscoveredEndpoint, EndpointDiscoveryState, EndpointHealth,
-    EndpointTransport, LogEntry, LogLevel, MemorySample, OverrideKind, ProxiesSnapshot, ProxyGroup,
-    ProxyProvider, RoutingMode, RuleProvider, SortDirection, TrafficSample,
+    ConnectionKey, ConnectionRow, ConnectionSnapshot, ConnectionSortColumn, ConnectionStatusFilter,
+    CoreConfig, CoreConfigPatch, CoreEndpoint, DiscoveredEndpoint, EndpointDiscoveryState,
+    EndpointHealth, EndpointTransport, LogEntry, LogLevel, MemorySample, OverrideKind,
+    ProxiesSnapshot, ProxyGroup, ProxyProvider, RoutingMode, RuleProvider, SortDirection,
+    TrafficSample,
 };
 use rclash_core::traits::CoreBackend;
 use rclash_core::CoreError;
@@ -224,7 +225,7 @@ pub struct AppStore {
     pub connections_status_filter: ConnectionStatusFilter,
     pub connections_search: String,
     pub connections_sort: Vec<(ConnectionSortColumn, SortDirection)>,
-    pub selected_connection_id: Option<String>,
+    pub selected_connection: Option<ConnectionKey>,
     connection_query: Option<Task<()>>,
     connection_revision: u64,
     pub rules: Arc<RuleSnapshot>,
@@ -365,7 +366,7 @@ impl AppStore {
             connections_status_filter: ConnectionStatusFilter::Active,
             connections_search: String::new(),
             connections_sort: Vec::new(),
-            selected_connection_id: None,
+            selected_connection: None,
             connection_query: None,
             connection_revision: 0,
             rules: Arc::default(),
@@ -622,7 +623,7 @@ impl AppStore {
         self.session.delays.running.shrink_to_fit();
         self.connections_tracker = self.connections_tracker.totals_only();
         self.connections_rows = Vec::new();
-        self.selected_connection_id = None;
+        self.selected_connection = None;
 
         self.rule_providers = Vec::new();
         self.rules = Arc::default();
@@ -894,7 +895,7 @@ impl AppStore {
         self.connection_query = None;
         self.connections_tracker = ConnectionsTracker::new();
         self.connections_rows = Vec::new();
-        self.selected_connection_id = None;
+        self.selected_connection = None;
         self.replace_proxies(ProxiesSnapshot::default());
         self.proxy_providers.clear();
         self.selected_proxy_group = self.preferences.selected_proxy_group.clone();

@@ -331,13 +331,11 @@ pub fn render_connections(
     let closed_count = store.connections_tracker.closed_count();
     let total_up = store.connections_tracker.upload_total;
     let total_down = store.connections_tracker.download_total;
-    let selected_row = store.selected_connection_id.as_ref().and_then(|id| {
-        store
-            .connections_rows
-            .iter()
-            .find(|r| &r.record.id == id)
-            .cloned()
-    });
+    let selected_row = store
+        .selected_connection
+        .as_ref()
+        .and_then(|key| store.connections_tracker.selected_row(key))
+        .cloned();
     let is_empty = store.connections_rows.is_empty();
 
     table_state.update(cx, |ts, cx| {
@@ -550,30 +548,9 @@ fn render_detail_drawer(
     let store_close_conn = store_entity.clone();
     let conn_id = row.record.id.clone();
 
-    let source = if row.record.metadata.source_ip.is_empty() {
-        "—".to_string()
-    } else {
-        format!(
-            "{}:{}",
-            row.record.metadata.source_ip, row.record.metadata.source_port
-        )
-    };
-    let dest = if row.record.metadata.destination_ip.is_empty() {
-        row.record.metadata.remote_destination.to_string()
-    } else {
-        format!(
-            "{}:{}",
-            row.record.metadata.destination_ip, row.record.metadata.destination_port
-        )
-    };
-    let process = if row.record.metadata.process_path.is_empty() {
-        row.record.metadata.process.to_string()
-    } else {
-        format!(
-            "{} ({})",
-            row.record.metadata.process, row.record.metadata.process_path
-        )
-    };
+    let source = row.source_label();
+    let dest = row.destination_label();
+    let process = row.process_label();
 
     layout
         .card(theme)
@@ -602,7 +579,11 @@ fn render_detail_drawer(
                                 .text_size(ui_rem(tk::TEXT_LABEL))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
-                                .child(i18n.connections_detail_title),
+                                .child(if row.active {
+                                    i18n.connections_detail_title
+                                } else {
+                                    i18n.connections_closed
+                                }),
                         )
                         .child(with_tooltip(
                             div()
@@ -639,7 +620,15 @@ fn render_detail_drawer(
                         process
                     },
                 ))
-                .child(detail_field(theme, i18n.connections_detail_source, source))
+                .child(detail_field(
+                    theme,
+                    i18n.connections_detail_source,
+                    if source.is_empty() {
+                        "—".into()
+                    } else {
+                        source
+                    },
+                ))
                 .child(detail_field(
                     theme,
                     i18n.connections_detail_destination,

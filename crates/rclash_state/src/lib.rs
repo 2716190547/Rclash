@@ -2,7 +2,7 @@
 pub mod delay;
 mod diagnostics;
 pub mod managed;
-pub use diagnostics::{fetch_rules, ProviderKind, RuleSnapshot};
+pub use diagnostics::{close_connections, fetch_rules, ProviderKind, RuleSnapshot};
 pub mod proxies;
 mod routing;
 pub use routing::{ModeRequest, ModeUpdate};
