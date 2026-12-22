@@ -199,17 +199,14 @@ impl AppStore {
         self.core_download_status = None;
         cx.notify();
 
-        let (tx, rx) = async_channel::bounded(1);
-        bridge.spawn(async move {
-            let mgr = CoreReleaseManager::for_engine(engine);
-            let res = mgr
+        let task = bridge.spawn(async move {
+            CoreReleaseManager::for_engine(engine)
                 .download_and_install_for_engine(&paths, engine, channel, proxy_addr.as_deref(), proxy_mode)
-                .await;
-            let _ = tx.send(res).await;
+                .await
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok(res) = rx.recv().await {
+            if let Ok(res) = task.await {
                 let _ = this.update(cx, |store, cx| {
                     store.core_download_busy = false;
                     match res {
@@ -541,10 +538,9 @@ impl AppStore {
         let start_gen = self.managed_start_generation;
         cx.notify();
 
-        let (tx, rx) = async_channel::bounded(1);
         let config_lock = self.config_lock.clone();
         let orphan_config_lock = config_lock.clone();
-        bridge.spawn(async move {
+        let task = bridge.spawn(async move {
             let _guard = config_lock.lock().await;
             let runtime_path = paths.runtime_config_file();
             let previous_config = if let Some(managed) = &prev_managed {
@@ -689,11 +685,11 @@ impl AppStore {
             } else {
                 None
             };
-            let _ = tx.send((result, fallback, tun_guidance)).await;
+            (result, fallback, tun_guidance)
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok((res, fallback, tun_guidance)) = rx.recv().await {
+            if let Ok((res, fallback, tun_guidance)) = task.await {
                 let stale_managed = this
                     .update(cx, |store, cx| {
                         if store.managed_start_generation != start_gen {
@@ -814,18 +810,16 @@ impl AppStore {
         if let Some(managed) = self.managed_backend.take() {
             if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
                 let config_lock = self.config_lock.clone();
-                let (tx, rx) = async_channel::bounded(1);
                 waiting_stop = true;
                 self.managed_stopping = true;
                 self.managed_core_status = Some("Stopping...".into());
-                bridge.spawn(async move {
+                let task = bridge.spawn(async move {
                     let _guard = config_lock.lock().await;
                     let _ = tokio::time::timeout(Duration::from_secs(6), managed.stop_managed())
                         .await;
-                    let _ = tx.send(()).await;
                 });
                 cx.spawn(async move |this, cx| {
-                    let _ = rx.recv().await;
+                    let _ = task.await;
                     let _ = this.update(cx, |store, cx| {
                         store.managed_stopping = false;
                         if store.managed_core_status.as_deref() == Some("Stopping...") {

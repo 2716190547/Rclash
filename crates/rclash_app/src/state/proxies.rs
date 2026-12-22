@@ -327,12 +327,9 @@ impl AppStore {
         let g_c = group.clone();
         let n_c = node.clone();
         if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
-            let (tx, rx) = async_channel::bounded(1);
-            bridge.spawn(async move {
-                let _ = tx.send(backend.select_proxy(g_c, n_c).await).await;
-            });
+            let task = bridge.spawn(async move { backend.select_proxy(g_c, n_c).await });
             cx.spawn(async move |this, cx| {
-                if let Ok(res) = rx.recv().await {
+                if let Ok(res) = task.await {
                     let _ = this.update(cx, |store, cx| match res {
                         Ok(()) => {
                             if should_refresh_ip {

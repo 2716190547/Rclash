@@ -837,15 +837,10 @@ impl AppStore {
         };
         let saved_endpoints = self.preferences.endpoints.clone();
         let preferred_id = self.preferences.active_endpoint_id.clone();
-        let (tx, rx) = async_channel::bounded(1);
-
-        bridge.spawn(async move {
-            let discovered = discover_local_endpoints(&saved_endpoints).await;
-            let _ = tx.send(discovered).await;
-        });
+        let task = bridge.spawn(async move { discover_local_endpoints(&saved_endpoints).await });
 
         cx.spawn(async move |this, cx| {
-            if let Ok(discovered) = rx.recv().await {
+            if let Ok(discovered) = task.await {
                 let _ = this.update(cx, |store, cx| {
                     store.discovered_endpoints = discovered;
                     let chosen = preferred_id
@@ -1025,12 +1020,9 @@ impl AppStore {
         };
 
         if let Some(bridge) = cx.try_global::<TokioBridge>().cloned() {
-            let (tx, rx) = async_channel::bounded(1);
-            bridge.spawn(async move {
-                let _ = tx.send(fut_spawn().await).await;
-            });
+            let task = bridge.spawn(fut_spawn());
             cx.spawn(async move |this, cx| {
-                if let Ok(res) = rx.recv().await {
+                if let Ok(res) = task.await {
                     let _ = this.update(cx, |store, cx| match res {
                         Ok(()) => {
                             if mode_changed {
@@ -2003,14 +1995,13 @@ impl AppStore {
         self.geodb_busy = true;
         cx.notify();
 
-        let (tx, rx) = async_channel::bounded(1);
-        bridge.spawn(async move {
+        let task = bridge.spawn(async move {
             let res = mgr.update_all_default(proxy_addr.as_deref(), proxy_mode).await;
-            let _ = tx.send((res, mgr.statuses())).await;
+            (res, mgr.statuses())
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok((res, statuses)) = rx.recv().await {
+            if let Ok((res, statuses)) = task.await {
                 let _ = this.update(cx, |store, cx| {
                     store.geodb_busy = false;
                     store.geodb_statuses = statuses;
@@ -2029,18 +2020,16 @@ impl AppStore {
             return;
         };
         let sock_override = self.tun_service_socket_override.clone();
-        let (tx, rx) = async_channel::bounded(1);
-        bridge.spawn(async move {
+        let task = bridge.spawn(async move {
             let mgr = match sock_override {
                 Some(s) => DualTrackTunManager::new(s),
                 None => DualTrackTunManager::default(),
             };
-            let status = mgr.detect_available_track().await;
-            let _ = tx.send(status).await;
+            mgr.detect_available_track().await
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok(status) = rx.recv().await {
+            if let Ok(status) = task.await {
                 let _ = this.update(cx, |store, cx| {
                     store.tun_track = status.track;
                     store.service_running = status.service_reachable;

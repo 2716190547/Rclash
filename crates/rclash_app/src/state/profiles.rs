@@ -367,9 +367,8 @@ impl AppStore {
         );
 
         let epoch = (self.telemetry_epoch, self.window_epoch);
-        let (tx, rx) = async_channel::bounded(1);
         let config_lock = self.config_lock.clone();
-        bridge.spawn(async move {
+        let task = bridge.spawn(async move {
             let guard = config_lock.lock().await;
             let geodb = GeoDbManager::new(paths);
             let _ = geodb.initialize_from_bundled(None);
@@ -391,11 +390,11 @@ impl AppStore {
             } else {
                 None
             };
-            let _ = tx.send((prof, outcome, diff)).await;
+            (prof, outcome, diff)
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok((profile, outcome, diff)) = rx.recv().await {
+            if let Ok((profile, outcome, diff)) = task.await {
                 let _ = this.update(cx, |store, cx| {
                     if !store.window_open
                         || epoch != (store.telemetry_epoch, store.window_epoch)
