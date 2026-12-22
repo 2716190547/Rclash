@@ -13,7 +13,7 @@ use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
@@ -75,67 +75,50 @@ impl ServerCertVerifier for InsecureServerVerifier {
     }
 }
 
+/// An `http://` or `https://` URL split into the parts a raw HTTP/1.1 client needs.
 #[derive(Debug, Clone)]
-struct ParsedHttpUrl {
-    is_https: bool,
-    host: String,
-    port: u16,
-    base_path: String,
+pub(crate) struct HttpUrl {
+    pub(crate) is_https: bool,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    /// Origin-form request target. Always starts with `/` and never has a fragment.
+    pub(crate) path_and_query: String,
 }
 
-impl ParsedHttpUrl {
-    fn parse(raw: &str) -> Result<Self, CoreError> {
-        let trimmed = raw.trim().trim_end_matches('/');
-        let (is_https, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
+impl HttpUrl {
+    /// Returns a plain message so each caller can pick its own `CoreError` variant.
+    pub(crate) fn parse(raw: &str) -> Result<Self, &'static str> {
+        let raw = raw.trim();
+        let (is_https, rest) = if let Some(r) = raw.strip_prefix("https://") {
             (true, r)
-        } else if let Some(r) = trimmed.strip_prefix("http://") {
+        } else if let Some(r) = raw.strip_prefix("http://") {
             (false, r)
         } else {
-            return Err(CoreError::Transport(format!(
-                "invalid controller URL scheme: {raw}"
-            )));
+            return Err("unsupported URL scheme (expected http:// or https://)");
         };
-
-        let (authority, base_path) = match rest.split_once('/') {
-            Some((auth, path)) => (auth, format!("/{}", path.trim_end_matches('/'))),
-            None => (rest, String::new()),
-        };
+        // The authority ends at the first `/`, `?` or `#`, e.g. `https://host?token=x`.
+        let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+        let tail = tail.split('#').next().unwrap_or_default();
+        let path_and_query = if tail.starts_with('/') { tail.to_owned() } else { format!("/{tail}") };
 
         let default_port = if is_https { 443 } else { 80 };
-        let (host, port) = if let Some(bracket_rest) = authority.strip_prefix('[') {
-            let (h, after) = bracket_rest
-                .split_once(']')
-                .ok_or_else(|| CoreError::Transport(format!("invalid IPv6 host: {raw}")))?;
-            let p = if let Some(port_str) = after.strip_prefix(':') {
-                port_str
-                    .parse::<u16>()
-                    .map_err(|_| CoreError::Transport(format!("invalid port in URL: {raw}")))?
-            } else {
-                default_port
-            };
-            (h.to_string(), p)
-        } else if let Some((h, port_str)) = authority.rsplit_once(':') {
-            let p = port_str
-                .parse::<u16>()
-                .map_err(|_| CoreError::Transport(format!("invalid port in URL: {raw}")))?;
-            (h.to_string(), p)
+        let port = |p: &str| p.parse::<u16>().map_err(|_| "invalid port in URL");
+        let (host, port) = if let Some(v6) = authority.strip_prefix('[') {
+            let (host, after) = v6.split_once(']').ok_or("invalid IPv6 host in URL")?;
+            (host, after.strip_prefix(':').map_or(Ok(default_port), port)?)
+        } else if let Some((host, p)) = authority.rsplit_once(':') {
+            (host, port(p)?)
         } else {
-            (authority.to_string(), default_port)
+            (authority, default_port)
         };
-
         if host.is_empty() {
-            return Err(CoreError::Transport(format!("missing host in URL: {raw}")));
+            return Err("missing host in URL");
         }
-
-        Ok(Self {
-            is_https,
-            host,
-            port,
-            base_path,
-        })
+        Ok(Self { is_https, host: host.to_owned(), port, path_and_query })
     }
 
-    fn host_header(&self) -> String {
+    /// `host:port` with IPv6 brackets, as required by `CONNECT`.
+    pub(crate) fn authority(&self) -> String {
         if self.host.contains(':') {
             format!("[{}]:{}", self.host, self.port)
         } else {
@@ -143,16 +126,13 @@ impl ParsedHttpUrl {
         }
     }
 
-    fn ws_url(&self, path_and_query: &str, secret: Option<&str>) -> String {
-        let scheme = if self.is_https { "wss" } else { "ws" };
-        let mut full = format!(
-            "{scheme}://{}{}{}",
-            self.host_header(),
-            self.base_path,
-            path_and_query
-        );
-        append_token_query(&mut full, secret);
-        full
+    /// `Host` header value. The default port is omitted, as browsers do.
+    pub(crate) fn host_header(&self) -> String {
+        match (self.is_https, self.port) {
+            (true, 443) | (false, 80) if self.host.contains(':') => format!("[{}]", self.host),
+            (true, 443) | (false, 80) => self.host.clone(),
+            _ => self.authority(),
+        }
     }
 }
 
@@ -168,30 +148,39 @@ fn append_token_query(url: &mut String, secret: Option<&str>) {
     }
 }
 
-fn build_tls_config(mode: &TlsMode) -> Result<Arc<ClientConfig>, CoreError> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let builder = ClientConfig::builder_with_provider(provider)
+fn tls_builder() -> Result<rustls::ConfigBuilder<ClientConfig, rustls::WantsVerifier>, CoreError> {
+    ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
         .with_safe_default_protocol_versions()
-        .map_err(|e| CoreError::Transport(format!("tls protocol error: {e}")))?;
+        .map_err(|e| CoreError::Transport(format!("tls protocol error: {e}")))
+}
 
+fn webpki_roots() -> RootCertStore {
+    RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() }
+}
+
+/// Shared WebPKI client config. Building the root store once avoids rework on every HTTPS connection.
+pub(crate) fn system_tls_config() -> Result<Arc<ClientConfig>, CoreError> {
+    static CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+    if let Some(cfg) = CONFIG.get() {
+        return Ok(cfg.clone());
+    }
+    let cfg = Arc::new(tls_builder()?.with_root_certificates(webpki_roots()).with_no_client_auth());
+    Ok(CONFIG.get_or_init(|| cfg).clone())
+}
+
+fn build_tls_config(mode: &TlsMode) -> Result<Arc<ClientConfig>, CoreError> {
     let config = match mode {
-        TlsMode::SystemRoots => {
-            let mut roots = RootCertStore::empty();
-            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-            builder.with_root_certificates(roots).with_no_client_auth()
-        }
+        TlsMode::SystemRoots => return system_tls_config(),
         TlsMode::CustomCaPem { pem_path } => {
-            let mut roots = RootCertStore::empty();
-            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            let mut roots = webpki_roots();
             load_pem_certs(pem_path, &mut roots)?;
-            builder.with_root_certificates(roots).with_no_client_auth()
+            tls_builder()?.with_root_certificates(roots).with_no_client_auth()
         }
-        TlsMode::InsecureLan => builder
+        TlsMode::InsecureLan => tls_builder()?
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(InsecureServerVerifier))
             .with_no_client_auth(),
     };
-
     Ok(Arc::new(config))
 }
 
@@ -220,25 +209,36 @@ const MAX_HTTP_POOL_SIZE: usize = 24;
 /// Unified HTTP/HTTPS + WebSocket + UDS + Named Pipe Mihomo transport.
 pub struct MihomoTransport {
     endpoint: CoreEndpoint,
+    /// Parsed once for HTTP endpoints. `None` for Unix sockets and named pipes.
+    http: Option<HttpUrl>,
+    /// Controller base path without a trailing slash, e.g. `/api`. Empty for most endpoints.
+    base_path: String,
+    host_header: String,
     tls_config: Option<Arc<ClientConfig>>,
     pool: Mutex<Vec<SendRequest<Full<Bytes>>>>,
 }
 
 impl MihomoTransport {
     pub fn new(endpoint: CoreEndpoint) -> Result<Self, CoreError> {
-        let tls_config = match &endpoint.transport {
+        let (http, tls_config) = match &endpoint.transport {
             EndpointTransport::Http { base_url, tls_mode } => {
-                let parsed = ParsedHttpUrl::parse(base_url)?;
-                if parsed.is_https {
-                    Some(build_tls_config(tls_mode)?)
-                } else {
-                    None
-                }
+                let url = HttpUrl::parse(base_url).map_err(|msg| {
+                    CoreError::Transport(format!("invalid controller URL ({msg}): {base_url}"))
+                })?;
+                let tls = url.is_https.then(|| build_tls_config(tls_mode)).transpose()?;
+                (Some(url), tls)
             }
-            _ => None,
+            _ => (None, None),
+        };
+        let (base_path, host_header) = match &http {
+            Some(url) => (url.path_and_query.trim_end_matches('/').to_owned(), url.host_header()),
+            None => (String::new(), "localhost".to_owned()),
         };
         Ok(Self {
             endpoint,
+            http,
+            base_path,
+            host_header,
             tls_config,
             pool: Mutex::new(Vec::new()),
         })
@@ -248,56 +248,25 @@ impl MihomoTransport {
         &self.endpoint
     }
 
-    fn host_header(&self) -> Result<String, CoreError> {
-        match &self.endpoint.transport {
-            EndpointTransport::Http { base_url, .. } => {
-                Ok(ParsedHttpUrl::parse(base_url)?.host_header())
-            }
-            EndpointTransport::UnixSocket { .. } | EndpointTransport::NamedPipe { .. } => {
-                Ok("localhost".to_string())
-            }
-        }
-    }
-
-    fn full_http_path(&self, path_and_query: &str) -> Result<String, CoreError> {
-        match &self.endpoint.transport {
-            EndpointTransport::Http { base_url, .. } => {
-                let parsed = ParsedHttpUrl::parse(base_url)?;
-                if parsed.base_path.is_empty() {
-                    Ok(path_and_query.to_string())
-                } else {
-                    Ok(format!("{}{}", parsed.base_path, path_and_query))
-                }
-            }
-            _ => Ok(path_and_query.to_string()),
-        }
-    }
-
     pub async fn connect_stream(&self) -> Result<MihomoStream, CoreError> {
+        if let Some(url) = &self.http {
+            let tcp = TcpStream::connect((url.host.as_str(), url.port))
+                .await
+                .map_err(|e| CoreError::Transport(format!("tcp connect failed: {e}")))?;
+            let Some(tls_cfg) = self.tls_config.clone() else {
+                return Ok(Box::new(tcp));
+            };
+            let server_name = ServerName::try_from(url.host.clone()).map_err(|_| {
+                CoreError::Transport(format!("invalid TLS server name: {}", url.host))
+            })?;
+            let tls_stream = TlsConnector::from(tls_cfg)
+                .connect(server_name, tcp)
+                .await
+                .map_err(|e| CoreError::Transport(format!("tls handshake failed: {e}")))?;
+            return Ok(Box::new(tls_stream));
+        }
         match &self.endpoint.transport {
-            EndpointTransport::Http { base_url, .. } => {
-                let parsed = ParsedHttpUrl::parse(base_url)?;
-                let tcp = TcpStream::connect((parsed.host.as_str(), parsed.port))
-                    .await
-                    .map_err(|e| CoreError::Transport(format!("tcp connect failed: {e}")))?;
-                if parsed.is_https {
-                    let tls_cfg = self
-                        .tls_config
-                        .clone()
-                        .ok_or_else(|| CoreError::Transport("missing TLS config".into()))?;
-                    let connector = TlsConnector::from(tls_cfg);
-                    let server_name = ServerName::try_from(parsed.host.clone()).map_err(|_| {
-                        CoreError::Transport(format!("invalid TLS server name: {}", parsed.host))
-                    })?;
-                    let tls_stream = connector
-                        .connect(server_name, tcp)
-                        .await
-                        .map_err(|e| CoreError::Transport(format!("tls handshake failed: {e}")))?;
-                    Ok(Box::new(tls_stream))
-                } else {
-                    Ok(Box::new(tcp))
-                }
-            }
+            EndpointTransport::Http { .. } => unreachable!("HTTP endpoints are parsed in new()"),
             EndpointTransport::UnixSocket { path } => {
                 #[cfg(unix)]
                 {
@@ -381,18 +350,17 @@ impl MihomoTransport {
         path_and_query: &str,
         body: Option<Vec<u8>>,
     ) -> Result<Bytes, CoreError> {
-        let host = self.host_header()?;
-        let uri_path = self.full_http_path(path_and_query)?;
-        let secret = self.endpoint.secret.clone();
+        let uri_path = format!("{}{path_and_query}", self.base_path);
+        let secret = self.endpoint.secret.as_deref().filter(|s| !s.is_empty());
 
         for attempt in 0..2 {
             let mut sender = self.take_sender().await?;
             let mut builder = Request::builder()
                 .method(method.clone())
                 .uri(&uri_path)
-                .header(HOST, &host);
+                .header(HOST, &self.host_header);
 
-            if let Some(sec) = secret.as_deref().filter(|s| !s.is_empty()) {
+            if let Some(sec) = secret {
                 builder = builder.header(AUTHORIZATION, format!("Bearer {sec}"));
             }
             if body.is_some() {
@@ -450,17 +418,9 @@ impl MihomoTransport {
         path_and_query: &str,
     ) -> Result<BoxStream<'static, Result<Bytes, CoreError>>, CoreError> {
         let stream = self.connect_stream().await?;
-        let ws_url = match &self.endpoint.transport {
-            EndpointTransport::Http { base_url, .. } => {
-                let parsed = ParsedHttpUrl::parse(base_url)?;
-                parsed.ws_url(path_and_query, self.endpoint.secret.as_deref())
-            }
-            EndpointTransport::UnixSocket { .. } | EndpointTransport::NamedPipe { .. } => {
-                let mut u = format!("ws://localhost{path_and_query}");
-                append_token_query(&mut u, self.endpoint.secret.as_deref());
-                u
-            }
-        };
+        let scheme = if self.tls_config.is_some() { "wss" } else { "ws" };
+        let mut ws_url = format!("{scheme}://{}{}{path_and_query}", self.host_header, self.base_path);
+        append_token_query(&mut ws_url, self.endpoint.secret.as_deref());
 
         let mut req = ws_url
             .into_client_request()
@@ -496,5 +456,26 @@ impl MihomoTransport {
             }
         });
         Ok(Box::pin(stream))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HttpUrl;
+
+    #[test]
+    fn url_authority_ends_at_path_query_or_fragment() {
+        let parts = |raw| {
+            let u = HttpUrl::parse(raw).unwrap();
+            (u.host_header(), u.authority(), u.path_and_query)
+        };
+        let query = parts("https://sub.example.com?token=abc#x");
+        assert_eq!(query, ("sub.example.com".into(), "sub.example.com:443".into(), "/?token=abc".into()));
+        assert_eq!(parts("http://h:8080#frag").2, "/");
+        assert_eq!(parts("http://[::1]:9090/api/").0, "[::1]:9090");
+        assert_eq!(parts(" https://[::1]/s?a=1 ").1, "[::1]:443");
+        assert!(HttpUrl::parse("ftp://h").is_err());
+        assert!(HttpUrl::parse("http://:80/").is_err());
+        assert!(HttpUrl::parse("http://h:x/").is_err());
     }
 }

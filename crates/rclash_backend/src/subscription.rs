@@ -1,4 +1,5 @@
 use crate::storage::ProfileStore;
+use crate::transport::{system_tls_config, HttpUrl};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty};
 use hyper::client::conn::http1;
@@ -9,16 +10,18 @@ use rclash_core::config::{ProfileIndex, SubscriptionProxyMode};
 use rclash_core::models::{Profile, ProfileKind, SubscriptionUserinfo};
 use rclash_core::CoreError;
 use rustls::pki_types::ServerName;
-use rustls::{ClientConfig, RootCertStore};
 use serde_yaml_ng::Value;
 use std::collections::BTreeMap;
-use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
+use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 
 const MAX_REDIRECTS: usize = 5;
+/// Limits both the wait for response headers and every pause between body chunks.
+/// A slow but steady download still completes; a silent server fails instead of hanging.
+const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FetchRoute {
@@ -43,107 +46,97 @@ pub struct SubscriptionFetchResult {
     pub route: FetchRoute,
 }
 
-#[derive(Debug, Clone)]
-struct ParsedUrl {
-    is_https: bool,
-    host: String,
-    port: u16,
-    path_and_query: String,
+type Sender = http1::SendRequest<Empty<Bytes>>;
+
+fn parse_url(url: &str) -> Result<HttpUrl, CoreError> {
+    HttpUrl::parse(url)
+        .map_err(|msg| CoreError::Validation(format!("{msg}: {}", redact_secrets(url.trim()))))
 }
 
-impl ParsedUrl {
-    fn parse(raw: &str) -> Result<Self, CoreError> {
-        let trimmed = raw.trim();
-        let (is_https, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
-            (true, r)
-        } else if let Some(r) = trimmed.strip_prefix("http://") {
-            (false, r)
-        } else {
-            return Err(CoreError::Validation(format!(
-                "unsupported URL scheme (expected http:// or https://): {}",
-                redact_secrets(trimmed)
-            )));
-        };
+fn proxy_host_port(addr: &str) -> &str {
+    addr.trim()
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .trim_end_matches('/')
+}
 
-        let (authority, path_and_query) = match rest.split_once('/') {
-            Some((auth, path)) => (auth, format!("/{path}")),
-            None => (rest, "/".to_string()),
-        };
+async fn spawn_http1<S>(io: S) -> Result<Sender, CoreError>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (tx, conn) = http1::handshake(TokioIo::new(io))
+        .await
+        .map_err(|e| CoreError::Transport(format!("http1 handshake failed: {e}")))?;
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    Ok(tx)
+}
 
-        let default_port = if is_https { 443 } else { 80 };
-        let (host, port) = if let Some(bracket_rest) = authority.strip_prefix('[') {
-            let (h, after) = bracket_rest
-                .split_once(']')
-                .ok_or_else(|| CoreError::Validation("invalid IPv6 host in URL".into()))?;
-            let p = if let Some(p_str) = after.strip_prefix(':') {
-                p_str
-                    .parse::<u16>()
-                    .map_err(|_| CoreError::Validation("invalid port in URL".into()))?
-            } else {
-                default_port
-            };
-            (h.to_string(), p)
-        } else if let Some((h, p_str)) = authority.rsplit_once(':') {
-            let p = p_str
-                .parse::<u16>()
-                .map_err(|_| CoreError::Validation("invalid port in URL".into()))?;
-            (h.to_string(), p)
-        } else {
-            (authority.to_string(), default_port)
-        };
-
-        if host.is_empty() {
-            return Err(CoreError::Validation("missing host in URL".into()));
-        }
-
-        Ok(Self {
-            is_https,
-            host,
-            port,
-            path_and_query,
-        })
+/// Opens an HTTP `CONNECT` tunnel through a proxy that `stream` is already connected to.
+async fn connect_tunnel(stream: &mut TcpStream, url: &HttpUrl) -> Result<(), CoreError> {
+    let io_err = |e: std::io::Error| CoreError::Transport(format!("proxy CONNECT failed: {e}"));
+    let authority = url.authority();
+    let request = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.map_err(io_err)?;
+    // The proxy sends nothing after its reply until the TLS ClientHello, so the
+    // buffered reader cannot swallow tunnel bytes.
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).await.map_err(io_err)?;
+    if line.split_whitespace().nth(1) != Some("200") {
+        return Err(CoreError::Transport(format!("proxy CONNECT rejected: {}", line.trim())));
     }
-
-    fn host_header(&self) -> String {
-        if self.host.contains(':') {
-            format!("[{}]:{}", self.host, self.port)
-        } else {
-            format!("{}:{}", self.host, self.port)
-        }
-    }
-
-    fn host_header_for_probe(&self) -> String {
-        let is_default_port =
-            (self.is_https && self.port == 443) || (!self.is_https && self.port == 80);
-        if is_default_port {
-            if self.host.contains(':') {
-                format!("[{}]", self.host)
-            } else {
-                self.host.clone()
-            }
-        } else {
-            self.host_header()
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).await.map_err(io_err)? == 0 || line.trim().is_empty() {
+            return Ok(());
         }
     }
 }
 
-static SYSTEM_TLS_CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
-
-fn build_system_tls_config() -> Result<Arc<ClientConfig>, CoreError> {
-    if let Some(cfg) = SYSTEM_TLS_CONFIG.get() {
-        return Ok(cfg.clone());
+/// Turns a connected socket into an HTTP/1.1 sender. With `via_proxy`, `stream` is
+/// connected to the proxy: HTTPS is tunnelled and plain HTTP uses an absolute-form target.
+async fn handshake(
+    url: &HttpUrl,
+    mut stream: TcpStream,
+    via_proxy: bool,
+) -> Result<(Sender, String), CoreError> {
+    if !url.is_https {
+        let target = if via_proxy {
+            format!("http://{}{}", url.host_header(), url.path_and_query)
+        } else {
+            url.path_and_query.clone()
+        };
+        return Ok((spawn_http1(stream).await?, target));
     }
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let mut roots = RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let cfg = ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(|e| CoreError::Transport(format!("tls protocol error: {e}")))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    let arc = Arc::new(cfg);
-    let _ = SYSTEM_TLS_CONFIG.set(arc.clone());
-    Ok(arc)
+    if via_proxy {
+        connect_tunnel(&mut stream, url).await?;
+    }
+    let server_name = ServerName::try_from(url.host.clone())
+        .map_err(|_| CoreError::Transport(format!("invalid TLS host: {}", url.host)))?;
+    let tls = TlsConnector::from(system_tls_config()?)
+        .connect(server_name, stream)
+        .await
+        .map_err(|e| CoreError::Transport(format!("TLS handshake failed: {e}")))?;
+    Ok((spawn_http1(tls).await?, url.path_and_query.clone()))
+}
+
+fn build_request(
+    method: Method,
+    target: &str,
+    url: &HttpUrl,
+    user_agent: &str,
+) -> Result<Request<Empty<Bytes>>, CoreError> {
+    Request::builder()
+        .method(method)
+        .uri(target)
+        .header("Host", url.host_header())
+        .header("User-Agent", user_agent)
+        .header("Accept", "*/*")
+        .header("Connection", "close")
+        .body(Empty::new())
+        .map_err(|e| CoreError::Transport(e.to_string()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,243 +152,65 @@ pub async fn probe_url_via_proxy(
     proxy_addr: &str,
     timeout_ms: u32,
 ) -> ProxyProbeOutcome {
-    let Ok(parsed) = ParsedUrl::parse(url) else {
+    let Ok(parsed) = HttpUrl::parse(url) else {
         return ProxyProbeOutcome::Failed;
     };
-    let proxy_clean = proxy_addr
-        .trim()
-        .trim_start_matches("http://")
-        .trim_start_matches("https://")
-        .trim_end_matches('/');
-    if proxy_clean.is_empty() {
+    let proxy = proxy_host_port(proxy_addr);
+    if proxy.is_empty() {
         return ProxyProbeOutcome::ProxyUnreachable;
     }
-
-    let tls_cfg = if parsed.is_https {
-        match build_system_tls_config() {
-            Ok(cfg) => Some(cfg),
-            Err(_) => return ProxyProbeOutcome::Failed,
-        }
-    } else {
-        None
-    };
-
-    let timeout = Duration::from_millis(timeout_ms.clamp(500, 15000) as u64);
+    let limit = Duration::from_millis(timeout_ms.clamp(500, 15000) as u64);
     let started = Instant::now();
-
-    let fut = async {
-        let mut stream = match TcpStream::connect(proxy_clean).await {
-            Ok(s) => s,
-            Err(_) => return ProxyProbeOutcome::ProxyUnreachable,
+    let probe = async {
+        let Ok(stream) = TcpStream::connect(proxy).await else {
+            return ProxyProbeOutcome::ProxyUnreachable;
         };
-
-        let (request_target, mut sender) = if parsed.is_https {
-            let connect_req = format!(
-                "CONNECT {}:{} HTTP/1.1\r\nHost: {}:{}\r\n\r\n",
-                parsed.host, parsed.port, parsed.host, parsed.port
-            );
-            if stream.write_all(connect_req.as_bytes()).await.is_err() {
-                return ProxyProbeOutcome::Failed;
-            }
-
-            let mut reader = BufReader::new(&mut stream);
-            let mut status_line = String::new();
-            if reader.read_line(&mut status_line).await.is_err() {
-                return ProxyProbeOutcome::Failed;
-            }
-            if !status_line.contains(" 200 ")
-                && !status_line.starts_with("HTTP/1.1 200")
-                && !status_line.starts_with("HTTP/1.0 200")
-            {
-                return ProxyProbeOutcome::Failed;
-            }
-            loop {
-                let mut line = String::new();
-                if reader.read_line(&mut line).await.is_err() {
-                    return ProxyProbeOutcome::Failed;
-                }
-                if line == "\r\n" || line == "\n" || line.is_empty() {
-                    break;
-                }
-            }
-            drop(reader);
-
-            let Ok(server_name) = ServerName::try_from(parsed.host.clone()) else {
-                return ProxyProbeOutcome::Failed;
-            };
-            let Ok(tls_stream) = TlsConnector::from(tls_cfg.expect("tls_cfg for https"))
-                .connect(server_name, stream)
-                .await
-            else {
-                return ProxyProbeOutcome::Failed;
-            };
-            let Ok((tx, conn)) = http1::handshake(TokioIo::new(tls_stream)).await else {
-                return ProxyProbeOutcome::Failed;
-            };
-            tokio::spawn(async move {
-                let _ = conn.await;
-            });
-            (parsed.path_and_query.clone(), tx)
-        } else {
-            let Ok((tx, conn)) = http1::handshake(TokioIo::new(stream)).await else {
-                return ProxyProbeOutcome::Failed;
-            };
-            tokio::spawn(async move {
-                let _ = conn.await;
-            });
-            (url.to_string(), tx)
-        };
-
         let method = if parsed.path_and_query.contains("generate_204") {
             Method::GET
         } else {
             Method::HEAD
         };
-        let Ok(req) = Request::builder()
-            .method(method)
-            .uri(&request_target)
-            .header("Host", parsed.host_header_for_probe())
-            .header("User-Agent", "Rclash/1.0")
-            .header("Accept", "*/*")
-            .header("Connection", "close")
-            .body(Empty::<Bytes>::new())
-        else {
-            return ProxyProbeOutcome::Failed;
+        let response = async {
+            let (mut sender, target) = handshake(&parsed, stream, true).await?;
+            let request = build_request(method, &target, &parsed, "Rclash/1.0")?;
+            sender.send_request(request).await.map_err(|e| CoreError::Transport(e.to_string()))
         };
-
-        match sender.send_request(req).await {
+        match response.await {
             Ok(resp) if resp.status().as_u16() < 500 => {
-                let ms = started.elapsed().as_millis().clamp(1, u32::MAX as u128) as u32;
-                ProxyProbeOutcome::Ok(ms)
+                ProxyProbeOutcome::Ok(started.elapsed().as_millis().clamp(1, u32::MAX as u128) as u32)
             }
             _ => ProxyProbeOutcome::Failed,
         }
     };
-
-    tokio::time::timeout(timeout, fut)
-        .await
-        .unwrap_or(ProxyProbeOutcome::Failed)
+    timeout(limit, probe).await.unwrap_or(ProxyProbeOutcome::Failed)
 }
 
+/// Sends a GET and returns once the response headers arrive, or fails after `STALL_TIMEOUT`.
 pub(crate) async fn get_response(
     url: &str,
     user_agent: &str,
     proxy_addr: Option<&str>,
 ) -> Result<hyper::Response<hyper::body::Incoming>, CoreError> {
-    let parsed = ParsedUrl::parse(url)?;
-    let use_proxy = proxy_addr.map(str::trim).filter(|s| !s.is_empty());
-
-    let (request_target, mut sender) = if let Some(proxy_host_port) = use_proxy {
-        let proxy_clean = proxy_host_port
-            .trim_start_matches("http://")
-            .trim_start_matches("https://")
-            .trim_end_matches('/');
-        let mut stream = TcpStream::connect(proxy_clean).await.map_err(|e| {
-            CoreError::Transport(format!("proxy connect failed ({proxy_clean}): {e}"))
-        })?;
-
-        if parsed.is_https {
-            let connect_req = format!(
-                "CONNECT {}:{} HTTP/1.1\r\nHost: {}:{}\r\n\r\n",
-                parsed.host, parsed.port, parsed.host, parsed.port
-            );
-            stream
-                .write_all(connect_req.as_bytes())
+    let parsed = parse_url(url)?;
+    let proxy = proxy_addr.map(proxy_host_port).filter(|p| !p.is_empty());
+    let response = async {
+        let stream = match proxy {
+            Some(proxy) => TcpStream::connect(proxy).await.map_err(|e| {
+                CoreError::Transport(format!("proxy connect failed ({proxy}): {e}"))
+            })?,
+            None => TcpStream::connect((parsed.host.as_str(), parsed.port))
                 .await
-                .map_err(|e| CoreError::Transport(format!("proxy CONNECT write failed: {e}")))?;
-
-            let mut reader = BufReader::new(&mut stream);
-            let mut status_line = String::new();
-            reader
-                .read_line(&mut status_line)
-                .await
-                .map_err(|e| CoreError::Transport(format!("proxy CONNECT read failed: {e}")))?;
-            if !status_line.contains(" 200 ") && !status_line.starts_with("HTTP/1.1 200") && !status_line.starts_with("HTTP/1.0 200") {
-                return Err(CoreError::Transport(format!(
-                    "proxy CONNECT rejected: {}",
-                    status_line.trim()
-                )));
-            }
-            loop {
-                let mut line = String::new();
-                reader
-                    .read_line(&mut line)
-                    .await
-                    .map_err(|e| CoreError::Transport(format!("proxy header read failed: {e}")))?;
-                if line == "\r\n" || line == "\n" || line.is_empty() {
-                    break;
-                }
-            }
-            drop(reader);
-
-            let tls_cfg = build_system_tls_config()?;
-            let server_name = ServerName::try_from(parsed.host.clone())
-                .map_err(|_| CoreError::Transport(format!("invalid TLS host: {}", parsed.host)))?;
-            let tls_stream = TlsConnector::from(tls_cfg)
-                .connect(server_name, stream)
-                .await
-                .map_err(|e| CoreError::Transport(format!("proxied TLS handshake failed: {e}")))?;
-
-            let (tx, conn) = http1::handshake(TokioIo::new(tls_stream))
-                .await
-                .map_err(|e| CoreError::Transport(format!("http1 handshake failed: {e}")))?;
-            tokio::spawn(async move {
-                let _ = conn.await;
-            });
-            (parsed.path_and_query.clone(), tx)
-        } else {
-            let (tx, conn) = http1::handshake(TokioIo::new(stream))
-                .await
-                .map_err(|e| CoreError::Transport(format!("proxy http1 handshake failed: {e}")))?;
-            tokio::spawn(async move {
-                let _ = conn.await;
-            });
-            (url.to_string(), tx)
-        }
-    } else {
-        let stream = TcpStream::connect((parsed.host.as_str(), parsed.port))
+                .map_err(|e| CoreError::Transport(format!("connect failed: {e}")))?,
+        };
+        let (mut sender, target) = handshake(&parsed, stream, proxy.is_some()).await?;
+        sender
+            .send_request(build_request(Method::GET, &target, &parsed, user_agent)?)
             .await
-            .map_err(|e| CoreError::Transport(format!("connect failed: {e}")))?;
-        if parsed.is_https {
-            let tls_cfg = build_system_tls_config()?;
-            let server_name = ServerName::try_from(parsed.host.clone())
-                .map_err(|_| CoreError::Transport(format!("invalid TLS host: {}", parsed.host)))?;
-            let tls_stream = TlsConnector::from(tls_cfg)
-                .connect(server_name, stream)
-                .await
-                .map_err(|e| CoreError::Transport(format!("TLS handshake failed: {e}")))?;
-            let (tx, conn) = http1::handshake(TokioIo::new(tls_stream))
-                .await
-                .map_err(|e| CoreError::Transport(format!("http1 handshake failed: {e}")))?;
-            tokio::spawn(async move {
-                let _ = conn.await;
-            });
-            (parsed.path_and_query.clone(), tx)
-        } else {
-            let (tx, conn) = http1::handshake(TokioIo::new(stream))
-                .await
-                .map_err(|e| CoreError::Transport(format!("http1 handshake failed: {e}")))?;
-            tokio::spawn(async move {
-                let _ = conn.await;
-            });
-            (parsed.path_and_query.clone(), tx)
-        }
+            .map_err(|e| CoreError::Transport(format!("HTTP request failed: {e}")))
     };
-
-    let req = Request::builder()
-        .method(Method::GET)
-        .uri(&request_target)
-        .header("Host", parsed.host_header())
-        .header("User-Agent", user_agent)
-        .header("Accept", "*/*")
-        .header("Connection", "close")
-        .body(Empty::<Bytes>::new())
-        .map_err(|e| CoreError::Transport(e.to_string()))?;
-
-    sender
-        .send_request(req)
+    timeout(STALL_TIMEOUT, response)
         .await
-        .map_err(|e| CoreError::Transport(format!("HTTP request failed: {e}")))
+        .map_err(|_| CoreError::Transport("HTTP request timed out".into()))?
 }
 
 async fn send_once(
@@ -411,15 +226,18 @@ async fn send_once(
             headers.insert(k.as_str().to_ascii_lowercase(), val.to_string());
         }
     }
-    let body = resp
-        .into_body()
-        .collect()
+    let mut body = resp.into_body();
+    let mut bytes = Vec::new();
+    while let Some(frame) = timeout(STALL_TIMEOUT, body.frame())
         .await
-        .map_err(|e| CoreError::Transport(format!("body read failed: {e}")))?
-        .to_bytes()
-        .to_vec();
-
-    Ok((status, headers, body))
+        .map_err(|_| CoreError::Transport("body read stalled".into()))?
+    {
+        let frame = frame.map_err(|e| CoreError::Transport(format!("body read failed: {e}")))?;
+        if let Some(data) = frame.data_ref() {
+            bytes.extend_from_slice(data);
+        }
+    }
+    Ok((status, headers, bytes))
 }
 
 async fn fetch_following_redirects(
