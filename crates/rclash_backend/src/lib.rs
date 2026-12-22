@@ -67,8 +67,7 @@ pub use tun_service::{
     service_install_command_for_engine, service_sync_core_command, service_sync_mihomo_command,
     service_uninstall_command, sh_single_quote, trusted_service_bin_dir,
     trusted_service_core_path, trusted_service_mihomo_path, DualTrackTunManager,
-    ServiceClientRequest, ServiceClientResponse, ServiceIpcClient, ServiceStartedSession,
-    TunTrackStatus, DEFAULT_SERVICE_UNIX_SOCKET, DEFAULT_SERVICE_WINDOWS_PIPE, LINUX_MIHOMO_CAPS,
+    ServiceIpcClient, ServiceStartedSession, TunTrackStatus, LINUX_MIHOMO_CAPS,
 };
 
 #[cfg(windows)]

@@ -1,66 +1,12 @@
 use rclash_core::config::{CoreEngine, TunPrivilegeTrack, CONCORD_TUN_SERVICE_PROTOCOL};
 use rclash_core::CoreError;
-use serde::{Deserialize, Serialize};
+#[cfg(windows)]
+use rclash_core::service_ipc::DEFAULT_WINDOWS_PIPE;
+use rclash_core::service_ipc::{ServiceRequest, ServiceResponse, DEFAULT_UNIX_SOCKET, MAX_FRAME_BYTES};
 use std::path::{Path, PathBuf};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-pub const DEFAULT_SERVICE_UNIX_SOCKET: &str = "/var/run/rclash-service.sock";
-pub const DEFAULT_SERVICE_WINDOWS_PIPE: &str = r"\\.\pipe\rclash-service";
 pub const LINUX_MIHOMO_CAPS: &str = "cap_net_admin,cap_net_bind_service,cap_net_raw=+ep";
-const MAX_IPC_FRAME_BYTES: usize = 4 * 1024 * 1024;
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum ServiceClientRequest {
-    Ping,
-    Status,
-    StartCore {
-        binary_path: PathBuf,
-        expected_sha256: Option<String>,
-        config_yaml: String,
-        #[serde(default)]
-        geodb_sources: Vec<(String, PathBuf)>,
-        #[serde(default)]
-        sysproxy_backup_json: Option<String>,
-        #[serde(default)]
-        controller_addr: Option<String>,
-    },
-    ReloadConfig {
-        config_yaml: String,
-    },
-    StopCore,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum ServiceClientResponse {
-    Pong {
-        version: String,
-        protocol_version: u32,
-    },
-    Started {
-        pid: u32,
-        isolated_runtime_dir: PathBuf,
-        #[serde(default)]
-        controller_addr: Option<String>,
-        #[serde(default)]
-        controller_secret: Option<String>,
-    },
-    Reloaded,
-    Stopped,
-    Status {
-        running: bool,
-        pid: Option<u32>,
-        owner_key: Option<String>,
-        isolated_runtime_dir: Option<PathBuf>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        last_exit_error: Option<String>,
-    },
-    Error {
-        code: String,
-        message: String,
-    },
-}
 
 trait AsyncIpcStream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> AsyncIpcStream for T {}
@@ -106,48 +52,30 @@ impl ServiceIpcClient {
     #[cfg(windows)]
     pub async fn connect_pipe(pipe_name: &str) -> Result<Self, CoreError> {
         use tokio::net::windows::named_pipe::ClientOptions;
-        const ERROR_PIPE_BUSY: i32 = 231;
-
-        for attempt in 0..10 {
-            match ClientOptions::new().open(pipe_name) {
-                Ok(client) => {
-                    return Ok(Self {
-                        stream: Box::new(client),
-                    });
-                }
-                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && attempt < 9 => {
-                    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-                }
-                Err(e) => {
-                    return Err(CoreError::Transport(format!(
-                        "failed to open pipe {pipe_name}: {e}"
-                    )));
-                }
-            }
-        }
-        Err(CoreError::Transport(format!(
-            "failed to open pipe {pipe_name}: pipe busy"
-        )))
+        let client = crate::retry::retry_on_pipe_busy(|| async move { ClientOptions::new().open(pipe_name) })
+            .await
+            .map_err(|e| CoreError::Transport(format!("failed to open pipe {pipe_name}: {e}")))?;
+        Ok(Self { stream: Box::new(client) })
     }
 
     pub async fn connect_default() -> Result<Self, CoreError> {
         #[cfg(unix)]
         {
-            Self::connect_unix(Path::new(DEFAULT_SERVICE_UNIX_SOCKET)).await
+            Self::connect_unix(Path::new(DEFAULT_UNIX_SOCKET)).await
         }
         #[cfg(windows)]
         {
-            Self::connect_pipe(DEFAULT_SERVICE_WINDOWS_PIPE).await
+            Self::connect_pipe(DEFAULT_WINDOWS_PIPE).await
         }
     }
 
     pub async fn send_request(
         &mut self,
-        req: &ServiceClientRequest,
-    ) -> Result<ServiceClientResponse, CoreError> {
+        req: &ServiceRequest,
+    ) -> Result<ServiceResponse, CoreError> {
         let bytes =
             serde_json::to_vec(req).map_err(|e| CoreError::Serialization(e.to_string()))?;
-        if bytes.len() > MAX_IPC_FRAME_BYTES {
+        if bytes.len() > MAX_FRAME_BYTES {
             return Err(CoreError::Transport("IPC request too large".into()));
         }
         let len = bytes.len() as u32;
@@ -158,7 +86,7 @@ impl ServiceIpcClient {
         let mut len_buf = [0u8; 4];
         self.stream.read_exact(&mut len_buf).await?;
         let resp_len = u32::from_le_bytes(len_buf) as usize;
-        if resp_len == 0 || resp_len > MAX_IPC_FRAME_BYTES {
+        if resp_len == 0 || resp_len > MAX_FRAME_BYTES {
             return Err(CoreError::Transport(format!(
                 "invalid IPC response length: {resp_len}"
             )));
@@ -169,12 +97,12 @@ impl ServiceIpcClient {
     }
 
     pub async fn ping(&mut self) -> Result<(String, u32), CoreError> {
-        match self.send_request(&ServiceClientRequest::Ping).await? {
-            ServiceClientResponse::Pong {
+        match self.send_request(&ServiceRequest::Ping).await? {
+            ServiceResponse::Pong {
                 version,
                 protocol_version,
             } => Ok((version, protocol_version)),
-            ServiceClientResponse::Error { code, message } => {
+            ServiceResponse::Error { code, message } => {
                 Err(CoreError::Privilege(format!("{code}: {message}")))
             }
             other => Err(CoreError::Transport(format!(
@@ -189,8 +117,8 @@ impl ServiceIpcClient {
     }
 
     pub async fn status_detail(&mut self) -> Result<ServiceStatusInfo, CoreError> {
-        match self.send_request(&ServiceClientRequest::Status).await? {
-            ServiceClientResponse::Status {
+        match self.send_request(&ServiceRequest::Status).await? {
+            ServiceResponse::Status {
                 running,
                 pid,
                 last_exit_error,
@@ -200,7 +128,7 @@ impl ServiceIpcClient {
                 pid,
                 last_exit_error,
             }),
-            ServiceClientResponse::Error { code, message } => {
+            ServiceResponse::Error { code, message } => {
                 Err(CoreError::Privilege(format!("{code}: {message}")))
             }
             other => Err(CoreError::Transport(format!(
@@ -218,7 +146,7 @@ impl ServiceIpcClient {
         sysproxy_backup_json: Option<String>,
         controller_addr: Option<String>,
     ) -> Result<ServiceStartedSession, CoreError> {
-        let req = ServiceClientRequest::StartCore {
+        let req = ServiceRequest::StartCore {
             binary_path,
             expected_sha256,
             config_yaml,
@@ -227,7 +155,7 @@ impl ServiceIpcClient {
             controller_addr,
         };
         match self.send_request(&req).await? {
-            ServiceClientResponse::Started {
+            ServiceResponse::Started {
                 pid,
                 isolated_runtime_dir,
                 controller_addr,
@@ -238,7 +166,7 @@ impl ServiceIpcClient {
                 controller_addr,
                 controller_secret,
             }),
-            ServiceClientResponse::Error { code, message } => {
+            ServiceResponse::Error { code, message } => {
                 Err(CoreError::Privilege(format!("{code}: {message}")))
             }
             other => Err(CoreError::Transport(format!(
@@ -249,11 +177,11 @@ impl ServiceIpcClient {
 
     pub async fn reload_config(&mut self, config_yaml: String) -> Result<(), CoreError> {
         match self
-            .send_request(&ServiceClientRequest::ReloadConfig { config_yaml })
+            .send_request(&ServiceRequest::ReloadConfig { config_yaml })
             .await?
         {
-            ServiceClientResponse::Reloaded => Ok(()),
-            ServiceClientResponse::Error { code, message } => {
+            ServiceResponse::Reloaded => Ok(()),
+            ServiceResponse::Error { code, message } => {
                 Err(CoreError::Privilege(format!("{code}: {message}")))
             }
             other => Err(CoreError::Transport(format!(
@@ -263,9 +191,9 @@ impl ServiceIpcClient {
     }
 
     pub async fn stop_core(&mut self) -> Result<(), CoreError> {
-        match self.send_request(&ServiceClientRequest::StopCore).await? {
-            ServiceClientResponse::Stopped => Ok(()),
-            ServiceClientResponse::Error { code, message } => {
+        match self.send_request(&ServiceRequest::StopCore).await? {
+            ServiceResponse::Stopped => Ok(()),
+            ServiceResponse::Error { code, message } => {
                 Err(CoreError::Privilege(format!("{code}: {message}")))
             }
             other => Err(CoreError::Transport(format!(
@@ -300,7 +228,7 @@ pub struct DualTrackTunManager {
 impl Default for DualTrackTunManager {
     fn default() -> Self {
         Self {
-            socket_path: PathBuf::from(DEFAULT_SERVICE_UNIX_SOCKET),
+            socket_path: PathBuf::from(DEFAULT_UNIX_SOCKET),
         }
     }
 }
@@ -314,7 +242,7 @@ impl DualTrackTunManager {
         #[cfg(unix)]
         let connected = ServiceIpcClient::connect_unix(&self.socket_path).await;
         #[cfg(windows)]
-        let connected = ServiceIpcClient::connect_pipe(DEFAULT_SERVICE_WINDOWS_PIPE).await;
+        let connected = ServiceIpcClient::connect_pipe(DEFAULT_WINDOWS_PIPE).await;
 
         if let Ok(mut client) = connected {
             if let Ok((_, version)) = client.ping().await {

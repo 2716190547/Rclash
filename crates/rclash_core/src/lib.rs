@@ -5,6 +5,7 @@ pub mod error;
 pub mod formatting;
 pub mod i18n;
 pub mod models;
+pub mod service_ipc;
 pub mod theme;
 pub mod traits;
 pub mod url_encode;
