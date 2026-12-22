@@ -409,6 +409,21 @@ impl Default for ProfileIndex {
 }
 
 impl ProfileIndex {
+    pub fn activate(&mut self, id: &str) -> Result<(), CoreError> {
+        if !self.profiles.iter().any(|p| p.id == id) {
+            return Err(CoreError::NotFound(format!("profile {id}")));
+        }
+        self.active_profile_id = Some(id.to_owned());
+        Ok(())
+    }
+
+    pub fn remove_profile(&mut self, id: &str) -> Option<Profile> {
+        let pos = self.profiles.iter().position(|p| p.id == id)?;
+        let removed = self.profiles.remove(pos);
+        self.active_profile_id = self.active_profile_or_first().map(|p| p.id.clone());
+        Some(removed)
+    }
+
     pub fn active_profile_or_first(&self) -> Option<&Profile> {
         self.active_profile_id
             .as_deref()
@@ -571,6 +586,21 @@ pub fn ensure_secure_dir(path: &Path) -> Result<(), CoreError> {
 
 /// Atomically writes `bytes` to `path` with `0600` permissions on Unix.
 pub fn write_atomic_secure(path: &Path, bytes: &[u8]) -> Result<(), CoreError> {
+    secure_temp_file(path, bytes)?
+        .persist(path)
+        .map_err(|e| CoreError::Io(e.error))?;
+    Ok(())
+}
+
+/// Publish newly allocated files without replacing data missing from the index.
+pub fn write_new_secure(path: &Path, bytes: &[u8]) -> Result<(), CoreError> {
+    secure_temp_file(path, bytes)?
+        .persist_noclobber(path)
+        .map_err(|e| CoreError::Io(e.error))?;
+    Ok(())
+}
+
+fn secure_temp_file(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile, CoreError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -583,8 +613,7 @@ pub fn write_atomic_secure(path: &Path, bytes: &[u8]) -> Result<(), CoreError> {
     }
     tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
-    tmp.persist(path).map_err(|e| CoreError::Io(e.error))?;
-    Ok(())
+    Ok(tmp)
 }
 
 #[cfg(test)]
@@ -610,11 +639,15 @@ mod tests {
             ..ProfileIndex::default()
         };
         assert_eq!(index.active_profile_or_first().unwrap().id, "first");
-        index.active_profile_id = Some("active".into());
+        index.activate("active").unwrap();
+        assert!(index.activate("missing").is_err());
         assert_eq!(index.active_profile_or_first().unwrap().id, "active");
+        assert_eq!(index.remove_profile("active").unwrap().id, "active");
+        assert_eq!(index.active_profile_id.as_deref(), Some("first"));
         index.active_profile_id = Some("missing".into());
         assert_eq!(index.active_profile_or_first().unwrap().id, "first");
-        index.profiles.clear();
+        index.remove_profile("first").unwrap();
+        assert!(index.active_profile_id.is_none());
         assert!(index.active_profile_or_first().is_none());
     }
 

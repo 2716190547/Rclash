@@ -33,7 +33,11 @@ impl AppStore {
 
     pub fn set_active_profile(&mut self, id: String, cx: &mut Context<Self>) {
         let mut index = self.profile_index.clone();
-        index.active_profile_id = Some(id.clone());
+        if let Err(err) = index.activate(&id) {
+            self.last_error = Some(err.to_string());
+            cx.notify();
+            return;
+        }
         if !self.save_profile_index(index, cx) {
             return;
         }
@@ -113,17 +117,15 @@ impl AppStore {
             cx.notify();
             return;
         }
-        let Some(pos) = self.profile_index.profiles.iter().position(|p| p.id == id) else {
-            return;
-        };
         let Ok(_guard) = self.config_lock.clone().try_lock_owned() else {
             self.last_error = Some(i18n.profiles_delete_busy.into());
             cx.notify();
             return;
         };
         let mut index = self.profile_index.clone();
-        let removed = index.profiles.remove(pos);
-        index.active_profile_id = index.active_profile_or_first().map(|p| p.id.clone());
+        let Some(removed) = index.remove_profile(id) else {
+            return;
+        };
         if !self.save_profile_index(index, cx) {
             return;
         }

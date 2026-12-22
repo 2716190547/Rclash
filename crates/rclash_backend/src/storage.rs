@@ -1,4 +1,6 @@
-use rclash_core::config::{ensure_secure_dir, write_atomic_secure, AppPaths, ProfileIndex};
+use rclash_core::config::{
+    ensure_secure_dir, write_atomic_secure, write_new_secure, AppPaths, ProfileIndex,
+};
 use rclash_core::models::{Override, OverrideKind, Profile, ProfileKind, SubscriptionUserinfo};
 use rclash_core::CoreError;
 use std::fs;
@@ -80,16 +82,49 @@ impl ProfileStore {
         Ok(())
     }
 
+    fn next_profile_id(&self, index: &ProfileIndex, prefix: &str, name: &str) -> String {
+        let dir = self.paths.profiles_dir();
+        unique_id(prefix, name, |id| {
+            index.profiles.iter().any(|p| p.id == id)
+                || fs::symlink_metadata(dir.join(format!("{id}.yaml"))).is_ok()
+        })
+    }
+
+    // The caller serializes changes. Each file is atomic, but this pair cannot
+    // recover automatically from a process crash between the two writes.
+    pub(crate) fn save_index_or_restore_yaml(
+        &self,
+        index: &ProfileIndex,
+        path: &Path,
+        previous: Option<&[u8]>,
+    ) -> Result<(), CoreError> {
+        if let Err(save) = self.save_index(index) {
+            let restored = match previous {
+                Some(bytes) => write_atomic_secure(path, bytes),
+                None => remove_managed_file(&self.paths.profiles_dir(), path),
+            };
+            if let Err(restore) = restored {
+                return Err(CoreError::Io(std::io::Error::other(format!(
+                    "Failed to save profile index ({save}) and restore profile YAML ({restore})"
+                ))));
+            }
+            return Err(save);
+        }
+        Ok(())
+    }
+
     pub fn create_local_profile(
         &self,
         index: &mut ProfileIndex,
         name: impl Into<String>,
         yaml_content: &str,
     ) -> Result<Profile, CoreError> {
+        let mut staged = index.clone();
         let profile = self
-            .stage_local_profile(index, name.into(), yaml_content)?
+            .stage_local_profile(&mut staged, name.into(), yaml_content)?
             .clone();
-        self.save_index(index)?;
+        self.save_index_or_restore_yaml(&staged, &self.profile_file_path(&profile), None)?;
+        *index = staged;
         Ok(profile)
     }
 
@@ -101,12 +136,10 @@ impl ProfileStore {
         yaml_content: &str,
     ) -> Result<&'a mut Profile, CoreError> {
         self.ensure_layout()?;
-        let id = unique_id("prof", &name, |cand| {
-            index.profiles.iter().any(|p| p.id == cand)
-        });
+        let id = self.next_profile_id(index, "prof", &name);
         let file_name = format!("{id}.yaml");
         let path = self.paths.profiles_dir().join(&file_name);
-        write_atomic_secure(&path, yaml_content.as_bytes())?;
+        write_new_secure(&path, yaml_content.as_bytes())?;
         let profile = Profile {
             id: id.clone(),
             name,
@@ -131,9 +164,10 @@ impl ProfileStore {
         update_interval_mins: Option<u64>,
         user_agent: Option<String>,
     ) -> Result<Profile, CoreError> {
+        let mut staged = index.clone();
         let profile = self
             .stage_subscription_profile(
-                index,
+                &mut staged,
                 name.into(),
                 url.into(),
                 yaml_content,
@@ -142,7 +176,8 @@ impl ProfileStore {
                 user_agent,
             )?
             .clone();
-        self.save_index(index)?;
+        self.save_index_or_restore_yaml(&staged, &self.profile_file_path(&profile), None)?;
+        *index = staged;
         Ok(profile)
     }
 
@@ -157,11 +192,9 @@ impl ProfileStore {
         user_agent: Option<String>,
     ) -> Result<&'a mut Profile, CoreError> {
         self.ensure_layout()?;
-        let id = unique_id("sub", &name, |cand| {
-            index.profiles.iter().any(|p| p.id == cand)
-        });
+        let id = self.next_profile_id(index, "sub", &name);
         let path = self.paths.profiles_dir().join(format!("{id}.yaml"));
-        write_atomic_secure(&path, yaml_content.as_bytes())?;
+        write_new_secure(&path, yaml_content.as_bytes())?;
         let profile = Profile {
             id: id.clone(),
             name,

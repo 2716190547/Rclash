@@ -424,7 +424,8 @@ impl SubscriptionFetchResult {
         profile_id: &str,
         source_url: &str,
     ) -> Result<(), CoreError> {
-        let profile = index
+        let mut staged = index.clone();
+        let profile = staged
             .profiles
             .iter_mut()
             .find(|profile| profile.id == profile_id)
@@ -445,9 +446,27 @@ impl SubscriptionFetchResult {
             }
             _ => return Err(CoreError::Validation("Subscription source changed".into())),
         }
+        let path = store.profile_file_path(profile);
+        let dir = store.paths().profiles_dir();
+        if !dir.try_exists()? {
+            store.ensure_layout()?;
+        }
+        if path.parent() != Some(dir.as_path()) || !std::fs::symlink_metadata(&dir)?.is_dir() {
+            return Err(CoreError::Validation(
+                "Invalid subscription directory".into(),
+            ));
+        }
+        let previous = match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => Some(std::fs::read(&path)?),
+            Ok(_) => return Err(CoreError::Validation("Invalid subscription file".into())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
         store.write_profile_yaml(profile, &self.yaml)?;
         profile.updated_at = Some(crate::storage::unix_timestamp_str());
-        store.save_index(index)
+        store.save_index_or_restore_yaml(&staged, &path, previous.as_deref())?;
+        *index = staged;
+        Ok(())
     }
 }
 
@@ -470,6 +489,64 @@ mod tests {
     use crate::storage::ProfileStore;
     use rclash_core::config::{AppPaths, ProfileIndex};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn failed_index_write_rolls_back_created_and_refreshed_yaml() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProfileStore::new(AppPaths {
+            config_dir: dir.path().join("config"),
+            data_dir: dir.path().join("data"),
+        });
+        let mut index = ProfileIndex::default();
+        let url = "https://example.invalid/sub";
+        let old = "mixed-port: 7890\n";
+        let sub = store
+            .create_subscription_profile(&mut index, "Subscription", url, old, None, Some(30), None)
+            .unwrap();
+        let before = index.clone();
+        // A directory cannot be replaced by the temporary index file.
+        let file = store.paths().profiles_file();
+        let backup = dir.path().join("backup.toml");
+        std::fs::rename(&file, &backup).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        let orphan = store.paths().profiles_dir().join("prof_local.yaml");
+        std::fs::write(&orphan, old).unwrap();
+        assert!(store
+            .create_local_profile(&mut index, "Local", "new")
+            .is_err());
+        assert_eq!(index, before);
+        assert_eq!(std::fs::read_to_string(orphan).unwrap(), old);
+        assert!(!store
+            .paths()
+            .profiles_dir()
+            .join("prof_local_2.yaml")
+            .exists());
+
+        let refresh = SubscriptionFetchResult {
+            yaml: "mixed-port: 7892\n".into(),
+            userinfo: None,
+            update_interval_mins: Some(120),
+            suggested_name: None,
+            route: FetchRoute::Direct,
+        };
+        assert!(refresh
+            .clone()
+            .refresh_profile(&store, &mut index, &sub.id, url)
+            .is_err());
+        assert_eq!(index, before);
+        assert_eq!(store.read_profile_yaml(&sub).unwrap(), old);
+        let yaml = store.profile_file_path(&sub);
+        std::fs::remove_file(&yaml).unwrap();
+        assert!(refresh
+            .refresh_profile(&store, &mut index, &sub.id, url)
+            .is_err());
+        assert_eq!(index, before);
+        assert!(!yaml.exists());
+
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(backup, file).unwrap();
+        assert_eq!(store.load_index(), before);
+    }
 
     #[test]
     fn refresh_applies_to_latest_profile_index() {

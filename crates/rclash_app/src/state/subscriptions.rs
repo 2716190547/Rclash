@@ -79,19 +79,18 @@ impl AppStore {
                 };
                 let saved = result.and_then(|(fetched, url, user_agent)| {
                     let files = ProfileStore::new(store.paths.clone());
-                    let mut index = store.profile_index.clone();
+                    let index = &mut store.profile_index;
                     let id = match &task {
                         SubscriptionTask::Add(name) => {
                             fetched
-                                .create_profile(&files, &mut index, name, &url, user_agent)?
+                                .create_profile(&files, index, name, &url, user_agent)?
                                 .id
                         }
                         SubscriptionTask::Refresh(id) => {
-                            fetched.refresh_profile(&files, &mut index, id, &url)?;
+                            fetched.refresh_profile(&files, index, id, &url)?;
                             id.clone()
                         }
                     };
-                    store.profile_index = index;
                     Ok(id)
                 });
                 match saved {
