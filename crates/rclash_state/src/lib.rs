@@ -1,4 +1,6 @@
 //! State shared by the desktop and Rune clients.
+pub mod delay;
+pub mod proxies;
 mod routing;
 pub use routing::{ModeRequest, ModeUpdate};
 mod session;

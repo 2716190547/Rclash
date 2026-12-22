@@ -1,3 +1,4 @@
+use futures::StreamExt;
 use rclash_core::config::Preferences;
 use rclash_core::{
     models::{CoreConfig, ProxiesSnapshot, RoutingMode},
@@ -16,6 +17,7 @@ struct Client {
     tasks: JoinSet<()>,
     endpoints: Vec<Arc<dyn CoreBackend>>,
     active: usize,
+    search: rune::TextEdit,
     session: EndpointSession,
     config: CoreConfig,
     snapshot: Option<ProxiesSnapshot>,
@@ -109,6 +111,59 @@ impl Client {
         );
     }
 
+    fn measure(&mut self, names: &[String]) {
+        let (Some(backend), Some(snapshot)) =
+            (self.session.backend.clone(), self.snapshot.as_ref())
+        else {
+            return;
+        };
+        let requests = self
+            .session
+            .begin_delays(snapshot, names.iter().map(String::as_str));
+        if requests.is_empty() {
+            return;
+        }
+        self.error = None;
+        let mut results = rclash_state::delay::measure_delays(
+            backend,
+            requests,
+            self.preferences.delay_test_url.clone(),
+            self.preferences.delay_test_timeout_ms,
+        )
+        .ready_chunks(rclash_state::delay::GROUP_DELAY_TEST_CONCURRENCY);
+        let app = self.app.clone();
+        let epoch = self.session.epoch;
+        while self.tasks.try_join_next().is_some() {}
+        self.tasks.spawn_on(
+            async move {
+                while let Some(batch) = results.next().await {
+                    app.update_if(move |state, _| {
+                        if state.session.epoch != epoch {
+                            return false;
+                        }
+                        let Some(snapshot) = state.snapshot.as_mut() else {
+                            return false;
+                        };
+                        for (request, result) in batch {
+                            if let Err(
+                                err @ (rclash_core::CoreError::Unauthorized
+                                | rclash_core::CoreError::Transport(_)),
+                            ) = &result
+                            {
+                                state.error =
+                                    Some(rclash_core::buffers::redact_secrets(&err.to_string()));
+                            }
+                            state.session.finish_delay(request, result.ok(), snapshot);
+                        }
+                        snapshot.recompute_group_delays();
+                        true
+                    });
+                }
+            },
+            &self.runtime,
+        );
+    }
+
     fn select(&mut self, group: String, node: String) {
         self.error = None;
         if let Some(request) = self.session.selections.begin(group, node) {
@@ -169,6 +224,7 @@ pub fn run(endpoints: Vec<Arc<dyn CoreBackend>>, runtime: Handle, preferences_pa
         session: Default::default(),
         preferences_path,
         active: 0,
+        search: Default::default(),
         config: Default::default(),
         snapshot: None,
         error: None,

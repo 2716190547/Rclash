@@ -6172,6 +6172,7 @@ dependencies = [
 name = "rclash_rune"
 version = "0.2.8-beta.1"
 dependencies = [
+ "futures",
  "rclash_backend",
  "rclash_core",
  "rclash_state",
@@ -6406,6 +6407,7 @@ dependencies = [
  "rune-core",
  "rune-dbus",
  "rune-devtools",
+ "rune-edit",
  "rune-el",
  "rune-gpu",
  "rune-host",
@@ -6509,12 +6511,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-edit"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=4434ae9f6e82bdee833be66cec7bae3db52e33b3#4434ae9f6e82bdee833be66cec7bae3db52e33b3"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-text-types",
+]
+
+[[package]]
 name = "rune-el"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=4434ae9f6e82bdee833be66cec7bae3db52e33b3#4434ae9f6e82bdee833be66cec7bae3db52e33b3"
 dependencies = [
  "procwatch",
  "rune-core",
+ "rune-edit",
  "rune-image",
  "rune-json",
  "rune-layout",
@@ -6738,6 +6751,7 @@ dependencies = [
  "bytemuck",
  "procwatch",
  "rune-core",
+ "rune-edit",
  "rune-el",
  "rune-image",
  "rune-json",
@@ -6773,6 +6787,7 @@ dependencies = [
  "bytemuck",
  "procwatch",
  "rune-core",
+ "rune-edit",
  "rune-el",
  "rune-image",
  "rune-layout",

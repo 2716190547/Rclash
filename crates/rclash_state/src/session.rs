@@ -41,6 +41,7 @@ pub struct EndpointSession {
     pub version: Option<CoreVersion>,
     pub selections: Selections,
     pub epoch: u64,
+    pub delays: crate::delay::DelayTests,
     pub(crate) modes: crate::routing::ModeChanges,
 }
 
@@ -48,6 +49,7 @@ pub struct Snapshot {
     epoch: u64,
     selection_revision: u64,
     mode_revision: u64,
+    delay_revision: u64,
     version: Result<CoreVersion, CoreError>,
     config: Result<CoreConfig, CoreError>,
     proxies: Result<ProxiesSnapshot, CoreError>,
@@ -75,6 +77,7 @@ impl EndpointSession {
         self.epoch = self.epoch.wrapping_add(1);
         self.selections.reset();
         self.modes = Default::default();
+        self.delays = Default::default();
         self.backend = None;
         self.active_endpoint = None;
         self.health = EndpointHealth::Disconnected;
@@ -85,6 +88,7 @@ impl EndpointSession {
     pub fn snapshot(&self) -> Option<impl std::future::Future<Output = Snapshot> + Send + 'static> {
         let backend = self.backend.clone()?;
         let epoch = self.epoch;
+        let delay_revision = self.delays.revision();
         let mode_revision = self.modes.revision;
         let selection_revision = self.selections.revision();
         Some(async move {
@@ -98,6 +102,7 @@ impl EndpointSession {
                 epoch,
                 selection_revision,
                 mode_revision,
+                delay_revision,
                 version,
                 config,
                 proxies,
@@ -126,7 +131,8 @@ impl EndpointSession {
                 EndpointHealth::Error(reason)
             }
         };
-        let stale = self.selections.revision() != snapshot.selection_revision;
+        let stale = self.selections.revision() != snapshot.selection_revision
+            || self.delays.revision() != snapshot.delay_revision;
         let stale_mode = self.modes.revision != snapshot.mode_revision;
         let retry = (stale && snapshot.proxies.is_ok()) || (stale_mode && snapshot.config.is_ok());
         if let Err(err) = &snapshot.proxies {
@@ -154,6 +160,7 @@ mod tests {
             epoch: session.epoch,
             selection_revision: session.selections.revision(),
             mode_revision: session.modes.revision,
+            delay_revision: session.delays.revision(),
             version: Ok(CoreVersion::default()),
             config: Ok(CoreConfig::default()),
             proxies: Ok(ProxiesSnapshot::default()),

@@ -1218,8 +1218,10 @@ async fn outbound_chain_default_probes_single_node_test_and_motion_render(cx: &m
     cx.update(|cx| {
         store_entity.update(cx, |s, cx| s.test_single_proxy_delay("LeafA".into(), cx));
     });
-    cx.condition(&store_entity, |store, _| store.testing_nodes.is_empty())
-        .await;
+    cx.condition(&store_entity, |store, _| {
+        store.session.delays.running.is_empty()
+    })
+    .await;
 
     // Render Home and Proxies with testing/probing states and reduce_motion=true
     let (_view, window) =
@@ -1234,7 +1236,7 @@ async fn outbound_chain_default_probes_single_node_test_and_motion_render(cx: &m
             s.preferences.reduce_motion = true;
             s.testing_groups
                 .insert("Sanmao".into(), gpui::Task::ready(()));
-            s.testing_nodes.insert("LeafA".into());
+            s.session.delays.running.insert("LeafA".into());
             s.service_probes[0].status = ServiceProbeStatus::Probing;
             s.service_probes[1].status = ServiceProbeStatus::Ok(180);
             s.service_probes[2].status = ServiceProbeStatus::Failed;
@@ -1397,8 +1399,10 @@ async fn group_delay_streams_fast_nodes_before_slow_nodes_finish(cx: &mut TestAp
 
     cx.update(|cx| store.update(cx, |s, cx| s.test_group_delay("Proxy".into(), cx)));
 
-    cx.condition(&store, |store, _| !store.testing_nodes.contains("FastNode"))
-        .await;
+    cx.condition(&store, |store, _| {
+        !store.session.delays.running.contains("FastNode")
+    })
+    .await;
 
     cx.update(|cx| {
         let store = store.read(cx);
@@ -1429,11 +1433,11 @@ async fn group_delay_streams_fast_nodes_before_slow_nodes_finish(cx: &mut TestAp
     store.update(cx, |s, cx| {
         s.test_group_delay("Proxy".into(), cx);
         s.test_single_proxy_delay("Standalone".into(), cx);
-        assert_eq!(s.testing_nodes.len(), 3);
+        assert_eq!(s.session.delays.running.len(), 3);
         s.reset_runtime_telemetry();
         assert!(s.testing_groups.is_empty());
         assert!(s.streaming_testing_groups.is_empty());
-        assert!(s.testing_nodes.is_empty());
+        assert!(s.session.delays.running.is_empty());
     });
     slow_release.notify_one();
     cx.run_until_parked();
@@ -1588,13 +1592,13 @@ fn single_node_test_supports_nested_group_fallback_and_skips_non_testable(cx: &m
 
     cx.update(|cx| store.update(cx, |s, cx| s.test_single_proxy_delay("REJECT".into(), cx)));
     cx.update(|cx| {
-        assert!(store.read(cx).testing_nodes.is_empty());
+        assert!(store.read(cx).session.delays.running.is_empty());
     });
 
     cx.update(|cx| store.update(cx, |s, cx| s.test_single_proxy_delay("Auto".into(), cx)));
     // GPUI's virtual timer can expire before the real Tokio worker gets scheduled.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    while cx.update(|cx| !store.read(cx).testing_nodes.is_empty()) {
+    while cx.update(|cx| !store.read(cx).session.delays.running.is_empty()) {
         assert!(
             std::time::Instant::now() < deadline,
             "nested probe timed out"

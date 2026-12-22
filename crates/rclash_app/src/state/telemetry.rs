@@ -76,7 +76,6 @@ impl AppStore {
         self.testing_groups.clear();
         self.streaming_testing_groups.clear();
         self.single_node_tests.clear();
-        self.testing_nodes = HashSet::new();
         self.exit_ip_generation = self.exit_ip_generation.wrapping_add(1);
         self.exit_ip_debounce = None;
         self.exit_ip_task = None;

@@ -225,7 +225,6 @@ pub struct AppStore {
     pub selected_proxy_group: Option<String>,
     pub testing_groups: HashMap<String, Task<()>>,
     pub streaming_testing_groups: HashSet<String>,
-    pub testing_nodes: HashSet<Arc<str>>,
     single_node_tests: HashMap<Arc<str>, Task<()>>,
     pub refreshing_proxy_providers: HashMap<String, Task<()>>,
     pub group_delay_gen: HashMap<String, u64>,
@@ -368,7 +367,6 @@ impl AppStore {
             selected_proxy_group,
             testing_groups: HashMap::new(),
             streaming_testing_groups: HashSet::new(),
-            testing_nodes: HashSet::new(),
             single_node_tests: HashMap::new(),
             refreshing_proxy_providers: HashMap::new(),
             group_delay_gen: HashMap::new(),
@@ -650,7 +648,7 @@ impl AppStore {
         self.proxy_list.get_mut().take();
         self.node_delay_gen = HashMap::new();
         self.group_delay_gen = HashMap::new();
-        self.testing_nodes.shrink_to_fit();
+        self.session.delays.running.shrink_to_fit();
         self.connections_tracker = self.connections_tracker.totals_only();
         self.connections_rows = Vec::new();
         self.selected_connection_id = None;

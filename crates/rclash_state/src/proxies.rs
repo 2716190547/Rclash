@@ -1,0 +1,119 @@
+use rclash_core::{
+    config::{Preferences, ProxySortMode},
+    formatting::contains_ignore_ascii_case,
+    models::{ProxiesSnapshot, ProxyGroup, ProxyResolver, RoutingMode},
+};
+use std::collections::HashMap;
+
+pub fn indices(
+    snapshot: &ProxiesSnapshot,
+    group: &ProxyGroup,
+    query: &str,
+    resolver: &ProxyResolver<'_>,
+    prefs: &Preferences,
+) -> Vec<usize> {
+    let sort = prefs.proxy_sort_mode;
+    let hide_unavailable = prefs.hide_unavailable_proxies;
+    let mut indices: Vec<_> = group
+        .all
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| contains_ignore_ascii_case(name, query))
+        .filter(|(_, name)| {
+            !hide_unavailable
+                || snapshot.nodes.get(name.as_str()).is_none_or(|n| n.alive)
+                || resolver.resolve(name).delay.is_some()
+        })
+        .map(|(index, _)| index)
+        .collect();
+    match sort {
+        ProxySortMode::Default => {}
+        ProxySortMode::DelayAsc => indices
+            .sort_by_cached_key(|&i| resolver.resolve(&group.all[i]).delay.unwrap_or(u32::MAX)),
+        ProxySortMode::NameAsc => indices.sort_by_cached_key(|&i| group.all[i].to_lowercase()),
+    }
+
+    indices
+}
+
+pub fn toggle_pin(prefs: &mut Preferences, group: String) {
+    if let Some(pos) = prefs.pinned_proxy_groups.iter().position(|g| g == &group) {
+        prefs.pinned_proxy_groups.remove(pos);
+    } else {
+        if prefs.pinned_proxy_groups.len() >= 2 {
+            prefs.pinned_proxy_groups.remove(0);
+        }
+        prefs.pinned_proxy_groups.push(group);
+    }
+}
+
+pub fn ordered_groups<'a>(
+    snapshot: &'a ProxiesSnapshot,
+    prefs: &Preferences,
+) -> Vec<&'a ProxyGroup> {
+    let mut groups: Vec<_> = snapshot.groups.iter().filter(|g| !g.hidden).collect();
+    let positions: HashMap<_, _> = prefs
+        .proxy_group_order
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (name.as_str(), index))
+        .collect();
+    groups.sort_by_key(|group| {
+        (
+            group.name == "GLOBAL",
+            positions
+                .get(group.name.as_str())
+                .copied()
+                .unwrap_or(usize::MAX),
+        )
+    });
+    groups
+}
+
+pub fn primary_group<'a>(
+    snapshot: &'a ProxiesSnapshot,
+    mode: RoutingMode,
+    catch_all: Option<&str>,
+    prefs: &Preferences,
+) -> Option<&'a str> {
+    let groups = &snapshot.groups;
+    let first_visible = || groups.iter().find(|g| !g.hidden);
+    let named = |name: &str| groups.iter().find(|g| g.name == name);
+    let group = match mode {
+        RoutingMode::Direct => None,
+        RoutingMode::Global => named("GLOBAL").or_else(first_visible),
+        RoutingMode::Rule => catch_all
+            .and_then(named)
+            .or_else(|| prefs.pinned_proxy_groups.iter().find_map(|pin| named(pin)))
+            .or_else(|| {
+                groups
+                    .iter()
+                    .find(|g| !g.hidden && g.is_selector() && g.name != "GLOBAL")
+            })
+            .or_else(first_visible),
+    };
+    group.map(|g| g.name.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pin_limit_and_filtered_sort_preserve_original_indices() {
+        let mut prefs = Preferences::default();
+        for name in ["one", "two", "three"] {
+            toggle_pin(&mut prefs, name.into());
+        }
+        assert_eq!(prefs.pinned_proxy_groups, ["two", "three"]);
+        let snapshot = ProxiesSnapshot::default();
+        let group = ProxyGroup {
+            all: vec!["NY-B".into(), "JP".into(), "NY-A".into()],
+            ..Default::default()
+        };
+        prefs.proxy_sort_mode = ProxySortMode::NameAsc;
+        assert_eq!(
+            indices(&snapshot, &group, "ny", &snapshot.batch_resolver(), &prefs),
+            [2, 0]
+        );
+    }
+}

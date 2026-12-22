@@ -49,6 +49,18 @@ class Preview(Handler):
         if self.path == "/proxies":
             print(self.server.label, "GET /proxies", flush=True)
             self.reply({"proxies": self.server.proxies})
+        elif self.path.startswith("/proxies/") and self.path.split("?")[0].endswith("/delay"):
+            name = unquote(self.path.split("?")[0][len("/proxies/"):-len("/delay")])
+            if name not in self.server.proxies:
+                return self.reply({}, 404)
+            print(self.server.label, "GET delay", name, flush=True)
+            time.sleep(1.5 if name == NODES[2][0] else 0.15)
+            if name == NODES[5][0]:
+                return self.reply({"message": "timeout"}, 504)
+            node = self.server.proxies[name]
+            delay = node["history"][-1]["delay"] + 7
+            node["history"] = [{"delay": delay}]
+            self.reply({"delay": delay})
         elif self.path == "/connections":
             self.reply({"downloadTotal": 0, "uploadTotal": 0, "connections": [
                 {"id": str(i), "metadata": {"host": f"host-{i}.invalid", "network": "tcp"},

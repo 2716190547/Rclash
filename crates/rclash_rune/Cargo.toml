@@ -9,8 +9,9 @@ publish.workspace = true
 rclash_backend = { path = "../rclash_backend" }
 rclash_core = { path = "../rclash_core" }
 rclash_state = { path = "../rclash_state" }
-rune = { workspace = true, features = ["uber-shaders", "svg", "svg-raster"] }
+rune = { workspace = true, features = ["text-edit", "uber-shaders", "svg", "svg-raster"] }
 tokio.workspace = true
+futures.workspace = true
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 serde_json.workspace = true

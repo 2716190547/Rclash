@@ -1,6 +1,6 @@
 use super::*;
-use rclash_core::formatting::contains_ignore_ascii_case;
 use rclash_core::models::ProxyResolver;
+use rclash_state::proxies as shared;
 
 pub(super) struct ProxyList {
     group: String,
@@ -10,7 +10,7 @@ pub(super) struct ProxyList {
     indices: Arc<[usize]>,
 }
 
-const GROUP_DELAY_TEST_CONCURRENCY: usize = 24;
+use rclash_state::delay::{self, DelayRequest, GROUP_DELAY_TEST_CONCURRENCY};
 const MAX_DELAY_BATCH: usize = GROUP_DELAY_TEST_CONCURRENCY * 2;
 
 // First result and final partial batch go straight through. Only coalesce bursts.
@@ -127,28 +127,7 @@ impl AppStore {
             }
         }
 
-        let mut indices: Vec<_> = group
-            .all
-            .iter()
-            .enumerate()
-            .filter(|(_, name)| contains_ignore_ascii_case(name, query))
-            .filter(|(_, name)| {
-                !hide_unavailable
-                    || self
-                        .proxies
-                        .nodes
-                        .get(name.as_str())
-                        .is_none_or(|n| n.alive)
-                    || resolver.resolve(name).delay.is_some()
-            })
-            .map(|(index, _)| index)
-            .collect();
-        match sort {
-            ProxySortMode::Default => {}
-            ProxySortMode::DelayAsc => indices
-                .sort_by_cached_key(|&i| resolver.resolve(&group.all[i]).delay.unwrap_or(u32::MAX)),
-            ProxySortMode::NameAsc => indices.sort_by_cached_key(|&i| group.all[i].to_lowercase()),
-        }
+        let indices = shared::indices(&self.proxies, group, query, resolver, &self.preferences);
         let indices: Arc<[_]> = indices.into();
         *cache = Some(ProxyList {
             group: group.name.clone(),
@@ -184,42 +163,13 @@ impl AppStore {
     }
 
     pub fn toggle_pin_group(&mut self, group: String, cx: &mut Context<Self>) {
-        if let Some(pos) = self
-            .preferences
-            .pinned_proxy_groups
-            .iter()
-            .position(|g| g == &group)
-        {
-            self.preferences.pinned_proxy_groups.remove(pos);
-        } else {
-            if self.preferences.pinned_proxy_groups.len() >= 2 {
-                self.preferences.pinned_proxy_groups.remove(0);
-            }
-            self.preferences.pinned_proxy_groups.push(group);
-        }
+        shared::toggle_pin(&mut self.preferences, group);
         self.save_preferences();
         cx.notify();
     }
 
     pub fn ordered_proxy_groups(&self) -> Vec<&ProxyGroup> {
-        let mut groups: Vec<_> = self.proxies.groups.iter().filter(|g| !g.hidden).collect();
-        let positions: HashMap<_, _> = self
-            .preferences
-            .proxy_group_order
-            .iter()
-            .enumerate()
-            .map(|(index, name)| (name.as_str(), index))
-            .collect();
-        groups.sort_by_key(|group| {
-            (
-                group.name == "GLOBAL",
-                positions
-                    .get(group.name.as_str())
-                    .copied()
-                    .unwrap_or(usize::MAX),
-            )
-        });
-        groups
+        shared::ordered_groups(&self.proxies, &self.preferences)
     }
 
     pub(crate) fn home_selector_groups(&self) -> Vec<&ProxyGroup> {
@@ -370,15 +320,11 @@ impl AppStore {
     }
 
     pub fn is_proxy_delay_testable(name: &str) -> bool {
-        let trimmed = name.trim();
-        !trimmed.is_empty()
-            && !trimmed.eq_ignore_ascii_case("REJECT")
-            && !trimmed.eq_ignore_ascii_case("REJECT-DROP")
-            && !rclash_core::formatting::is_info_pseudo_node(trimmed)
+        delay::is_testable(name)
     }
 
     pub fn is_node_testing(&self, group_name: &str, node_name: &str) -> bool {
-        self.testing_nodes.contains(node_name)
+        self.session.delays.running.contains(node_name)
             || (self.testing_groups.contains_key(group_name)
                 && !self.streaming_testing_groups.contains(group_name))
     }
@@ -389,7 +335,7 @@ impl AppStore {
             && !self.streaming_testing_groups.contains(group);
         let mut generation = self.group_delay_gen.get(group).copied().unwrap_or(0);
         for &name in chain {
-            testing |= self.testing_nodes.contains(name);
+            testing |= self.session.delays.running.contains(name);
             if let Some(&value) = self.node_delay_gen.get(name) {
                 generation = generation.max(value);
             }
@@ -421,8 +367,8 @@ impl AppStore {
     fn finish_group_delay(&mut self, group: String, cx: &mut Context<Self>) {
         self.testing_groups.remove(&group);
         self.streaming_testing_groups.remove(&group);
-        if self.testing_nodes.is_empty() {
-            self.testing_nodes.shrink_to_fit();
+        if self.session.delays.running.is_empty() {
+            self.session.delays.running.shrink_to_fit();
         }
         if self.window_open && self.proxies.groups.iter().any(|g| g.name == group) {
             let generation = self.group_delay_gen.entry(group).or_default();
@@ -431,38 +377,10 @@ impl AppStore {
         Self::notify_proxy_nodes(cx);
     }
 
-    fn apply_single_node_delay(
-        &mut self,
-        node_name: &str,
-        delay: Option<u32>,
-        batch_members: Option<&HashSet<Arc<str>>>,
-    ) {
-        let node = self.proxies.nodes.get_mut(node_name);
-        let group = self.proxies.groups.iter_mut().find(|g| g.name == node_name);
-        if node.is_none() && group.is_none() {
-            // A subscription refresh may have removed this node during the test.
-            return;
+    fn apply_node_delay(&mut self, request: DelayRequest, delay: Option<u32>) {
+        for changed in self.session.finish_delay(request, delay, &mut self.proxies) {
+            self.bump_node_delay(&changed);
         }
-        if let Some(node) = node {
-            node.delay = delay;
-            node.alive = delay.is_some();
-        }
-        if let Some(group) = group {
-            group.delay = delay;
-            let leaf = self.proxies.resolve_proxy(node_name).leaf();
-            if leaf != node_name
-                && batch_members.is_none_or(|members| !members.contains(leaf))
-                && !self.testing_nodes.contains(leaf)
-            {
-                let leaf = leaf.to_owned();
-                if let Some(node) = self.proxies.nodes.get_mut(&leaf) {
-                    node.delay = delay;
-                    node.alive = delay.is_some();
-                    self.bump_node_delay(&leaf);
-                }
-            }
-        }
-        self.bump_node_delay(node_name);
     }
 
     pub fn test_group_delay(&mut self, group: String, cx: &mut Context<Self>) {
@@ -489,14 +407,9 @@ impl AppStore {
             .filter(|all| !all.is_empty());
 
         if let Some(all_members) = members {
-            let mut batch_members = HashSet::with_capacity(all_members.len());
-            let mut nodes_to_test = Vec::with_capacity(all_members.len());
-            for member in all_members {
-                let name: Arc<str> = Arc::from(member.as_str());
-                if batch_members.insert(name.clone()) && self.testing_nodes.insert(name.clone()) {
-                    nodes_to_test.push(name);
-                }
-            }
+            let nodes_to_test = self
+                .session
+                .begin_delays(&self.proxies, all_members.iter().map(String::as_str));
             if nodes_to_test.is_empty() {
                 return;
             }
@@ -505,13 +418,7 @@ impl AppStore {
 
             let (tx, rx) = async_channel::bounded(1);
             let producer = bridge.spawn_cancellable(async move {
-                let results = futures::stream::iter(nodes_to_test)
-                    .map(|name| {
-                        let request =
-                            backend.test_proxy_delay(name.to_string(), url.clone(), timeout_ms);
-                        async move { (name, request.await) }
-                    })
-                    .buffer_unordered(GROUP_DELAY_TEST_CONCURRENCY);
+                let results = delay::measure_delays(backend, nodes_to_test, url, timeout_ms);
                 send_delay_batches(results, tx).await;
             });
 
@@ -521,8 +428,7 @@ impl AppStore {
                 let mut first_fatal_err: Option<String> = None;
                 while let Ok(batch) = rx.recv().await {
                     let update = this.update(cx, |store, cx| {
-                        for (name, node_res) in batch {
-                            store.testing_nodes.remove(name.as_ref());
+                        for (request, node_res) in batch {
                             let delay = match node_res {
                                 Ok(ms) => {
                                     any_succeeded = true;
@@ -539,7 +445,7 @@ impl AppStore {
                                     None
                                 }
                             };
-                            store.apply_single_node_delay(&name, delay, Some(&batch_members));
+                            store.apply_node_delay(request, delay);
                         }
                         store.refresh_group_delays();
                         Self::notify_proxy_nodes(cx);
@@ -567,6 +473,7 @@ impl AppStore {
             && self.preferences.core_engine == CoreEngine::ClashRs;
         let group_name = group.clone();
         let revision = self.session.selections.revision();
+        let delay_revision = self.session.delays.revision();
         let request = bridge.spawn_cancellable(async move {
             let res = backend
                 .test_group_delay(group_name.clone(), url, timeout_ms)
@@ -599,6 +506,12 @@ impl AppStore {
         let task = cx.spawn(async move |this, cx| {
             let result = request.join().await;
             let _ = this.update(cx, |store, cx| {
+                if delay_revision != store.session.delays.revision()
+                    || !store.session.delays.running.is_empty()
+                {
+                    store.finish_group_delay(group, cx);
+                    return;
+                }
                 match result {
                     Ok(Ok((_, Some(snapshot)))) => {
                         if store.session.selections.revision() == revision {
@@ -633,52 +546,40 @@ impl AppStore {
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
             return;
         };
-        let key: Arc<str> = Arc::from(node_name.as_str());
-        if !self.testing_nodes.insert(key.clone()) {
+        let Some(probe) = self
+            .session
+            .begin_delays(&self.proxies, [node_name.as_str()])
+            .pop()
+        else {
             return;
-        }
+        };
+        let key = probe.name.clone();
         Self::notify_proxy_nodes(cx);
-
-        let leaf = self.proxies.resolve_proxy(&node_name).leaf();
-        let leaf_fallback =
-            (leaf != node_name && Self::is_proxy_delay_testable(leaf)).then(|| leaf.to_owned());
-
         let url = self.preferences.delay_test_url.clone();
         let timeout_ms = self.preferences.delay_test_timeout_ms;
-        let name = key.clone();
+        let execution = probe.clone();
         let request = bridge.spawn_cancellable(async move {
-            let mut res = backend
-                .test_proxy_delay(node_name, url.clone(), timeout_ms)
-                .await;
-            if let (Err(CoreError::HttpStatus { status, .. }), Some(leaf)) = (&res, leaf_fallback) {
-                if matches!(*status, 400 | 404 | 501) {
-                    res = backend.test_proxy_delay(leaf, url, timeout_ms).await;
-                }
-            }
-            res
+            execution.execute(backend.as_ref(), url, timeout_ms).await
         });
         let task = cx.spawn(async move |this, cx| {
             let result = request.join().await;
             let _ = this.update(cx, |store, cx| {
-                store.single_node_tests.remove(&name);
-                store.testing_nodes.remove(&name);
-                match result {
-                    Ok(res) => {
-                        let delay = match res {
-                            Ok(ms) => (ms > 0).then_some(ms),
-                            Err(err) => {
-                                if matches!(err, CoreError::Unauthorized | CoreError::Transport(_))
-                                {
-                                    store.last_error = Some(err.to_string());
-                                }
-                                None
-                            }
-                        };
-                        store.apply_single_node_delay(&name, delay, None);
-                        store.refresh_group_delays();
+                store.single_node_tests.remove(&probe.name);
+                let delay = match result {
+                    Ok(Ok(ms)) => Some(ms),
+                    Ok(Err(err)) => {
+                        if matches!(err, CoreError::Unauthorized | CoreError::Transport(_)) {
+                            store.last_error = Some(err.to_string());
+                        }
+                        None
                     }
-                    Err(err) => store.last_error = Some(err.to_string()),
-                }
+                    Err(err) => {
+                        store.last_error = Some(err.to_string());
+                        None
+                    }
+                };
+                store.apply_node_delay(probe, delay);
+                store.refresh_group_delays();
                 Self::notify_proxy_nodes(cx);
             });
         });
@@ -686,30 +587,12 @@ impl AppStore {
     }
 
     pub fn primary_outbound_group_name(&self) -> Option<&str> {
-        let groups = &self.proxies.groups;
-        let first_visible = || groups.iter().find(|g| !g.hidden);
-        let named = |name: &str| groups.iter().find(|g| g.name == name);
-        let group = match self.core_config.mode {
-            RoutingMode::Direct => None,
-            RoutingMode::Global => named("GLOBAL").or_else(first_visible),
-            RoutingMode::Rule => self
-                .rules
-                .catch_all_target()
-                .and_then(named)
-                .or_else(|| {
-                    self.preferences
-                        .pinned_proxy_groups
-                        .iter()
-                        .find_map(|pin| named(pin))
-                })
-                .or_else(|| {
-                    groups
-                        .iter()
-                        .find(|g| !g.hidden && g.is_selector() && g.name != "GLOBAL")
-                })
-                .or_else(first_visible),
-        };
-        group.map(|g| g.name.as_str())
+        shared::primary_group(
+            &self.proxies,
+            self.core_config.mode,
+            self.rules.catch_all_target(),
+            &self.preferences,
+        )
     }
 
     pub fn active_outbound(&self) -> Option<rclash_core::models::ResolvedProxy<'_>> {
@@ -863,22 +746,32 @@ mod tests {
         let mut store = store_with_selectors();
         store.window_open = true;
         store.group_delay_gen.insert("B".into(), 1);
-        store.apply_single_node_delay("A", Some(10), None);
-        store.apply_single_node_delay("B", Some(20), None);
-        store.testing_nodes.insert("B".into());
+        let mut probes = store.session.begin_delays(&store.proxies, ["B", "A"]);
+        store.apply_node_delay(probes.pop().unwrap(), Some(10));
+        store.apply_node_delay(probes.pop().unwrap(), Some(20));
+        let removed = store
+            .session
+            .begin_delays(&store.proxies, ["B"])
+            .pop()
+            .unwrap();
         let mut snapshot = store.proxies.clone();
         snapshot.groups.retain(|g| g.name != "B");
         store.replace_proxies(snapshot);
-        store.apply_single_node_delay("B", Some(30), None);
+        store.apply_node_delay(removed, Some(30));
         assert!(store.group_delay_gen.is_empty());
         assert_eq!(store.node_delay_gen.len(), 1);
         assert_eq!(store.node_delay_gen["A"], 1);
-        assert!(store.testing_nodes.contains("B"));
+        assert!(!store.session.delays.running.contains("B"));
         store.window_open = false;
         store.trim_caches_for_lightweight_mode();
-        store.apply_single_node_delay("A", Some(40), None);
+        let background = store
+            .session
+            .begin_delays(&store.proxies, ["A"])
+            .pop()
+            .unwrap();
+        store.apply_node_delay(background, Some(40));
         assert_eq!(store.proxies.groups[0].delay, Some(40));
         assert!(store.node_delay_gen.is_empty());
-        assert!(store.testing_nodes.contains("B"));
+        assert!(!store.session.delays.running.contains("B"));
     }
 }

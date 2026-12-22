@@ -1,11 +1,13 @@
 use super::Client;
 use rclash_core::{
+    config::ProxySortMode,
     formatting::format_delay,
     i18n::ZH_CN,
     models::{EndpointHealth, ProxyGroup, RoutingMode},
     theme::{NetworkSemanticColors, PaletteSpec, RgbColor},
 };
-use rune::{col, el, row, text, Color, Cx, El, Pixels, ScrollSpec, TextStyle};
+use rclash_state::proxies as shared;
+use rune::{col, el, row, text, text_input, Color, Cx, El, Pixels, ScrollSpec, TextStyle};
 use std::sync::LazyLock;
 
 // Mark UI's scalar tokens are independent of GPUI.
@@ -158,6 +160,95 @@ impl Page<'_> {
         modes
     }
 
+    fn action(
+        &self,
+        key: String,
+        label: &'static str,
+        active: bool,
+        run: impl Fn(&mut Client) + 'static,
+    ) -> El {
+        let p = self.palette;
+        row()
+            .key(key)
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .press_on_return()
+            .center()
+            .h(tk::CONTROL_H)
+            .px(tk::GAP_COMPACT)
+            .radius(tk::RADIUS)
+            .fill(color(if active {
+                p.accent.over(p.surface, 0.13)
+            } else {
+                p.surface
+            }))
+            .hover_border(color(p.accent))
+            .on_press(run)
+            .child(
+                text(label)
+                    .font(TextStyle::new(tk::TEXT_BODY, 500.))
+                    .color(color(if active {
+                        self.colors.route_proxy
+                    } else {
+                        p.text_primary
+                    })),
+            )
+    }
+
+    fn filters(&self) -> El {
+        let p = self.palette;
+        let prefs = &self.client.preferences;
+        let label = match prefs.proxy_sort_mode {
+            ProxySortMode::Default => ZH_CN.proxies_sort_default,
+            ProxySortMode::NameAsc => ZH_CN.proxies_sort_name,
+            ProxySortMode::DelayAsc => ZH_CN.proxies_sort_delay,
+        };
+        let search = text_input(&self.client.search, TextStyle::new(tk::TEXT_LABEL, 400.))
+            .key("node-search")
+            .single_line()
+            .label(ZH_CN.proxies_search_placeholder)
+            .placeholder(ZH_CN.proxies_search_placeholder, color(p.text_muted))
+            .color(color(p.text_primary))
+            .grow(1.)
+            .shrink()
+            .h(tk::CONTROL_H)
+            .px(tk::CONTROL_PX)
+            .radius(tk::RADIUS)
+            .fill(color(p.surface))
+            .border(1., color(p.border))
+            .focus_border(color(p.accent))
+            .on_edit(|s: &mut Client| &mut s.search);
+        row()
+            .w_full()
+            .gap(tk::GAP_INLINE)
+            .center_y()
+            .child(search)
+            .child(self.action(
+                "sort".into(),
+                label,
+                prefs.proxy_sort_mode != ProxySortMode::Default,
+                |s| {
+                    s.preferences.proxy_sort_mode = match s.preferences.proxy_sort_mode {
+                        ProxySortMode::Default => ProxySortMode::DelayAsc,
+                        ProxySortMode::DelayAsc => ProxySortMode::NameAsc,
+                        ProxySortMode::NameAsc => ProxySortMode::Default,
+                    };
+                    s.save_preferences();
+                },
+            ))
+            .child(self.action(
+                "hide-unavailable".into(),
+                ZH_CN.proxies_hide_unavailable,
+                prefs.hide_unavailable_proxies,
+                |s| {
+                    s.preferences.hide_unavailable_proxies =
+                        !s.preferences.hide_unavailable_proxies;
+                    s.save_preferences();
+                },
+            ))
+    }
+
     fn node(
         &self,
         snapshot: &rclash_core::models::ProxiesSnapshot,
@@ -169,10 +260,13 @@ impl Page<'_> {
         let node = snapshot.nodes.get(name);
         let selected = group.now == name;
         let pending = self.client.session.selections.pending(&group.name) == Some(name);
+        let testing = self.client.session.delays.running.contains(name);
         let delay = snapshot.resolve_node_delay(name);
         let (value, ink) = if pending {
             ("切换中…".to_owned(), self.colors.route_proxy)
-        } else if node.is_some_and(|n| !n.alive) {
+        } else if testing {
+            (ZH_CN.proxies_testing.to_owned(), self.colors.route_proxy)
+        } else if node.is_some_and(|n| !n.alive) && delay.is_none() {
             ("不可用".to_owned(), self.colors.health_error)
         } else {
             let ink = match delay {
@@ -191,6 +285,14 @@ impl Page<'_> {
             .key(format!("node-{}-{name}", group.name))
             .w(width)
             .h(tk::PROXY_CARD_H)
+            .center_y()
+            .gap(tk::GAP_INLINE);
+        let select = row()
+            .grow(1.)
+            .shrink()
+            .h_full()
+            .key(format!("choose-{}-{name}", group.name))
+            .press_on_return()
             .role("radio")
             .label(format!("{} {name} {value}", group.name))
             .checked(selected)
@@ -236,26 +338,38 @@ impl Page<'_> {
                     .font(TextStyle::new(tk::TEXT_BODY, 400.))
                     .color(color(p.text_muted)),
             );
-        card.child(bar).child(
+        let select = select.child(bar).child(
             row()
                 .center_y()
                 .grow(1.)
                 .shrink()
                 .px(tk::CONTROL_PX)
                 .gap(tk::GAP_INLINE)
-                .child(details)
-                .child(
-                    text(value)
-                        .font(
-                            if pending || delay.is_none() || node.is_some_and(|n| !n.alive) {
-                                TextStyle::new(tk::TEXT_BODY, 500.)
-                            } else {
-                                TextStyle::new(tk::TEXT_BODY, 500.).mono()
-                            },
-                        )
-                        .color(color(ink)),
-                ),
-        )
+                .child(details),
+        );
+        let target = name.to_owned();
+        let test = row()
+            .key(format!("delay-{}-{name}", group.name))
+            .role("button")
+            .label(format!("{} {name} {value}", ZH_CN.proxies_test_single_tip))
+            .focusable(true)
+            .press_on_return()
+            .center()
+            .h_full()
+            .px(tk::GAP_COMPACT)
+            .radius(tk::RADIUS)
+            .hover_border(color(p.accent))
+            .on_press(move |s: &mut Client| s.measure(std::slice::from_ref(&target)))
+            .child(
+                text(value)
+                    .font(if pending || testing || delay.is_none() {
+                        TextStyle::new(tk::TEXT_BODY, 500.)
+                    } else {
+                        TextStyle::new(tk::TEXT_BODY, 500.).mono()
+                    })
+                    .color(color(ink)),
+            );
+        card.child(select).child(test)
     }
 
     fn body(&self, width: f32) -> El {
@@ -293,11 +407,34 @@ impl Page<'_> {
             .floor()
             .max(1.) as usize;
         let tile_width = (width + tk::GAP_COMPACT) / columns as f32 - tk::GAP_COMPACT;
-        for group in snapshot
-            .groups
-            .iter()
-            .filter(|g| !g.hidden && g.is_selector())
-        {
+        list = list.child(self.filters());
+        let prefs = &self.client.preferences;
+        let resolver = snapshot.batch_resolver();
+        let mut groups = shared::ordered_groups(snapshot, prefs);
+        groups.retain(|g| g.is_selector());
+        groups.sort_by_key(|g| {
+            prefs
+                .pinned_proxy_groups
+                .iter()
+                .position(|name| name == &g.name)
+                .unwrap_or(usize::MAX)
+        });
+        let mut shown = 0;
+        for group in groups {
+            let indices = shared::indices(
+                snapshot,
+                group,
+                self.client.search.text.trim(),
+                &resolver,
+                prefs,
+            );
+            if indices.is_empty() {
+                continue;
+            }
+            shown += indices.len();
+            let pinned = prefs.pinned_proxy_groups.contains(&group.name);
+            let pin_target = group.name.clone();
+            let test_target = group.name.clone();
             let heading = row()
                 .center_y()
                 .gap(tk::GAP_COMPACT)
@@ -307,25 +444,59 @@ impl Page<'_> {
                         .color(color(p.text_primary)),
                 )
                 .child(
-                    text(group.all.len().to_string())
+                    text(indices.len().to_string())
                         .font(TextStyle::new(tk::TEXT_BODY, 500.).mono())
                         .color(color(p.text_muted)),
                 );
+            let heading =
+                heading
+                    .w_full()
+                    .child(el().grow(1.))
+                    .child(self.action(
+                        format!("pin-{}", group.name),
+                        if pinned {
+                            ZH_CN.proxies_unpin
+                        } else {
+                            ZH_CN.proxies_pin
+                        },
+                        pinned,
+                        move |s| {
+                            shared::toggle_pin(&mut s.preferences, pin_target.clone());
+                            s.save_preferences();
+                        },
+                    ))
+                    .child(self.action(
+                        format!("measure-{}", group.name),
+                        ZH_CN.proxies_test_delay,
+                        false,
+                        move |s| {
+                            let Some(group) = s.snapshot.as_ref().and_then(|snap| {
+                                snap.groups.iter().find(|g| g.name == test_target)
+                            }) else {
+                                return;
+                            };
+                            let names = group.all.clone();
+                            s.measure(&names);
+                        },
+                    ));
             let mut section = col()
                 .key(format!("group-{}", group.name))
                 .w_full()
                 .gap(tk::GAP_COMPACT)
                 .child(heading);
-            for (i, chunk) in group.all.chunks(columns).enumerate() {
+            for (i, chunk) in indices.chunks(columns).enumerate() {
                 let mut line = row()
                     .key(format!("row-{}-{i}", group.name))
                     .gap(tk::GAP_COMPACT);
-                for name in chunk {
-                    line = line.child(self.node(snapshot, group, name, tile_width));
+                for &index in chunk {
+                    line = line.child(self.node(snapshot, group, &group.all[index], tile_width));
                 }
                 section = section.child(line);
             }
             list = list.child(section);
+        }
+        if shown == 0 {
+            list = list.child(text(ZH_CN.proxies_empty).color(color(p.text_muted)));
         }
         list
     }
