@@ -197,21 +197,22 @@ pub fn is_screen_asleep() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-#[allow(unexpected_cfgs)]
 pub fn set_dock_policy(hide_dock: bool) {
-    use cocoa::appkit::{NSApplication, NSApplicationActivationPolicy};
-    use cocoa::base::{nil, YES};
-    unsafe {
-        let app = NSApplication::sharedApplication(nil);
-        let policy = if hide_dock {
-            NSApplicationActivationPolicy::NSApplicationActivationPolicyAccessory
-        } else {
-            NSApplicationActivationPolicy::NSApplicationActivationPolicyRegular
-        };
-        app.setActivationPolicy_(policy);
-        if !hide_dock {
-            app.activateIgnoringOtherApps_(YES);
-        }
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let policy = if hide_dock {
+        NSApplicationActivationPolicy::Accessory
+    } else {
+        NSApplicationActivationPolicy::Regular
+    };
+    app.setActivationPolicy(policy);
+    if !hide_dock {
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
     }
 }
 
@@ -233,53 +234,32 @@ pub fn reclaim_memory() {
 pub fn reclaim_memory() {}
 
 #[cfg(target_os = "macos")]
-#[allow(unexpected_cfgs)]
 pub fn install_screen_sleep_observer() {
-    use cocoa::base::{id, nil};
-    use cocoa::foundation::NSString;
-    use objc::declare::ClassDecl;
-    use objc::runtime::{Object, Sel};
-    use objc::{class, msg_send, sel, sel_impl};
+    use block2::RcBlock;
+    use objc2_app_kit::{
+        NSWorkspace, NSWorkspaceScreensDidSleepNotification, NSWorkspaceScreensDidWakeNotification,
+    };
+    use objc2_foundation::NSNotification;
+    use std::ptr::NonNull;
     use std::sync::Once;
 
     static ONCE: Once = Once::new();
-    ONCE.call_once(|| unsafe {
-        let superclass = class!(NSObject);
-        if let Some(mut decl) = ClassDecl::new("RclashScreenObserver", superclass) {
-            extern "C" fn on_sleep(_this: &Object, _sel: Sel, _notif: id) {
-                SCREEN_ASLEEP.store(true, Ordering::Relaxed);
-            }
-            extern "C" fn on_wake(_this: &Object, _sel: Sel, _notif: id) {
-                SCREEN_ASLEEP.store(false, Ordering::Relaxed);
-            }
-            decl.add_method(
-                sel!(onScreenSleep:),
-                on_sleep as extern "C" fn(&Object, Sel, id),
-            );
-            decl.add_method(
-                sel!(onScreenWake:),
-                on_wake as extern "C" fn(&Object, Sel, id),
-            );
-            let cls = decl.register();
-            let observer: id = msg_send![cls, new];
-            let ws: id = msg_send![class!(NSWorkspace), sharedWorkspace];
-            let nc: id = msg_send![ws, notificationCenter];
-            let sleep_name = NSString::alloc(nil).init_str("NSWorkspaceScreensDidSleepNotification");
-            let wake_name = NSString::alloc(nil).init_str("NSWorkspaceScreensDidWakeNotification");
-            let _: () = msg_send![
-                nc,
-                addObserver: observer
-                selector: sel!(onScreenSleep:)
-                name: sleep_name
-                object: nil
-            ];
-            let _: () = msg_send![
-                nc,
-                addObserver: observer
-                selector: sel!(onScreenWake:)
-                name: wake_name
-                object: nil
-            ];
+    ONCE.call_once(|| {
+        let center = NSWorkspace::sharedWorkspace().notificationCenter();
+        for (name, asleep) in unsafe {
+            [
+                (NSWorkspaceScreensDidSleepNotification, true),
+                (NSWorkspaceScreensDidWakeNotification, false),
+            ]
+        } {
+            let block = RcBlock::new(move |_: NonNull<NSNotification>| {
+                SCREEN_ASLEEP.store(asleep, Ordering::Relaxed);
+            });
+            // The observer lives for the whole process, so its token is never removed.
+            let token = unsafe {
+                center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block)
+            };
+            std::mem::forget(token);
         }
     });
 }

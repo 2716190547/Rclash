@@ -29,13 +29,10 @@ muda.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 raw-window-handle = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSLocale", "NSString"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSWindow", "NSView", "NSButton", "NSControl", "NSResponder"] }
-cocoa = "0.26"
-objc = "0.2.7"
-core-foundation = "0.10"
-core-graphics = "0.24"
-foreign-types = "0.5"
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["block2", "NSLocale", "NSNotification", "NSOperation", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSButton", "NSControl", "NSResponder", "NSRunningApplication", "NSView", "NSWindow", "NSWorkspace"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tray-icon = { version = "=0.28.0", default-features = false, features = ["ksni"] }
