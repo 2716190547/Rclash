@@ -66,6 +66,7 @@ impl SnapshotRefresh {
 
 impl AppStore {
     pub(super) fn cancel_telemetry_tasks(&mut self) {
+        self.selections.reset();
         self.active_streams.clear();
         self.snapshot_refresh = None;
         self.rules_refresh = None;
@@ -145,6 +146,7 @@ impl AppStore {
         };
 
         let epoch = self.telemetry_epoch;
+        let revision = self.selections.revision();
         let source = backend.clone();
         let request = bridge.spawn_cancellable(async move {
             tokio::join!(
@@ -192,7 +194,10 @@ impl AppStore {
                         store.core_config = c;
                         store.check_and_log_proxy_env_conflicts(false, cx);
                     }
-                    if let Ok(p) = proxies {
+                    if let Some(p) = proxies
+                        .ok()
+                        .filter(|_| store.selections.revision() == revision)
+                    {
                         store.replace_proxies(p);
                         cx.emit(ProxyNodesUpdated);
                         if store.selected_proxy_group.as_ref().is_none_or(|sel| {

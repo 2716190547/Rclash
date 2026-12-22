@@ -299,38 +299,63 @@ impl AppStore {
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        let selection = rclash_state::Selection::new(group, node);
-        let should_refresh_ip = selection.affects_exit(
-            &self.proxies,
-            self.core_config.mode,
-            self.primary_outbound_group_name(),
-            self.home_selector_group().map(|g| g.name.as_str()),
-        );
-        selection.apply(&mut self.proxies, &mut self.preferences);
-        self.save_preferences();
-        self.invalidate_delay_list();
-        self.notify_tray(cx);
+        if let Some(selection) = self.selections.begin(group, node) {
+            self.send_selection(backend, selection, cx);
+        }
         Self::notify_proxy_nodes(cx);
+    }
 
-        let request = async move { selection.execute(backend.as_ref()).await };
+    fn send_selection(
+        &self,
+        backend: Arc<dyn CoreBackend>,
+        selection: rclash_state::Selection,
+        cx: &mut Context<Self>,
+    ) {
         let bridge = cx.try_global::<TokioBridge>().cloned();
         cx.spawn(async move |this, cx| {
+            let source = backend.clone();
+            let request = selection.clone();
+            let execute = async move { request.execute(source.as_ref()).await };
             let result = match bridge {
-                Some(bridge) => match bridge.spawn(request).await {
-                    Ok(result) => result,
-                    Err(_) => return,
-                },
-                None => request.await,
+                Some(bridge) => bridge.spawn(execute).await.unwrap_or_else(|err| {
+                    Err(rclash_state::SelectionFailure {
+                        error: err.to_string(),
+                        actual: None,
+                    })
+                }),
+                None => execute.await,
             };
-            let _ = this.update(cx, |store, cx| match result {
-                Ok(()) if should_refresh_ip => {
-                    store.schedule_exit_ip_refresh_after_route_change(cx)
+            let _ = this.update(cx, |store, cx| {
+                let should_refresh_ip = result.is_ok()
+                    && selection.affects_exit(
+                        &store.proxies,
+                        store.core_config.mode,
+                        store.primary_outbound_group_name(),
+                        store.home_selector_group().map(|g| g.name.as_str()),
+                    );
+                let Some(update) = store.selections.finish(
+                    selection,
+                    result,
+                    &mut store.proxies,
+                    &mut store.preferences,
+                ) else {
+                    return;
+                };
+                if update.save {
+                    store.save_preferences();
                 }
-                Ok(()) => (),
-                Err(err) => {
-                    store.last_error = Some(err.to_string());
-                    cx.notify();
+                if let Some(error) = update.error {
+                    store.last_error = Some(error);
                 }
+                if should_refresh_ip {
+                    store.schedule_exit_ip_refresh_after_route_change(cx);
+                }
+                if let Some(next) = update.next {
+                    store.send_selection(backend, next, cx);
+                }
+                store.invalidate_delay_list();
+                store.notify_tray(cx);
+                Self::notify_proxy_nodes(cx);
             });
         })
         .detach();
@@ -533,6 +558,7 @@ impl AppStore {
         let clash_rs =
             self.capabilities.is_managed && self.preferences.core_engine == CoreEngine::ClashRs;
         let group_name = group.clone();
+        let revision = self.selections.revision();
         let request = bridge.spawn_cancellable(async move {
             let res = backend
                 .test_group_delay(group_name.clone(), url, timeout_ms)
@@ -566,7 +592,11 @@ impl AppStore {
             let result = request.join().await;
             let _ = this.update(cx, |store, cx| {
                 match result {
-                    Ok(Ok((_, Some(snapshot)))) => store.replace_proxies(snapshot),
+                    Ok(Ok((_, Some(snapshot)))) => {
+                        if store.selections.revision() == revision {
+                            store.replace_proxies(snapshot);
+                        }
+                    }
                     Ok(Ok((delays, None))) => {
                         for (name, delay) in delays {
                             if let Some(node) = store.proxies.nodes.get_mut(&name) {

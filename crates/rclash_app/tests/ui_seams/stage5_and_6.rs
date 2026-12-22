@@ -1610,7 +1610,7 @@ fn single_node_test_supports_nested_group_fallback_and_skips_non_testable(cx: &m
 }
 
 #[gpui::test]
-fn startup_restores_remembered_routing_mode_and_selections(cx: &mut TestAppContext) {
+async fn startup_restores_remembered_routing_mode_and_selections(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths {
@@ -1632,6 +1632,10 @@ fn startup_restores_remembered_routing_mode_and_selections(cx: &mut TestAppConte
         });
     });
 
+    cx.condition(&store_entity, |s, _| {
+        s.selections.pending("Sanmao").is_none()
+    })
+    .await;
     let reloaded = Preferences::load_or_default(&paths.preferences_file());
     assert_eq!(reloaded.routing_mode, RoutingMode::Global);
     assert_eq!(reloaded.selected_proxy_group.as_deref(), Some("Sanmao"));

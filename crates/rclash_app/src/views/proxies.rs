@@ -534,7 +534,8 @@ pub fn render_proxies(
                             let value = render_delay_value(
                                 format!("proxy-delay-{key}"),
                                 delay,
-                                store.is_node_testing(&group_name, name),
+                                store.is_node_testing(&group_name, name)
+                                    || store.selections.pending(&group_name) == Some(name.as_str()),
                                 store.node_delay_gen.get(name).copied().unwrap_or(0),
                                 reduce_motion,
                                 theme,

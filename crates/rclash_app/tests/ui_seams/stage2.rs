@@ -467,10 +467,15 @@ fn shell_store_navigation_and_window_close_stream_suspension(cx: &mut TestAppCon
             store.set_command_palette_open(true, cx);
         });
         assert!(store_entity.read(cx).command_palette_open);
-        assert_eq!(store_entity.read(cx).proxies.groups[0].now, "US-West-01");
+        assert_eq!(store_entity.read(cx).proxies.groups[0].now, "Tokyo-01");
+        assert_eq!(
+            store_entity.read(cx).selections.pending("Proxy"),
+            Some("US-West-01")
+        );
     });
 
     cx.run_until_parked();
+    cx.update(|cx| assert_eq!(store_entity.read(cx).proxies.groups[0].now, "US-West-01"));
     assert_eq!(
         *backend.selected.lock().unwrap(),
         vec![("Proxy".to_string(), "US-West-01".to_string())]
