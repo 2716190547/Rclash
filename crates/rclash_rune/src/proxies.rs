@@ -8,7 +8,20 @@ use rclash_core::{
     models::{ProxyGroup, RoutingMode},
 };
 use rclash_state::proxies as shared;
-use rune::{col, el, row, text, El, ScrollSpec, TextStyle};
+use rune::{col, el, row, text, El, GrowthSpec, ScrollSpec, TextStyle};
+use std::sync::Arc;
+
+// Only the filtered indices and the first row of each section are retained.
+// Group headers and cards share one scrolling viewport.
+struct Section {
+    first_row: usize,
+    name: String,
+    indices: Vec<usize>,
+}
+
+fn section_at(sections: &[Section], row: usize) -> &Section {
+    &sections[sections.partition_point(|s| s.first_row <= row) - 1]
+}
 
 impl Page<'_> {
     pub(super) fn modes(&self) -> El {
@@ -243,10 +256,7 @@ impl Page<'_> {
             .w_full()
             .grow(1.)
             .shrink()
-            .gap(tk::SECTION_GAP)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            });
+            .gap(tk::GAP_COMPACT);
         let Some(snapshot) = &self.client.snapshot else {
             return list.center().child(
                 text(if self.client.session.backend.is_none() {
@@ -283,7 +293,8 @@ impl Page<'_> {
                 .position(|name| name == &g.name)
                 .unwrap_or(usize::MAX)
         });
-        let mut shown = 0;
+        let mut sections = Vec::new();
+        let mut count = 0;
         for group in groups {
             let indices = shared::indices(
                 snapshot,
@@ -295,73 +306,127 @@ impl Page<'_> {
             if indices.is_empty() {
                 continue;
             }
-            shown += indices.len();
-            let pinned = prefs.pinned_proxy_groups.contains(&group.name);
-            let pin_target = group.name.clone();
-            let test_target = group.name.clone();
-            let heading = row()
-                .center_y()
-                .gap(tk::GAP_COMPACT)
-                .child(
-                    text(group.name.clone())
-                        .font(TextStyle::new(tk::TEXT_SECTION, 600.))
-                        .color(color(p.text_primary)),
-                )
-                .child(
-                    text(indices.len().to_string())
-                        .font(TextStyle::new(tk::TEXT_BODY, 500.).mono())
-                        .color(color(p.text_muted)),
-                );
-            let heading =
-                heading
-                    .w_full()
-                    .child(el().grow(1.))
-                    .child(self.action(
-                        format!("pin-{}", group.name),
-                        if pinned {
-                            self.strings.proxies_unpin
-                        } else {
-                            self.strings.proxies_pin
-                        },
-                        pinned,
-                        move |s| {
-                            shared::toggle_pin(&mut s.preferences, pin_target.clone());
-                            s.save_preferences();
-                        },
-                    ))
-                    .child(self.action(
-                        format!("measure-{}", group.name),
-                        self.strings.proxies_test_delay,
-                        false,
-                        move |s| {
-                            let Some(group) = s.snapshot.as_ref().and_then(|snap| {
-                                snap.groups.iter().find(|g| g.name == test_target)
-                            }) else {
-                                return;
-                            };
-                            let names = group.all.clone();
-                            s.measure(&names);
-                        },
-                    ));
-            let mut section = col()
-                .key(format!("group-{}", group.name))
+            let rows = indices.len().div_ceil(columns);
+            sections.push(Section {
+                first_row: count,
+                name: group.name.clone(),
+                indices,
+            });
+            count += 1 + rows;
+        }
+        if sections.is_empty() {
+            return list.child(text(self.strings.proxies_empty).color(color(p.text_muted)));
+        }
+
+        let sections = Arc::new(sections);
+        let keys = sections.clone();
+        let strings = self.strings;
+        let colors = self.colors;
+        let height = tk::PROXY_CARD_H + tk::GAP_COMPACT;
+        let rows = col()
+            .key("proxy-rows")
+            .w_full()
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                count,
+                height,
+                move |_: &Client, i| {
+                    let section = section_at(&keys, i);
+                    format!("{}-{}", section.name, i - section.first_row).into()
+                },
+                move |client: &Client, i| {
+                    let section = section_at(&sections, i);
+                    let Some(snapshot) = &client.snapshot else {
+                        return el();
+                    };
+                    let Some(group) = snapshot.groups.iter().find(|g| g.name == section.name)
+                    else {
+                        return el();
+                    };
+                    let page = Page {
+                        client,
+                        strings,
+                        palette: p,
+                        colors,
+                    };
+                    let mut line = row().w_full().h(height).center_y().gap(tk::GAP_COMPACT);
+                    if i == section.first_row {
+                        return line.child(page.group_heading(group, section.indices.len()));
+                    }
+                    let start = (i - section.first_row - 1) * columns;
+                    for &index in section.indices[start..].iter().take(columns) {
+                        if let Some(name) = group.all.get(index) {
+                            line = line.child(page.node(snapshot, group, name, tile_width));
+                        }
+                    }
+                    line
+                },
+            );
+        list.child(
+            col()
+                .key("proxy-scroll")
                 .w_full()
-                .gap(tk::GAP_COMPACT)
-                .child(heading);
-            for (i, chunk) in indices.chunks(columns).enumerate() {
-                let mut line = row()
-                    .key(format!("row-{}-{i}", group.name))
-                    .gap(tk::GAP_COMPACT);
-                for &index in chunk {
-                    line = line.child(self.node(snapshot, group, &group.all[index], tile_width));
-                }
-                section = section.child(line);
-            }
-            list = list.child(section);
-        }
-        if shown == 0 {
-            list = list.child(text(self.strings.proxies_empty).color(color(p.text_muted)));
-        }
-        list
+                .grow(1.)
+                .shrink()
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(rows),
+        )
+    }
+
+    fn group_heading(&self, group: &ProxyGroup, count: usize) -> El {
+        let p = self.palette;
+        let prefs = &self.client.preferences;
+        let pinned = prefs.pinned_proxy_groups.contains(&group.name);
+        let pin_target = group.name.clone();
+        let test_target = group.name.clone();
+        let heading = row()
+            .center_y()
+            .gap(tk::GAP_COMPACT)
+            .child(
+                text(group.name.clone())
+                    .shrink()
+                    .truncate_fade()
+                    .font(TextStyle::new(tk::TEXT_SECTION, 600.))
+                    .color(color(p.text_primary)),
+            )
+            .child(
+                text(count.to_string())
+                    .font(TextStyle::new(tk::TEXT_BODY, 500.).mono())
+                    .color(color(p.text_muted)),
+            );
+        heading
+            .w_full()
+            .child(el().grow(1.))
+            .child(self.action(
+                format!("pin-{}", group.name),
+                if pinned {
+                    self.strings.proxies_unpin
+                } else {
+                    self.strings.proxies_pin
+                },
+                pinned,
+                move |s| {
+                    shared::toggle_pin(&mut s.preferences, pin_target.clone());
+                    s.save_preferences();
+                },
+            ))
+            .child(self.action(
+                format!("measure-{}", group.name),
+                self.strings.proxies_test_delay,
+                false,
+                move |s| {
+                    let Some(group) = s
+                        .snapshot
+                        .as_ref()
+                        .and_then(|snap| snap.groups.iter().find(|g| g.name == test_target))
+                    else {
+                        return;
+                    };
+                    let names = group.all.clone();
+                    s.measure(&names);
+                },
+            ))
     }
 }

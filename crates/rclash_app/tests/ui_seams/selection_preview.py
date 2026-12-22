@@ -33,6 +33,11 @@ def snapshot(index):
     for group, ids in GROUPS.items():
         nodes = [NODES[i][0] for i in ids]
         proxies[group] = {"type": "Selector", "all": nodes, "now": nodes[index]}
+    if "--large-grid" in sys.argv[2:]:
+        names = [f"Sample {i:05}" for i in range(10000)]
+        for i, name in enumerate(names):
+            proxies[name] = {"type": "VLESS", "alive": True, "history": [{"delay": 10 + i % 500}]}
+        proxies["大分组"] = {"type": "Selector", "all": names, "now": names[index]}
     return proxies
 
 
