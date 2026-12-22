@@ -415,7 +415,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_service_install_tip: "Установите привилегированную вспомогательную службу для TUN без пароля.",
     settings_service_uninstall_tip: "Удалить привилегированную вспомогательную службу",
     settings_copy_shell_tip: "Скопируйте фрагмент экспорта оболочки HTTP_PROXY/ALL_PROXY",
-    profiles_run_pipeline_tip: "Выполнение переопределений YAML/JS, проверка и перезагрузка ядра.",
+    profiles_run_pipeline_tip: "Предпросмотр и проверка конфигурации с изменениями YAML/JS",
     profiles_preview_diff_tip: "Показать унифицированную разницу между базовым профилем и конфигурацией среды выполнения.",
     profiles_open_external_tip: "Открыть в системном редакторе по умолчанию",
     profiles_sub_refresh_tip: "Получить последние узлы по URL-адресу подписки.",

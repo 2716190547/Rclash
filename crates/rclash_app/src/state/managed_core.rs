@@ -244,6 +244,14 @@ impl AppStore {
     }
 
     pub fn reload_managed_core_config(&mut self, cx: &mut Context<Self>) {
+        self.reload_profile(None, cx);
+    }
+
+    pub(super) fn reload_profile(
+        &mut self,
+        selection: Option<ProfileIndex>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.session.capabilities.can_manage_profiles {
             return;
         }
@@ -258,7 +266,9 @@ impl AppStore {
         };
         let paths = self.paths.clone();
         let store = ProfileStore::new(paths.clone());
-        let index = self.profile_index.clone();
+        let index = selection
+            .clone()
+            .unwrap_or_else(|| self.profile_index.clone());
         let active_prof = index.active_profile_or_first().cloned();
         let Some(profile) = active_prof else {
             return;
@@ -287,52 +297,64 @@ impl AppStore {
             return;
         }
         self.reload_running = true;
+        self.activating_profile = selection.is_some();
+        cx.notify();
         let epoch = self.session.epoch;
         let window_epoch = self.window_epoch;
-        let (tx, rx) = async_channel::bounded::<Result<PipelineOutcome, CoreError>>(1);
         let config_lock = self.config_lock.clone();
-        bridge.spawn(async move {
+        let switching = selection.is_some();
+        let task = bridge.spawn(async move {
             let _guard = config_lock.lock().await;
             let geodb = GeoDbManager::new(paths.clone());
             let _ = geodb.initialize_from_bundled(None);
-            let outcome = run_pipeline_with_best_validator(
-                store,
+            let pipeline = OverridePipeline::new(store);
+            let mut outcome = prepare_runtime(
+                &pipeline,
                 &index,
                 &profile,
                 &injection,
                 resolved_bin.as_deref(),
             )
             .await;
-            if !outcome.success {
-                let _ = tx.send(Ok(outcome)).await;
-                return;
+            if outcome.success {
+                let path = paths.runtime_config_file();
+                let result = pipeline
+                    .reload(
+                        &mut outcome,
+                        || managed.reload_runtime_config(&path),
+                        switching.then_some(&index),
+                    )
+                    .await;
+                restore_selector_selections(managed.as_ref(), &saved_selections, None).await;
+                result?;
             }
-            if let Err(err) = managed
-                .reload_runtime_config(&paths.runtime_config_file())
-                .await
-            {
-                let _ = tx.send(Err(err)).await;
-                return;
-            }
-            restore_selector_selections(managed.as_ref(), &saved_selections, None).await;
-            let _ = tx.send(Ok(outcome)).await;
+            Ok::<_, CoreError>(outcome)
         });
 
         cx.spawn(async move |this, cx| {
-            let res = rx.recv().await;
+            let res = task.await;
             let _ = this.update(cx, |store, cx| {
+                if let Some(index) = selection {
+                    store.activating_profile = false;
+                    // The local index is independent of the currently viewed endpoint.
+                    if matches!(&res, Ok(Ok(outcome)) if outcome.success) {
+                        store.profile_index = index;
+                    }
+                    cx.notify();
+                }
                 if store.session.epoch != epoch {
                     return;
                 }
                 store.reload_running = false;
-                if std::mem::take(&mut store.reload_pending) {
-                    store.reload_managed_core_config(cx);
-                    return;
-                }
                 match res {
                     Ok(Ok(mut outcome)) => {
                         if outcome.success {
                             store.last_error = None;
+                            if switching {
+                                if let Some(id) = store.profile_index.active_profile_id.clone() {
+                                    store.select_profile(id, cx);
+                                }
+                            }
                             store.refresh_all_snapshot(cx);
                         } else {
                             store.last_error = outcome.error.clone();
@@ -345,6 +367,9 @@ impl AppStore {
                     }
                     Ok(Err(err)) => store.last_error = Some(err.to_string()),
                     Err(err) => store.last_error = Some(err.to_string()),
+                }
+                if std::mem::take(&mut store.reload_pending) {
+                    store.reload_managed_core_config(cx);
                 }
                 cx.notify();
             });
@@ -478,6 +503,7 @@ impl AppStore {
         cx: &mut Context<Self>,
     ) {
         if self.tun_busy
+            || self.activating_profile
             || self.sysproxy_busy
             || self.managed_stopping
             || self.managed_core_status.as_deref() == Some("Starting...")
@@ -559,7 +585,7 @@ impl AppStore {
         let log_level = self.preferences.managed_log_level;
         let routing_mode = self.preferences.routing_mode;
         let saved_selections = self.preferences.selected_proxies.clone();
-        let prev_managed = self.managed_backend.clone();
+        let mut prev_managed = self.managed_backend.clone();
         let switching_engine = engine != self.preferences.core_engine;
         let previous_engine = self.preferences.core_engine;
         let previous_port = self.preferences.managed_mixed_port;
@@ -576,37 +602,8 @@ impl AppStore {
         let task = bridge.spawn(async move {
             let _guard = config_lock.lock().await;
             let runtime_path = paths.runtime_config_file();
-            let previous_config = if let Some(managed) = &prev_managed {
-                managed
-                    .running_binary_path()
-                    .await
-                    .zip(managed.endpoint())
-                    .map(|(binary_path, endpoint)| ManagedCoreConfig {
-                        engine: previous_engine,
-                        paths: paths.clone(),
-                        binary_path,
-                        runtime_config_path: runtime_path.clone(),
-                        controller_endpoint: endpoint.clone(),
-                    })
-            } else {
-                None
-            };
-            let previous_yaml = prev_managed
-                .as_ref()
-                .and_then(|_| std::fs::read(&runtime_path).ok());
-            let mut stopped = false;
             let mut tun_guidance = None;
             let result = async {
-                if prev_managed.is_some()
-                    && (previous_yaml.is_none()
-                        || !previous_config
-                            .as_ref()
-                            .is_some_and(|config| config.binary_path.is_file()))
-                {
-                    return Err(CoreError::Validation(
-                        "Cannot prepare managed core rollback".into(),
-                    ));
-                }
                 GeoDbManager::new(paths.clone()).initialize_from_bundled(None)?;
                 let use_elevated = if want_tun {
                     let mgr = match tun_sock_override.as_ref() {
@@ -631,10 +628,12 @@ impl AppStore {
                     false
                 };
                 let launch_path = if use_elevated && tun_sock_override.is_none() {
-                    let running = previous_config
-                        .as_ref()
-                        .map(|config| config.binary_path.as_path());
-                    resolve_trusted_core(engine, &binary_path, running, allow_prompt).await?
+                    let running = match &prev_managed {
+                        Some(prev) => prev.running_binary_path().await,
+                        None => None,
+                    };
+                    resolve_trusted_core(engine, &binary_path, running.as_deref(), allow_prompt)
+                        .await?
                 } else {
                     binary_path.clone()
                 };
@@ -649,25 +648,10 @@ impl AppStore {
                     ..Default::default()
                 }
                 .with_controller((!use_elevated).then_some(&ctrl_ep));
-                let outcome = run_pipeline_with_best_validator(
-                    store,
-                    &index,
-                    &profile,
-                    &injection,
-                    Some(&binary_path),
-                )
-                .await;
-                let runtime_yaml = outcome
-                    .runtime_yaml
-                    .filter(|_| outcome.success)
-                    .ok_or_else(|| {
-                        CoreError::Validation(
-                            outcome
-                                .error
-                                .unwrap_or_else(|| "override pipeline failed".into()),
-                        )
-                    })?;
-
+                let pipeline = OverridePipeline::new(store);
+                let outcome =
+                    prepare_runtime(&pipeline, &index, &profile, &injection, Some(&binary_path))
+                        .await;
                 let previous_proxies =
                     if let Some(prev) = prev_managed.as_ref().filter(|_| switching_engine) {
                         tokio::time::timeout(Duration::from_secs(1), prev.get_proxies())
@@ -677,58 +661,34 @@ impl AppStore {
                     } else {
                         None
                     };
-                if let Some(prev) = &prev_managed {
-                    stopped = true;
-                    prev.stop_managed().await?;
-                }
-                let managed = launch_managed_backend(
-                    ManagedCoreConfig {
+                let launch = ManagedLaunch {
+                    config: ManagedCoreConfig {
                         engine,
-                        paths: paths.clone(),
+                        paths,
                         binary_path: launch_path,
-                        runtime_config_path: runtime_path.clone(),
+                        runtime_config_path: runtime_path,
                         controller_endpoint: ctrl_ep,
                     },
                     mixed_port,
-                    use_elevated,
-                    tun_sock_override.as_deref(),
-                    &runtime_yaml,
-                    sysproxy_backup_json.clone(),
-                )
-                .await?;
+                    elevated: use_elevated,
+                    socket: tun_sock_override.as_deref(),
+                    proxy_backup: sysproxy_backup_json,
+                };
+                let managed = launch
+                    .replace(
+                        &pipeline,
+                        &outcome,
+                        &mut prev_managed,
+                        previous_engine,
+                        previous_port,
+                    )
+                    .await?;
                 restore_selector_selections(managed.as_ref(), &saved_selections, previous_proxies)
                     .await;
                 Ok::<_, CoreError>(managed)
             }
             .await;
-            let fallback = if result.is_ok() {
-                None
-            } else if !stopped {
-                prev_managed
-            } else if let (Some(prev), Some(config), Some(yaml)) =
-                (prev_managed, previous_config, previous_yaml)
-            {
-                let restore = async {
-                    write_atomic_secure(&runtime_path, &yaml)?;
-                    write_atomic_secure(&paths.last_good_config_file(), &yaml)?;
-                    launch_managed_backend(
-                        config,
-                        previous_port,
-                        prev.is_service_elevated(),
-                        tun_sock_override.as_deref(),
-                        &String::from_utf8_lossy(&yaml),
-                        sysproxy_backup_json,
-                    )
-                    .await
-                }
-                .await;
-                if let Err(err) = &restore {
-                    eprintln!("[rclash] previous managed core could not be restored: {err}");
-                }
-                restore.ok()
-            } else {
-                None
-            };
+            let fallback = prev_managed;
             (result, fallback, tun_guidance)
         });
 

@@ -190,7 +190,7 @@ fn entry_matches_delete(entry: &Value, del: &Value) -> bool {
     false
 }
 
-/// 6-stage deterministic OverridePipeline with validation & automatic `last_good` rollback.
+/// Prepare a private candidate before asking a host to apply it.
 pub struct OverridePipeline {
     store: ProfileStore,
 }
@@ -200,6 +200,8 @@ impl OverridePipeline {
         Self { store }
     }
 
+    /// File-only entry point for callers without a running core. Live hosts must
+    /// use prepare and wait for the core to accept the staged file.
     pub async fn apply_and_commit<V: ConfigValidator + ?Sized>(
         &self,
         index: &ProfileIndex,
@@ -209,21 +211,89 @@ impl OverridePipeline {
         script_engine: &SubprocessScriptEngine,
         validator: &V,
     ) -> PipelineOutcome {
-        if let Err(e) = self.store.ensure_layout() {
-            return PipelineOutcome {
-                success: false,
-                rolled_back_to_last_good: false,
-                error: Some(e.to_string()),
-                console_logs: Vec::new(),
-                base_yaml: String::new(),
-                runtime_yaml: self.store.read_last_good_config(),
-            };
+        let mut outcome = self
+            .prepare(
+                index,
+                profile,
+                injection,
+                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+                script_engine,
+                validator,
+            )
+            .await;
+        let result = self.stage(&outcome).map(RuntimeUpdate::confirm);
+        match result {
+            Ok(Ok(())) => (),
+            Ok(Err(err)) => outcome
+                .console_logs
+                .push(format!("Could not save rollback config: {err}")),
+            Err(err) => {
+                let reason = outcome.error.take().unwrap_or_else(|| err.to_string());
+                return self.rollback_outcome(reason, outcome.console_logs, outcome.base_yaml);
+            }
         }
+        outcome
+    }
 
+    /// Reload a running host, then publish the selection. If either step fails,
+    /// put the old bytes back and ask the host to load them again, including
+    /// when the first acknowledgement was lost.
+    pub async fn reload<F, Fut>(
+        &self,
+        outcome: &mut PipelineOutcome,
+        apply: F,
+        selection: Option<&ProfileIndex>,
+    ) -> Result<(), CoreError>
+    where
+        F: Fn() -> Fut,
+        Fut: std::future::Future<Output = Result<(), CoreError>>,
+    {
+        let update = self.stage(outcome)?;
+        if update.previous().is_none() {
+            return Err(CoreError::Validation(
+                "Missing running configuration".into(),
+            ));
+        }
+        let result = apply().await.and_then(|_| match selection {
+            Some(index) => self.store.save_index(index),
+            None => Ok(()),
+        });
+        if let Err(err) = result {
+            update.rollback().map_err(|restore| {
+                CoreError::Transport(format!("{err}. Runtime restore failed: {restore}"))
+            })?;
+            apply().await.map_err(|restore| {
+                CoreError::Transport(format!(
+                    "{err}. Previous configuration reload failed: {restore}"
+                ))
+            })?;
+            return Err(err);
+        }
+        if let Err(err) = update.confirm() {
+            outcome
+                .console_logs
+                .push(format!("Could not save rollback config: {err}"));
+        }
+        Ok(())
+    }
+
+    /// Neither success nor failure changes the runtime files. Safe for diff previews.
+    pub async fn prepare<V: ConfigValidator + ?Sized>(
+        &self,
+        index: &ProfileIndex,
+        profile: &Profile,
+        injection: &RuntimeInjection,
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        script_engine: &SubprocessScriptEngine,
+        validator: &V,
+    ) -> PipelineOutcome {
+        if let Err(e) = self.store.ensure_layout() {
+            return rejected(e.to_string(), Vec::new(), String::new());
+        }
         let base_yaml = match self.store.read_profile_yaml(profile) {
             Ok(raw) => raw,
             Err(e) => {
-                return self.rollback_outcome(e.to_string(), Vec::new(), String::new());
+                return rejected(e.to_string(), Vec::new(), String::new());
             }
         };
 
@@ -231,7 +301,7 @@ impl OverridePipeline {
         let mut doc: Value = match serde_yaml_ng::from_str(&base_yaml) {
             Ok(v) => v,
             Err(e) => {
-                return self.rollback_outcome(
+                return rejected(
                     format!("failed to parse base profile YAML: {e}"),
                     Vec::new(),
                     base_yaml,
@@ -239,7 +309,7 @@ impl OverridePipeline {
             }
         };
         if let Err(e) = doc.apply_merge() {
-            return self.rollback_outcome(
+            return rejected(
                 format!("failed to expand YAML merge anchors: {e}"),
                 Vec::new(),
                 base_yaml,
@@ -248,12 +318,12 @@ impl OverridePipeline {
 
         // Stage 2: Apply enabled Global YAML Merge overrides
         if let Err(e) = self.apply_yaml_overrides(&mut doc, &index.global_overrides) {
-            return self.rollback_outcome(e.to_string(), Vec::new(), base_yaml);
+            return rejected(e.to_string(), Vec::new(), base_yaml);
         }
 
         // Stage 3: Apply enabled Profile YAML Merge overrides
         if let Err(e) = self.apply_yaml_overrides(&mut doc, &profile.overrides) {
-            return self.rollback_outcome(e.to_string(), Vec::new(), base_yaml);
+            return rejected(e.to_string(), Vec::new(), base_yaml);
         }
 
         // Stage 4 & 5: Execute Global then Profile JS Script overrides in sandbox
@@ -265,7 +335,7 @@ impl OverridePipeline {
             .filter(|o| o.enabled && o.kind == OverrideKind::JsScript);
         #[cfg(any(target_os = "android", target_os = "ios"))]
         if let Some(ov) = scripts.into_iter().next() {
-            return self.rollback_outcome(
+            return rejected(
                 format!("Unsupported JavaScript override '{}'. Disable it before activating this profile.", ov.name),
                 console_logs,
                 base_yaml,
@@ -276,7 +346,7 @@ impl OverridePipeline {
             let script = match self.store.read_override_source(ov) {
                 Ok(s) => s,
                 Err(e) => {
-                    return self.rollback_outcome(
+                    return rejected(
                         format!("failed to read script {}: {e}", ov.name),
                         console_logs,
                         base_yaml,
@@ -286,7 +356,7 @@ impl OverridePipeline {
             let config_json = match serde_json::to_string(&doc) {
                 Ok(j) => j,
                 Err(e) => {
-                    return self.rollback_outcome(e.to_string(), console_logs, base_yaml);
+                    return rejected(e.to_string(), console_logs, base_yaml);
                 }
             };
             match script_engine
@@ -298,7 +368,7 @@ impl OverridePipeline {
                     match serde_json::from_str::<Value>(&out.config_json) {
                         Ok(next_doc) => doc = next_doc,
                         Err(e) => {
-                            return self.rollback_outcome(
+                            return rejected(
                                 format!("invalid JSON returned by {}: {e}", ov.name),
                                 console_logs,
                                 base_yaml,
@@ -308,7 +378,7 @@ impl OverridePipeline {
                 }
                 Err((err, logs)) => {
                     console_logs.extend(logs);
-                    return self.rollback_outcome(
+                    return rejected(
                         format!("script '{}' failed: {err}", ov.name),
                         console_logs,
                         base_yaml,
@@ -323,7 +393,7 @@ impl OverridePipeline {
         let candidate_yaml = match serde_yaml_ng::to_string(&doc) {
             Ok(s) => s,
             Err(e) => {
-                return self.rollback_outcome(e.to_string(), console_logs, base_yaml);
+                return rejected(e.to_string(), console_logs, base_yaml);
             }
         };
 
@@ -334,28 +404,15 @@ impl OverridePipeline {
             .tempfile_in(&runtime_dir)
         {
             Ok(file) => file.into_temp_path(),
-            Err(e) => return self.rollback_outcome(e.to_string(), console_logs, base_yaml),
+            Err(e) => return rejected(e.to_string(), console_logs, base_yaml),
         };
         if let Err(e) = fs::write(&candidate, candidate_yaml.as_bytes()) {
-            return self.rollback_outcome(e.to_string(), console_logs, base_yaml);
+            return rejected(e.to_string(), console_logs, base_yaml);
         }
 
-        // Stage 7: Validate candidate and atomically commit or roll back to last_good
+        // Stage 7: Validate the exact candidate
         if let Err(err) = validator.validate(&runtime_dir, &candidate).await {
-            return self.rollback_outcome(err.to_string(), console_logs, base_yaml);
-        }
-
-        if let Err(e) = write_atomic_secure(
-            &self.store.paths().runtime_config_file(),
-            candidate_yaml.as_bytes(),
-        ) {
-            return self.rollback_outcome(e.to_string(), console_logs, base_yaml);
-        }
-        if let Err(e) = write_atomic_secure(
-            &self.store.paths().last_good_config_file(),
-            candidate_yaml.as_bytes(),
-        ) {
-            console_logs.push(format!("Could not save rollback config: {e}"));
+            return rejected(err.to_string(), console_logs, base_yaml);
         }
 
         PipelineOutcome {
@@ -366,6 +423,36 @@ impl OverridePipeline {
             base_yaml,
             runtime_yaml: Some(candidate_yaml),
         }
+    }
+
+    /// Caller serializes staging through confirmation/rollback for a runtime directory.
+    pub fn stage<'a>(&self, outcome: &'a PipelineOutcome) -> Result<RuntimeUpdate<'a>, CoreError> {
+        let yaml = outcome
+            .runtime_yaml
+            .as_deref()
+            .filter(|_| outcome.success)
+            .ok_or_else(|| {
+                CoreError::Validation(
+                    outcome
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "No validated configuration".into()),
+                )
+            })?;
+        let paths = self.store.paths().clone();
+        let path = paths.runtime_config_file();
+        let previous = match fs::read(&path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        write_atomic_secure(&path, yaml.as_bytes())?;
+        Ok(RuntimeUpdate {
+            paths,
+            previous,
+            yaml,
+            pending: true,
+        })
     }
 
     fn apply_yaml_overrides(
@@ -413,6 +500,71 @@ impl OverridePipeline {
             console_logs,
             base_yaml,
             runtime_yaml: last_good.filter(|_| rolled_back),
+        }
+    }
+}
+
+fn rejected(error: String, console_logs: Vec<String>, base_yaml: String) -> PipelineOutcome {
+    PipelineOutcome {
+        success: false,
+        rolled_back_to_last_good: false,
+        error: Some(error),
+        console_logs,
+        base_yaml,
+        runtime_yaml: None,
+    }
+}
+
+/// Holds the previous bytes across an asynchronous launch or reload. Dropping
+/// the future before acknowledgement must not promote the unconfirmed file.
+#[must_use]
+pub struct RuntimeUpdate<'a> {
+    paths: rclash_core::config::AppPaths,
+    previous: Option<Vec<u8>>,
+    yaml: &'a str,
+    pending: bool,
+}
+
+impl RuntimeUpdate<'_> {
+    pub fn yaml(&self) -> &str {
+        self.yaml
+    }
+
+    pub fn previous(&self) -> Option<&[u8]> {
+        self.previous.as_deref()
+    }
+
+    /// The host has accepted the file. A backup error must not roll back a live core.
+    pub fn confirm(mut self) -> Result<(), CoreError> {
+        self.pending = false;
+        write_atomic_secure(&self.paths.last_good_config_file(), self.yaml.as_bytes())
+    }
+
+    pub fn rollback(mut self) -> Result<(), CoreError> {
+        self.restore()
+    }
+
+    fn restore(&mut self) -> Result<(), CoreError> {
+        let path = self.paths.runtime_config_file();
+        match &self.previous {
+            Some(bytes) => write_atomic_secure(&path, bytes)?,
+            None => match fs::remove_file(path) {
+                Ok(()) => (),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e.into()),
+            },
+        }
+        self.pending = false;
+        Ok(())
+    }
+}
+
+impl Drop for RuntimeUpdate<'_> {
+    fn drop(&mut self) {
+        if self.pending {
+            if let Err(err) = self.restore() {
+                eprintln!("[rclash] could not restore runtime configuration: {err}");
+            }
         }
     }
 }

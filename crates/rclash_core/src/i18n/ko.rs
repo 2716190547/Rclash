@@ -415,7 +415,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_service_install_tip: "암호 없이 TUN을 사용하기 위한 권한 서비스 설치",
     settings_service_uninstall_tip: "권한 서비스 제거",
     settings_copy_shell_tip: "HTTP_PROXY / ALL_PROXY 셸 설정 복사",
-    profiles_run_pipeline_tip: "YAML/JS 재정의 실행 및 검증 후 코어 다시 불러오기",
+    profiles_run_pipeline_tip: "YAML/JS 재정의 결과 미리 보기 및 검증",
     profiles_preview_diff_tip: "기본 프로필과 런타임 설정의 차이 표시",
     profiles_open_external_tip: "시스템 기본 편집기에서 열기",
     profiles_sub_refresh_tip: "구독 URL에서 최신 노드 가져오기",

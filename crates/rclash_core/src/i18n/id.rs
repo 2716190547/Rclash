@@ -415,7 +415,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_service_install_tip: "Instal layanan pembantu istimewa untuk TUN tanpa kata sandi",
     settings_service_uninstall_tip: "Hapus layanan pembantu yang memiliki hak istimewa",
     settings_copy_shell_tip: "Salin cuplikan ekspor shell HTTP_PROXY / ALL_PROXY",
-    profiles_run_pipeline_tip: "Jalankan penggantian YAML/JS, validasi, dan muat ulang inti",
+    profiles_run_pipeline_tip: "Pratinjau dan validasi konfigurasi dengan penggantian YAML/JS",
     profiles_preview_diff_tip: "Tampilkan perbedaan terpadu antara profil dasar dan konfigurasi waktu proses",
     profiles_open_external_tip: "Buka di editor sistem default",
     profiles_sub_refresh_tip: "Ambil node terbaru dari URL langganan",

@@ -29,8 +29,8 @@ use rclash_backend::{
 };
 use rclash_core::buffers::{redact_secrets, LogBuffer, TrafficHistory};
 use rclash_core::config::{
-    default_sysproxy_bypass, normalize_hex_rgb, write_atomic_secure, AppPaths, CoreChannel,
-    CoreEngine, CustomThemePalette, Preferences, ProfileIndex, ProxySortMode, ProxyViewMode,
+    default_sysproxy_bypass, normalize_hex_rgb, AppPaths, CoreChannel, CoreEngine,
+    CustomThemePalette, Preferences, ProfileIndex, ProxySortMode, ProxyViewMode,
     SubscriptionProxyMode, SupportedLocale, ThemeMode, TunPrivilegeTrack, CUSTOM_PALETTE_ID,
 };
 use rclash_core::formatting::format_speed_fixed;
@@ -314,6 +314,7 @@ pub struct AppStore {
     pub service_probes: Vec<ServiceProbeEntry>,
     window_epoch: u64,
     config_lock: Arc<tokio::sync::Mutex<()>>,
+    activating_profile: bool,
     reload_running: bool,
     reload_pending: bool,
     pending_core_settings: Option<(CoreChannel, Option<std::path::PathBuf>)>,
@@ -455,6 +456,7 @@ impl AppStore {
             service_probes: ServiceProbeEntry::default_probes(),
             window_epoch: 0,
             config_lock: Arc::default(),
+            activating_profile: false,
             reload_running: false,
             reload_pending: false,
             pending_core_settings: None,
@@ -1560,6 +1562,8 @@ impl AppStore {
             return;
         }
         if !self.session.capabilities.can_control_tun
+            || self.reload_running
+            || self.activating_profile
             || self.tun_busy
             || self.sysproxy_busy
             || self.service_busy
@@ -1584,7 +1588,7 @@ impl AppStore {
         let channel = self.preferences.core_channel;
         let custom_path = self.preferences.custom_core_path.clone();
         let sock_override = self.tun_service_socket_override.clone();
-        let current_managed = self.managed_backend.clone();
+        let mut current_managed = self.managed_backend.clone();
         let engine = self.preferences.core_engine;
         let update_guidance =
             I18nStrings::for_locale(self.preferences.effective_locale()).home_tun_update_guidance;
@@ -1633,12 +1637,8 @@ impl AppStore {
             .ok_or_else(|| format!("No {} binary found for TUN mode.", engine.display_name()))?;
             let endpoint =
                 managed_controller_endpoint(&prep_paths, engine).map_err(|err| err.to_string())?;
-            let backup = if next {
-                CrashSafeSystemProxy::new(prep_paths, Arc::new(OsSystemProxyDriver))
-                    .current_backup_json()
-            } else {
-                None
-            };
+            let backup = CrashSafeSystemProxy::new(prep_paths, Arc::new(OsSystemProxyDriver))
+                .current_backup_json();
             Ok::<_, String>((bin.path, endpoint, backup))
         });
         let config_lock = self.config_lock.clone();
@@ -1699,7 +1699,8 @@ impl AppStore {
                     }
                 }
 
-                let service_bin = if sock_override.is_some() {
+            }
+            let launch_path = if !next || sock_override.is_some() {
                     unpriv_bin.clone()
                 } else {
                     match sync_trusted_core(engine, &unpriv_bin, None).await {
@@ -1711,176 +1712,45 @@ impl AppStore {
                     }
                 };
 
-                let geodb = GeoDbManager::new(paths.clone());
-                let _ = geodb.initialize_from_bundled(None);
-                let inj_tun = RuntimeInjection {
-                    engine,
-                    mixed_port,
-                    allow_lan,
-                    ipv6,
-                    log_level,
-                    routing_mode: Some(routing_mode),
-                    tun_enable: Some(true),
-                    external_controller: None,
-                    external_controller_unix: None,
-                    external_controller_pipe: None,
-                    secret: None,
-                };
-                let outcome = run_pipeline_with_best_validator(
-                    store_fs.clone(),
-                    &index,
-                    &profile,
-                    &inj_tun,
-                    Some(&unpriv_bin),
-                )
-                .await;
-                if !outcome.success {
-                    let _ = tx
-                        .send(TunTransitionOutcome::RolledBack {
-                            managed: current_managed,
-                            error: outcome
-                                .error
-                                .unwrap_or_else(|| "TUN override pipeline failed".into()),
-                        })
-                        .await;
-                    return;
-                }
-                let runtime_yaml = outcome.runtime_yaml.unwrap_or_default();
-
-                if let Some(prev) = current_managed.as_ref() {
-                    let _ = prev.stop_managed().await;
-                }
-
-                match start_elevated_backend(
-                    &paths,
-                    engine,
-                    sock_override.as_deref(),
-                    &service_bin,
-                    &runtime_yaml,
-                    sysproxy_backup_json,
-                )
-                .await
-                {
-                    Ok(elevated) => {
-                        restore_selector_selections(elevated.as_ref(), &saved_selections, None)
-                            .await;
-                        let _ = tx
-                            .send(TunTransitionOutcome::Switched {
-                                managed: elevated,
-                                tun_enabled: true,
-                                track: TunPrivilegeTrack::Service,
-                                service_reachable: true,
-                            })
-                            .await;
-                    }
-                    Err(err) => {
-                        // Roll back to unprivileged CoreSupervisor
-                        let inj_unpriv = RuntimeInjection {
-                            engine,
-                            mixed_port,
-                            allow_lan,
-                            ipv6,
-                            log_level,
-                            routing_mode: Some(routing_mode),
-                            tun_enable: Some(false),
-                            ..Default::default()
-                        }.with_controller(Some(&ctrl_ep));
-                        let _ = run_pipeline_with_best_validator(
-                            store_fs,
-                            &index,
-                            &profile,
-                            &inj_unpriv,
-                            Some(&unpriv_bin),
-                        )
-                        .await;
-                        let cfg = ManagedCoreConfig {
-                            engine,
-                            paths: paths.clone(),
-                            binary_path: unpriv_bin,
-                            runtime_config_path: paths.runtime_config_file(),
-                            controller_endpoint: ctrl_ep,
-                        };
-                        let fallback = CoreSupervisor::spawn_and_wait(cfg, Duration::from_secs(10))
-                            .await
-                            .ok()
-                            .map(|sup| Arc::new(ManagedCoreBackend::from_supervisor(sup)));
-                        let _ = tx
-                            .send(TunTransitionOutcome::RolledBack {
-                                managed: fallback,
-                                error: err.to_string(),
-                            })
-                            .await;
-                    }
-                }
-            } else {
-                // Turning TUN off: switch back to unprivileged CoreSupervisor
-                let geodb = GeoDbManager::new(paths.clone());
-                let _ = geodb.initialize_from_bundled(None);
-                let inj_unpriv = RuntimeInjection {
-                    engine,
-                    mixed_port,
-                    allow_lan,
-                    ipv6,
-                    log_level,
-                    routing_mode: Some(routing_mode),
-                    tun_enable: Some(false),
-                    ..Default::default()
-                }.with_controller(Some(&ctrl_ep));
-                let outcome = run_pipeline_with_best_validator(
-                    store_fs,
-                    &index,
-                    &profile,
-                    &inj_unpriv,
-                    Some(&unpriv_bin),
-                )
-                .await;
-                if !outcome.success {
-                    let _ = tx
-                        .send(TunTransitionOutcome::RolledBack {
-                            managed: current_managed,
-                            error: outcome
-                                .error
-                                .unwrap_or_else(|| "override pipeline failed".into()),
-                        })
-                        .await;
-                    return;
-                }
-
-                if let Some(prev) = current_managed.as_ref() {
-                    let _ = prev.stop_managed().await;
-                }
-
-                let cfg = ManagedCoreConfig {
+            let _ = GeoDbManager::new(paths.clone()).initialize_from_bundled(None);
+            let injection = RuntimeInjection {
+                engine, mixed_port, allow_lan, ipv6, log_level,
+                routing_mode: Some(routing_mode),
+                tun_enable: Some(next),
+                ..Default::default()
+            }.with_controller((!next).then_some(&ctrl_ep));
+            let pipeline = OverridePipeline::new(store_fs);
+            let outcome = prepare_runtime(&pipeline, &index, &profile, &injection, Some(&unpriv_bin)).await;
+            let launch = ManagedLaunch {
+                config: ManagedCoreConfig {
                     engine,
                     paths: paths.clone(),
-                    binary_path: unpriv_bin,
+                    binary_path: launch_path,
                     runtime_config_path: paths.runtime_config_file(),
                     controller_endpoint: ctrl_ep,
-                };
-                match CoreSupervisor::spawn_and_wait(cfg, Duration::from_secs(10)).await {
-                    Ok(sup) => {
-                        let unpriv = Arc::new(ManagedCoreBackend::from_supervisor(sup));
-                        restore_selector_selections(unpriv.as_ref(), &saved_selections, None)
-                            .await;
-                        let _ = tx
-                            .send(TunTransitionOutcome::Switched {
-                                managed: unpriv,
-                                tun_enabled: false,
-                                track: track_status.track,
-                                service_reachable: track_status.service_reachable,
-                            })
-                            .await;
-                    }
-                    Err(err) => {
-                        let _ = tx
-                            .send(TunTransitionOutcome::RolledBack {
-                                managed: None,
-                                error: err.to_string(),
-                            })
-                            .await;
+                },
+                mixed_port,
+                elevated: next,
+                socket: sock_override.as_deref(),
+                proxy_backup: sysproxy_backup_json,
+            };
+            let result = launch.replace(&pipeline, &outcome, &mut current_managed, engine, mixed_port).await;
+            let transition = match result {
+                Ok(managed) => {
+                    restore_selector_selections(managed.as_ref(), &saved_selections, None).await;
+                    TunTransitionOutcome::Switched {
+                        managed,
+                        tun_enabled: next,
+                        track: if next { TunPrivilegeTrack::Service } else { track_status.track },
+                        service_reachable: track_status.service_reachable,
                     }
                 }
-            }
+                Err(err) => TunTransitionOutcome::RolledBack {
+                    managed: current_managed,
+                    error: err.to_string(),
+                }
+            };
+            let _ = tx.send(transition).await;
         });
 
         cx.spawn(async move |this, cx| {
@@ -2373,14 +2243,13 @@ pub fn open_or_focus_main_window(cx: &mut App) {
     .detach();
 }
 
-async fn run_pipeline_with_best_validator(
-    store: ProfileStore,
+async fn prepare_runtime(
+    pipeline: &OverridePipeline,
     index: &ProfileIndex,
     profile: &rclash_core::models::Profile,
     injection: &RuntimeInjection,
     core_binary: Option<&std::path::Path>,
 ) -> PipelineOutcome {
-    let pipeline = OverridePipeline::new(store);
     let has_js = index
         .global_overrides
         .iter()
@@ -2419,21 +2288,119 @@ async fn run_pipeline_with_best_validator(
                 binary_path: bin.to_path_buf(),
             };
             pipeline
-                .apply_and_commit(index, profile, injection, &engine, &validator)
+                .prepare(index, profile, injection, &engine, &validator)
                 .await
         } else {
             let validator = MihomoCliValidator {
                 mihomo_bin: bin.to_path_buf(),
             };
             pipeline
-                .apply_and_commit(index, profile, injection, &engine, &validator)
+                .prepare(index, profile, injection, &engine, &validator)
                 .await
         }
     } else {
         let validator = YamlSyntaxValidator;
         pipeline
-            .apply_and_commit(index, profile, injection, &engine, &validator)
+            .prepare(index, profile, injection, &engine, &validator)
             .await
+    }
+}
+
+struct ManagedLaunch<'a> {
+    config: ManagedCoreConfig,
+    mixed_port: u16,
+    elevated: bool,
+    socket: Option<&'a std::path::Path>,
+    proxy_backup: Option<String>,
+}
+
+impl ManagedLaunch<'_> {
+    /// Prepare the previous binary, controller (including its secret) and file
+    /// before stopping anything. Never re-run scripts during recovery.
+    async fn replace(
+        self,
+        pipeline: &OverridePipeline,
+        outcome: &PipelineOutcome,
+        current: &mut Option<Arc<ManagedCoreBackend>>,
+        previous_engine: CoreEngine,
+        previous_port: u16,
+    ) -> Result<Arc<ManagedCoreBackend>, CoreError> {
+        let previous = if let Some(old) = current.as_ref() {
+            let (binary_path, endpoint) = old
+                .running_binary_path()
+                .await
+                .filter(|path| path.is_file())
+                .zip(old.endpoint())
+                .ok_or_else(|| {
+                    CoreError::Validation("Cannot prepare managed core rollback".into())
+                })?;
+            let config = ManagedCoreConfig {
+                engine: previous_engine,
+                paths: self.config.paths.clone(),
+                binary_path,
+                runtime_config_path: self.config.runtime_config_path.clone(),
+                controller_endpoint: endpoint.clone(),
+            };
+            Some((config, old.is_service_elevated()))
+        } else {
+            None
+        };
+        let update = pipeline.stage(outcome)?;
+        if current.is_some() && update.previous().is_none() {
+            return Err(CoreError::Validation(
+                "Missing previous runtime configuration".into(),
+            ));
+        }
+        let result = async {
+            if let Some(old) = current.take() {
+                old.stop_managed().await?;
+            }
+            launch_managed_backend(
+                self.config,
+                self.mixed_port,
+                self.elevated,
+                self.socket,
+                update.yaml(),
+                self.proxy_backup.clone(),
+            )
+            .await
+        }
+        .await;
+        match result {
+            Ok(managed) => {
+                if let Err(err) = update.confirm() {
+                    eprintln!("[rclash] could not save rollback config: {err}");
+                }
+                Ok(managed)
+            }
+            Err(err) => {
+                let previous_yaml = update
+                    .previous()
+                    .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
+                update.rollback().map_err(|restore| {
+                    CoreError::Transport(format!("{err}. Runtime restore failed: {restore}"))
+                })?;
+                if let (Some((config, elevated)), Some(yaml)) = (previous, previous_yaml) {
+                    *current = Some(
+                        launch_managed_backend(
+                            config,
+                            previous_port,
+                            elevated,
+                            self.socket,
+                            &yaml,
+                            self.proxy_backup,
+                        )
+                        .await
+                        .map_err(|restore| {
+                            CoreError::Transport(format!(
+                                "{err}. Previous core restore failed: {restore}"
+                            ))
+                        })?,
+                    );
+                }
+                Err(err)
+            }
+        }
     }
 }
 

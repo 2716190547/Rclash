@@ -415,7 +415,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_service_install_tip: "Instalar el servicio privilegiado para usar TUN sin contraseña",
     settings_service_uninstall_tip: "Eliminar el servicio privilegiado",
     settings_copy_shell_tip: "Copiar variables HTTP_PROXY / ALL_PROXY para la shell",
-    profiles_run_pipeline_tip: "Aplicar ajustes YAML/JS, validar y recargar el núcleo",
+    profiles_run_pipeline_tip: "Previsualizar y validar la configuración con ajustes YAML/JS",
     profiles_preview_diff_tip: "Ver diferencias entre el perfil base y la configuración en uso",
     profiles_open_external_tip: "Abrir en el editor predeterminado",
     profiles_sub_refresh_tip: "Obtener los últimos nodos desde la URL de suscripción",

@@ -19,7 +19,7 @@ impl AppStore {
     }
 
     fn save_profile_index(&mut self, index: ProfileIndex, cx: &mut Context<Self>) -> bool {
-        if self.importing_profiles {
+        if self.importing_profiles || self.activating_profile {
             return false;
         }
         if let Err(err) = ProfileStore::new(self.paths.clone()).save_index(&index) {
@@ -38,18 +38,27 @@ impl AppStore {
             cx.notify();
             return;
         }
-        if !self.save_profile_index(index, cx) {
+        let t = I18nStrings::for_locale(self.preferences.effective_locale());
+        if let Some(reason) = self.profile_delete_blocker(false, t) {
+            self.last_error = Some(reason.into());
+            cx.notify();
             return;
         }
-        self.selected_profile_id = Some(id.clone());
-        self.open_editor_target(EditorTarget::Profile(id), cx);
-        if self.session.capabilities.is_managed && self.managed_backend.is_some() {
-            self.reload_managed_core_config(cx);
+        if self.managed_backend.is_some() {
+            if self.session.capabilities.can_manage_profiles {
+                self.reload_profile(Some(index), cx);
+            } else {
+                self.last_error = Some(t.profiles_delete_in_use.into());
+                cx.notify();
+            }
+        } else if self.save_profile_index(index, cx) {
+            self.select_profile(id, cx);
         }
     }
 
     pub fn profile_delete_blocker(&self, active: bool, i18n: &I18nStrings) -> Option<&'static str> {
         if self.importing_profiles
+            || self.activating_profile
             || self.subscription_task.is_some()
             || self.reload_running
             || self.tun_busy
@@ -159,7 +168,7 @@ impl AppStore {
     }
 
     pub fn create_local_profile(&mut self, name: String, cx: &mut Context<Self>) {
-        if self.importing_profiles {
+        if self.importing_profiles || self.activating_profile {
             return;
         }
         let store = ProfileStore::new(self.paths.clone());
@@ -184,7 +193,7 @@ impl AppStore {
         kind: OverrideKind,
         cx: &mut Context<Self>,
     ) {
-        if self.importing_profiles {
+        if self.importing_profiles || self.activating_profile {
             return;
         }
         let store = ProfileStore::new(self.paths.clone());
@@ -296,7 +305,7 @@ impl AppStore {
     }
 
     pub fn save_editing_content(&mut self, new_content: String, cx: &mut Context<Self>) {
-        if self.importing_profiles {
+        if self.importing_profiles || self.activating_profile {
             return;
         }
         let Some(target) = self.editing_target.clone() else {
@@ -403,8 +412,8 @@ impl AppStore {
             let guard = config_lock.lock().await;
             let geodb = GeoDbManager::new(paths);
             let _ = geodb.initialize_from_bundled(None);
-            let outcome = run_pipeline_with_best_validator(
-                store,
+            let outcome = prepare_runtime(
+                &OverridePipeline::new(store),
                 &index,
                 &prof,
                 &injection,
@@ -448,7 +457,10 @@ impl AppStore {
     }
 
     pub fn can_import_profiles(&self) -> bool {
-        !self.importing_profiles && self.subscription_task.is_none() && !self.geodb_busy
+        !self.importing_profiles
+            && !self.activating_profile
+            && self.subscription_task.is_none()
+            && !self.geodb_busy
     }
 
     pub fn choose_import_directory(&mut self, cx: &mut Context<Self>) {

@@ -415,7 +415,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_service_install_tip: "パスワードなしで TUN を使うための特権サービスをインストール",
     settings_service_uninstall_tip: "特権サービスを削除",
     settings_copy_shell_tip: "HTTP_PROXY / ALL_PROXY のシェル設定をコピー",
-    profiles_run_pipeline_tip: "YAML/JS の上書きを実行し、検証してコアを再読み込み",
+    profiles_run_pipeline_tip: "YAML/JS の上書き結果をプレビューして検証",
     profiles_preview_diff_tip: "基本プロファイルと実行時設定の統合差分を表示",
     profiles_open_external_tip: "システムの既定エディタで開く",
     profiles_sub_refresh_tip: "購読 URL から最新のノードを取得",

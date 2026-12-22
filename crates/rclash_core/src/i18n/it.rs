@@ -415,7 +415,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_service_install_tip: "Installa il servizio privilegiato per usare TUN senza password",
     settings_service_uninstall_tip: "Rimuovi il servizio privilegiato",
     settings_copy_shell_tip: "Copia i comandi shell per HTTP_PROXY / ALL_PROXY",
-    profiles_run_pipeline_tip: "Applica modifiche YAML/JS, convalida e ricarica il core",
+    profiles_run_pipeline_tip: "Visualizza e convalida la configurazione con le modifiche YAML/JS",
     profiles_preview_diff_tip: "Mostra differenze tra profilo base e configurazione attiva",
     profiles_open_external_tip: "Apri nell’editor predefinito",
     profiles_sub_refresh_tip: "Recupera i nodi aggiornati dall’URL di abbonamento",

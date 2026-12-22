@@ -415,7 +415,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_service_install_tip: "Cài đặt dịch vụ trợ giúp đặc quyền cho TUN không cần mật khẩu",
     settings_service_uninstall_tip: "Xóa dịch vụ trợ giúp đặc quyền",
     settings_copy_shell_tip: "Sao chép đoạn mã xuất shell HTTP_PROXY / ALL_PROXY",
-    profiles_run_pipeline_tip: "Thực thi ghi đè YAML/JS, xác thực và tải lại lõi",
+    profiles_run_pipeline_tip: "Xem trước và xác thực cấu hình sau khi ghi đè YAML/JS",
     profiles_preview_diff_tip: "Hiển thị sự khác biệt thống nhất giữa cấu hình cơ sở và cấu hình thời gian chạy",
     profiles_open_external_tip: "Mở trong trình chỉnh sửa hệ thống mặc định",
     profiles_sub_refresh_tip: "Tìm nạp các nút mới nhất từ ​​URL đăng ký",

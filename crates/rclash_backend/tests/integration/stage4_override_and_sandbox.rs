@@ -272,3 +272,107 @@ fn diff_limits_single_large_hunks_and_long_utf8_lines() {
     assert!(preview.truncated);
     assert!(preview.unified_patch.len() <= rclash_backend::MAX_SYNC_DIFF_BYTES);
 }
+
+#[tokio::test]
+async fn preview_and_abandoned_launch_leave_runtime_and_backup_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ProfileStore::new(test_paths(dir.path()));
+    let mut index = ProfileIndex::default();
+    let profile = store
+        .create_local_profile(&mut index, "next", "mixed-port: 7891\n")
+        .unwrap();
+    let pipeline = OverridePipeline::new(store.clone());
+    let script = SubprocessScriptEngine::new(PathBuf::new());
+    let injection = RuntimeInjection::default();
+    let preview = pipeline
+        .prepare(&index, &profile, &injection, &script, &YamlSyntaxValidator)
+        .await;
+    assert!(preview.success);
+    assert!(!store.paths().runtime_config_file().exists());
+    drop(pipeline.stage(&preview).unwrap());
+    assert!(!store.paths().runtime_config_file().exists());
+    assert!(!store.paths().last_good_config_file().exists());
+
+    fs::write(store.paths().runtime_config_file(), "running").unwrap();
+    fs::write(store.paths().last_good_config_file(), "backup").unwrap();
+    store.write_profile_yaml(&profile, "bad: [").unwrap();
+    let invalid = pipeline
+        .prepare(&index, &profile, &injection, &script, &YamlSyntaxValidator)
+        .await;
+    assert!(!invalid.success);
+    assert!(pipeline.stage(&invalid).is_err());
+    assert_eq!(store.read_runtime_config().as_deref(), Some("running"));
+    assert_eq!(store.read_last_good_config().as_deref(), Some("backup"));
+}
+
+#[tokio::test]
+async fn reload_publishes_profile_and_backup_only_after_acknowledgement() {
+    use rclash_core::CoreError;
+    use std::cell::Cell;
+    let dir = tempfile::tempdir().unwrap();
+    let store = ProfileStore::new(test_paths(dir.path()));
+    let mut index = ProfileIndex::default();
+    let original = "mixed-port: 7890\n";
+    store
+        .create_local_profile(&mut index, "old", original)
+        .unwrap();
+    let next = store
+        .create_local_profile(&mut index, "next", "mixed-port: 7891\n")
+        .unwrap();
+    let old = index.clone();
+    index.activate(&next.id).unwrap();
+    fs::write(store.paths().runtime_config_file(), original).unwrap();
+    fs::write(store.paths().last_good_config_file(), original).unwrap();
+    let pipeline = OverridePipeline::new(store.clone());
+    let mut outcome = pipeline
+        .prepare(
+            &index,
+            &next,
+            &RuntimeInjection::default(),
+            &SubprocessScriptEngine::new(PathBuf::new()),
+            &YamlSyntaxValidator,
+        )
+        .await;
+    let candidate = outcome.runtime_yaml.clone().unwrap();
+    let calls = Cell::new(0);
+    let failed = pipeline
+        .reload(
+            &mut outcome,
+            || {
+                let first = calls.replace(calls.get() + 1) == 0;
+                assert_eq!(
+                    store.read_runtime_config().unwrap(),
+                    if first { candidate.as_str() } else { original }
+                );
+                assert_eq!(store.read_last_good_config().unwrap(), original);
+                assert_eq!(store.load_index(), old);
+                std::future::ready(if first {
+                    Err(CoreError::Transport("rejected".into()))
+                } else {
+                    Ok(())
+                })
+            },
+            Some(&index),
+        )
+        .await;
+    assert!(failed.is_err());
+    assert_eq!(calls.get(), 2);
+    assert_eq!(store.load_index(), old);
+    assert_eq!(store.read_runtime_config().unwrap(), original);
+
+    pipeline
+        .reload(
+            &mut outcome,
+            || {
+                assert_eq!(store.load_index(), old);
+                assert_eq!(store.read_last_good_config().unwrap(), original);
+                std::future::ready(Ok(()))
+            },
+            Some(&index),
+        )
+        .await
+        .unwrap();
+    assert_eq!(store.load_index(), index);
+    assert_eq!(store.read_runtime_config().unwrap(), candidate);
+    assert_eq!(store.read_last_good_config().unwrap(), candidate);
+}
