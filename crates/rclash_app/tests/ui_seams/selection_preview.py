@@ -1,8 +1,11 @@
 """Run a desktop preview against two disposable loopback controllers."""
+import base64
+import hashlib
 import json
 import os
 import plistlib
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -33,7 +36,58 @@ def snapshot(index):
     return proxies
 
 
+def connections(label, tick):
+    # Alternately retire and restore the first record for detail selection.
+    count = 10000
+    return {"downloadTotal": 2 * tick * count, "uploadTotal": tick * count, "connections": [
+        {"id": f"{label}-{i}", "metadata": {"host": f"{label}-host-{i}.invalid", "network": "tcp"},
+         "chains": ["常用代理"], "upload": i + tick, "download": 2 * (i + tick)}
+        for i in range(int(tick % 6 >= 3), count)]}
+
+
 class Preview(Handler):
+    protocol_version = "HTTP/1.1"
+
+    def stream(self, path):
+        # Only server-to-client text frames are needed for this loopback fixture.
+        key = self.headers.get("Sec-WebSocket-Key")
+        if not key or path not in ("/traffic", "/memory", "/connections", "/logs"):
+            return self.reply({}, 400)
+        nonce = (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(nonce).digest()).decode())
+        self.end_headers()
+        self.close_connection = True
+        label = self.server.label
+        print(label, "OPEN", path, flush=True)
+        try:
+            tick = 0
+            while True:
+                tick += 1
+                if path == "/connections":
+                    value = connections(label, tick)
+                elif path == "/logs":
+                    value = {"type": "info", "payload": f"{label} sample {tick} host-{tick}.invalid"}
+                elif path == "/traffic":
+                    value = {"up": 3000 * (tick % 5 + 1), "down": 10000 * (tick % 8 + 1)}
+                else:
+                    value = {"inuse": 32000000 + 5000 * (tick % 10)}
+                data = json.dumps(value).encode()
+                if len(data) < 126:
+                    header = bytes([129, len(data)])
+                elif len(data) < 65536:
+                    header = struct.pack("!BBH", 129, 126, len(data))
+                else:
+                    header = struct.pack("!BBQ", 129, 127, len(data))
+                self.wfile.write(header + data)
+                time.sleep(1)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            print(label, "CLOSE", path, flush=True)
+
     def reply(self, value, status=200):
         body = json.dumps(value, ensure_ascii=False).encode()
         self.send_response(status)
@@ -46,6 +100,8 @@ class Preview(Handler):
             pass  # The UI may have switched endpoints.
 
     def do_GET(self):
+        if self.headers.get("Upgrade", "").lower() == "websocket":
+            return self.stream(self.path.split("?")[0])
         if self.path == "/proxies":
             print(self.server.label, "GET /proxies", flush=True)
             self.reply({"proxies": self.server.proxies})
@@ -62,14 +118,14 @@ class Preview(Handler):
             node["history"] = [{"delay": delay}]
             self.reply({"delay": delay})
         elif self.path == "/connections":
-            self.reply({"downloadTotal": 0, "uploadTotal": 0, "connections": [
-                {"id": str(i), "metadata": {"host": f"host-{i}.invalid", "network": "tcp"},
-                 "chains": ["常用代理"], "upload": i, "download": 2 * i}
-                for i in range(10000)]})
+            self.reply(connections(self.server.label, 0))
+        elif self.path == "/rules":
+            self.reply({"rules": [{"type": "DOMAIN", "payload": f"{self.server.label}.invalid", "proxy": "流媒体"},
+                                  {"type": "MATCH", "payload": "", "proxy": "常用代理"}]})
         elif self.path == "/configs":
             self.reply({"mode": self.server.mode})
-        elif self.path == "/providers/proxies":
-            self.reply({"providers": {}})
+        elif self.path in ("/providers/proxies", "/providers/rules"):
+            self.reply({"providers": {f"preview-{self.server.label}": {"vehicleType": "File"}}})
         else:
             super().do_GET()
 
@@ -87,6 +143,10 @@ class Preview(Handler):
         self.reply({})
 
     def do_PUT(self):
+        if self.path.startswith(("/providers/rules/", "/providers/proxies/")):
+            print(self.server.label, "PUT", self.path, flush=True)
+            time.sleep(0.35)
+            return self.reply({})
         group = unquote(self.path.removeprefix("/proxies/"))
         node = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["name"]
         target = self.server.proxies.get(group, {})
