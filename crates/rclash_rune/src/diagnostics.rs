@@ -173,6 +173,7 @@ impl Client {
     pub(super) fn navigate(&mut self, page: NavPage) {
         if self.page != page {
             self.data.confirm_close_all = false;
+            self.chart_hover.age = None;
             self.page = page;
             self.sync_page();
         }

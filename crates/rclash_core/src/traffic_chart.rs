@@ -1,7 +1,7 @@
 //! Renderer-independent traffic history and chart geometry.
 use crate::buffers::{TrafficHistory, TRAFFIC_HISTORY_CAP};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Hash)]
 pub struct TrafficSamplePoint {
     pub age_secs: u64,
     pub down_bps: u64,

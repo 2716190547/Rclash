@@ -2,18 +2,53 @@ use crate::{
     icons,
     shell::{tk, Page},
     ui::{alpha, card, color, icon_el, label, Palette},
+    Client,
 };
 use rclash_core::{
     buffers::TRAFFIC_HISTORY_CAP,
-    formatting::{format_bytes, split_speed_parts},
+    formatting::{format_bytes, format_speed, split_speed_parts},
+    i18n::I18nStrings,
     theme::readable,
     traffic_chart::{
         chart_samples, endpoint_dot_visibility, format_axis_speed, monotone_cubic_controls,
         nice_axis_ceiling, TrafficSamplePoint,
     },
 };
-use rune::{col, row, Color, El, LineCap, Path, Shape, ShapeGradient};
+use rune::{col, el, row, Color, El, LineCap, Path, Shape, ShapeGradient, StrokeStyle};
 use std::f32::consts::TAU;
+
+#[derive(Default)]
+pub(super) struct ChartHover {
+    region: rune::RetainedRegion,
+    pub(super) age: Option<u64>,
+}
+
+impl ChartHover {
+    fn set(&mut self, age: Option<u64>, tx: &mut rune::Tx) {
+        if self.age == age {
+            tx.live_only();
+        } else {
+            self.age = age;
+            tx.retained_only(self.region.token());
+        }
+    }
+}
+
+fn time_label(t: &I18nStrings, age: u64) -> String {
+    if age == 0 {
+        t.home_now.to_owned()
+    } else {
+        t.home_seconds_ago.replace("{}", &age.to_string())
+    }
+}
+
+fn sample_x(width: f32, age: u64) -> f32 {
+    width * (1. - age as f32 / TRAFFIC_HISTORY_CAP as f32)
+}
+
+fn sample_y(height: f32, ceiling: f64, rate: u64) -> f32 {
+    height * (1. - (rate as f64 / ceiling) as f32)
+}
 
 fn curve(points: &[[f32; 2]]) -> Path {
     let mut path = Path::new().move_to(points[0]);
@@ -35,19 +70,21 @@ fn paint_chart(
     let mut shape = Shape::new();
     let grid = p.hairline();
     for y in [0., height * 0.5] {
-        for x in (0..width.ceil() as usize).step_by(7) {
-            let x = x as f32;
-            shape = shape.segment([x, y], [(x + 3.).min(width), y], 1., LineCap::Round, grid);
-        }
+        shape = shape.stroke_styled(
+            [[0., y], [width, y]],
+            false,
+            1.,
+            StrokeStyle::new().with_dash_array([3., 4.]),
+            alpha(p.text_muted, 0.10),
+        );
     }
     shape = shape.segment([0., height], [width, height], 1., LineCap::Round, grid);
     let mut down = Vec::with_capacity(samples.len());
     let mut up = Vec::with_capacity(samples.len());
     for sample in samples {
-        let x = width * (1. - sample.age_secs as f32 / TRAFFIC_HISTORY_CAP as f32);
-        let y = |rate: u64| height * (1. - (rate as f64 / ceiling) as f32);
-        down.push([x, y(sample.down_bps)]);
-        up.push([x, y(sample.up_bps)]);
+        let x = sample_x(width, sample.age_secs);
+        down.push([x, sample_y(height, ceiling, sample.down_bps)]);
+        up.push([x, sample_y(height, ceiling, sample.up_bps)]);
     }
     let Some((&last_down, &last_up)) = down.last().zip(up.last()) else {
         return shape;
@@ -89,6 +126,84 @@ fn paint_chart(
     shape
 }
 
+// Only this fixed-size overlay changes as the pointer crosses a sample.
+fn hover_overlay(
+    sample: &TrafficSamplePoint,
+    width: f32,
+    height: f32,
+    ceiling: f64,
+    p: Palette,
+    t: &'static I18nStrings,
+) -> El {
+    let x = sample_x(width, sample.age_secs);
+    let mut markers = Shape::new().stroke_styled(
+        [[x, 0.], [x, height]],
+        false,
+        0.75,
+        StrokeStyle::new().with_dash_array([1., 1.5]),
+        alpha(p.text_muted, 0.42),
+    );
+    let tip_width = 152_f32.min(width);
+    let gap = tk::GAP_TOOLBAR;
+    let left = if x + gap + tip_width <= width {
+        x + gap
+    } else {
+        (x - gap - tip_width).max(0.)
+    };
+    let mut tip = col()
+        .absolute(left, gap)
+        .w(tip_width)
+        .padding(tk::GAP_COMPACT)
+        .gap(tk::GAP_INLINE)
+        .radius(tk::RADIUS)
+        .fill(color(p.surface))
+        .border(1., p.hairline())
+        .shadow(2., 5., p.card_shadow())
+        .child(label(
+            time_label(t, sample.age_secs),
+            tk::TEXT_SMALL,
+            600.,
+            color(p.text_primary),
+        ));
+    for (title, rate, ink) in [
+        (
+            t.home_download,
+            sample.down_bps,
+            readable(p.colors.chart_download, &[p.surface], 4.5),
+        ),
+        (t.home_upload, sample.up_bps, p.colors.chart_upload),
+    ] {
+        let point = [x, sample_y(height, ceiling, rate)];
+        for (radius, fill) in [
+            (8., alpha(ink, 0.18)),
+            (3.5, color(p.surface)),
+            (2.75, color(ink)),
+        ] {
+            markers = markers.fill_path(&Path::arc(point, radius, 0., TAU).close(), fill);
+        }
+        tip = tip.child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(tk::GAP_INLINE)
+                .child(el().size(7., 7.).radius(3.5).fill(color(ink)))
+                .child(
+                    label(title, tk::TEXT_SMALL, 400., color(p.text_muted))
+                        .grow(1.)
+                        .min_w(0.)
+                        .truncate_fade(),
+                )
+                .child(label(
+                    format_speed(rate),
+                    tk::TEXT_SMALL,
+                    400.,
+                    color(p.text_primary),
+                )),
+        );
+    }
+    el().w_full().h_full().shape(markers).child(tip)
+}
+
 impl Page<'_> {
     fn traffic_chart(&self, width: f32) -> El {
         let p = self.palette;
@@ -101,9 +216,62 @@ impl Page<'_> {
             .unwrap_or(0);
         let ceiling = nice_axis_ceiling(peak as f64);
         let height = tk::TRAFFIC_CHART_H - tk::ROW_PY - tk::TRAFFIC_TIME_AXIS_H;
-        let plot = rune::canvas_with(move |dims, _| paint_chart(&samples, ceiling, dims, p))
+        let plot_width = (width - tk::TRAFFIC_AXIS_W).max(1.);
+        let samples = std::rc::Rc::new(samples);
+        let points = samples.clone();
+        let overlay = self
+            .client
+            .chart_hover
+            .region
+            .view("traffic-hover", move |s: &Client, _| {
+                let sample = s
+                    .chart_hover
+                    .age
+                    .and_then(|age| points.iter().find(|pt| pt.age_secs == age));
+                match sample {
+                    Some(pt) => hover_overlay(pt, plot_width, height, ceiling, p, t),
+                    None => el(),
+                }
+            })
+            .absolute(0., 0.)
             .w_full()
-            .h(height);
+            .h_full()
+            .instant_changes();
+        let palette = [
+            p.surface,
+            p.border,
+            p.text_muted,
+            p.colors.chart_download,
+            p.colors.chart_upload,
+        ]
+        .map(|ink| ink.to_hex_u32());
+        let plot = rune::memo(
+            "traffic-plot",
+            (&samples, palette, p.is_dark, height.to_bits()),
+            || {
+                let samples = samples.clone();
+                rune::canvas_with(move |dims, _| paint_chart(&samples, ceiling, dims, p))
+                    .w_full()
+                    .h(height)
+            },
+        );
+        let plot = el()
+            .key("traffic-cursor")
+            .w_full()
+            .h(height)
+            .child(plot)
+            .child(overlay)
+            .on_pointer_move_local(|s: &mut Client, pos, tx| {
+                let age = ((1. - (pos.x / pos.w.max(1.)).clamp(0., 1.))
+                    * TRAFFIC_HISTORY_CAP as f32)
+                    .round() as u64;
+                s.chart_hover.set(Some(age), tx);
+            })
+            .on_hover_change(|s: &mut Client, inside, tx| {
+                if !inside {
+                    s.chart_hover.set(None, tx);
+                }
+            });
         let axis_label = |value: String| label(value, tk::TEXT_SMALL, 400., color(p.text_muted));
         let axis = col()
             .w(tk::TRAFFIC_AXIS_W)
@@ -114,7 +282,6 @@ impl Page<'_> {
             .child(axis_label(format_axis_speed(ceiling)))
             .child(axis_label(format_axis_speed(ceiling * 0.5)))
             .child(axis_label("0".into()));
-        let plot_width = width - tk::TRAFFIC_AXIS_W;
         let steps = if plot_width >= tk::TRAFFIC_TIME_TICK_W * 4. {
             4
         } else if plot_width >= tk::TRAFFIC_TIME_TICK_W * 2. {
@@ -129,13 +296,9 @@ impl Page<'_> {
             .h(tk::TRAFFIC_TIME_AXIS_H)
             .children((0..=steps).map(|i| {
                 let age = TRAFFIC_HISTORY_CAP * (steps - i) / steps;
-                axis_label(if age == 0 {
-                    t.home_now.to_owned()
-                } else {
-                    t.home_seconds_ago.replace("{}", &age.to_string())
-                })
+                axis_label(time_label(t, age as u64))
             }));
-        row()
+        let chart = row()
             .role("img")
             .label(t.home_traffic_chart)
             .h(tk::TRAFFIC_CHART_H)
@@ -148,7 +311,16 @@ impl Page<'_> {
                     .child(plot)
                     .child(ticks),
             )
-            .child(axis)
+            .child(axis);
+        col()
+            .gap(tk::GAP_COMPACT)
+            .child(row().items_center().h(tk::CONTROL_H).child(label(
+                t.home_traffic_chart,
+                tk::TEXT_SECTION,
+                600.,
+                color(p.text_primary),
+            )))
+            .child(chart.w_full())
     }
 
     fn traffic_metric(
@@ -265,10 +437,6 @@ impl Page<'_> {
                 )
                 .child(self.traffic_chart(inner).w_full())
         };
-        card(p)
-            .key("home-traffic")
-            .px(inset)
-            .py(tk::ROW_PY)
-            .child(body)
+        card(p).key("home-traffic").px(inset).py(inset).child(body)
     }
 }
