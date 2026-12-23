@@ -1728,9 +1728,10 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         top + 10.0
     };
     let inner = (width - sidebar_w - 2.0 * pad).max(240.0);
+    let content_height = (cx.window_size().1 - top_pad - 2.0 * pad - 78.0).max(260.0);
     let body = match client.page {
         NavPage::Home => page.home(inner),
-        NavPage::Proxies => page.proxies(inner),
+        NavPage::Proxies => page.proxies(inner, content_height),
         NavPage::Profiles => page.profiles(),
         NavPage::Settings => page.settings(),
         NavPage::Connections | NavPage::Rules | NavPage::Logs => page.diagnostics(),

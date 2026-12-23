@@ -2,128 +2,334 @@ use super::{
     shell::{color, tk, Page},
     Client,
 };
+use crate::{
+    icons,
+    ui::{
+        self, badge, button, card, icon_el, label, mono_label, motion, press_feel, segmented,
+        switch, ButtonKind,
+    },
+};
 use rclash_backend::proxy_chain;
 use rclash_core::{
-    config::ProxySortMode,
+    config::{ProxySortMode, ProxyViewMode},
     formatting::format_delay,
-    models::{ProxyGroup, RoutingMode},
+    models::{ProxiesSnapshot, ProxyGroup, RoutingMode},
 };
-use rclash_state::proxies as shared;
-use rune::{col, el, row, text, El, GrowthSpec, ScrollSpec, TextStyle};
+use rclash_state::{proxies as shared, ProviderKind};
+use rune::{col, el, row, Color, Curve, Easing, El, GrowthSpec, ScrollSpec, Transition};
 use std::sync::Arc;
 
-// Only the filtered indices and the first row of each section are retained.
-// Group headers and cards share one scrolling viewport.
-struct Section {
-    first_row: usize,
-    name: String,
-    indices: Vec<usize>,
-}
-
-fn section_at(sections: &[Section], row: usize) -> &Section {
-    &sections[sections.partition_point(|s| s.first_row <= row) - 1]
-}
+const PROXY_ROW_H: f32 = 36.0;
 
 impl Page<'_> {
     pub(super) fn modes(&self) -> El {
         let p = self.palette;
-        let mut modes = row()
-            .w_full()
-            .gap(tk::GAP_INLINE)
-            .padding(tk::TRACK_INSET)
-            .radius(tk::RADIUS)
-            .fill(color(p.pill_bg()));
-        for (mode, label) in [
-            (RoutingMode::Rule, self.strings.mode_rule),
-            (RoutingMode::Global, self.strings.mode_global),
-            (RoutingMode::Direct, self.strings.mode_direct),
-        ] {
-            let selected = self.client.config.mode == mode;
-            let pending = self.client.session.pending_mode() == Some(mode);
-            let mut item = row()
-                .key(format!("mode-{}", mode.as_mihomo_str()))
-                .role("radio")
-                .checked(selected)
-                .label(label)
-                .focusable(true)
-                .press_on_return()
-                .grow(1.)
-                .h(tk::CONTROL_H)
-                .center()
-                .radius(tk::RADIUS_INNER)
-                .on_press(move |s: &mut Client| s.change_mode(mode));
-            if selected {
-                item = item.fill(color(p.surface));
-            }
+        let s = self.client;
+        let mut modes = row().w_full().items_center().gap(10.0);
+        if s.session.capabilities.allow_runtime_config_patch {
             modes = modes.child(
-                item.child(
-                    text(if pending {
-                        format!("{label}…")
-                    } else {
-                        label.into()
-                    })
-                    .font(TextStyle::new(tk::TEXT_LABEL, 500.))
-                    .color(color(if selected {
-                        self.colors.route_proxy
-                    } else {
-                        p.text_muted
-                    })),
-                ),
+                segmented::<Client, RoutingMode>(
+                    "proxy-mode-segments",
+                    s.config.mode,
+                    [
+                        ("proxy-mode-rule", RoutingMode::Rule, self.strings.mode_rule),
+                        (
+                            "proxy-mode-global",
+                            RoutingMode::Global,
+                            self.strings.mode_global,
+                        ),
+                        (
+                            "proxy-mode-direct",
+                            RoutingMode::Direct,
+                            self.strings.mode_direct,
+                        ),
+                    ],
+                    true,
+                    p,
+                    |s, mode| s.change_mode(mode),
+                )
+                .max_w(420.0),
+            );
+        }
+        if let Some(pending) = s.session.pending_mode() {
+            let title = match pending {
+                RoutingMode::Rule => self.strings.mode_rule,
+                RoutingMode::Global => self.strings.mode_global,
+                RoutingMode::Direct => self.strings.mode_direct,
+            };
+            modes = modes.child(
+                row()
+                    .items_center()
+                    .gap(6.0)
+                    .child(ui::spinner("proxy-mode-spin", 14.0, color(p.accent)))
+                    .child(label(format!("{title}…"), 11.5, 400.0, color(p.text_muted))),
             );
         }
         modes
     }
 
-    fn filters(&self) -> El {
-        let prefs = &self.client.preferences;
-        let label = match prefs.proxy_sort_mode {
-            ProxySortMode::Default => self.strings.proxies_sort_default,
-            ProxySortMode::NameAsc => self.strings.proxies_sort_name,
-            ProxySortMode::DelayAsc => self.strings.proxies_sort_delay,
-        };
-        let search = self
-            .input(
-                &self.client.search,
-                "node-search",
-                self.strings.proxies_search_placeholder,
+    fn group_tab(&self, group: &ProxyGroup, active: bool) -> El {
+        let p = self.palette;
+        let delay = self
+            .client
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.resolve_proxy(&group.name).delay);
+        let testing = self
+            .client
+            .session
+            .delays
+            .running
+            .contains(group.now.as_str());
+        let group_name = group.name.clone();
+        let mut select = row()
+            .key(format!("proxy-group-select-{}", group.name))
+            .role("tab")
+            .label(group.name.clone())
+            .checked(active)
+            .focusable(true)
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
+            .h(50.0)
+            .px(10.0)
+            .gap(8.0)
+            .items_center()
+            .radius(8.0)
+            .continuous_corners()
+            .hover_fill(if active {
+                Color::TRANSPARENT
+            } else {
+                p.hover_bg()
+            });
+        if active {
+            select = select.child(
+                el().key("proxy-group-active-pill")
+                    .matched("proxy-group-thumb")
+                    .matched_in_place()
+                    .matched_motion(motion::SNAP)
+                    .absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .radius(8.0)
+                    .continuous_corners()
+                    .fill(color(p.selection_bg())),
+            );
+        }
+        select = select
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .gap(2.0)
+                    .child(
+                        label(
+                            group.name.clone(),
+                            13.0,
+                            if active { 600.0 } else { 500.0 },
+                            if active {
+                                p.selection_text()
+                            } else {
+                                color(p.text_primary)
+                            },
+                        )
+                        .truncate_fade(),
+                    )
+                    .child(
+                        label(group.now.clone(), 10.5, 400.0, color(p.text_muted)).truncate_fade(),
+                    ),
             )
-            .on_edit(|s: &mut Client| &mut s.search);
+            .child(mono_label(
+                format_delay(delay),
+                11.0,
+                500.0,
+                p.delay_color(delay),
+            ))
+            .on_press(move |s: &mut Client| {
+                s.preferences.selected_proxy_group = Some(group_name.clone());
+                s.save_preferences();
+            });
+
+        let test = {
+            let names = group.all.clone();
+            press_feel(
+                el().key(format!("proxy-group-test-{}", group.name))
+                    .role("button")
+                    .label(format!(
+                        "{} {}",
+                        self.strings.proxies_test_delay, group.name
+                    ))
+                    .focusable(true)
+                    .size(32.0, 32.0)
+                    .radius(7.0)
+                    .center()
+                    .hover_fill(p.control_bg())
+                    .child(if testing {
+                        ui::spinner(
+                            format!("proxy-group-spin-{}", group.name),
+                            14.0,
+                            color(p.accent),
+                        )
+                    } else {
+                        icon_el(&icons::GAUGE, 14.0, color(p.text_muted))
+                    }),
+            )
+            .on_press(move |s: &mut Client| s.measure(&names))
+        };
+        let pinned = self
+            .client
+            .preferences
+            .pinned_proxy_groups
+            .contains(&group.name);
+        let pin_name = group.name.clone();
+        let pin = press_feel(
+            el().key(format!("proxy-group-pin-{}", group.name))
+                .role("button")
+                .label(if pinned {
+                    self.strings.proxies_unpin
+                } else {
+                    self.strings.proxies_pin
+                })
+                .focusable(true)
+                .size(30.0, 30.0)
+                .radius(7.0)
+                .center()
+                .hover_fill(p.control_bg())
+                .child(icon_el(
+                    &icons::PIN,
+                    13.0,
+                    if pinned {
+                        color(p.accent)
+                    } else {
+                        color(p.text_muted)
+                    },
+                )),
+        )
+        .on_press(move |s: &mut Client| {
+            shared::toggle_pin(&mut s.preferences, pin_name.clone());
+            s.save_preferences();
+        });
         row()
             .w_full()
-            .gap(tk::GAP_INLINE)
-            .center_y()
-            .child(search)
-            .child(self.action(
-                "sort".into(),
-                label,
-                prefs.proxy_sort_mode != ProxySortMode::Default,
-                |s| {
-                    s.preferences.proxy_sort_mode = match s.preferences.proxy_sort_mode {
-                        ProxySortMode::Default => ProxySortMode::DelayAsc,
-                        ProxySortMode::DelayAsc => ProxySortMode::NameAsc,
-                        ProxySortMode::NameAsc => ProxySortMode::Default,
-                    };
-                    s.save_preferences();
-                },
-            ))
-            .child(self.action(
-                "hide-unavailable".into(),
-                self.strings.proxies_hide_unavailable,
-                prefs.hide_unavailable_proxies,
-                |s| {
-                    s.preferences.hide_unavailable_proxies =
-                        !s.preferences.hide_unavailable_proxies;
-                    s.save_preferences();
-                },
-            ))
+            .gap(2.0)
+            .items_center()
+            .child(select)
+            .child(test)
+            .child(pin)
+    }
+
+    fn group_chip(&self, group: &ProxyGroup, active: bool) -> El {
+        let p = self.palette;
+        let name = group.name.clone();
+        let delay = self
+            .client
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.resolve_proxy(&group.name).delay);
+        press_feel(
+            row()
+                .key(format!("proxy-group-chip-{}", group.name))
+                .role("tab")
+                .label(group.name.clone())
+                .checked(active)
+                .focusable(true)
+                .h(34.0)
+                .px(10.0)
+                .gap(7.0)
+                .items_center()
+                .radius(8.0)
+                .continuous_corners()
+                .fill(color(if active {
+                    p.selection_bg()
+                } else {
+                    p.surface_alt()
+                }))
+                .hover_fill(if active {
+                    color(p.selection_bg())
+                } else {
+                    p.control_hover_bg()
+                })
+                .child(label(
+                    group.name.clone(),
+                    12.0,
+                    if active { 600.0 } else { 500.0 },
+                    if active {
+                        p.selection_text()
+                    } else {
+                        color(p.text_primary)
+                    },
+                ))
+                .child(mono_label(
+                    format_delay(delay),
+                    10.5,
+                    500.0,
+                    p.delay_color(delay),
+                )),
+        )
+        .on_press(move |s: &mut Client| {
+            s.preferences.selected_proxy_group = Some(name.clone());
+            s.save_preferences();
+        })
+    }
+
+    fn group_panel(
+        &self,
+        groups: &[&ProxyGroup],
+        active_name: &str,
+        split: bool,
+        height: f32,
+    ) -> El {
+        let p = self.palette;
+        if split {
+            let mut list = col().w_full().gap(4.0);
+            for group in groups {
+                list = list.child(self.group_tab(group, group.name == active_name));
+            }
+            card(p).w_full().padding(6.0).child(
+                col()
+                    .w_full()
+                    .h((height - 150.0).max(240.0))
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(list),
+            )
+        } else {
+            let mut chips = row().w_full().flex_wrap().gap(6.0);
+            for group in groups {
+                chips = chips.child(self.group_chip(group, group.name == active_name));
+            }
+            card(p).w_full().padding(10.0).child(chips)
+        }
+    }
+
+    fn node_delay(&self, pending: bool, testing: bool, delay: Option<u32>) -> El {
+        let p = self.palette;
+        if pending {
+            return mono_label("…", 12.0, 500.0, color(p.accent));
+        }
+        if testing {
+            return row()
+                .items_center()
+                .gap(4.0)
+                .child(ui::spinner("proxy-node-delay-spin", 12.0, color(p.accent)))
+                .child(label(
+                    self.strings.proxies_testing,
+                    10.5,
+                    500.0,
+                    color(p.accent),
+                ));
+        }
+        mono_label(format_delay(delay), 11.5, 500.0, p.delay_color(delay))
     }
 
     fn node(
         &self,
-        snapshot: &rclash_core::models::ProxiesSnapshot,
+        snapshot: &ProxiesSnapshot,
         group: &ProxyGroup,
         name: &str,
-        width: f32,
+        view_mode: ProxyViewMode,
     ) -> El {
         let p = self.palette;
         let node = snapshot.nodes.get(name);
@@ -131,276 +337,521 @@ impl Page<'_> {
         let pending = self.client.session.selections.pending(&group.name) == Some(name);
         let testing = self.client.session.delays.running.contains(name);
         let delay = snapshot.resolve_node_delay(name);
-        let (value, ink) = if pending {
-            ("…".to_owned(), self.colors.route_proxy)
-        } else if testing {
-            (
-                self.strings.proxies_testing.to_owned(),
-                self.colors.route_proxy,
-            )
-        } else if node.is_some_and(|n| !n.alive) && delay.is_none() {
-            (
-                self.strings.status_error.to_owned(),
-                self.colors.health_error,
-            )
+        let kind = node.map_or("Proxy", |node| node.node_type.as_str());
+        let alive = node.is_none_or(|node| node.alive);
+        let ink = if !alive && delay.is_none() {
+            color(p.colors.health_error)
+        } else if selected {
+            p.selection_text()
         } else {
-            let ink = match delay {
-                Some(1..=149) => self.colors.delay_fast,
-                Some(150..=400) => self.colors.delay_medium,
-                Some(401..) => self.colors.delay_slow,
-                _ => self.colors.delay_timeout,
-            };
-            (format_delay(delay), ink)
+            color(p.text_primary)
         };
-        let target = (group.name.clone(), name.to_owned());
-        let tint = p
-            .accent
-            .over(p.surface, if p.is_dark { 0.20 } else { 0.13 });
-        let card = row()
-            .key(format!("node-{}-{name}", group.name))
-            .w(width)
-            .h(tk::PROXY_CARD_H)
-            .center_y()
-            .gap(tk::GAP_INLINE);
+        let target_group = group.name.clone();
+        let target_node = name.to_owned();
+        let landing = name.to_owned();
         let chainable = self.client.chain_profile().is_some_and(|profile| {
             node.is_some_and(|node| node.node_type.eq_ignore_ascii_case("socks5"))
                 || profile.proxy_chains.contains_key(name)
         });
-        let landing = name.to_owned();
-        let mut select = row()
-            .grow(1.)
-            .shrink()
-            .h_full()
-            .key(format!("choose-{}-{name}", group.name))
-            .press_on_return()
+
+        let select = match view_mode {
+            ProxyViewMode::Grid => col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .items_start()
+                .justify_center()
+                .gap(3.0)
+                .on_press(move |s: &mut Client| {
+                    s.select(target_group.clone(), target_node.clone())
+                }),
+            ProxyViewMode::List => row()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .items_center()
+                .gap(8.0)
+                .on_press(move |s: &mut Client| {
+                    s.select(target_group.clone(), target_node.clone())
+                }),
+        };
+        let mut select = select
+            .key(format!("proxy-select-{}-{name}", group.name))
             .role("radio")
-            .label(format!("{} {name} {value}", group.name))
+            .label(format!("{} {name}", group.name))
             .checked(selected)
-            .focusable(true)
-            .center_y()
-            .radius(tk::RADIUS_CARD)
-            .fill(color(if selected { tint } else { p.surface }))
+            .focusable(true);
+        if chainable {
+            select = select
+                .on_secondary_press(move |s: &mut Client, _, _| s.open_chain(landing.clone()));
+        }
+        let select = match view_mode {
+            ProxyViewMode::Grid => select
+                .child(
+                    label(
+                        name.to_owned(),
+                        12.5,
+                        if selected { 600.0 } else { 500.0 },
+                        ink,
+                    )
+                    .w_full()
+                    .truncate_fade(),
+                )
+                .child(badge(kind, p.control_bg(), color(p.text_muted))),
+            ProxyViewMode::List => select
+                .child(
+                    label(
+                        name.to_owned(),
+                        12.5,
+                        if selected { 600.0 } else { 500.0 },
+                        ink,
+                    )
+                    .grow(1.0)
+                    .truncate_fade(),
+                )
+                .child(badge(kind, p.control_bg(), color(p.text_muted))),
+        };
+
+        let measure_name = name.to_owned();
+        let test = press_feel(
+            el().key(format!("proxy-delay-{}-{name}", group.name))
+                .role("button")
+                .label(format!("{} {name}", self.strings.proxies_test_single_tip))
+                .focusable(true)
+                .h_full()
+                .px(8.0)
+                .min_w(if matches!(view_mode, ProxyViewMode::Grid) {
+                    54.0
+                } else {
+                    68.0
+                })
+                .center()
+                .radius(7.0)
+                .hover_fill(p.control_bg())
+                .child(self.node_delay(pending, testing, delay)),
+        )
+        .on_press(move |s: &mut Client| s.measure(std::slice::from_ref(&measure_name)));
+
+        let body = match view_mode {
+            ProxyViewMode::Grid => row()
+                .w_full()
+                .h_full()
+                .items_center()
+                .gap(4.0)
+                .px(10.0)
+                .child(select)
+                .child(test),
+            ProxyViewMode::List => row()
+                .w_full()
+                .h_full()
+                .items_center()
+                .gap(4.0)
+                .child(select)
+                .child(test),
+        };
+
+        let mut tile = match view_mode {
+            ProxyViewMode::Grid => col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .h(tk::PROXY_CARD_H)
+                .radius(10.0)
+                .continuous_corners(),
+            ProxyViewMode::List => row()
+                .w_full()
+                .h(PROXY_ROW_H)
+                .radius(8.0)
+                .continuous_corners(),
+        };
+        if selected {
+            let bar = match view_mode {
+                ProxyViewMode::Grid => el()
+                    .absolute(0.0, 0.0)
+                    .w(30.0)
+                    .h(3.0)
+                    .radius(1.5)
+                    .fill(color(p.accent)),
+                ProxyViewMode::List => el()
+                    .absolute(0.0, 0.0)
+                    .w(3.0)
+                    .h_full()
+                    .radius(1.5)
+                    .fill(color(p.accent)),
+            };
+            tile = tile.child(bar);
+        }
+        tile = tile
+            .key(format!("proxy-node-{}-{name}", group.name))
+            .fill(color(if selected {
+                p.selection_bg()
+            } else {
+                p.surface
+            }))
             .border(
-                1.,
+                1.0,
                 color(if selected {
                     p.accent.over(p.surface, 0.35)
                 } else {
                     p.border
                 }),
             )
-            .hover_border(color(p.accent))
-            .press_fill(color(tint))
-            .on_press(move |s: &mut Client| s.select(target.0.clone(), target.1.clone()));
-        if chainable {
-            select = select
-                .on_secondary_press(move |s: &mut Client, _, _| s.open_chain(landing.clone()));
-        }
-        let mut bar = el().w(2.5).h(tk::TABLE_ROW_H).radius(tk::TRACK_INSET);
-        if selected {
-            bar = bar.fill(color(p.accent));
-        }
-
-        let kind = node.map_or("Selector", |n| n.node_type.as_str());
-        let details = col()
-            .gap(tk::GAP_INLINE)
-            .grow(1.)
-            .shrink()
-            .child(
-                text(name.to_owned())
-                    .font(TextStyle::new(
-                        tk::TEXT_NAV,
-                        if selected { 600. } else { 500. },
-                    ))
-                    .color(color(if selected {
-                        self.colors.route_proxy
-                    } else {
-                        p.text_primary
-                    })),
-            )
-            .child(
-                text(kind.to_owned())
-                    .font(TextStyle::new(tk::TEXT_BODY, 400.))
-                    .color(color(p.text_muted)),
-            );
-        let select = select.child(bar).child(
-            row()
-                .center_y()
-                .grow(1.)
-                .shrink()
-                .px(tk::CONTROL_PX)
-                .gap(tk::GAP_INLINE)
-                .child(details),
-        );
-        let target = name.to_owned();
-        let test = row()
-            .key(format!("delay-{}-{name}", group.name))
-            .role("button")
-            .label(format!(
-                "{} {name} {value}",
-                self.strings.proxies_test_single_tip
-            ))
-            .focusable(true)
-            .press_on_return()
-            .center()
-            .h_full()
-            .px(tk::GAP_COMPACT)
-            .radius(tk::RADIUS)
-            .hover_border(color(p.accent))
-            .on_press(move |s: &mut Client| s.measure(std::slice::from_ref(&target)))
-            .child(
-                text(value)
-                    .font(if pending || testing || delay.is_none() {
-                        TextStyle::new(tk::TEXT_BODY, 500.)
-                    } else {
-                        TextStyle::new(tk::TEXT_BODY, 500.).mono()
-                    })
-                    .color(color(ink)),
-            );
-        card.child(select).child(test)
+            .hover_fill(if selected {
+                color(p.selection_bg())
+            } else {
+                p.control_hover_bg()
+            })
+            .press_scale(0.985)
+            .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
+            .child(body);
+        tile
     }
 
-    pub(super) fn proxies(&self, width: f32) -> El {
+    fn node_toolbar(&self, group: &ProxyGroup) -> El {
         let p = self.palette;
-        let mut list = col()
-            .key("groups")
+        let t = self.strings;
+        let prefs = &self.client.preferences;
+        let search = self
+            .input(
+                &self.client.search,
+                "node-search",
+                t.proxies_search_placeholder,
+            )
+            .max_w(250.0)
+            .on_edit(|s: &mut Client| &mut s.search);
+        let hide = row()
+            .items_center()
+            .gap(6.0)
+            .child(label(
+                t.proxies_hide_unavailable,
+                11.5,
+                500.0,
+                color(p.text_muted),
+            ))
+            .child(switch::<Client>(
+                "proxy-hide-unavailable",
+                prefs.hide_unavailable_proxies,
+                t.proxies_hide_unavailable,
+                p,
+                |s| {
+                    s.preferences.hide_unavailable_proxies =
+                        !s.preferences.hide_unavailable_proxies;
+                    s.save_preferences();
+                },
+            ));
+        let view = segmented::<Client, ProxyViewMode>(
+            "proxy-view-segments",
+            prefs.proxy_view_mode,
+            [
+                ("proxy-view-grid", ProxyViewMode::Grid, t.proxies_view_grid),
+                ("proxy-view-list", ProxyViewMode::List, t.proxies_view_list),
+            ],
+            false,
+            p,
+            |s, mode| {
+                s.preferences.proxy_view_mode = mode;
+                s.save_preferences();
+            },
+        );
+        let sort = segmented::<Client, ProxySortMode>(
+            "proxy-sort-segments",
+            prefs.proxy_sort_mode,
+            [
+                (
+                    "proxy-sort-default",
+                    ProxySortMode::Default,
+                    t.proxies_sort_default,
+                ),
+                (
+                    "proxy-sort-delay",
+                    ProxySortMode::DelayAsc,
+                    t.proxies_sort_delay,
+                ),
+                (
+                    "proxy-sort-name",
+                    ProxySortMode::NameAsc,
+                    t.proxies_sort_name,
+                ),
+            ],
+            false,
+            p,
+            |s, mode| {
+                s.preferences.proxy_sort_mode = mode;
+                s.save_preferences();
+            },
+        );
+        let testing = self
+            .client
+            .session
+            .delays
+            .running
+            .contains(group.now.as_str());
+        let names = group.all.clone();
+        let test = button::<Client>(
+            "proxy-test-group",
+            Some(&icons::GAUGE),
+            if testing {
+                t.proxies_testing
+            } else {
+                t.proxies_test_delay
+            },
+            tk::CONTROL_H,
+            ButtonKind::Primary,
+            p,
+            move |s| s.measure(&names),
+        );
+        row()
             .w_full()
-            .grow(1.)
-            .shrink()
-            .gap(tk::GAP_COMPACT);
-        let Some(snapshot) = &self.client.snapshot else {
-            return list.center().child(
-                text(if self.client.session.backend.is_none() {
-                    self.strings.home_action_connect
-                } else if self.client.error.is_some() {
-                    self.strings.home_exit_retry
-                } else {
-                    self.strings.home_action_connecting
-                })
-                .color(color(p.text_muted)),
-            );
-        };
-        if self.client.session.capabilities.allow_runtime_config_patch {
-            list = list.child(self.modes());
-        }
-        if !snapshot.groups.iter().any(|g| !g.hidden && g.is_selector()) {
-            return list
-                .center()
-                .child(text(self.strings.proxies_empty).color(color(p.text_muted)));
-        }
-        let columns = ((width + tk::GAP_COMPACT) / (tk::QUICK_NODE_MIN_W + tk::GAP_COMPACT))
-            .floor()
-            .max(1.) as usize;
-        let tile_width = (width + tk::GAP_COMPACT) / columns as f32 - tk::GAP_COMPACT;
-        list = list.child(self.filters());
-        if let Some(draft) = &self.client.profiles.chain {
-            list = list.child(self.chain_editor(draft));
-        }
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(10.0)
+            .child(
+                row()
+                    .grow(1.0)
+                    .min_w(220.0)
+                    .flex_wrap()
+                    .items_center()
+                    .gap(8.0)
+                    .child(search)
+                    .child(hide),
+            )
+            .child(
+                row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(8.0)
+                    .child(view)
+                    .child(sort)
+                    .child(test),
+            )
+    }
+
+    fn node_panel(
+        &self,
+        snapshot: &ProxiesSnapshot,
+        group: &ProxyGroup,
+        width: f32,
+        height: f32,
+    ) -> El {
+        let p = self.palette;
         let prefs = &self.client.preferences;
         let resolver = snapshot.batch_resolver();
-        let mut groups = shared::ordered_groups(snapshot, prefs);
-        groups.retain(|g| g.is_selector());
-        groups.sort_by_key(|g| {
-            prefs
-                .pinned_proxy_groups
-                .iter()
-                .position(|name| name == &g.name)
-                .unwrap_or(usize::MAX)
-        });
-        let mut sections = Vec::new();
-        let mut count = 0;
-        for group in groups {
-            let indices = shared::indices(
-                snapshot,
-                group,
-                self.client.search.text.trim(),
-                &resolver,
-                prefs,
-            );
-            if indices.is_empty() {
-                continue;
-            }
-            let rows = indices.len().div_ceil(columns);
-            sections.push(Section {
-                first_row: count,
-                name: group.name.clone(),
-                indices,
-            });
-            count += 1 + rows;
-        }
-        if sections.is_empty() {
-            return list.child(text(self.strings.proxies_empty).color(color(p.text_muted)));
-        }
-
-        let sections = Arc::new(sections);
-        let keys = sections.clone();
+        let indices = Arc::new(shared::indices(
+            snapshot,
+            group,
+            self.client.search.text.trim(),
+            &resolver,
+            prefs,
+        ));
+        let count = indices.len();
+        let view_mode = prefs.proxy_view_mode;
+        let columns = match view_mode {
+            ProxyViewMode::List => 1,
+            ProxyViewMode::Grid if width >= 760.0 => 4,
+            ProxyViewMode::Grid if width >= 560.0 => 3,
+            ProxyViewMode::Grid if width >= 360.0 => 2,
+            ProxyViewMode::Grid => 1,
+        };
+        let gap = 8.0;
+        let row_height = match view_mode {
+            ProxyViewMode::Grid => tk::PROXY_CARD_H,
+            ProxyViewMode::List => PROXY_ROW_H,
+        };
+        let rows = count.div_ceil(columns);
+        let list_height = (height - 96.0).max(240.0);
         let strings = self.strings;
         let colors = self.colors;
-        let height = tk::PROXY_CARD_H + tk::GAP_COMPACT;
-        let rows = col()
-            .key("proxy-rows")
+        let group_name = group.name.clone();
+        let key_group = group.name.clone();
+        let row_group = group.name.clone();
+        let keys = indices.clone();
+        let list = col()
             .w_full()
+            .h(list_height)
             .growth(GrowthSpec::default())
             .virtual_rows(
-                count,
-                height,
-                move |_: &Client, i| {
-                    let section = section_at(&keys, i);
-                    format!("{}-{}", section.name, i - section.first_row).into()
-                },
-                move |client: &Client, i| {
-                    let section = section_at(&sections, i);
-                    let Some(snapshot) = &client.snapshot else {
-                        return el();
-                    };
-                    let Some(group) = snapshot.groups.iter().find(|g| g.name == section.name)
-                    else {
-                        return el();
-                    };
+                rows,
+                row_height + gap,
+                move |_: &Client, index| format!("proxy-row-{key_group}-{index}").into(),
+                move |client: &Client, row_index| {
                     let page = Page {
                         client,
                         strings,
                         palette: p,
                         colors,
                     };
-                    let mut line = row().w_full().h(height).center_y().gap(tk::GAP_COMPACT);
-                    if i == section.first_row {
-                        return line.child(page.group_heading(group, section.indices.len()));
+                    let Some(snapshot) = &client.snapshot else {
+                        return row();
+                    };
+                    let Some(group) = snapshot.groups.iter().find(|group| group.name == row_group)
+                    else {
+                        return row();
+                    };
+                    let mut line = row().w_full().h(row_height + gap).items_start().gap(gap);
+                    let start = row_index * columns;
+                    let end = (start + columns).min(keys.len());
+                    for position in start..end {
+                        let Some(&node_index) = keys.get(position) else {
+                            continue;
+                        };
+                        let Some(name) = group.all.get(node_index) else {
+                            continue;
+                        };
+                        line = line.child(page.node(snapshot, group, name, view_mode));
                     }
-                    let start = (i - section.first_row - 1) * columns;
-                    for &index in section.indices[start..].iter().take(columns) {
-                        if let Some(name) = group.all.get(index) {
-                            line = line.child(page.node(snapshot, group, name, tile_width));
+                    if matches!(view_mode, ProxyViewMode::Grid) {
+                        for _ in end..(start + columns) {
+                            line = line.child(el().grow(1.0).shrink());
                         }
                     }
                     line
                 },
             );
-        list.child(
-            col()
-                .key("proxy-scroll")
+        let list = col()
+            .key(format!("proxy-nodes-scroll-{group_name}"))
+            .w_full()
+            .h(list_height)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(list)
+            .transition(Transition::opacity())
+            .transition_motion(
+                Curve::tween(0.16, Easing::EASE_OUT),
+                Curve::tween(0.10, Easing::EASE_IN),
+            );
+
+        let mut panel = col().w_full().gap(12.0).child(self.node_toolbar(group));
+        if let Some(draft) = &self.client.profiles.chain {
+            panel = panel.child(self.chain_editor(draft));
+        }
+        if count == 0 {
+            panel = panel.child(card(p).child(ui::empty_state(
+                &icons::GLOBE,
+                self.strings.proxies_empty,
+                self.strings.home_no_proxy_groups,
+                None,
+                p,
+            )));
+        } else {
+            panel = panel.child(list);
+        }
+        panel
+    }
+
+    pub(super) fn proxies(&self, width: f32, height: f32) -> El {
+        let p = self.palette;
+        let t = self.strings;
+        let s = self.client;
+        let Some(snapshot) = &s.snapshot else {
+            return card(p).child(ui::empty_state(
+                &icons::GLOBE,
+                t.proxies_empty,
+                if s.session.backend.is_none() {
+                    t.home_action_connect
+                } else if s.error.is_some() {
+                    t.home_exit_retry
+                } else {
+                    t.home_action_connecting
+                },
+                None,
+                p,
+            ));
+        };
+        let prefs = &s.preferences;
+        let mut groups: Vec<&ProxyGroup> = shared::ordered_groups(snapshot, prefs);
+        groups.retain(|group| group.is_selector());
+        groups.sort_by_key(|group| {
+            prefs
+                .pinned_proxy_groups
+                .iter()
+                .position(|name| name == &group.name)
+                .unwrap_or(usize::MAX)
+        });
+        if groups.is_empty() {
+            return card(p).child(ui::empty_state(
+                &icons::GLOBE,
+                t.proxies_empty,
+                t.home_no_proxy_groups,
+                None,
+                p,
+            ));
+        }
+        let selected = prefs
+            .selected_proxy_group
+            .as_deref()
+            .and_then(|name| groups.iter().find(|group| group.name == name))
+            .or_else(|| {
+                shared::primary_group(
+                    snapshot,
+                    s.config.mode,
+                    s.data.rules.catch_all_target(),
+                    prefs,
+                )
+                .and_then(|name| groups.iter().find(|group| group.name == name))
+            })
+            .copied()
+            .unwrap_or(groups[0]);
+        let split = width >= 820.0;
+        let nodes_width = if split {
+            (width - 254.0).max(320.0)
+        } else {
+            width
+        };
+        let group_panel = self.group_panel(&groups, &selected.name, split, height);
+        let nodes = self.node_panel(snapshot, selected, nodes_width, height);
+        let providers = if s.data.proxy_providers.is_empty() {
+            el()
+        } else {
+            card(p)
+                .padding(14.0)
+                .child(self.providers(ProviderKind::Proxy))
+        };
+        let main = if split {
+            row()
                 .w_full()
-                .grow(1.)
-                .shrink()
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(rows),
-        )
+                .items_start()
+                .gap(14.0)
+                .child(
+                    col()
+                        .w(240.0)
+                        .shrink()
+                        .gap(14.0)
+                        .child(group_panel)
+                        .child(providers),
+                )
+                .child(col().grow(1.0).shrink().min_w(0.0).child(nodes))
+        } else {
+            col()
+                .w_full()
+                .gap(12.0)
+                .child(group_panel)
+                .child(nodes)
+                .child(providers)
+        };
+        let mut body = col().w_full().gap(14.0);
+        if s.session.capabilities.allow_runtime_config_patch {
+            body = body.child(self.modes());
+        }
+        body.child(main)
     }
 
     fn chain_editor(&self, draft: &super::profiles::ChainDraft) -> El {
+        let p = self.palette;
         let labels = proxy_chain::labels(self.client.preferences.effective_locale());
         let removable = self
             .client
             .chain_profile()
-            .is_some_and(|p| p.proxy_chains.contains_key(&draft.landing));
+            .is_some_and(|profile| profile.proxy_chains.contains_key(&draft.landing));
         let supported = proxy_chain::validate_engine(self.client.preferences.core_engine);
         let mut editor = col()
             .w_full()
-            .gap(tk::GAP_INLINE)
+            .gap(8.0)
             .child(self.line(labels.edit, draft.landing.clone()));
-        if let Err(err) = supported {
-            editor = editor.child(text(err.to_string()).color(color(self.colors.health_error)));
+        if let Err(error) = supported {
+            editor = editor
+                .child(label(error.to_string(), 11.5, 400.0, color(p.colors.health_error)).wrap());
         } else {
             let input = self
                 .input(&draft.input, "chain-upstream", labels.choose)
@@ -409,12 +860,11 @@ impl Page<'_> {
                     draft.preview = None;
                     &mut draft.input
                 });
-            editor = editor.child(row().gap(tk::GAP_INLINE).child(input).child(self.action(
-                "chain-preview".into(),
-                labels.preview,
-                true,
-                |s| s.preview_chain(false),
-            )));
+            editor = editor.child(row().w_full().gap(8.0).items_center().child(input).child(
+                self.action("chain-preview".into(), labels.preview, true, |s| {
+                    s.preview_chain(false)
+                }),
+            ));
             let query = draft.input.text.to_lowercase();
             for name in draft
                 .candidates
@@ -423,31 +873,32 @@ impl Page<'_> {
                 .take(4)
             {
                 editor = editor.child(
-                    row()
-                        .key(format!("chain-choice-{name}"))
-                        .h(tk::CONTROL_H)
-                        .px(tk::CONTROL_PX)
-                        .center_y()
-                        .radius(tk::RADIUS)
-                        .hover_border(color(self.palette.accent))
-                        .role("button")
-                        .label(name.clone())
-                        .focusable(true)
-                        .press_on_return()
-                        .on_press({
-                            let name = name.clone();
-                            move |s: &mut Client| {
-                                if let Some(draft) = &mut s.profiles.chain {
-                                    draft.input = rune::TextEdit::new(&name);
-                                }
-                                s.preview_chain(false);
+                    press_feel(
+                        row()
+                            .key(format!("chain-choice-{name}"))
+                            .h(30.0)
+                            .px(8.0)
+                            .items_center()
+                            .radius(7.0)
+                            .hover_fill(p.hover_bg())
+                            .role("button")
+                            .label(name.clone())
+                            .focusable(true)
+                            .child(label(name.clone(), 12.0, 500.0, color(p.text_primary))),
+                    )
+                    .on_press({
+                        let name = name.clone();
+                        move |s: &mut Client| {
+                            if let Some(draft) = &mut s.profiles.chain {
+                                draft.input = rune::TextEdit::new(&name);
                             }
-                        })
-                        .child(text(name).color(color(self.palette.text_primary))),
+                            s.preview_chain(false);
+                        }
+                    }),
                 );
             }
         }
-        let mut actions = row().gap(tk::GAP_INLINE).child(self.action(
+        let mut actions = row().gap(8.0).child(self.action(
             "chain-cancel".into(),
             self.strings.cancel,
             false,
@@ -465,11 +916,7 @@ impl Page<'_> {
                 self.client.session.chain_delays.get(&name),
                 self.client.preferences.effective_locale(),
             );
-            editor = editor.child(
-                text(labels.limit)
-                    .w_full()
-                    .color(color(self.palette.text_muted)),
-            );
+            editor = editor.child(label(labels.limit, 11.5, 400.0, color(p.text_muted)).w_full());
             if !self.client.profiles.is_busy()
                 && self.client.local.can_activate()
                 && !self.client.local.can_edit()
@@ -482,12 +929,17 @@ impl Page<'_> {
         }
         if let Some((_, route)) = &draft.preview {
             editor = editor.child(
-                text(route.as_ref().map_or_else(
-                    || labels.remove.into(),
-                    |route| proxy_chain::describe_route(route, &labels),
-                ))
+                label(
+                    route.as_ref().map_or_else(
+                        || labels.remove.into(),
+                        |route| proxy_chain::describe_route(route, &labels),
+                    ),
+                    12.0,
+                    400.0,
+                    color(p.text_primary),
+                )
                 .w_full()
-                .color(color(self.palette.text_primary)),
+                .wrap(),
             );
             if !self.client.profiles.is_busy() {
                 actions =
@@ -496,61 +948,6 @@ impl Page<'_> {
                     }));
             }
         }
-        editor.child(actions)
-    }
-
-    fn group_heading(&self, group: &ProxyGroup, count: usize) -> El {
-        let p = self.palette;
-        let prefs = &self.client.preferences;
-        let pinned = prefs.pinned_proxy_groups.contains(&group.name);
-        let pin_target = group.name.clone();
-        let test_target = group.name.clone();
-        let heading = row()
-            .center_y()
-            .gap(tk::GAP_COMPACT)
-            .child(
-                text(group.name.clone())
-                    .shrink()
-                    .truncate_fade()
-                    .font(TextStyle::new(tk::TEXT_SECTION, 600.))
-                    .color(color(p.text_primary)),
-            )
-            .child(
-                text(count.to_string())
-                    .font(TextStyle::new(tk::TEXT_BODY, 500.).mono())
-                    .color(color(p.text_muted)),
-            );
-        heading
-            .w_full()
-            .child(el().grow(1.))
-            .child(self.action(
-                format!("pin-{}", group.name),
-                if pinned {
-                    self.strings.proxies_unpin
-                } else {
-                    self.strings.proxies_pin
-                },
-                pinned,
-                move |s| {
-                    shared::toggle_pin(&mut s.preferences, pin_target.clone());
-                    s.save_preferences();
-                },
-            ))
-            .child(self.action(
-                format!("measure-{}", group.name),
-                self.strings.proxies_test_delay,
-                false,
-                move |s| {
-                    let Some(group) = s
-                        .snapshot
-                        .as_ref()
-                        .and_then(|snap| snap.groups.iter().find(|g| g.name == test_target))
-                    else {
-                        return;
-                    };
-                    let names = group.all.clone();
-                    s.measure(&names);
-                },
-            ))
+        card(p).padding(14.0).child(editor.child(actions))
     }
 }
