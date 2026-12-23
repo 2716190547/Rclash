@@ -1,7 +1,83 @@
 use super::*;
+use rclash_backend::profile_sync::schedule::{self, ScheduleChange};
 use rclash_backend::profile_sync::SubscriptionRequest;
 
 impl AppStore {
+    pub fn start_subscription_updates(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_secs(30))
+                .await;
+            if this
+                .update(cx, |store, cx| {
+                    if store.subscription_task.is_some()
+                        || store.activating_profile
+                        || store.importing_profiles
+                        || store.reload_running
+                        || store.managed_stopping
+                        || store.tun_busy
+                        || store.managed_core_status.as_deref() == Some("Starting...")
+                    {
+                        return;
+                    }
+                    let skip = match &store.editing_target {
+                        Some(EditorTarget::Profile(id))
+                            if store.window_open && store.nav_page == NavPage::Profiles =>
+                        {
+                            Some(id.as_str())
+                        }
+                        _ => None,
+                    };
+                    if let Some(id) = schedule::due(&store.profile_index, schedule::now(), skip) {
+                        if let Some(request) = SubscriptionRequest::refresh(
+                            &store.profile_index,
+                            id,
+                            &store.preferences,
+                        ) {
+                            store.fetch_subscription(request, true, cx);
+                        }
+                    } else if store.window_open && store.nav_page == NavPage::Profiles {
+                        cx.notify();
+                    }
+                })
+                .is_err()
+            {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    pub fn change_subscription_schedule(
+        &mut self,
+        id: &str,
+        change: ScheduleChange,
+        cx: &mut Context<Self>,
+    ) {
+        if self.activating_profile
+            || self.importing_profiles
+            || self.subscription_task.is_some()
+            || self.reload_running
+        {
+            return;
+        }
+        if let Err(error) = change.save(
+            &ProfileStore::new(self.paths.clone()),
+            &mut self.profile_index,
+            id,
+        ) {
+            self.last_error = Some(error.to_string());
+        }
+        cx.notify();
+    }
+
+    pub(super) fn subscription_failed(&mut self, id: &str) {
+        let _ = ScheduleChange::Failed(schedule::now()).save(
+            &ProfileStore::new(self.paths.clone()),
+            &mut self.profile_index,
+            id,
+        );
+    }
     pub fn add_subscription(
         &mut self,
         name: String,
@@ -15,18 +91,27 @@ impl AppStore {
         }
         self.preferences.subscription_proxy_mode = proxy_mode;
         self.save_preferences();
-        self.fetch_subscription(SubscriptionRequest::add(name, url, &self.preferences), cx);
+        self.fetch_subscription(
+            SubscriptionRequest::add(name, url, &self.preferences),
+            false,
+            cx,
+        );
     }
 
     pub fn refresh_subscription(&mut self, profile_id: String, cx: &mut Context<Self>) {
         if let Some(request) =
             SubscriptionRequest::refresh(&self.profile_index, profile_id, &self.preferences)
         {
-            self.fetch_subscription(request, cx);
+            self.fetch_subscription(request, false, cx);
         }
     }
 
-    fn fetch_subscription(&mut self, request: SubscriptionRequest, cx: &mut Context<Self>) {
+    fn fetch_subscription(
+        &mut self,
+        request: SubscriptionRequest,
+        background: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.importing_profiles || self.activating_profile || self.subscription_task.is_some() {
             return;
         }
@@ -71,7 +156,12 @@ impl AppStore {
                         if !store.session.capabilities.can_manage_profiles {
                             return Err(CoreError::Validation("Managed host unavailable".into()));
                         }
-                        store.apply_profile(Some(candidate.index.clone()), Some(candidate), cx);
+                        store.apply_profile(
+                            Some(candidate.index.clone()),
+                            Some(candidate),
+                            background,
+                            cx,
+                        );
                         return Ok(None);
                     }
                     let changed = candidate.changed;
@@ -91,7 +181,14 @@ impl AppStore {
                             store.open_editor_target(EditorTarget::Profile(id.clone()), cx);
                         }
                     }
-                    Err(err) => store.last_error = Some(err.to_string()),
+                    Err(err) => {
+                        if let SubscriptionTask::Refresh(id) = &task {
+                            store.subscription_failed(id);
+                        }
+                        if !background {
+                            store.last_error = Some(err.to_string());
+                        }
+                    }
                 }
                 cx.notify();
             });

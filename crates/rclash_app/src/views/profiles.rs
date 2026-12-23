@@ -688,6 +688,45 @@ fn render_managed_tab(
                                 .when(is_sub, |el| el.child(refresh_button()))
                                 .child(delete_button),
                         )
+                        .when_some(
+                            rclash_backend::profile_sync::schedule::labels(
+                                prof,
+                                store.preferences.effective_locale(),
+                            ),
+                            |element, labels| {
+                                use rclash_backend::profile_sync::schedule::ScheduleChange;
+                                let mut controls =
+                                    div().flex().items_center().gap(ui_rem(tk::GAP_COMPACT));
+                                for (key, label, change) in [
+                                    ("auto-sub", labels.toggle, ScheduleChange::Toggle),
+                                    ("period-sub", labels.cycle, ScheduleChange::Cycle),
+                                ] {
+                                    let target = prof.id.clone();
+                                    let entity = store_entity.clone();
+                                    controls = controls.child(
+                                        profile_action(key, subscription_task.is_none())
+                                            .px(ui_rem(tk::GAP_COMPACT))
+                                            .text_size(ui_rem(tk::TEXT_SMALL))
+                                            .text_color(theme.selection_text())
+                                            .child(label)
+                                            .on_click(move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                entity.update(cx, |state, cx| {
+                                                    state.change_subscription_schedule(
+                                                        &target, change, cx,
+                                                    )
+                                                });
+                                            }),
+                                    );
+                                }
+                                element.child(controls).child(
+                                    div()
+                                        .text_size(ui_rem(tk::TEXT_SMALL))
+                                        .text_color(theme.text_muted)
+                                        .child(labels.details),
+                                )
+                            },
+                        )
                         .when_some(quota_info, |el, (used, total, pct)| {
                             el.child(
                                 div()

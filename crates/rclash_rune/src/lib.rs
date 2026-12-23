@@ -338,6 +338,7 @@ pub fn run(
         let startup_error = startup_error.clone();
         handle.update(move |s, _| {
             s.sync_local();
+            s.start_subscription_updates();
             if !s.endpoints.is_empty() {
                 s.connect(s.active);
             }

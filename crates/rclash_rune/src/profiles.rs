@@ -4,6 +4,7 @@ use super::{
     shell::{color, tk, Page},
     Client,
 };
+use rclash_backend::profile_sync::schedule::{self, ScheduleChange};
 use rclash_backend::{
     profile_sync::{
         remove_subscription_secret, SubscriptionRequest, SubscriptionSecrets, SubscriptionTask,
@@ -93,6 +94,7 @@ impl Library {
 }
 
 enum Change {
+    Schedule(String, ScheduleChange),
     Import(String, String),
     Download(SubscriptionRequest),
     Activate(String),
@@ -106,16 +108,43 @@ impl Change {
         store: &ProfileStore,
         index: &mut ProfileIndex,
         secrets: Arc<dyn SubscriptionSecrets>,
+        host: Option<Arc<dyn rclash_state::managed::ManagedHost>>,
     ) -> Result<(), CoreError> {
         match self {
+            Self::Schedule(id, change) => change.save(store, index, &id)?,
             Self::Import(name, yaml) => {
                 store.import_yaml(index, &name, &yaml)?;
             }
             Self::Download(request) => {
-                request
-                    .download(Some(secrets))
-                    .await?
-                    .publish(store, index)?;
+                let download = request.download(Some(secrets)).await?;
+                if let Some(host) = host {
+                    let candidate = download.candidate(store, index)?;
+                    let id = candidate.id.clone();
+                    if candidate.changed
+                        && index
+                            .active_profile_or_first()
+                            .is_some_and(|profile| profile.id == id)
+                    {
+                        if !matches!(
+                            host.status().await?,
+                            rclash_state::managed::LocalStatus::Running(_)
+                        ) {
+                            return Err(CoreError::Validation(
+                                "Host changed during refresh".into(),
+                            ));
+                        }
+                        host.apply_candidate(id.clone(), candidate.yaml.clone())
+                            .await?;
+                        if let Err(error) = candidate.publish(store, index) {
+                            host.apply(id).await?;
+                            return Err(error);
+                        }
+                    } else {
+                        candidate.publish(store, index)?;
+                    }
+                } else {
+                    download.publish(store, index)?;
+                }
             }
             Self::Activate(id) => {
                 let mut next = index.clone();
@@ -170,7 +199,45 @@ impl Change {
 }
 
 impl Client {
+    pub(super) fn start_subscription_updates(&mut self) {
+        let app = self.app.clone();
+        self.profiles.tasks.spawn_on(
+            async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    app.update_if(|client, _| {
+                        let library = &client.profiles;
+                        if library.locked
+                            || library.busy
+                            || library.form.is_some()
+                            || !client.local.can_activate()
+                        {
+                            return false;
+                        }
+                        if let Some(id) = schedule::due(&library.index, schedule::now(), None) {
+                            if let Some(request) = SubscriptionRequest::refresh(
+                                &library.index,
+                                id,
+                                &client.preferences,
+                            ) {
+                                client.begin_change(Change::Download(request), true);
+                                return true;
+                            }
+                        }
+                        client.foreground
+                            && client.page == rclash_core::navigation::NavPage::Profiles
+                    });
+                }
+            },
+            &self.runtime,
+        );
+    }
+
     fn change_profiles(&mut self, change: Change) {
+        self.begin_change(change, false);
+    }
+
+    fn begin_change(&mut self, change: Change, background: bool) {
         let change = match change {
             Change::Download(request) => Change::Download(
                 request.with_proxy(
@@ -185,7 +252,23 @@ impl Client {
             Change::Activate(id) => Some(id.clone()),
             _ => None,
         };
-        let allowed = self.local.can_edit() || (activating.is_some() && self.local.can_activate());
+        let refreshing = match &change {
+            Change::Download(request) => match &request.task {
+                SubscriptionTask::Refresh(id) => Some(id.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let allowed = self.local.can_edit()
+            || ((activating.is_some()
+                || refreshing.is_some()
+                || matches!(&change, Change::Schedule(..)))
+                && self.local.can_activate());
+        let host = if refreshing.is_some() && !self.local.can_edit() {
+            self.local.host.clone()
+        } else {
+            None
+        };
         if library.locked || library.busy || !allowed {
             return;
         }
@@ -202,7 +285,10 @@ impl Client {
         while library.tasks.try_join_next().is_some() {}
         library.tasks.spawn_on(
             async move {
-                let result = change.apply(&store, &mut index, secrets).await;
+                let result = change.apply(&store, &mut index, secrets, host).await;
+                if let (Err(_), Some(id)) = (&result, &refreshing) {
+                    let _ = ScheduleChange::Failed(schedule::now()).save(&store, &mut index, id);
+                }
                 app.update(move |s, _| {
                     let library = &mut s.profiles;
                     library.busy = false;
@@ -219,7 +305,8 @@ impl Client {
                                 }
                             }
                         }
-                        Err(err) => library.error = Some(err.to_string()),
+                        Err(err) if !background => library.error = Some(err.to_string()),
+                        Err(_) => (),
                     }
                 });
             },
@@ -296,6 +383,55 @@ impl Page<'_> {
                 if active { t.profiles_active_badge } else { "" },
                 profile.name.clone(),
             ));
+            if !editing && can_activate {
+                if let Some(labels) =
+                    schedule::labels(profile, self.client.preferences.effective_locale())
+                {
+                    let toggle = id.clone();
+                    let cycle = id.clone();
+                    let target = id.clone();
+                    body = body.child(self.line(labels.toggle, labels.details)).child(
+                        row()
+                            .gap(tk::GAP_COMPACT)
+                            .child(self.action(
+                                format!("toggle-{id}"),
+                                labels.toggle,
+                                false,
+                                move |client| {
+                                    client.change_profiles(Change::Schedule(
+                                        toggle.clone(),
+                                        ScheduleChange::Toggle,
+                                    ))
+                                },
+                            ))
+                            .child(self.action(
+                                format!("cycle-{id}"),
+                                labels.cycle,
+                                false,
+                                move |client| {
+                                    client.change_profiles(Change::Schedule(
+                                        cycle.clone(),
+                                        ScheduleChange::Cycle,
+                                    ))
+                                },
+                            ))
+                            .child(self.action(
+                                format!("refresh-{id}"),
+                                t.profiles_sub_refresh,
+                                false,
+                                move |client| {
+                                    if let Some(request) = SubscriptionRequest::refresh(
+                                        &client.profiles.index,
+                                        target.clone(),
+                                        &client.preferences,
+                                    ) {
+                                        client.change_profiles(Change::Download(request));
+                                    }
+                                },
+                            )),
+                    );
+                }
+            }
             if !can_edit {
                 if !active && can_activate && !lib.busy {
                     let target = id.clone();
@@ -348,23 +484,6 @@ impl Page<'_> {
                     t.profiles_activate,
                     false,
                     move |s| s.change_profiles(Change::Activate(target.clone())),
-                ));
-            }
-            if matches!(profile.kind, ProfileKind::Subscription { .. }) {
-                let target = id.clone();
-                actions = actions.child(self.action(
-                    format!("refresh-{id}"),
-                    t.profiles_sub_refresh,
-                    false,
-                    move |s| {
-                        if let Some(request) = SubscriptionRequest::refresh(
-                            &s.profiles.index,
-                            target.clone(),
-                            &s.preferences,
-                        ) {
-                            s.change_profiles(Change::Download(request));
-                        }
-                    },
                 ));
             }
             let target = id.clone();

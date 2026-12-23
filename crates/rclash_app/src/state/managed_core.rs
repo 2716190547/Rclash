@@ -251,13 +251,14 @@ impl AppStore {
         selection: Option<ProfileIndex>,
         cx: &mut Context<Self>,
     ) {
-        self.apply_profile(selection, None, cx);
+        self.apply_profile(selection, None, false, cx);
     }
 
     pub(super) fn apply_profile(
         &mut self,
         selection: Option<ProfileIndex>,
         candidate: Option<rclash_backend::profile_sync::Candidate>,
+        background: bool,
         cx: &mut Context<Self>,
     ) {
         if !self.session.capabilities.can_manage_profiles {
@@ -345,6 +346,11 @@ impl AppStore {
             let _ = this.update(cx, |store, cx| {
                 if let Some(index) = selection {
                     store.activating_profile = false;
+                    if let Some(id) = &refresh_id {
+                        if !matches!(&res, Ok(Ok(outcome)) if outcome.success) {
+                            store.subscription_failed(id);
+                        }
+                    }
                     // The local index is independent of the currently viewed endpoint.
                     if matches!(&res, Ok(Ok(outcome)) if outcome.success) {
                         store.profile_index = index;
@@ -362,6 +368,7 @@ impl AppStore {
                     return;
                 }
                 store.reload_running = false;
+                let previous_error = background.then(|| store.last_error.clone());
                 match res {
                     Ok(Ok(mut outcome)) => {
                         if outcome.success {
@@ -383,6 +390,9 @@ impl AppStore {
                     }
                     Ok(Err(err)) => store.last_error = Some(err.to_string()),
                     Err(err) => store.last_error = Some(err.to_string()),
+                }
+                if let Some(error) = previous_error {
+                    store.last_error = error;
                 }
                 if std::mem::take(&mut store.reload_pending) {
                     store.reload_managed_core_config(cx);

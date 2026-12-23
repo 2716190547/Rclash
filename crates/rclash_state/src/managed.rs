@@ -40,6 +40,17 @@ pub enum HostEvent {
 pub trait ManagedHost: Send + Sync {
     fn start(&self, profile: String) -> BoxFuture<'_, Result<(), CoreError>>;
     fn apply(&self, profile: String) -> BoxFuture<'_, Result<(), CoreError>>;
+    fn apply_candidate(
+        &self,
+        _profile: String,
+        _yaml: String,
+    ) -> BoxFuture<'_, Result<(), CoreError>> {
+        Box::pin(async {
+            Err(CoreError::Unsupported(
+                "Host cannot validate subscription candidates".into(),
+            ))
+        })
+    }
     fn stop(&self) -> BoxFuture<'_, Result<(), CoreError>>;
     /// Only report takeover flags confirmed by the OS.
     fn status(&self) -> BoxFuture<'_, Result<LocalStatus, CoreError>>;

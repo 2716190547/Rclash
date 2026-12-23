@@ -240,6 +240,7 @@ fn main() {
 
         store_entity.update(cx, |store, cx| {
             store.start_app_updates(cx);
+            store.start_subscription_updates(cx);
             store.refresh_geodb_statuses();
             store.refresh_service_status(cx);
             if !early_start {

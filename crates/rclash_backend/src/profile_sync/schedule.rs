@@ -5,6 +5,75 @@ use rclash_core::{
     CoreError,
 };
 
+pub struct Labels {
+    pub toggle: &'static str,
+    pub cycle: &'static str,
+    pub details: String,
+}
+
+pub fn labels(profile: &Profile, locale: rclash_core::config::SupportedLocale) -> Option<Labels> {
+    let ProfileKind::Subscription {
+        schedule,
+        update_interval_mins,
+        ..
+    } = &profile.kind
+    else {
+        return None;
+    };
+    let chinese = locale == rclash_core::config::SupportedLocale::ZhCn;
+    let toggle = match (chinese, schedule.disabled) {
+        (true, true) => "自动更新关",
+        (true, false) => "自动更新开",
+        (false, true) => "Auto off",
+        (false, false) => "Auto on",
+    };
+    let cycle = if chinese { "切换周期" } else { "Interval" };
+    let minutes = rclash_core::models::SubscriptionSchedule {
+        custom_minutes: schedule.custom_minutes,
+        ..Default::default()
+    }
+    .minutes(*update_interval_mins)?;
+    let prefix = match (chinese, schedule.custom_minutes.is_none()) {
+        (true, true) => "默认 ",
+        (false, true) => "Default ",
+        _ => "",
+    };
+    let period = if minutes % 60 == 0 {
+        format!("{prefix}{} h", minutes / 60)
+    } else {
+        format!("{prefix}{minutes} min")
+    };
+    let status = match (
+        chinese,
+        schedule.failed_at.is_some(),
+        schedule.checked_at.is_some(),
+    ) {
+        (true, true, _) => "上次失败",
+        (false, true, _) => "Failed",
+        (true, false, true) => "上次成功",
+        (false, false, true) => "Updated",
+        (true, ..) => "待检查",
+        _ => "Pending",
+    };
+    let current = now();
+    let details = match next_check(profile, current) {
+        None => format!("{period}   {status}"),
+        Some(time) => {
+            let remaining = time.saturating_sub(current).div_ceil(60);
+            if chinese {
+                format!("{period}   {status}   {remaining} 分钟后检查")
+            } else {
+                format!("{period}   {status}   Next in {remaining} min")
+            }
+        }
+    };
+    Some(Labels {
+        toggle,
+        cycle,
+        details,
+    })
+}
+
 pub fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
