@@ -13,12 +13,10 @@ use rclash_core::i18n::I18nStrings;
 
 use crate::{platform, tokens as tk};
 
-#[derive(Clone, Debug)]
-pub struct TrafficSamplePoint {
-    pub age_secs: u64,
-    pub down_bps: u64,
-    pub up_bps: u64,
-}
+use rclash_core::traffic_chart;
+pub use rclash_core::traffic_chart::{
+    endpoint_dot_visibility, nice_axis_ceiling, TrafficSamplePoint,
+};
 
 pub struct TrafficChart {
     id: ElementId,
@@ -49,23 +47,7 @@ impl TrafficChart {
         is_dark: bool,
         zoom: f32,
     ) -> Self {
-        let latest = history.latest().unwrap_or_default().timestamp_secs;
-        let mut points: Vec<TrafficSamplePoint> = Vec::with_capacity(history.len());
-        for sample in history.samples() {
-            let age_secs = latest.saturating_sub(sample.timestamp_secs);
-            if age_secs > TRAFFIC_HISTORY_CAP as u64 {
-                continue;
-            }
-            // Use the last reading for each second, including after a clock adjustment.
-            while points.last().is_some_and(|p| p.age_secs <= age_secs) {
-                points.pop();
-            }
-            points.push(TrafficSamplePoint {
-                age_secs,
-                up_bps: sample.up,
-                down_bps: sample.down,
-            });
-        }
+        let points = traffic_chart::chart_samples(history);
         Self {
             id: id.into(),
             points,
@@ -365,15 +347,6 @@ impl Plot for TrafficChart {
     }
 }
 
-/// Returns `(show_down_dot, show_up_dot)` for the latest traffic sample.
-/// Idle/zero samples hide endpoint dots so the baseline remains clean.
-pub fn endpoint_dot_visibility(last_sample: Option<&TrafficSamplePoint>) -> (bool, bool) {
-    match last_sample {
-        Some(sample) => (sample.down_bps > 0, sample.up_bps > 0),
-        None => (false, false),
-    }
-}
-
 fn paint_dashed_hline(
     left: f32,
     right: f32,
@@ -444,104 +417,16 @@ fn build_monotone_stroke_path(pts: &[Point<f32>], stroke_width: f32) -> Option<g
     builder.build().ok()
 }
 
-/// Computes Fritsch-Carlson monotone cubic Bezier control point pairs `(c1, c2)`
-/// for each segment `i..i+1`, eliminating overshoot past local extrema.
 pub fn monotone_cubic_controls(pts: &[Point<f32>]) -> Vec<(Point<f32>, Point<f32>)> {
-    let n = pts.len();
-    if n < 2 {
-        return Vec::new();
-    }
-    let mut d = Vec::with_capacity(n - 1);
-    for i in 0..n - 1 {
-        let dx = pts[i + 1].x - pts[i].x;
-        if dx.abs() <= 1e-6 {
-            d.push(0.0);
-        } else {
-            d.push((pts[i + 1].y - pts[i].y) / dx);
-        }
-    }
-
-    let mut m = vec![0.0_f32; n];
-    m[0] = d[0];
-    m[n - 1] = d[n - 2];
-    for i in 1..n - 1 {
-        if d[i - 1] * d[i] <= 0.0 {
-            m[i] = 0.0;
-        } else {
-            m[i] = 0.5 * (d[i - 1] + d[i]);
-        }
-    }
-
-    for i in 0..n - 1 {
-        if d[i].abs() < 1e-9 {
-            m[i] = 0.0;
-            m[i + 1] = 0.0;
-        } else {
-            let a = m[i] / d[i];
-            let b = m[i + 1] / d[i];
-            let sq = a * a + b * b;
-            if sq > 9.0 {
-                let tau = 3.0 / sq.sqrt();
-                m[i] = tau * a * d[i];
-                m[i + 1] = tau * b * d[i];
-            }
-        }
-    }
-
-    let mut controls = Vec::with_capacity(n - 1);
-    for i in 0..n - 1 {
-        let dx = (pts[i + 1].x - pts[i].x) / 3.0;
-        let lo_y = pts[i].y.min(pts[i + 1].y);
-        let hi_y = pts[i].y.max(pts[i + 1].y);
-        let c1 = point(pts[i].x + dx, (pts[i].y + m[i] * dx).clamp(lo_y, hi_y));
-        let c2 = point(
-            pts[i + 1].x - dx,
-            (pts[i + 1].y - m[i + 1] * dx).clamp(lo_y, hi_y),
-        );
-        controls.push((c1, c2));
-    }
-    controls
-}
-
-pub fn nice_axis_ceiling(max_bps: f64) -> f64 {
-    const KB: f64 = 1024.0;
-    const STEPS: &[f64] = &[1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0];
-    if max_bps <= KB {
-        return KB;
-    }
-    let mut unit = KB;
-    for _ in 0..4 {
-        for &step in STEPS {
-            let candidate = step * unit;
-            if candidate >= max_bps {
-                return candidate;
-            }
-        }
-        unit *= 1024.0;
-    }
-    max_bps
+    let xy: Vec<_> = pts.iter().map(|p| [p.x, p.y]).collect();
+    traffic_chart::monotone_cubic_controls(&xy)
+        .into_iter()
+        .map(|([x, y], [u, v])| (point(x, y), point(u, v)))
+        .collect()
 }
 
 pub fn format_axis_speed(bps: f64) -> SharedString {
-    const KB: f64 = 1024.0;
-    const MB: f64 = 1024.0 * 1024.0;
-    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
-    let fmt = |val: f64, unit: &str| -> SharedString {
-        if (val - val.round()).abs() < 0.05 {
-            format!("{:.0} {unit}", val.round()).into()
-        } else {
-            format!("{val:.1} {unit}").into()
-        }
-    };
-    if bps >= GB {
-        fmt(bps / GB, "GB/s")
-    } else if bps >= MB {
-        fmt(bps / MB, "MB/s")
-    } else if bps >= KB {
-        fmt(bps / KB, "KB/s")
-    } else {
-        format!("{:.0} B/s", bps.max(0.0)).into()
-    }
+    traffic_chart::format_axis_speed(bps).into()
 }
 
 #[cfg(test)]

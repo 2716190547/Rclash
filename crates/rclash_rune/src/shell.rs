@@ -11,7 +11,7 @@ use crate::{
 use rclash_backend::{ServiceProbeEntry, ServiceProbeStatus};
 use rclash_core::{
     config::{SupportedLocale, ThemeMode, CUSTOM_PALETTE_ID},
-    formatting::{format_bytes, format_delay, format_speed},
+    formatting::{format_bytes, format_delay},
     i18n::I18nStrings,
     models::{EndpointHealth, RoutingMode},
     navigation::NavPage,
@@ -22,8 +22,8 @@ use rclash_state::{
     ProviderKind,
 };
 use rune::{
-    col, el, row, text, text_input, Color, Curve, Cx, Easing, El, GrowthSpec, LineCap, Pixels,
-    ScrollSpec, Shape, TextStyle, Transition,
+    col, el, row, text, text_input, Color, Curve, Cx, Easing, El, GrowthSpec, Pixels, ScrollSpec,
+    TextStyle, Transition,
 };
 use std::sync::LazyLock;
 
@@ -767,174 +767,6 @@ impl Page<'_> {
             .child(control)
     }
 
-    fn traffic_chart(&self, samples: Vec<(u64, u64)>, height: f32) -> El {
-        let p = self.palette;
-        let peak = samples
-            .iter()
-            .map(|(up, down)| (*up).max(*down))
-            .max()
-            .unwrap_or(1)
-            .max(1) as f32;
-        let download = color(p.colors.chart_download);
-        let upload = color(p.colors.chart_upload);
-        let grid = p.hairline();
-        let canvas = rune::canvas_with(move |dims, _| {
-            let width = dims[0];
-            let height = dims[1];
-            let mut shape = Shape::new();
-            for ratio in [0.0_f32, 0.5, 1.0] {
-                let y = height * ratio;
-                shape = shape.segment([0.0, y], [width, y], 1.0, LineCap::Round, grid);
-            }
-            if samples.len() >= 2 {
-                let mut down_points = Vec::with_capacity(samples.len());
-                let mut up_points = Vec::with_capacity(samples.len());
-                for (index, (up, down)) in samples.iter().enumerate() {
-                    let x = index as f32 / (samples.len() - 1) as f32 * width;
-                    let down_y = height - 3.0 - (*down as f32 / peak) * (height - 6.0).max(1.0);
-                    let up_y = height - 3.0 - (*up as f32 / peak) * (height - 6.0).max(1.0);
-                    down_points.push([x, down_y]);
-                    up_points.push([x, up_y]);
-                }
-                shape = shape
-                    .stroke(up_points, 1.8, upload)
-                    .stroke(down_points, 2.0, download);
-            } else if let Some((up, down)) = samples.last() {
-                let y = height - 3.0 - (*up.max(down) as f32 / peak) * (height - 6.0).max(1.0);
-                shape = shape.segment(
-                    [width - 2.0, height - 3.0],
-                    [width - 2.0, y],
-                    2.0,
-                    LineCap::Round,
-                    download,
-                );
-            }
-            shape
-        })
-        .w_full()
-        .h_full();
-        el().w_full()
-            .h(height)
-            .role("img")
-            .label(self.strings.home_traffic_chart)
-            .child(canvas)
-    }
-
-    fn traffic_metric(
-        &self,
-        ic: &'static rune::Icon,
-        title: &'static str,
-        rate: u64,
-        total: u64,
-        ink: Color,
-    ) -> El {
-        let p = self.palette;
-        row()
-            .w_full()
-            .items_start()
-            .gap(8.0)
-            .child(icon_el(ic, 15.0, ink))
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .gap(2.0)
-                    .child(label(title, 12.0, 500.0, color(p.text_muted)))
-                    .child(
-                        label(format_speed(rate), 19.0, 650.0, color(p.text_primary))
-                            .truncate_fade(),
-                    )
-                    .child(label(
-                        format!("{} {}", self.strings.home_total_prefix, format_bytes(total)),
-                        11.0,
-                        400.0,
-                        color(p.text_muted),
-                    )),
-            )
-    }
-
-    fn home_traffic(&self, width: f32) -> El {
-        let p = self.palette;
-        let t = self.strings;
-        let s = self.client;
-        let samples: Vec<_> = s
-            .data
-            .traffic
-            .samples()
-            .map(|sample| (sample.up, sample.down))
-            .collect();
-        let latest = s.data.traffic.latest().unwrap_or_default();
-        let chart = if samples.is_empty() {
-            el().w_full().h(tk::TRAFFIC_CHART_H).center().child(label(
-                if self.client.preferences.effective_locale() == SupportedLocale::ZhCn {
-                    "等待流量数据…"
-                } else {
-                    "Waiting for traffic…"
-                },
-                12.0,
-                400.0,
-                color(p.text_muted),
-            ))
-        } else {
-            col()
-                .w_full()
-                .gap(4.0)
-                .child(self.traffic_chart(samples, tk::TRAFFIC_CHART_H))
-                .child(
-                    row().w_full().justify_between().children(
-                        ["-60s", "-45s", "-30s", "-15s", t.home_now]
-                            .into_iter()
-                            .map(|tick| label(tick, 10.5, 400.0, color(p.text_muted))),
-                    ),
-                )
-        };
-        let metrics = col()
-            .w(132.0)
-            .shrink()
-            .gap(14.0)
-            .child(self.traffic_metric(
-                &icons::DOWNLOAD,
-                t.home_download,
-                latest.down,
-                s.data.connections.download_total,
-                color(p.colors.chart_download),
-            ))
-            .child(el().w_full().h(1.0).fill(p.hairline()))
-            .child(self.traffic_metric(
-                &icons::UPLOAD,
-                t.home_upload,
-                latest.up,
-                s.data.connections.upload_total,
-                color(p.colors.chart_upload),
-            ));
-        let body = if width >= 560.0 {
-            row()
-                .w_full()
-                .items_center()
-                .gap(16.0)
-                .child(col().grow(1.0).shrink().min_w(0.0).child(chart))
-                .child(el().w(1.0).h(150.0).fill(p.hairline()))
-                .child(metrics)
-        } else {
-            col()
-                .w_full()
-                .gap(12.0)
-                .child(chart)
-                .child(el().w_full().h(1.0).fill(p.hairline()))
-                .child(metrics.w_full())
-        };
-        card(p)
-            .padding(16.0)
-            .gap(10.0)
-            .child(section_header(
-                t.home_traffic_chart,
-                None::<String>,
-                None,
-                p,
-            ))
-            .child(body)
-    }
-
     fn quick_node_tile(
         &self,
         snapshot: &rclash_core::models::ProxiesSnapshot,
@@ -1378,7 +1210,7 @@ impl Page<'_> {
         };
         let inner = width - 2. * inset - 2.;
         let hero = self.home_hero(inner, inset);
-        let traffic = self.home_traffic(width);
+        let traffic = self.home_traffic(inner, inset);
         let connected = matches!(self.client.session.health, EndpointHealth::Connected);
         let group = self
             .client

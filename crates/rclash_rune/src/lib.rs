@@ -31,6 +31,7 @@ mod local;
 mod profiles;
 mod proxies;
 mod shell;
+mod traffic;
 mod ui;
 use rclash_core::navigation::NavPage;
 
