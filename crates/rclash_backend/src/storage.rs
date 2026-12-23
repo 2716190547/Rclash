@@ -456,8 +456,22 @@ impl ProfileStore {
         write_atomic_secure(&path, content.as_bytes())
     }
 
-    pub fn remove_override_file(&self, ov: &Override) -> Result<(), CoreError> {
-        remove_managed_file(&self.paths.overrides_dir(), &self.override_file_path(ov))
+    /// Called only after the updated index has been committed. Imports may share files.
+    pub fn remove_override_file(
+        &self,
+        ov: &Override,
+        remaining: &ProfileIndex,
+    ) -> Result<(), CoreError> {
+        let target = ov.file_name.to_ascii_lowercase();
+        let still_used = remaining
+            .global_overrides
+            .iter()
+            .chain(remaining.profiles.iter().flat_map(|p| &p.overrides))
+            .any(|other| other.file_name.eq_ignore_ascii_case(&target));
+        if !still_used {
+            remove_managed_file(&self.paths.overrides_dir(), &self.override_file_path(ov))?;
+        }
+        Ok(())
     }
 
     pub fn read_runtime_config(&self) -> Option<String> {

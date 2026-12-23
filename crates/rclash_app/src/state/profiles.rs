@@ -307,7 +307,8 @@ impl AppStore {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.importing_profiles || self.activating_profile {
+        let i18n = I18nStrings::for_locale(self.preferences.effective_locale());
+        if self.profile_delete_blocker(false, i18n).is_some() {
             return;
         }
         let overrides = if global {
@@ -326,10 +327,9 @@ impl AppStore {
         let Some(override_item) = overrides.iter().find(|item| item.id == override_id) else {
             return;
         };
-        let i18n = I18nStrings::for_locale(self.preferences.effective_locale());
         let answer = window.prompt(
             PromptLevel::Warning,
-            &format!("{} “{}”？", i18n.profiles_delete, override_item.name),
+            &format!("{} · {}", i18n.profiles_delete, override_item.name),
             None,
             &[
                 PromptButton::cancel(i18n.cancel),
@@ -356,9 +356,17 @@ impl AppStore {
         override_id: &str,
         cx: &mut Context<Self>,
     ) {
-        if self.importing_profiles || self.activating_profile {
+        let i18n = I18nStrings::for_locale(self.preferences.effective_locale());
+        if let Some(reason) = self.profile_delete_blocker(false, i18n) {
+            self.last_error = Some(reason.into());
+            cx.notify();
             return;
         }
+        let Ok(_guard) = self.config_lock.clone().try_lock_owned() else {
+            self.last_error = Some(i18n.profiles_delete_busy.into());
+            cx.notify();
+            return;
+        };
         let mut index = self.profile_index.clone();
         let overrides = if global {
             &mut index.global_overrides
@@ -392,13 +400,24 @@ impl AppStore {
             self.editing_language = "yaml";
             self.editing_revision = self.editing_revision.wrapping_add(1);
         }
-        let store = ProfileStore::new(self.paths.clone());
-        if let Err(err) = store.remove_override_file(&removed) {
-            self.last_error = Some(err.to_string());
+        if global || profile_id == self.selected_profile_id.as_deref() {
+            self.last_diff_preview = None;
+            self.last_pipeline_outcome = None;
+            self.show_diff_preview = false;
+            self.diff_revision = self.diff_revision.wrapping_add(1);
         }
+        let store = ProfileStore::new(self.paths.clone());
+        self.last_error = store
+            .remove_override_file(&removed, &self.profile_index)
+            .err()
+            .map(|err| format!("{} {err}", i18n.profiles_delete_cleanup_failed));
         let affects_active =
             global || profile_id == self.profile_index.active_profile_id.as_deref();
-        if affects_active && self.session.capabilities.is_managed && self.managed_backend.is_some()
+        drop(_guard);
+        if removed.enabled
+            && affects_active
+            && self.session.capabilities.is_managed
+            && self.managed_backend.is_some()
         {
             self.reload_managed_core_config(cx);
         }

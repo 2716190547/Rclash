@@ -489,6 +489,7 @@ impl AppPaths {
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
     pub fn resolve_with_portable(portable_requested: bool) -> Self {
         #[cfg(target_os = "macos")]
         {
