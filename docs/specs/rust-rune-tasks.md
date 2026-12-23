@@ -37,7 +37,7 @@
 - [x] **B1　准备可复现的桌面样本。** 以 `d5fd62b` 为起点，复用 [fake_mihomo](../../crates/rclash_app/tests/ui_seams/fake_mihomo.rs) 和临时目录，准备双端点、两组节点、订阅、覆写、错误响应及大量连接样本。记录切换成功、失败、快速连点和切端点后的可见结果与偏好写入，列出已知差异。样本不含真实凭据。 [macOS arm64 回放与构建记录](selection-preview.md)（fa71f3c）
 - [ ] **B2　验证 Android 内核入口。** 核对固定版本 Concord 的 ABI、回调、运行库和打包方式。用 arm64 最小宿主完成初始化、配置校验、查询代理组、释放会话并重新连接。记录进程与会话的生命周期区别。依赖 B1 的样本。
 - [ ] **B3　验证 iOS 隧道可行性。** 用最小 Packet Tunnel target 验证链接、签名和公开 packetFlow 接口，记录运行内存、可用内核及缺口。若不能接入，列出所需上游改动或备选内核对配置兼容性的影响，形成决策后再投入 I2。可与 B2 分开推进。
-- [ ] **B4　确认依赖与分发边界。** 记录 Rune 固定提交、Concord 嵌入方式和许可证、原生依赖、签名及商店要求。区分可参考的架构和有权复用的源码，列出各端可用的内测与发布方式。发布前解决对应阻塞项。
+- [x] **B4　确认依赖与分发边界。** docs/specs/rust-rune.md 与 selection-preview.md 已记录 Rune 固定提交 4434ae9f6e82bdee833be66cec7bae3db52e33b3、Concord 0b9ec3d6200428f03647bda4de7a534878021aa7、Android VpnService / iOS Packet Tunnel 宿主分工、Rclash MIT/Apache-2.0 与 Concord GPL-3.0 许可边界，以及桌面、移动目标依赖隔离。当前可用方式为桌面 dev 构建和 CI 移动库构建。移动签名、Apple Network Extension 权限、商店收录、Android/iOS 真机内测仍是外部阻塞，发布前必须单独验收。
 
 ## S　先交付一条完整的共用操作路径
 
