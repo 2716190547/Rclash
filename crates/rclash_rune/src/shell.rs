@@ -630,6 +630,40 @@ impl Page<'_> {
                     || prefs.core_channel == rclash_core::config::CoreChannel::Custom,
                 |s| s.download_core(),
             ))
+            .child(self.section("桌面"))
+            .child(self.action(
+                "launch-at-login".into(),
+                if self.client.launch_at_login {
+                    "关闭登录时启动"
+                } else {
+                    "登录时启动"
+                },
+                self.client.launch_at_login,
+                |s| s.toggle_launch_at_login(),
+            ))
+            .child(self.action(
+                "check-app-update".into(),
+                if self.client.app_update_busy {
+                    "正在处理应用更新…"
+                } else if self.client.app_update_release.is_some() {
+                    "下载 Rclash 应用更新"
+                } else {
+                    "检查 Rclash 应用更新"
+                },
+                self.client.app_update_busy,
+                |s| {
+                    if s.app_update_release.is_some() {
+                        s.download_app_update()
+                    } else {
+                        s.check_app_update()
+                    }
+                },
+            ))
+            .child(if let Some(status) = &self.client.app_update_status {
+                self.line("应用更新", status.clone())
+            } else {
+                el()
+            })
             .child(self.section(t.settings_geodb_section))
             .child(
                 row()

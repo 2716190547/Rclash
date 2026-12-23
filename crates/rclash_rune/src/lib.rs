@@ -61,6 +61,10 @@ struct Client {
     diff_busy: bool,
     core_download_busy: bool,
     core_download_status: Option<String>,
+    app_update_busy: bool,
+    app_update_status: Option<String>,
+    app_update_release: Option<rclash_backend::app_update::Release>,
+    launch_at_login: bool,
     tray_available: bool,
     command_palette_open: bool,
     command_query: rune::TextEdit,
@@ -219,6 +223,72 @@ impl Client {
                 app.update_if(move |state, _| {
                     state.diff_busy = false;
                     state.diff_preview = diff;
+                    true
+                });
+            },
+            &self.runtime,
+        );
+    }
+
+    fn check_app_update(&mut self) {
+        if self.app_update_busy {
+            return;
+        }
+        let proxy = self
+            .session
+            .local_proxy_addr(&self.config, self.preferences.managed_mixed_port);
+        self.app_update_busy = true;
+        let app = self.app.clone();
+        self.app_tasks.spawn_on(
+            async move {
+                let result = rclash_backend::app_update::check(proxy.as_deref(), false).await;
+                app.update_if(move |state, _| {
+                    state.app_update_busy = false;
+                    state.app_update_status = Some(match result {
+                        Ok(Some(release)) => format!("发现版本 {}", release.version),
+                        Ok(None) => format!("已是最新版本（{}）", env!("CARGO_PKG_VERSION")),
+                        Err(error) => format!("更新检查失败：{error}"),
+                    });
+                    true
+                });
+            },
+            &self.runtime,
+        );
+    }
+
+    fn toggle_launch_at_login(&mut self) {
+        let enabled = !self.launch_at_login;
+        match set_launch_at_login(enabled) {
+            Ok(()) => self.launch_at_login = enabled,
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    fn download_app_update(&mut self) {
+        if self.app_update_busy {
+            return;
+        }
+        let Some(release) = self.app_update_release.take() else {
+            self.check_app_update();
+            return;
+        };
+        let paths = self.profiles.paths();
+        let proxy = self
+            .session
+            .local_proxy_addr(&self.config, self.preferences.managed_mixed_port);
+        self.app_update_busy = true;
+        self.app_update_status = Some(format!("正在下载 Rclash {}", release.version));
+        let app = self.app.clone();
+        self.app_tasks.spawn_on(
+            async move {
+                let version = release.version.clone();
+                let result = release.download(&paths, proxy.as_deref()).await;
+                app.update_if(move |state, _| {
+                    state.app_update_busy = false;
+                    state.app_update_status = Some(match result {
+                        Ok(_) => format!("Rclash {version} 更新包已下载"),
+                        Err(error) => format!("更新下载失败：{error}"),
+                    });
                     true
                 });
             },
@@ -556,6 +626,10 @@ pub fn run(
         diff_preview: None,
         diff_busy: false,
         core_download_busy: false,
+        app_update_busy: false,
+        app_update_status: None,
+        app_update_release: None,
+        launch_at_login: is_launch_at_login_enabled(),
         core_download_status: None,
         tray_available,
         command_palette_open: false,
@@ -599,6 +673,93 @@ fn on_quit_cleanup(state: &mut Client, cleanup: QuitCleanup, _tx: &mut Tx) {
         let _ = host.stop().await;
         cleanup.finish();
     });
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn is_launch_at_login_enabled() -> bool {
+    autostart_path().is_some_and(|path| path.exists())
+}
+
+#[cfg(target_os = "windows")]
+fn is_launch_at_login_enabled() -> bool {
+    std::process::Command::new("reg")
+        .args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+            "/v",
+            "Rclash",
+        ])
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn set_launch_at_login(enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            std::process::Command::new("reg")
+                .args(["add", key, "/v", "Rclash", "/t", "REG_SZ", "/d"])
+                .arg(format!("\"{}\" --autostart", exe.display()))
+                .arg("/f")
+                .status()
+                .map_err(|e| e.to_string())
+                .and_then(|s| {
+                    if s.success() {
+                        Ok(())
+                    } else {
+                        Err("无法写入登录启动项".into())
+                    }
+                })?;
+        } else {
+            let _ = std::process::Command::new("reg")
+                .args(["delete", key, "/v", "Rclash", "/f"])
+                .status();
+        }
+        return Ok(());
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let path = autostart_path().ok_or_else(|| "无法定位登录启动目录".to_owned())?;
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let contents = if cfg!(target_os = "macos") {
+                format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>Label</key><string>dev.rclash.app</string><key>ProgramArguments</key><array><string>{}</string><string>--autostart</string></array><key>RunAtLoad</key><true/></dict></plist>", exe.display())
+            } else {
+                format!("[Desktop Entry]\nType=Application\nName=Rclash\nExec=\"{}\" --autostart\nX-GNOME-Autostart-enabled=true\n", exe.display())
+            };
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            rclash_core::config::write_atomic_secure(&path, contents.as_bytes())
+                .map_err(|e| e.to_string())?;
+        } else if path.exists() {
+            std::fs::remove_file(path).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn autostart_path() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/LaunchAgents/dev.rclash.app.plist"))
+}
+#[cfg(target_os = "linux")]
+fn autostart_path() -> Option<PathBuf> {
+    Some(
+        PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME")?)
+                .join(".config")
+                .into_os_string()
+        }))
+        .join("autostart/rclash.desktop"),
+    )
+}
+#[cfg(target_os = "windows")]
+fn autostart_path() -> Option<PathBuf> {
+    Some(PathBuf::new())
 }
 
 fn on_key(state: &mut Client, event: &KeyEvent, _tx: &mut Tx) -> bool {
