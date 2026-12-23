@@ -22,6 +22,12 @@ use rune::{col, row, text, text_input, El, TextEdit, TextStyle};
 use std::sync::Arc;
 use tokio::task::JoinSet;
 
+const SCRIPTS_SUPPORTED: bool = cfg!(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux"
+));
+
 #[derive(Clone, Copy, PartialEq)]
 enum Form {
     Local,
@@ -96,12 +102,13 @@ impl Library {
             return None;
         }
         let active = self.index.active_profile_or_first()?;
-        if self
-            .index
-            .global_overrides
-            .iter()
-            .chain(&active.overrides)
-            .any(|o| o.enabled && o.kind == OverrideKind::JsScript)
+        if !SCRIPTS_SUPPORTED
+            && self
+                .index
+                .global_overrides
+                .iter()
+                .chain(&active.overrides)
+                .any(|o| o.enabled && o.kind == OverrideKind::JsScript)
         {
             return None;
         }
@@ -231,7 +238,11 @@ impl Change {
                 let profile = next
                     .active_profile_or_first()
                     .ok_or(CoreError::NotFound(id))?;
-                OverridePipeline::new(store.clone()).validate_offline(&next, profile, false)?;
+                OverridePipeline::new(store.clone()).validate_offline(
+                    &next,
+                    profile,
+                    SCRIPTS_SUPPORTED,
+                )?;
                 store.save_index(&next)?;
                 *index = next;
             }
@@ -241,8 +252,11 @@ impl Change {
                 let removed = next.remove_profile(&id).ok_or(CoreError::NotFound(id))?;
                 if was_active {
                     if let Some(profile) = next.active_profile_or_first() {
-                        OverridePipeline::new(store.clone())
-                            .validate_offline(&next, profile, false)?;
+                        OverridePipeline::new(store.clone()).validate_offline(
+                            &next,
+                            profile,
+                            SCRIPTS_SUPPORTED,
+                        )?;
                     }
                 }
                 store.save_index(&next)?;

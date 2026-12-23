@@ -24,6 +24,8 @@ pub enum HostCommand {
     Start(String),
     Apply(String),
     Stop,
+    SystemProxy(bool),
+    Tunnel(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +40,16 @@ pub enum HostEvent {
 /// candidate and waits for application acknowledgement. Dropping the client
 /// or its event subscription must not stop the system service.
 pub trait ManagedHost: Send + Sync {
+    /// Returns only the controller owned by this host. External controllers are never promoted.
+    fn backend(&self) -> Option<std::sync::Arc<dyn rclash_core::traits::CoreBackend>> {
+        None
+    }
+    fn set_system_proxy(&self, _enabled: bool) -> BoxFuture<'_, Result<(), CoreError>> {
+        Box::pin(async { Err(CoreError::Unsupported("System proxy".into())) })
+    }
+    fn set_tunnel(&self, _enabled: bool) -> BoxFuture<'_, Result<(), CoreError>> {
+        Box::pin(async { Err(CoreError::Unsupported("TUN".into())) })
+    }
     fn start(&self, profile: String) -> BoxFuture<'_, Result<(), CoreError>>;
     fn apply(&self, profile: String) -> BoxFuture<'_, Result<(), CoreError>>;
     fn apply_candidate(
@@ -97,11 +109,17 @@ impl LocalResponse {
 }
 
 impl LocalRequest {
+    pub fn command(&self) -> &HostCommand {
+        &self.command
+    }
+
     pub async fn execute(self, host: &dyn ManagedHost) -> LocalResponse {
         let action = match self.command {
             HostCommand::Query => Ok(()),
             HostCommand::Start(id) => host.start(id).await,
             HostCommand::Apply(id) => host.apply(id).await,
+            HostCommand::SystemProxy(enabled) => host.set_system_proxy(enabled).await,
+            HostCommand::Tunnel(enabled) => host.set_tunnel(enabled).await,
             HostCommand::Stop => host.stop().await,
         };
         // Even a failed operation may have partially changed the OS state.
@@ -149,7 +167,9 @@ impl LocalSession {
             HostCommand::Apply(id) => {
                 !id.is_empty() && matches!(self.status, LocalStatus::Running(_))
             }
-            HostCommand::Stop => matches!(self.status, LocalStatus::Running(_)),
+            HostCommand::Stop | HostCommand::SystemProxy(_) | HostCommand::Tunnel(_) => {
+                matches!(self.status, LocalStatus::Running(_))
+            }
         };
         if !allowed {
             return None;

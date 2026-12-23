@@ -1435,6 +1435,16 @@ impl ManagedCoreBackend {
         }
     }
 
+    /// A secondary service connection cannot identify the session owned by this backend.
+    pub async fn service_running(&self) -> Result<bool, CoreError> {
+        let mut guard = self.runtime.lock().await;
+        let Some(ManagedRuntimeHandle::ServiceElevated { ipc, pid, .. }) = guard.as_mut() else {
+            return Ok(false);
+        };
+        let (live, current) = ipc.status().await?;
+        Ok(live && current.is_none_or(|current| current == *pid))
+    }
+
     pub async fn subscribe_exit(&self) -> Option<watch::Receiver<Option<String>>> {
         let guard = self.runtime.lock().await;
         match guard.as_ref() {

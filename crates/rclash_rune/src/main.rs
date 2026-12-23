@@ -22,7 +22,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    if !rune::single_instance("com.rclash.Rune") {
+        return Ok(());
+    }
     let paths = AppPaths::resolve();
+    let _runtime_lock = rclash_backend::desktop::lock_runtime(&paths)?;
     let preferences = Preferences::load_or_default(&paths.preferences_file());
     let secrets = Arc::new(production::FileSecrets::load(&paths)?);
     let host = Arc::new(rclash_rune::desktop::DesktopHost::new(
@@ -31,7 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         runtime.handle().clone(),
     )?);
     let mut backends: Vec<Arc<dyn CoreBackend>> = Vec::new();
-    let discovered = runtime.block_on(discover_local_endpoints(&preferences.endpoints));
+    let discovered = runtime.block_on(discover_local_endpoints(&[]));
     for item in discovered {
         if matches!(
             item.state,
@@ -42,19 +46,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    if let Some(error) = rclash_rune::endpoints::restore_saved_endpoints(
-        &mut backends,
-        &preferences.endpoints,
-        secrets.as_ref(),
-    ) {
-        eprintln!("Rune endpoint restore: {error}");
+    if let Err(err) = runtime.block_on(host.bootstrap()) {
+        eprintln!("Rune managed host: {err}");
     }
-
-    let bootstrap_error = runtime.block_on(host.bootstrap()).err();
-    if host.should_bootstrap() {
-        if let Ok(managed) = rclash_rune::desktop::make_managed_backend(&host) {
-            backends.insert(0, managed);
-        }
+    use rclash_state::managed::ManagedHost;
+    if let Some(backend) = host.backend() {
+        backends.insert(0, backend);
     }
     rclash_rune::run(
         backends,
@@ -63,9 +60,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         secrets,
         Some(host),
     );
-    if let Some(error) = bootstrap_error {
-        eprintln!("Rune managed host: {error}");
-    }
     Ok(())
 }
 

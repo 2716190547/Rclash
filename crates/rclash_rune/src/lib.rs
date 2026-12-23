@@ -24,6 +24,7 @@ struct Client {
     app: AppHandle<Self>,
     runtime: Handle,
     tasks: JoinSet<()>,
+    app_tasks: JoinSet<()>,
     endpoints: Vec<Arc<dyn CoreBackend>>,
     active: usize,
     page: NavPage,
@@ -88,9 +89,10 @@ impl Client {
         }
         self.session.connect(
             self.endpoints[index].clone(),
-            HostCapabilities {
-                profiles: self.local.host.is_some(),
-                ..HostCapabilities::default()
+            if self.local.host.is_some() && self.endpoints[index].capabilities().is_managed {
+                HostCapabilities::DESKTOP
+            } else {
+                HostCapabilities::default()
             },
         );
         self.refresh_snapshot();
@@ -164,7 +166,8 @@ impl Client {
         let mode = self.preferences.subscription_proxy_mode;
         self.geodb_busy = true;
         let app = self.app.clone();
-        self.tasks.spawn_on(
+        while self.app_tasks.try_join_next().is_some() {}
+        self.app_tasks.spawn_on(
             async move {
                 let result = manager.update_all_default(proxy.as_deref(), mode).await;
                 let statuses = manager.statuses();
@@ -203,7 +206,8 @@ impl Client {
         };
         self.diff_busy = true;
         let app = self.app.clone();
-        self.tasks.spawn_on(
+        while self.app_tasks.try_join_next().is_some() {}
+        self.app_tasks.spawn_on(
             async move {
                 let diff = rclash_backend::compute_yaml_diff_async(base, runtime)
                     .await
@@ -236,9 +240,10 @@ impl Client {
         self.core_download_busy = true;
         self.core_download_status = None;
         let app = self.app.clone();
-        self.tasks.spawn_on(
+        while self.app_tasks.try_join_next().is_some() {}
+        self.app_tasks.spawn_on(
             async move {
-                let result = rclash_backend::CoreReleaseManager::default()
+                let result = rclash_backend::CoreReleaseManager::for_engine(engine)
                     .download_and_install_for_engine(
                         &paths,
                         engine,
@@ -501,6 +506,7 @@ pub fn run(
         snapshot: None,
         error: None,
         tasks: JoinSet::new(),
+        app_tasks: JoinSet::new(),
         geodb_statuses,
         geodb_busy: false,
         diff_preview: None,

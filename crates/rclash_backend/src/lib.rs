@@ -3,6 +3,8 @@ pub mod app_update;
 pub mod client;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod core_supervisor;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub mod desktop;
 pub mod diff;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod discovery;

@@ -57,6 +57,9 @@ impl Client {
                     while let Some(event) = events.next().await {
                         app.update(move |s, _| {
                             s.session.chain_delays.invalidate();
+                            if matches!(event, HostEvent::Exited | HostEvent::PermissionRevoked) {
+                                s.reconcile_backend(false);
+                            }
                             if let Some(query) = s.local.session.event(event) {
                                 s.execute_local(query);
                             }
@@ -91,10 +94,60 @@ impl Client {
         }
     }
 
+    fn reconcile_backend(&mut self, select: bool) {
+        let current = self.local.host.as_ref().and_then(|host| host.backend());
+        let old = self
+            .endpoints
+            .iter()
+            .position(|b| b.capabilities().is_managed);
+        match (old, current) {
+            (Some(i), Some(backend)) if !Arc::ptr_eq(&backend, &self.endpoints[i]) => {
+                self.endpoints[i] = backend;
+                if self.active == i || select {
+                    self.connect(i);
+                }
+            }
+            (None, Some(backend)) => {
+                self.endpoints.push(backend);
+                if select || self.endpoints.len() == 1 {
+                    self.connect(self.endpoints.len() - 1);
+                }
+            }
+            (Some(i), None) => {
+                self.endpoints.remove(i);
+                if self.active == i {
+                    self.disconnect();
+                    self.active = 0;
+                    if !self.endpoints.is_empty() {
+                        self.connect(0);
+                    }
+                } else if self.active > i {
+                    self.active -= 1;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn toggle_takeover(&mut self, tunnel: bool) {
+        let caps = self.session.capabilities;
+        let LocalStatus::Running(t) = self.local.session.status() else {
+            return;
+        };
+        if tunnel && caps.can_control_tun {
+            self.local_command(HostCommand::Tunnel(!t.tun));
+        }
+        if !tunnel && caps.can_control_sysproxy {
+            self.local_command(HostCommand::SystemProxy(!t.system_proxy));
+        }
+    }
+
     fn execute_local(&mut self, request: LocalRequest) {
         let Some(host) = self.local.host.clone() else {
             return;
         };
+        let command = request.command().clone();
+        let epoch = self.session.epoch;
         let app = self.app.clone();
         while self.local.tasks.try_join_next().is_some() {}
         self.local.tasks.spawn_on(
@@ -103,6 +156,26 @@ impl Client {
                 app.update(move |s, _| {
                     let error = response.error().map(redact_secrets);
                     let next = s.local.session.finish(response);
+                    let select =
+                        matches!(command, HostCommand::Start(_)) && epoch == s.session.epoch;
+                    s.reconcile_backend(select);
+                    if error.is_none() && command != HostCommand::Query {
+                        match s.local.session.status() {
+                            LocalStatus::Running(t) => {
+                                s.preferences.managed_mode_enabled = true;
+                                s.preferences.sysproxy_enabled = t.system_proxy;
+                                s.preferences.tun_enabled = t.tun;
+                                if s.session.capabilities.is_managed {
+                                    s.refresh_snapshot();
+                                }
+                            }
+                            LocalStatus::Stopped if command == HostCommand::Stop => {
+                                s.preferences.managed_mode_enabled = false
+                            }
+                            _ => {}
+                        }
+                        s.save_preferences();
+                    }
                     if s.finish_profile_apply(error) {
                         return;
                     }
@@ -215,6 +288,28 @@ impl Page<'_> {
         } else if !running {
             controls = controls.child(self.link(rclash_core::navigation::NavPage::Profiles));
         }
-        body.child(controls)
+        body = body.child(controls);
+        if let LocalStatus::Running(takeover) = local.session.status() {
+            let caps = self.client.session.capabilities;
+            let mut toggles = row().gap(tk::GAP_COMPACT);
+            if caps.can_control_sysproxy {
+                toggles = toggles.child(self.action(
+                    "local-sysproxy".into(),
+                    t.home_system_proxy,
+                    takeover.system_proxy,
+                    |s| s.toggle_takeover(false),
+                ));
+            }
+            if caps.can_control_tun {
+                toggles = toggles.child(self.action(
+                    "local-tun".into(),
+                    t.home_tun,
+                    takeover.tun,
+                    |s| s.toggle_takeover(true),
+                ));
+            }
+            body = body.child(toggles);
+        }
+        body
     }
 }

@@ -102,6 +102,13 @@ fn main() {
         }
         return;
     }
+    let _runtime_lock = match rclash_backend::desktop::lock_runtime(&paths) {
+        Ok(lock) => lock,
+        Err(err) => {
+            eprintln!("{err}");
+            return;
+        }
+    };
     let launched_via_autostart = std::env::args().any(|a| a == "--autostart");
     let (preferences, migrated) =
         Preferences::load_or_default_with_migrated(&paths.preferences_file());
