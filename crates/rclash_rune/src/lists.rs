@@ -37,7 +37,7 @@ impl Page<'_> {
             .center_y()
             .gap(tk::GAP_COMPACT)
             .child(
-                text(title)
+                text(title.into())
                     .shrink()
                     .truncate_fade()
                     .font(TextStyle::new(tk::TEXT_LABEL, 600.))

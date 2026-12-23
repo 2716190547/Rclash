@@ -14,7 +14,7 @@ use rclash_backend::{
 };
 use rclash_core::{
     config::{AppPaths, ProfileIndex, SubscriptionProxyMode},
-    models::{OverrideKind, Profile, ProfileKind},
+    models::{OverrideKind, Profile},
     CoreError,
 };
 use rclash_state::managed::HostCommand;
@@ -35,7 +35,7 @@ pub(super) struct Library {
     tasks: JoinSet<()>,
     locked: bool,
     busy: bool,
-    error: Option<String>,
+    pub(super) error: Option<String>,
     confirm: Option<String>,
     form: Option<Form>,
     name: TextEdit,
@@ -458,13 +458,13 @@ impl Client {
                     library.index = index;
                     match result {
                         Ok(()) => {
+                            if creating {
+                                library.close_form();
+                            }
                             if chaining {
                                 library.chain = None;
                                 s.error = None;
                                 s.refresh_snapshot();
-                            }
-                            if creating {
-                                library.close_form();
                             }
                             if let Some(id) = &activating {
                                 if s.try_local_command(HostCommand::Apply(id.clone())) {

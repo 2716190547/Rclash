@@ -318,6 +318,7 @@ mod tests {
         assert_eq!(
             paused
                 .filtered(LogLevel::Debug, "")
+                .iter()
                 .map(|entry| entry.payload.as_str())
                 .collect::<Vec<_>>(),
             ["error", "warning", "info"]

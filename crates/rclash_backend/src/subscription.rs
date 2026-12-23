@@ -166,7 +166,7 @@ fn build_request(
         .header("Accept", "*/*")
         .header("Connection", "close")
         .body(Empty::new())
-        .map_err(|e| CoreError::Validation("Invalid HTTP request".into()))
+        .map_err(|_| CoreError::Validation("Invalid HTTP request".into()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

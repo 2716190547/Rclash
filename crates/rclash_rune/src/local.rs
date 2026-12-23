@@ -14,7 +14,7 @@ use tokio::task::JoinSet;
 #[derive(Default)]
 pub(super) struct Local {
     pub host: Option<Arc<dyn ManagedHost>>,
-    session: LocalSession,
+    pub(super) session: LocalSession,
     tasks: JoinSet<()>,
     watching: bool,
 }
