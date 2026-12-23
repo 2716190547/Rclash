@@ -63,6 +63,8 @@ struct Client {
     rules_query: rune::TextEdit,
     logs_query: rune::TextEdit,
     delay_url: rune::TextEdit,
+    delay_timeout: rune::TextEdit,
+    settings_error: Option<String>,
     theme_drafts: settings::ThemeDrafts,
     endpoint_name: rune::TextEdit,
     endpoint_url: rune::TextEdit,
@@ -86,6 +88,7 @@ struct Client {
     preferences_path: PathBuf,
     geodb_statuses: Vec<rclash_backend::GeoDbFileStatus>,
     geodb_busy: bool,
+    geodb_error: Option<String>,
     diff_preview: Option<rclash_backend::DiffPreview>,
     diff_busy: bool,
     core_settings: settings::CoreSettings,
@@ -421,6 +424,7 @@ impl Client {
             .local_proxy_addr(&self.config, self.preferences.managed_mixed_port);
         let mode = self.preferences.subscription_proxy_mode;
         self.geodb_busy = true;
+        self.geodb_error = None;
         let app = self.app.clone();
         while self.app_tasks.try_join_next().is_some() {}
         self.app_tasks.spawn_on(
@@ -431,6 +435,7 @@ impl Client {
                     state.geodb_busy = false;
                     state.geodb_statuses = statuses;
                     if let Err(error) = result {
+                        state.geodb_error = Some(error.to_string());
                         state.error = Some(format!("GeoDB: {error}"));
                     }
                     true
@@ -486,6 +491,7 @@ impl Client {
             .session
             .local_proxy_addr(&self.config, self.preferences.managed_mixed_port);
         self.app_update_busy = true;
+        self.app_update_status = None;
         let app = self.app.clone();
         self.app_tasks.spawn_on(
             async move {
@@ -514,10 +520,16 @@ impl Client {
     }
 
     fn toggle_launch_at_login(&mut self) {
+        if self.local.host.is_none() {
+            return;
+        }
         let enabled = !self.launch_at_login;
         match set_launch_at_login(enabled) {
-            Ok(()) => self.launch_at_login = enabled,
-            Err(error) => self.error = Some(error),
+            Ok(()) => {
+                self.launch_at_login = enabled;
+                self.settings_error = None;
+            }
+            Err(error) => self.settings_error = Some(error),
         }
     }
 
@@ -945,6 +957,15 @@ pub fn run(
         // Rune preview scenes only change the isolated fixture state.
         spec.scenes = &[
             ("settings", |s: &mut Client| s.navigate(NavPage::Settings)),
+            ("settings-zoom", |s: &mut Client| {
+                s.preferences.theme_mode = rclash_core::config::ThemeMode::Light;
+                s.preferences.palette = rclash_core::config::CUSTOM_PALETTE_ID.into();
+                s.preferences.ui_zoom = 1.5;
+                s.preferences.locale = Some(rclash_core::config::SupportedLocale::De);
+                s.delay_timeout = rune::TextEdit::new("499");
+                s.core_settings.preview_custom();
+                s.navigate(NavPage::Settings);
+            }),
             ("settings-light", |s: &mut Client| {
                 s.preferences.theme_mode = rclash_core::config::ThemeMode::Light;
                 s.navigate(NavPage::Settings);
@@ -1016,11 +1037,14 @@ pub fn run(
     .ok();
     let tray_available = tray.is_some();
     let app = menu_app;
+    let launch_at_login = host.is_some() && is_launch_at_login_enabled();
     app.init(move || Client {
         app: init,
         runtime,
         endpoints,
         delay_url: rune::TextEdit::new(&preferences.delay_test_url),
+        delay_timeout: rune::TextEdit::new(preferences.delay_test_timeout_ms.to_string()),
+        settings_error: None,
         core_settings: settings::CoreSettings::new(&preferences),
         theme_drafts: settings::ThemeDrafts::new(&preferences.custom_theme),
         endpoint_name: Default::default(),
@@ -1060,6 +1084,7 @@ pub fn run(
         app_tasks: JoinSet::new(),
         geodb_statuses,
         geodb_busy: false,
+        geodb_error: None,
         diff_preview: None,
         diff_busy: false,
         core_download_busy: false,
@@ -1068,7 +1093,7 @@ pub fn run(
         app_update_release: None,
         app_update_package: None,
         app_update_version: None,
-        launch_at_login: is_launch_at_login_enabled(),
+        launch_at_login,
         core_download_status: None,
         tray_available,
         sidebar: std::cell::Cell::new(Sidebar::BottomNav),

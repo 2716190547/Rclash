@@ -2,8 +2,8 @@ use crate::{
     icons,
     shell::{tk, Page},
     ui::{
-        self, badge, button, color, icon_button, label, mono_label, segmented, setting_card,
-        setting_row, ButtonKind,
+        badge, button, color, icon_button, label, mono_label, segmented, setting_card, setting_row,
+        ButtonKind,
     },
     Client,
 };
@@ -500,15 +500,5 @@ impl Page<'_> {
             }
         }
         actions
-    }
-
-    pub(super) fn settings_loading(&self, key: &'static str, title: &str) -> El {
-        let p = self.palette;
-        row()
-            .items_center()
-            .h(tk::CONTROL_H)
-            .gap(tk::TITLE_GAP)
-            .child(ui::spinner(key, tk::TEXT_NAV, color(p.accent)))
-            .child(label(title, tk::TEXT_BODY, 500., color(p.text_muted)))
     }
 }

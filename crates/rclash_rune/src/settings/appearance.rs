@@ -59,19 +59,22 @@ impl ThemeDrafts {
 
 impl Client {
     fn apply_theme(&mut self, dark: bool, value: CustomThemePalette) {
-        self.theme_drafts.0[dark as usize] = ThemeDrafts::fields(&value);
-        let theme = &mut self.preferences.custom_theme;
+        let mut prefs = self.preferences.clone();
+        let theme = &mut prefs.custom_theme;
         if dark {
             theme.dark = value
         } else {
             theme.light = value
         }
-        self.save_preferences();
+        if self.commit_settings(prefs) {
+            self.theme_drafts.0[dark as usize] =
+                ThemeDrafts::fields(self.preferences.custom_theme.variant(dark));
+        }
     }
 }
 
 impl Page<'_> {
-    pub(super) fn appearance(&self) -> El {
+    pub(super) fn appearance(&self, width: f32) -> El {
         let t = self.strings;
         let p = self.palette;
         let prefs = &self.client.preferences;
@@ -98,20 +101,24 @@ impl Page<'_> {
             true,
             p,
             |s, mode| {
-                s.preferences.theme_mode = mode;
-                s.save_preferences();
+                s.change_appearance(|prefs| prefs.theme_mode = mode);
             },
         )
         .w(tk::SETTINGS_THEME_W)
+        .max_w_full()
         .shrink();
+        let themes = if width < tk::NARROW_PAGE_W {
+            themes.w_full()
+        } else {
+            themes
+        };
         let motion = switch::<Client>(
             "settings-reduce-motion",
             prefs.reduce_motion,
             t.settings_reduce_motion,
             p,
             |s| {
-                s.preferences.reduce_motion = !s.preferences.reduce_motion;
-                s.save_preferences();
+                s.change_appearance(|prefs| prefs.reduce_motion = !prefs.reduce_motion);
             },
         );
         let language = self.picker(
@@ -120,8 +127,7 @@ impl Page<'_> {
             prefs.effective_locale(),
             SupportedLocale::ALL.map(|v| (v, v.native_name())),
             |s, locale| {
-                s.preferences.locale = Some(locale);
-                s.save_preferences();
+                s.change_appearance(|prefs| prefs.locale = Some(locale));
             },
         );
         setting_card(
@@ -160,8 +166,7 @@ impl Page<'_> {
                 btn.disabled(true).opacity(0.4)
             } else {
                 btn.on_press(move |s: &mut Client| {
-                    s.preferences.ui_zoom = next as f32 / 100.;
-                    s.save_preferences();
+                    s.change_appearance(|prefs| prefs.ui_zoom = next as f32 / 100.);
                 })
             }
         };
@@ -189,8 +194,7 @@ impl Page<'_> {
                         color(p.text_primary),
                     ))
                     .on_press(|s: &mut Client| {
-                        s.preferences.ui_zoom = 1.;
-                        s.save_preferences();
+                        s.change_appearance(|prefs| prefs.ui_zoom = 1.);
                     }),
             )
             .child(step(
@@ -301,8 +305,7 @@ impl Page<'_> {
         )
         .on_press(move |s: &mut Client| {
             if s.preferences.palette != id {
-                s.preferences.palette = id.into();
-                s.save_preferences();
+                s.change_appearance(|prefs| prefs.palette = id.into());
             }
         })
     }

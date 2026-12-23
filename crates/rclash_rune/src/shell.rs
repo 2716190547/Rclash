@@ -209,7 +209,13 @@ impl Page<'_> {
             let title = target.title(self.strings);
             let fg = if active { selected_ink } else { normal_ink };
             let mut item = if narrow {
-                col().grow(1.0).shrink().h(52.0).gap(2.0).center()
+                col()
+                    .flex_basis(0.)
+                    .grow(1.0)
+                    .min_w(0.)
+                    .h(52.0)
+                    .gap(2.0)
+                    .center()
             } else if collapsed {
                 row().w(tk::NAV_COLLAPSED_W).h(tk::NAV_ITEM_H).center()
             } else {
@@ -268,7 +274,9 @@ impl Page<'_> {
                 let mut caption = label(title, size, if active { 600. } else { 500. }, fg)
                     .key("nav-label")
                     .transition(rune::Transition::none());
-                if !narrow {
+                if narrow {
+                    caption = caption.max_w_full().truncate_fade().help(title);
+                } else {
                     caption = caption.grow(1.).min_w(0.).truncate_fade();
                 }
                 item = item.child(caption);
