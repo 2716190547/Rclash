@@ -81,7 +81,7 @@ fi
 
 echo "[Rclash macOS] Root: ${ROOT_DIR} (profile: ${CARGO_PROFILE}${TARGET:+, target: ${TARGET}})"
 if [[ "$DRY_RUN" == "false" ]]; then
-  cargo build --locked --profile "${CARGO_PROFILE}" "${CARGO_TARGET_ARGS[@]}" --manifest-path "${ROOT_DIR}/Cargo.toml" \
+  cargo build --locked --profile "${CARGO_PROFILE}" ${CARGO_TARGET_ARGS[@]+"${CARGO_TARGET_ARGS[@]}"} --manifest-path "${ROOT_DIR}/Cargo.toml" \
     -p rclash_app -p rclash_script_runner -p rclash_service
 fi
 
@@ -136,9 +136,9 @@ if [[ "$DRY_RUN" == "false" ]]; then
   done
 
   if [[ "$REBUILD_CONCORD" == "true" ]]; then
-    python3 "${ROOT_DIR}/scripts/release-core.py" "${CONCORD_TARGET_ARGS[@]}" --rebuild "${APP_BUNDLE}/Contents/Resources/sidecar"
+    python3 "${ROOT_DIR}/scripts/release-core.py" ${CONCORD_TARGET_ARGS[@]+"${CONCORD_TARGET_ARGS[@]}"} --rebuild "${APP_BUNDLE}/Contents/Resources/sidecar"
   else
-    python3 "${ROOT_DIR}/scripts/release-core.py" "${CONCORD_TARGET_ARGS[@]}" "${APP_BUNDLE}/Contents/Resources/sidecar"
+    python3 "${ROOT_DIR}/scripts/release-core.py" ${CONCORD_TARGET_ARGS[@]+"${CONCORD_TARGET_ARGS[@]}"} "${APP_BUNDLE}/Contents/Resources/sidecar"
   fi
 
   codesign --force --sign - "${APP_BUNDLE}/Contents/Resources/sidecar/concord"
