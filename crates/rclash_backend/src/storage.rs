@@ -44,6 +44,7 @@ impl ProfileStore {
                 self.ensure_layout()?;
                 let index = ProfileIndex::default();
                 self.remove_orphan_profile_files(&index)?;
+                self.remove_orphan_override_files(&index)?;
                 return Ok(index);
             }
             Err(e) => return Err(e.into()),
@@ -111,6 +112,7 @@ impl ProfileStore {
             }
         }
         self.remove_orphan_profile_files(&index)?;
+        self.remove_orphan_override_files(&index)?;
         Ok(index)
     }
 
@@ -147,6 +149,38 @@ impl ProfileStore {
             if !name.ends_with(".yaml")
                 || !(name.starts_with("prof_") || name.starts_with("sub_"))
                 || retained.contains(&entry.file_name())
+            {
+                continue;
+            }
+            let metadata = fs::symlink_metadata(entry.path())?;
+            if metadata.is_file() {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn remove_orphan_override_files(&self, index: &ProfileIndex) -> Result<(), CoreError> {
+        let retained = index
+            .global_overrides
+            .iter()
+            .chain(index.profiles.iter().flat_map(|profile| &profile.overrides))
+            .map(|override_item| override_item.file_name.to_ascii_lowercase())
+            .collect::<std::collections::HashSet<_>>();
+        let prefixes = index
+            .profiles
+            .iter()
+            .map(|profile| format!("{}_", profile.id.to_ascii_lowercase()))
+            .chain(std::iter::once("global_".to_owned()))
+            .collect::<Vec<_>>();
+        for entry in fs::read_dir(self.paths.overrides_dir())? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if !matches!(
+                Path::new(&name).extension().and_then(|ext| ext.to_str()),
+                Some("yaml" | "js")
+            ) || !prefixes.iter().any(|prefix| name.starts_with(prefix))
+                || retained.contains(&name)
             {
                 continue;
             }
