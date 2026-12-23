@@ -189,6 +189,9 @@ impl LocalSession {
             HostEvent::Unreachable | HostEvent::Changed => LocalStatus::Unknown,
         };
         if event == HostEvent::Changed {
+            // A host event supersedes an in-flight query. Clear its marker so
+            // the fresh query can start immediately and late results stay stale.
+            self.pending = None;
             return self.begin(HostCommand::Query);
         }
         // The host has gone away or revoked authorization. Never let a late
@@ -319,5 +322,26 @@ mod tests {
         session.finish(late);
         assert_eq!(session.status(), LocalStatus::PermissionRequired);
         assert!(!session.status().connected());
+    }
+
+    #[test]
+    fn changed_event_replaces_an_in_flight_query() {
+        let mut session = LocalSession::default();
+        let host = Host::default();
+        *host.observed.lock().unwrap() = LocalStatus::Stopped;
+        let late = session.begin(HostCommand::Query).unwrap();
+
+        let fresh = session.event(HostEvent::Changed).unwrap();
+        assert!(session.busy());
+        session.finish(block_on(late.execute(&host)));
+        assert!(session.busy());
+        assert_eq!(session.status(), LocalStatus::Unknown);
+
+        *host.observed.lock().unwrap() = LocalStatus::Running(TrafficTakeover {
+            tun: true,
+            system_proxy: false,
+        });
+        session.finish(block_on(fresh.execute(&host)));
+        assert!(session.status().connected());
     }
 }
