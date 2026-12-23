@@ -210,6 +210,88 @@ impl OverridePipeline {
         self
     }
 
+    /// Prepares a downloaded profile candidate without publishing it to the library.
+    /// A managed host can validate and reload the exact bytes before the caller commits them.
+    pub async fn prepare_candidate<V: ConfigValidator + ?Sized>(
+        &self,
+        index: &ProfileIndex,
+        profile: &Profile,
+        yaml: String,
+        injection: &RuntimeInjection,
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        script_engine: &SubprocessScriptEngine,
+        validator: &V,
+    ) -> PipelineOutcome {
+        let candidate = crate::profile_sync::Candidate {
+            original: index.clone(),
+            index: index.clone(),
+            yaml,
+            id: profile.id.clone(),
+            changed: false,
+        };
+        self.clone_with_candidate(Some(candidate))
+            .prepare(
+                index,
+                profile,
+                injection,
+                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+                script_engine,
+                validator,
+            )
+            .await
+    }
+
+    fn clone_with_candidate(&self, candidate: Option<crate::profile_sync::Candidate>) -> Self {
+        Self {
+            candidate,
+            store: self.store.clone(),
+        }
+    }
+
+    /// Injects managed runtime settings into already merged YAML, then validates it.
+    /// This is used for proxy-chain previews whose profile overrides are already applied.
+    pub async fn prepare_raw<V: ConfigValidator + ?Sized>(
+        &self,
+        source: &str,
+        injection: &RuntimeInjection,
+        validator: &V,
+    ) -> PipelineOutcome {
+        if let Err(error) = self.store.ensure_layout() {
+            return rejected(error.to_string(), Vec::new(), source.to_owned());
+        }
+        let mut doc = match parse_profile(source) {
+            Ok(doc) => doc,
+            Err(error) => return rejected(error.to_string(), Vec::new(), source.to_owned()),
+        };
+        inject_runtime_params(&mut doc, injection);
+        let runtime_yaml = match serde_yaml_ng::to_string(&doc) {
+            Ok(yaml) => yaml,
+            Err(error) => return rejected(error.to_string(), Vec::new(), source.to_owned()),
+        };
+        let runtime_dir = self.store.paths().runtime_dir();
+        let candidate = match tempfile::Builder::new()
+            .suffix(".yaml")
+            .tempfile_in(&runtime_dir)
+        {
+            Ok(file) => file.into_temp_path(),
+            Err(error) => return rejected(error.to_string(), Vec::new(), source.to_owned()),
+        };
+        if let Err(error) = fs::write(&candidate, runtime_yaml.as_bytes()) {
+            return rejected(error.to_string(), Vec::new(), source.to_owned());
+        }
+        if let Err(error) = validator.validate(&runtime_dir, &candidate).await {
+            return rejected(error.to_string(), Vec::new(), source.to_owned());
+        }
+        PipelineOutcome {
+            success: true,
+            rolled_back_to_last_good: false,
+            error: None,
+            console_logs: Vec::new(),
+            base_yaml: source.to_owned(),
+            runtime_yaml: Some(runtime_yaml),
+        }
+    }
+
     pub(crate) fn validate_candidate(
         &self,
         index: &ProfileIndex,

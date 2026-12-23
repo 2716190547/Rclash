@@ -18,7 +18,7 @@ use rclash_core::{
 use rune::{col, row, text, El, TextStyle};
 use std::sync::Arc;
 
-pub(super) fn restore_saved_endpoints(
+pub fn restore_saved_endpoints(
     endpoints: &mut Vec<Arc<dyn CoreBackend>>,
     saved: &[CoreEndpoint],
     secrets: &dyn SubscriptionSecrets,

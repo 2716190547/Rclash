@@ -9,8 +9,10 @@ use rune::{App, AppHandle, AppSpec};
 use std::{path::PathBuf, sync::Arc};
 use tokio::{runtime::Handle, task::JoinSet};
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub mod desktop;
 mod diagnostics;
-mod endpoints;
+pub mod endpoints;
 mod lists;
 mod local;
 mod profiles;
