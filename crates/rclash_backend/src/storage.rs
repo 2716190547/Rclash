@@ -41,7 +41,10 @@ impl ProfileStore {
         let raw = match fs::read_to_string(self.paths.profiles_file()) {
             Ok(raw) => raw,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(ProfileIndex::default())
+                self.ensure_layout()?;
+                let index = ProfileIndex::default();
+                self.remove_orphan_profile_files(&index)?;
+                return Ok(index);
             }
             Err(e) => return Err(e.into()),
         };
@@ -58,6 +61,20 @@ impl ProfileStore {
                     "Invalid profile identifier or file".into(),
                 ));
             }
+            let path = self.profile_file_path(profile);
+            let metadata = fs::symlink_metadata(&path).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    CoreError::Validation(format!("Missing profile file for {}", profile.id))
+                } else {
+                    error.into()
+                }
+            })?;
+            if !metadata.is_file() {
+                return Err(CoreError::Validation(format!(
+                    "Invalid profile file for {}",
+                    profile.id
+                )));
+            }
         }
         for ov in index
             .global_overrides
@@ -68,6 +85,7 @@ impl ProfileStore {
                 return Err(CoreError::Validation("Invalid override file".into()));
             }
         }
+        self.remove_orphan_profile_files(&index)?;
         Ok(index)
     }
 
@@ -84,6 +102,35 @@ impl ProfileStore {
     pub fn save_index(&self, index: &ProfileIndex) -> Result<(), CoreError> {
         self.ensure_layout()?;
         index.save_atomic(&self.paths.profiles_file())
+    }
+
+    fn remove_orphan_profile_files(&self, index: &ProfileIndex) -> Result<(), CoreError> {
+        let retained = index
+            .profiles
+            .iter()
+            .map(|profile| {
+                self.profile_file_path(profile)
+                    .file_name()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect::<std::collections::HashSet<_>>();
+        for entry in fs::read_dir(self.paths.profiles_dir())? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !name.ends_with(".yaml")
+                || !(name.starts_with("prof_") || name.starts_with("sub_"))
+                || retained.contains(&entry.file_name())
+            {
+                continue;
+            }
+            let metadata = fs::symlink_metadata(entry.path())?;
+            if metadata.is_file() {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
     }
 
     pub fn profile_file_path(&self, profile: &Profile) -> PathBuf {
