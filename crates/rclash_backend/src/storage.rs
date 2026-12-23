@@ -51,6 +51,7 @@ impl ProfileStore {
         };
         let index = rclash_core::config::migrate_profiles_toml(&raw)
             .map_err(|_| CoreError::Validation("Invalid profiles.toml".into()))?;
+        self.ensure_layout()?;
         let mut ids = std::collections::HashSet::new();
         for profile in &index.profiles {
             if profile.id.is_empty()
