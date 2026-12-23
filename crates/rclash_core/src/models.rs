@@ -867,6 +867,8 @@ pub struct Profile {
     pub updated_at: Option<String>,
     #[serde(default)]
     pub overrides: Vec<Override>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub proxy_chains: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

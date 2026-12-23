@@ -1871,6 +1871,7 @@ fn subscription_actions_stay_aligned_across_layouts(cx: &mut TestAppContext) {
                     },
                     updated_at: None,
                     overrides: vec![],
+                    proxy_chains: Default::default(),
                 })
                 .collect();
             s.subscription_task = Some(SubscriptionTask::Refresh("two".into()));

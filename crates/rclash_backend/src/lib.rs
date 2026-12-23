@@ -13,6 +13,7 @@ pub mod geodb;
 pub mod importer;
 pub mod override_pipeline;
 pub mod profile_sync;
+pub mod proxy_chain;
 pub mod retry;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod script_engine;

@@ -634,6 +634,7 @@ mod tests {
                     },
                     updated_at: None,
                     overrides: Vec::new(),
+                    proxy_chains: Default::default(),
                 })
                 .collect(),
             ..ProfileIndex::default()

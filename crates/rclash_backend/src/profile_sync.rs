@@ -182,6 +182,13 @@ impl Candidate {
                 .iter()
                 .find(|profile| profile.id == self.id)
                 .ok_or_else(|| CoreError::NotFound("Subscription".into()))?;
+            if !profile.proxy_chains.is_empty()
+                && crate::override_pipeline::has_script_overrides(index, profile)
+            {
+                return Err(CoreError::Unsupported(
+                    "Refresh this proxy chain with the managed core running to validate script overrides".into(),
+                ));
+            }
             RefreshTransaction::begin(store, index, profile, false)?
                 .commit(&self.index, &self.yaml)?;
         } else {

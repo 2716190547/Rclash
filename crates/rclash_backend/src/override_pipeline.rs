@@ -1,3 +1,4 @@
+use crate::proxy_chain;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use crate::script_engine::SubprocessScriptEngine;
 use crate::storage::ProfileStore;
@@ -220,9 +221,13 @@ impl OverridePipeline {
             .iter()
             .find(|profile| profile.id == id)
             .ok_or_else(|| CoreError::NotFound("Subscription".into()))?;
-        self.merge_profile(index, profile, yaml)
-            .map(|_| ())
-            .map_err(|_| CoreError::Validation("Invalid merged subscription".into()))
+        let mut doc = self
+            .merge_profile(index, profile, yaml)
+            .map_err(|_| CoreError::Validation("Invalid merged subscription".into()))?;
+        if !has_script_overrides(index, profile) {
+            proxy_chain::inject(&mut doc, &profile.proxy_chains)?;
+        }
+        Ok(())
     }
 
     /// File-only entry point for callers without a running core. Live hosts must
@@ -419,6 +424,14 @@ impl OverridePipeline {
             }
         }
 
+        if !profile.proxy_chains.is_empty() {
+            if let Err(err) = proxy_chain::validate_engine(injection.engine)
+                .and_then(|_| proxy_chain::inject(&mut doc, &profile.proxy_chains))
+            {
+                return rejected(err.to_string(), console_logs, base_yaml);
+            }
+        }
+
         // Stage 6: Inject Rclash managed runtime parameters so scripts cannot cut off control
         inject_runtime_params(&mut doc, injection);
 
@@ -508,7 +521,11 @@ impl OverridePipeline {
                 )));
             }
         }
-        self.merge_profile(index, profile, &self.store.read_profile_yaml(profile)?)?;
+        let mut doc =
+            self.merge_profile(index, profile, &self.store.read_profile_yaml(profile)?)?;
+        if !has_script_overrides(index, profile) {
+            proxy_chain::inject(&mut doc, &profile.proxy_chains)?;
+        }
         Ok(())
     }
 
@@ -576,6 +593,14 @@ impl OverridePipeline {
             runtime_yaml: last_good.filter(|_| rolled_back),
         }
     }
+}
+
+pub(crate) fn has_script_overrides(index: &ProfileIndex, profile: &Profile) -> bool {
+    index
+        .global_overrides
+        .iter()
+        .chain(&profile.overrides)
+        .any(|o| o.enabled && o.kind == OverrideKind::JsScript)
 }
 
 pub(crate) fn parse_profile(yaml: &str) -> Result<Value, CoreError> {

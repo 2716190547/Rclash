@@ -192,6 +192,7 @@ impl ProfileStore {
             kind: ProfileKind::Local { file_name },
             updated_at: Some(unix_timestamp_str()),
             overrides: Vec::new(),
+            proxy_chains: Default::default(),
         };
         if index.active_profile_id.is_none() {
             index.active_profile_id = Some(id);
@@ -253,6 +254,7 @@ impl ProfileStore {
             },
             updated_at: Some(unix_timestamp_str()),
             overrides: Vec::new(),
+            proxy_chains: Default::default(),
         };
         if index.active_profile_id.is_none() {
             index.active_profile_id = Some(id);
