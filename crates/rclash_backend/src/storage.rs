@@ -76,6 +76,13 @@ impl ProfileStore {
                 )));
             }
         }
+        if let Some(active_id) = index.active_profile_id.as_deref() {
+            if !index.profiles.iter().any(|profile| profile.id == active_id) {
+                return Err(CoreError::Validation(
+                    "Active profile does not exist".into(),
+                ));
+            }
+        }
         for ov in index
             .global_overrides
             .iter()
