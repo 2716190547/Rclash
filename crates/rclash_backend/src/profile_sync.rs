@@ -9,6 +9,7 @@ use rclash_core::{
 use std::sync::Arc;
 
 mod recovery;
+pub mod schedule;
 pub use recovery::{recover_subscription, RefreshTransaction};
 
 pub fn open_library(store: &ProfileStore) -> Result<ProfileIndex, CoreError> {
