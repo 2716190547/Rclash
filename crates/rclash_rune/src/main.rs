@@ -13,6 +13,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .enable_all()
         .build()?;
     let first_arg = std::env::args().nth(1);
+    if first_arg.as_deref() == Some("--update-helper") {
+        rclash_backend::app_updater::run_helper()?;
+        return Ok(());
+    }
 
     // The preview runner passes a JSON endpoint array. Keep that isolated path
     // intact while the normal binary uses durable desktop storage.
@@ -48,6 +52,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Err(err) = runtime.block_on(host.bootstrap()) {
         eprintln!("Rune managed host: {err}");
+    }
+    if let Some((dir, settings_match)) = rclash_backend::app_updater::resume_directory(&preferences)
+    {
+        if !settings_match {
+            return Err("Updated Rune preferences changed during installation".into());
+        }
+        use rclash_state::managed::{LocalStatus, ManagedHost};
+        let deadline = std::time::Instant::now() + rclash_backend::app_updater::RECOVERY_TIMEOUT;
+        loop {
+            let status = runtime.block_on(host.status());
+            let proxy_ready = std::net::TcpStream::connect_timeout(
+                &(
+                    std::net::Ipv4Addr::LOCALHOST,
+                    preferences.managed_mixed_port,
+                )
+                    .into(),
+                std::time::Duration::from_millis(300),
+            )
+            .is_ok();
+            let takeover_ready = status.is_ok_and(|status| match status {
+                LocalStatus::Running(takeover) => {
+                    takeover.system_proxy == preferences.sysproxy_enabled
+                        && takeover.tun == preferences.tun_enabled
+                }
+                _ => false,
+            });
+            if takeover_ready && proxy_ready {
+                rclash_backend::app_updater::acknowledge(dir);
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err("Rune proxy did not recover after application update".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
     }
     use rclash_state::managed::ManagedHost;
     if let Some(backend) = host.backend() {
