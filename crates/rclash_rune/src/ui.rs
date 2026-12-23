@@ -338,7 +338,7 @@ pub fn text_action_base(key: impl Into<String>, title: impl Into<String>, palett
         row()
             .key(key.into())
             .role("button")
-            .label(title.into())
+            .label(title)
             .focusable(true)
             .h(tk::CONTROL_H)
             .px(tk::TITLE_GAP)
@@ -748,6 +748,7 @@ pub fn pulsing_bar(
 ) -> El {
     let mut bar = el()
         .key(key.into())
+        .transition(Transition::none())
         .w(width)
         .h(height)
         .radius(height * 0.5)

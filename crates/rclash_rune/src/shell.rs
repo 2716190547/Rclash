@@ -1116,8 +1116,9 @@ impl Page<'_> {
         } else {
             "—".to_owned()
         };
-        let seconds = s.connected_at.map_or(0, |start| start.elapsed().as_secs());
-        let uptime = rclash_core::formatting::format_uptime(seconds);
+        let uptime = s
+            .connected_at
+            .map(|start| rclash_core::formatting::format_uptime(start.elapsed().as_secs()));
         let heading = row()
             .w_full()
             .items_center()
@@ -1130,10 +1131,10 @@ impl Page<'_> {
                 600.,
                 color(p.text_primary),
             ))
-            .child(
+            .children(uptime.map(|uptime| {
                 row()
                     .items_center()
-                    .gap(6.0)
+                    .gap(tk::GAP_COMPACT)
                     .child(label(
                         t.home_uptime,
                         tk::TEXT_BODY,
@@ -1145,9 +1146,10 @@ impl Page<'_> {
                         tk::TEXT_BODY,
                         400.0,
                         color(p.text_muted),
-                    )),
-            );
+                    ))
+            }));
         card(p)
+            .h_full()
             .key("home-runtime")
             .padding(tk::CARD_PX)
             .gap(tk::GAP_TOOLBAR)
@@ -1155,7 +1157,7 @@ impl Page<'_> {
             .child(
                 row()
                     .w_full()
-                    .gap(10.0)
+                    .gap(tk::GAP_COMPACT)
                     .child(self.runtime_metric(t.home_memory_app, app_memory, false))
                     .child(self.runtime_metric(t.home_memory_core, core_memory, true))
                     .child(self.runtime_metric(
@@ -1310,7 +1312,28 @@ impl Page<'_> {
         if connected {
             status = status.child(self.home_service_probes(width < tk::HOME_STATUS_W));
         }
-        status = status.child(self.home_runtime());
+        let strings = self.strings;
+        let palette = self.palette;
+        // Keep the region's outer size stable when a counter gains a digit.
+        let runtime = self
+            .client
+            .data
+            .runtime_region
+            .view("home-counters", move |client: &Client, _| {
+                Page {
+                    client,
+                    strings,
+                    palette,
+                    colors: palette.colors,
+                }
+                .home_runtime()
+            })
+            .w_full()
+            .h(2. * (tk::CARD_PX + 1.)
+                + tk::CONTROL_H
+                + tk::GAP_TOOLBAR
+                + 2. * tk::HOME_RATE_LINE_H);
+        status = status.child(runtime);
         let lower = if let Some(group) = group {
             let grid = self.home_quick_nodes(group, columns, inset);
             if split {

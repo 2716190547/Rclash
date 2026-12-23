@@ -25,6 +25,7 @@ use std::{
 pub(super) struct Diagnostics {
     pub traffic: TrafficHistory,
     pub memory: Option<MemorySample>,
+    pub runtime_region: rune::RetainedRegion,
     pub connections: ConnectionsTracker,
     pub logs: LogBuffer,
     pub rules: RuleSnapshot,
@@ -202,16 +203,19 @@ impl Client {
             let app = self.app.clone();
             self.page_tasks.spawn_on(
                 async move {
-                    let mut timer = tokio::time::interval(std::time::Duration::from_secs(1));
+                    let period = std::time::Duration::from_secs(1);
+                    let mut timer =
+                        tokio::time::interval_at(tokio::time::Instant::now() + period, period);
                     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                     loop {
                         timer.tick().await;
                         let rss = rclash_backend::current_process_rss_bytes();
-                        app.update_if(move |s, _| {
+                        app.update_if(move |s, tx| {
                             if s.page_revision != revision {
                                 return false;
                             }
                             s.app_memory_bytes = rss;
+                            tx.retained_only(s.data.runtime_region.token());
                             true
                         });
                     }
@@ -223,26 +227,29 @@ impl Client {
             self.subscribe(
                 epoch,
                 backend.subscribe_traffic(),
-                |data, sample: TrafficSample, _| data.traffic.push(sample),
+                |data, sample: TrafficSample, _, _| data.traffic.push(sample),
             );
         }
         if plan.memory_ws {
-            self.subscribe(epoch, backend.subscribe_memory(), |data, sample, _| {
-                data.memory = Some(sample)
+            self.subscribe(epoch, backend.subscribe_memory(), |data, sample, _, tx| {
+                data.memory = Some(sample);
+                if let Some(token) = data.runtime_region.mount_token() {
+                    tx.retained_only(token);
+                }
             });
         }
         if plan.home_connections_poll_3s || plan.connections_ws {
             self.subscribe(
                 epoch,
                 connection_samples(backend.clone(), plan),
-                Diagnostics::ingest,
+                |data, snapshot, at, _| data.ingest(snapshot, at),
             );
         }
         if plan.logs_ws && self.preferences.managed_log_level != LogLevel::Silent {
             self.subscribe(
                 epoch,
                 batch_logs_stream(backend.subscribe_logs(self.preferences.managed_log_level)),
-                |data, entries: Vec<LogEntry>, _| {
+                |data, entries: Vec<LogEntry>, _, _| {
                     for mut entry in entries {
                         entry.payload = redact_secrets(&entry.payload);
                         data.logs.push(entry);
@@ -289,7 +296,7 @@ impl Client {
         &mut self,
         epoch: u64,
         mut stream: BoxStream<'static, Result<T, CoreError>>,
-        apply: fn(&mut Diagnostics, T, Instant),
+        apply: fn(&mut Diagnostics, T, Instant, &mut rune::Tx),
     ) {
         let revision = self.page_revision;
         let app = self.app.clone();
@@ -299,12 +306,12 @@ impl Client {
                     let received_at = Instant::now();
                     // Do not queue unbounded frames if the window stops servicing updates.
                     let (sent, received) = tokio::sync::oneshot::channel();
-                    app.update_if(move |s, _| {
+                    app.update_if(move |s, tx| {
                         if s.page_revision != revision || s.session.epoch != epoch {
                             return false;
                         }
                         match item {
-                            Ok(item) => apply(&mut s.data, item, received_at),
+                            Ok(item) => apply(&mut s.data, item, received_at, tx),
                             Err(err) => s.data.error = Some(redact_secrets(&err.to_string())),
                         }
                         let _ = sent.send(());

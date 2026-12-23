@@ -1,8 +1,10 @@
-//! Shared connection animation. Both renderers sample the same continuous clock.
+//! Shared connection timings and continuous orbit sampling for GPUI.
 use rclash_core::layout as tk;
 use std::f32::consts::TAU;
 use std::time::{Duration, Instant};
 
+pub const START_PERIOD: Duration = Duration::from_millis(7500);
+pub const BREATH_PERIOD: Duration = Duration::from_secs(6);
 pub const RUN_PERIOD: Duration = Duration::from_secs(45);
 const SPIN_UP: f32 = 0.52;
 
@@ -59,7 +61,7 @@ impl ConnectionOrbit {
         let elapsed = now.duration_since(self.since).as_secs_f64();
         let (speed, scale, breath, alpha, duration) = match self.phase {
             Phase::Starting => (
-                48. / 360.,
+                1. / START_PERIOD.as_secs_f32(),
                 1.024,
                 0.016,
                 tk::HOME_ORBIT_START_ALPHA,
@@ -120,14 +122,10 @@ impl ConnectionOrbit {
         // Keep a single oscillator across all phases. Blend its amplitude, so
         // starting and stopping do not reset the scale or its rate of change.
         let (mut pose, changing) = self.sample(now);
-        let seconds = (now.duration_since(self.breath_origin).as_secs_f64() % 6.) as f32;
-        pose.scale += pose.breath * (TAU * seconds / 6.).sin();
+        let period = BREATH_PERIOD.as_secs_f64();
+        let cycle = (now.duration_since(self.breath_origin).as_secs_f64() % period) / period;
+        pose.scale += pose.breath * (TAU * cycle as f32).sin();
         (pose, changing)
-    }
-
-    /// Offset from the trough of the six-second breathing cycle.
-    pub fn breath_elapsed(&self, now: Instant) -> f64 {
-        (now.duration_since(self.breath_origin).as_secs_f64() + 1.5) % 6.
     }
 
     pub fn phase(&self) -> Phase {

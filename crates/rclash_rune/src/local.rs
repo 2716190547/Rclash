@@ -153,9 +153,12 @@ impl Client {
         self.local.tasks.spawn_on(
             async move {
                 let response = request.execute(host.as_ref()).await;
-                app.update(move |s, _| {
+                app.update(move |s, tx| {
                     let error = response.error().map(redact_secrets);
                     let next = s.local.session.finish(response);
+                    if matches!(&command, HostCommand::Start(_) | HostCommand::Stop) {
+                        tx.animated();
+                    }
                     let select =
                         matches!(command, HostCommand::Start(_)) && epoch == s.session.epoch;
                     s.reconcile_backend(select);

@@ -7,7 +7,7 @@ use crate::{
 use rclash_core::models::EndpointHealth;
 use rclash_state::{
     connection_mark::{lettering, outline, Segment},
-    connection_orbit::RUN_PERIOD,
+    connection_orbit::{BREATH_PERIOD, RUN_PERIOD, START_PERIOD},
 };
 use rune::{el, icon, El, Icon, LoopSpec, OwnedIcon, Path};
 use std::f32::consts::TAU;
@@ -25,7 +25,7 @@ pub(super) fn orbit(s: &Client, width: f32, height: f32, p: Palette) -> El {
     let (alpha, period) = if s.power_active() {
         (tk::HOME_ORBIT_RUNNING_ALPHA, Some(RUN_PERIOD.as_secs_f64()))
     } else if s.power_busy() {
-        (tk::HOME_ORBIT_START_ALPHA, Some(7.5))
+        (tk::HOME_ORBIT_START_ALPHA, Some(START_PERIOD.as_secs_f64()))
     } else {
         (tk::HOME_ORBIT_IDLE_ALPHA, None)
     };
@@ -35,7 +35,8 @@ pub(super) fn orbit(s: &Client, width: f32, height: f32, p: Palette) -> El {
     let mut layer = el().key("home-orbit").absolute(x, y).size(size, size);
     if let Some(period) = period.filter(|_| s.foreground && !s.reduce_motion()) {
         petals = petals.looping(LoopSpec::rotation(period).fps(30.));
-        layer = layer.looping(LoopSpec::scale(6., 0., 0.984, 1.016).fps(12.));
+        layer =
+            layer.looping(LoopSpec::scale(BREATH_PERIOD.as_secs_f64(), 0., 0.984, 1.016).fps(12.));
     }
     layer.child(petals)
 }
