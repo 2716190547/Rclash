@@ -5,7 +5,10 @@ use rclash_core::{
     traits::CoreBackend,
 };
 use rclash_state::{EndpointSession, HostCapabilities, ModeRequest, Selection};
-use rune::{App, AppHandle, AppSpec, Key, KeyEvent, Tx};
+use rune::{
+    App, AppHandle, AppSpec, CloseResponse, Key, KeyEvent, MenuItem, QuitCleanup, Tray, TrayEvent,
+    TrayIcon, TrayItem, TraySpec, Tx,
+};
 use std::{path::PathBuf, sync::Arc};
 use tokio::{runtime::Handle, task::JoinSet};
 
@@ -58,6 +61,7 @@ struct Client {
     diff_busy: bool,
     core_download_busy: bool,
     core_download_status: Option<String>,
+    tray_available: bool,
     command_palette_open: bool,
     command_query: rune::TextEdit,
 }
@@ -471,10 +475,50 @@ pub fn run(
     let mut spec = AppSpec::without_init("Rclash Rune", (960., 680.), shell::view);
     spec.min_size = Some((rclash_core::layout::WINDOW_MIN_W, 380.));
     spec.on_key = Some(on_key);
-    let app = App::new(spec);
+    let app = App::new(spec)
+        .keep_running()
+        .on_close_request(on_close_request)
+        .on_quit_cleanup(std::time::Duration::from_secs(10), on_quit_cleanup);
     let handle = app.handle();
     let init = handle.clone();
     let geodb_statuses = rclash_backend::GeoDbManager::new(paths.clone()).statuses();
+    let menu_app = app
+        .menu_item(
+            MenuItem::new("显示 Rclash", show_window)
+                .id("show")
+                .menu("Rclash"),
+        )
+        .menu_item(MenuItem::separator().menu("Rclash"))
+        .menu_item(
+            MenuItem::new("退出 Rclash", |_: &mut Client, tx: &mut Tx| {
+                tx.request_quit()
+            })
+            .id("quit")
+            .menu("Rclash"),
+        );
+    let tray_handle = handle.clone();
+    let tray = Tray::new(
+        TraySpec::new(
+            "dev.rclash.app",
+            "Rclash",
+            TrayIcon::rgba(16, 16, vec![40, 160, 220, 255].repeat(256)),
+        )
+        .tooltip("Rclash")
+        .menu(vec![
+            TrayItem::action("show", "显示 Rclash"),
+            TrayItem::Separator,
+            TrayItem::action("quit", "退出 Rclash"),
+        ]),
+        move |event| match event {
+            TrayEvent::Activate { .. } => tray_handle.open(),
+            TrayEvent::Menu(id) if id == "show" => tray_handle.open(),
+            TrayEvent::Menu(id) if id == "quit" => tray_handle.request_quit(),
+            _ => {}
+        },
+    )
+    .ok();
+    let tray_available = tray.is_some();
+    let app = menu_app;
     app.init(move || Client {
         app: init,
         runtime,
@@ -513,6 +557,7 @@ pub fn run(
         diff_busy: false,
         core_download_busy: false,
         core_download_status: None,
+        tray_available,
         command_palette_open: false,
         command_query: Default::default(),
     })
@@ -530,6 +575,30 @@ pub fn run(
         })
     })
     .run();
+    drop(tray);
+}
+
+fn show_window(state: &mut Client, _tx: &mut Tx) {
+    state.app.open();
+}
+
+fn on_close_request(state: &mut Client, _tx: &mut Tx) -> CloseResponse {
+    if state.tray_available {
+        CloseResponse::Close
+    } else {
+        CloseResponse::Defer
+    }
+}
+
+fn on_quit_cleanup(state: &mut Client, cleanup: QuitCleanup, _tx: &mut Tx) {
+    let Some(host) = state.local.host.clone() else {
+        cleanup.finish();
+        return;
+    };
+    state.runtime.spawn(async move {
+        let _ = host.stop().await;
+        cleanup.finish();
+    });
 }
 
 fn on_key(state: &mut Client, event: &KeyEvent, _tx: &mut Tx) -> bool {
