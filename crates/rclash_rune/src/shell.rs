@@ -57,16 +57,24 @@ pub(super) mod tk {
     pub use rclash_core::layout::*;
 }
 
-fn symbol(dark: bool) -> El {
-    static DARK: rune::Icon = rune::Icon::svg(
-        "rclash-symbol-dark",
-        include_str!("../../../assets/brand/rclash-symbol-dark-color.svg"),
+fn symbol(p: Palette) -> El {
+    static INK: rune::Icon = rune::Icon::svg(
+        "rclash-symbol-ink",
+        include_str!("../../../assets/brand/rclash-symbol-ink.svg"),
     );
-    static LIGHT: rune::Icon = rune::Icon::svg(
-        "rclash-symbol-light",
-        include_str!("../../../assets/brand/rclash-symbol-color.svg"),
+    static BRIDGE: rune::Icon = rune::Icon::svg(
+        "rclash-symbol-bridge",
+        include_str!("../../../assets/brand/rclash-symbol-bridge.svg"),
     );
-    rune::icon(if dark { &DARK } else { &LIGHT }, tk::SIDEBAR_BRAND_ICON).key("sidebar-symbol")
+    // Match GPUI's two tinted masks and keep both in one fixed sidebar slot.
+    let size = tk::SIDEBAR_BRAND_ICON;
+    el().key("sidebar-symbol")
+        .size(size, size)
+        .transition(rune::Transition::none())
+        .instant_changes()
+        .clip_soft(0.)
+        .child(icon_el(&INK, size, color(p.text_primary)))
+        .child(icon_el(&BRIDGE, size, color(p.accent)).absolute(0., 0.))
 }
 
 pub(super) struct Page<'a> {
@@ -703,7 +711,7 @@ impl Page<'_> {
             })
             .pl(if inline { tk::CONTROL_PX } else { 0. })
             .pr(tk::HOME_ACTION_INSET)
-            .child(crate::connection::orbit(s, width, height, p));
+            .child(crate::connection::orbit(s, p));
         if width >= tk::HOME_MODE_W {
             let mark_w = if compact {
                 tk::HOME_MARK_W * tk::HERO_ACTION_SIZE / tk::HOME_HERO_H
@@ -1197,7 +1205,8 @@ impl Page<'_> {
         let id = probe.id;
         let mark = match icons::service_mark(id) {
             Some(icon) => icon_el(icon, tk::SERVICE_ICON_SIZE, color(p.text_primary))
-                .key(format!("service-mark-{id}")),
+                .key(format!("service-mark-{id}"))
+                .transition(rune::Transition::none()),
             None => label(probe.badge, tk::TEXT_SMALL, 600., p.selection_text()),
         };
         let mut name = label(probe.name, tk::TEXT_LABEL, 400., color(p.text_primary))
@@ -1224,6 +1233,7 @@ impl Page<'_> {
             .min_w(0.)
             .min_h(tk::HOME_SERVICE_ROW_H)
             .px(tk::TRACK_INSET)
+            .clip_soft(0.)
             .gap(tk::TITLE_GAP)
             .center()
             .radius(tk::RADIUS)
@@ -2576,7 +2586,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                         .radius(9.0)
                         .center()
                         .hover_fill(palette.sidebar_hover_bg())
-                        .child(symbol(palette.is_dark)),
+                        .child(symbol(palette)),
                 )
                 .on_press(move |s: &mut Client| {
                     if !compact_sidebar {
@@ -2602,7 +2612,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                             .grow(1.0)
                             .items_center()
                             .gap(8.0)
-                            .child(symbol(palette.is_dark))
+                            .child(symbol(palette))
                             .child(label("Rclash", 15.5, 650.0, color(palette.text_primary))),
                     )
                     .on_press(|s: &mut Client| s.navigate(NavPage::Home)),

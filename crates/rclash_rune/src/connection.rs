@@ -17,11 +17,11 @@ static PETALS: Icon = Icon::svg(
     include_str!("../../../assets/brand/home-petals.svg"),
 );
 
-pub(super) fn orbit(s: &Client, width: f32, height: f32, p: Palette) -> El {
+pub(super) fn orbit(s: &Client, p: Palette) -> El {
     let size = tk::HOME_ORBIT_SIZE;
-    let x = width - tk::HOME_ACTION_INSET - (tk::HERO_ACTION_SIZE + size) / 2.
-        + tk::HOME_ORBIT_OFFSET_X;
-    let y = (height - size) / 2. - tk::HOME_ORBIT_OFFSET_Y;
+    let right =
+        tk::HOME_ACTION_INSET + (tk::HERO_ACTION_SIZE - size) / 2. - tk::HOME_ORBIT_OFFSET_X;
+    let rise = tk::HOME_ORBIT_OFFSET_Y;
     let (alpha, period) = if s.power_active() {
         (tk::HOME_ORBIT_RUNNING_ALPHA, Some(RUN_PERIOD.as_secs_f64()))
     } else if s.power_busy() {
@@ -32,7 +32,14 @@ pub(super) fn orbit(s: &Client, width: f32, height: f32, p: Palette) -> El {
     let mut petals = icon(&PETALS, size)
         .key("home-petals")
         .color(ui::alpha(p.accent, alpha));
-    let mut layer = el().key("home-orbit").absolute(x, y).size(size, size);
+    // Follow the actual button row during sidebar reflow, including compact heights.
+    let mut layer = el()
+        .key("home-orbit")
+        .pin(None, Some(-rise), Some(right), Some(rise))
+        .w(size)
+        .items_center()
+        .inert()
+        .transition(rune::Transition::none());
     if let Some(period) = period.filter(|_| s.foreground && !s.reduce_motion()) {
         petals = petals.looping(LoopSpec::rotation(period).fps(30.));
         layer =
@@ -103,7 +110,7 @@ pub(super) fn mark(s: &Client, width: f32, p: Palette) -> El {
                     4.,
                 ));
             }
-            mark
+            mark.clip_soft(0.).transition(rune::Transition::none())
         },
     )
 }
