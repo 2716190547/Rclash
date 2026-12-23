@@ -57,6 +57,8 @@ pub(super) mod tk {
     pub use rclash_core::layout::*;
 }
 
+const BOTTOM_NAV_H: f32 = 62.;
+
 fn symbol(p: Palette) -> El {
     static INK: rune::Icon = rune::Icon::svg(
         "rclash-symbol-ink",
@@ -177,7 +179,7 @@ impl Page<'_> {
         let mut nav = if narrow {
             row()
                 .w_full()
-                .h(62.0)
+                .h(BOTTOM_NAV_H)
                 .gap(4.0)
                 .px(6.0)
                 .py(5.0)
@@ -927,7 +929,7 @@ impl Page<'_> {
     fn home_quick_nodes(
         &self,
         group: &rclash_core::models::ProxyGroup,
-        columns: usize,
+        two_columns: bool,
         inset: f32,
     ) -> El {
         let p = self.palette;
@@ -1018,6 +1020,11 @@ impl Page<'_> {
                     p.selection_text(),
                 )),
             );
+        let columns = if two_columns && group.all.len() > 1 {
+            2
+        } else {
+            1
+        };
         let rows = group.all.len().div_ceil(columns);
         let step = tk::QUICK_NODE_H + tk::GAP_COMPACT;
         let height = rows.clamp(1, tk::QUICK_NODE_ROWS) as f32 * step - tk::GAP_COMPACT;
@@ -1065,20 +1072,19 @@ impl Page<'_> {
                         },
                     ),
             );
+        let mut toolbar = row()
+            .w_full()
+            .min_h(tk::CONTROL_H)
+            .items_center()
+            .justify_between()
+            .gap(tk::GAP_COMPACT);
+        if !two_columns {
+            toolbar = toolbar.flex_wrap();
+        }
         card(p)
             .padding(inset)
             .gap(inset)
-            .child(
-                row()
-                    .w_full()
-                    .min_h(tk::CONTROL_H)
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(8.0)
-                    .child(group_title)
-                    .child(actions),
-            )
+            .child(toolbar.child(group_title).child(actions))
             .child(grid)
             .key(format!("home-quick-{group_name}"))
             .mount_whole()
@@ -1301,7 +1307,7 @@ impl Page<'_> {
             .child(grid)
     }
 
-    fn home(&self, width: f32, narrow: bool) -> El {
+    fn home(&self, width: f32, available_height: f32, narrow: bool) -> El {
         let inset = if narrow {
             tk::NARROW_CARD_PX
         } else {
@@ -1316,9 +1322,9 @@ impl Page<'_> {
             .home_selector_group()
             .filter(|g| connected && !g.all.is_empty());
         let pair_width = 2. * tk::QUICK_NODE_MIN_W + tk::GAP_TOOLBAR;
-        let split = inner >= tk::HOME_STATUS_W + tk::GAP_CARD + pair_width + 2.;
-        let columns = if !narrow && inner >= pair_width { 2 } else { 1 };
-        let mut status = col().gap(tk::GAP_CARD);
+        let split = inner >= tk::HOME_STATUS_W + tk::GAP_CARD + pair_width;
+        let two_columns = !narrow && inner >= pair_width;
+        let mut status = col().gap(tk::GAP_CARD).justify_between();
         if connected {
             status = status.child(self.home_service_probes(width < tk::HOME_STATUS_W));
         }
@@ -1345,13 +1351,13 @@ impl Page<'_> {
                 + 2. * tk::HOME_RATE_LINE_H);
         status = status.child(runtime);
         let lower = if let Some(group) = group {
-            let grid = self.home_quick_nodes(group, columns, inset);
+            let grid = self.home_quick_nodes(group, two_columns, inset);
             if split {
                 row()
                     .w_full()
-                    .items_start()
+                    .items_stretch()
                     .gap(tk::GAP_CARD)
-                    .child(col().flex_basis(0.).grow(1.).min_w(0.).child(grid))
+                    .child(grid.grow(1.).min_w(0.))
                     .child(status.w(tk::HOME_STATUS_W))
             } else {
                 col()
@@ -1363,11 +1369,14 @@ impl Page<'_> {
         } else {
             status.w_full()
         };
+        // Give spare height to the plot. Short windows keep the cards' intrinsic
+        // minimums and scroll the whole dashboard, including the page header.
         col()
             .w_full()
+            .min_h(available_height.max(0.))
             .gap(tk::GAP_CARD)
             .child(hero)
-            .child(traffic)
+            .child(traffic.grow(1.))
             .child(lower)
     }
 
@@ -2485,7 +2494,9 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         strings: I18nStrings::for_locale(prefs.effective_locale()),
     };
     let [top, right, bottom, left] = cx.safe_area();
-    let width = cx.window_size().0 - left - right;
+    let (window_width, window_height) = cx.window_size();
+    let width = window_width - left - right;
+    let bottom_inset = bottom.max(cx.keyboard_inset());
     let narrow = width < tk::BOTTOM_NAV_BREAKPOINT;
     // GPUI 在桌面窄窗口中临时收起为图标栏，避免主内容被展开侧栏挤压。
     let compact_sidebar = !narrow && width < tk::DESKTOP_BREAKPOINT;
@@ -2522,9 +2533,19 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         sidebar_top
     };
     let inner = (width - sidebar_w - 2.0 * pad).max(240.0);
-    let content_height = (cx.window_size().1 - top_pad - 2.0 * pad - 78.0).max(260.0);
+    let content_height = (window_height - top_pad - 2.0 * pad - 78.0).max(260.0);
     let body = match client.page {
-        NavPage::Home => page.home(inner, width - sidebar_w < tk::NARROW_PAGE_W),
+        NavPage::Home => {
+            let nav_height = if narrow { BOTTOM_NAV_H } else { 0. };
+            let available = window_height
+                - bottom_inset
+                - nav_height
+                - top_pad
+                - pad
+                - tk::HEADER_H
+                - tk::GAP_CARD;
+            page.home(inner, available, width - sidebar_w < tk::NARROW_PAGE_W)
+        }
         NavPage::Proxies => page.proxies(inner, content_height),
         NavPage::Profiles => page.profiles(),
         NavPage::Settings => page.settings_cards(),
@@ -2557,6 +2578,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         .transition(rune::Transition::none())
         .w_full()
         .grow(1.0)
+        .min_h(0.)
         .shrink()
         .scroll(ScrollSpec {
             stick_bottom: false,
@@ -2660,7 +2682,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         .h_full()
         .pl(left)
         .pr(right)
-        .pb(bottom.max(cx.keyboard_inset()))
+        .pb(bottom_inset)
         .fill(color(palette.bg))
         .on_window_focus(|s: &mut Client, focused, _| {
             if s.foreground != focused {

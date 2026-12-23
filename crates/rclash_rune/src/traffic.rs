@@ -126,7 +126,7 @@ fn paint_chart(
     shape
 }
 
-// Only this fixed-size overlay changes as the pointer crosses a sample.
+// Only this overlay changes as the pointer crosses a sample.
 fn hover_overlay(
     sample: &TrafficSamplePoint,
     width: f32,
@@ -215,7 +215,6 @@ impl Page<'_> {
             .max()
             .unwrap_or(0);
         let ceiling = nice_axis_ceiling(peak as f64);
-        let height = tk::TRAFFIC_CHART_H - tk::ROW_PY - tk::TRAFFIC_TIME_AXIS_H;
         let plot_width = (width - tk::TRAFFIC_AXIS_W).max(1.);
         let samples = std::rc::Rc::new(samples);
         let points = samples.clone();
@@ -223,15 +222,17 @@ impl Page<'_> {
             .client
             .chart_hover
             .region
-            .view("traffic-hover", move |s: &Client, _| {
+            .view("traffic-hover", move |s: &Client, cx| {
                 let sample = s
                     .chart_hover
                     .age
                     .and_then(|age| points.iter().find(|pt| pt.age_secs == age));
-                match sample {
-                    Some(pt) => hover_overlay(pt, plot_width, height, ceiling, p, t),
-                    None => el(),
-                }
+                // Match the canvas after flex layout, including a resized chart or rail.
+                let Some(pt) = sample else { return el() };
+                let Some([w, h]) = cx.layout_size("traffic-cursor") else {
+                    return el();
+                };
+                hover_overlay(pt, w, h, ceiling, p, t)
             })
             .absolute(0., 0.)
             .w_full()
@@ -245,20 +246,16 @@ impl Page<'_> {
             p.colors.chart_upload,
         ]
         .map(|ink| ink.to_hex_u32());
-        let plot = rune::memo(
-            "traffic-plot",
-            (&samples, palette, p.is_dark, height.to_bits()),
-            || {
-                let samples = samples.clone();
-                rune::canvas_with(move |dims, _| paint_chart(&samples, ceiling, dims, p))
-                    .w_full()
-                    .h(height)
-            },
-        );
+        let plot = rune::memo("traffic-plot", (&samples, palette, p.is_dark), || {
+            let samples = samples.clone();
+            rune::canvas_with(move |dims, _| paint_chart(&samples, ceiling, dims, p))
+                .w_full()
+                .h_full()
+        });
         let plot = el()
             .key("traffic-cursor")
             .w_full()
-            .h(height)
+            .grow(1.)
             .child(plot)
             .child(overlay)
             .on_pointer_move_local(|s: &mut Client, pos, tx| {
@@ -277,8 +274,8 @@ impl Page<'_> {
             .w(tk::TRAFFIC_AXIS_W)
             .items_end()
             .justify_between()
-            .h(height + tk::TEXT_LABEL)
             .mt(tk::ROW_PY - tk::TEXT_LABEL / 2.)
+            .mb(tk::TRAFFIC_TIME_AXIS_H - tk::TEXT_LABEL / 2.)
             .child(axis_label(format_axis_speed(ceiling)))
             .child(axis_label(format_axis_speed(ceiling * 0.5)))
             .child(axis_label("0".into()));
@@ -301,7 +298,8 @@ impl Page<'_> {
         let chart = row()
             .role("img")
             .label(t.home_traffic_chart)
-            .h(tk::TRAFFIC_CHART_H)
+            .grow(1.)
+            .min_h(tk::TRAFFIC_CHART_H)
             .child(
                 col()
                     .flex_basis(0.)
@@ -435,8 +433,11 @@ impl Page<'_> {
                         .pb(tk::GAP_TOOLBAR)
                         .border_sides([0., 0., 1., 0.], p.hairline()),
                 )
-                .child(self.traffic_chart(inner).w_full())
+                .child(self.traffic_chart(inner).w_full().grow(1.))
         };
-        card(p).key("home-traffic").px(inset).py(inset).child(body)
+        card(p)
+            .key("home-traffic")
+            .padding(inset)
+            .child(body.grow(1.))
     }
 }
