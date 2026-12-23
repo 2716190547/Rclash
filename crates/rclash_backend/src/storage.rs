@@ -81,8 +81,22 @@ impl ProfileStore {
             .iter()
             .chain(index.profiles.iter().flat_map(|p| &p.overrides))
         {
-            if self.override_file_path(ov).parent() != Some(self.paths.overrides_dir().as_path()) {
+            let path = self.override_file_path(ov);
+            if path.parent() != Some(self.paths.overrides_dir().as_path()) {
                 return Err(CoreError::Validation("Invalid override file".into()));
+            }
+            let metadata = fs::symlink_metadata(&path).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    CoreError::Validation(format!("Missing override file for {}", ov.id))
+                } else {
+                    error.into()
+                }
+            })?;
+            if !metadata.is_file() {
+                return Err(CoreError::Validation(format!(
+                    "Invalid override file for {}",
+                    ov.id
+                )));
             }
         }
         self.remove_orphan_profile_files(&index)?;
