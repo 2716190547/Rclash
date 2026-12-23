@@ -6085,7 +6085,7 @@ dependencies = [
 
 [[package]]
 name = "rclash_app"
-version = "0.2.8-beta.1"
+version = "0.2.8-beta.2"
 dependencies = [
  "async-channel",
  "block2 0.6.2",
@@ -6121,7 +6121,7 @@ dependencies = [
 
 [[package]]
 name = "rclash_backend"
-version = "0.2.8-beta.1"
+version = "0.2.8-beta.2"
 dependencies = [
  "bytes",
  "dirs 6.0.0",
@@ -6155,7 +6155,7 @@ dependencies = [
 
 [[package]]
 name = "rclash_core"
-version = "0.2.8-beta.1"
+version = "0.2.8-beta.2"
 dependencies = [
  "dirs 6.0.0",
  "futures",
@@ -6170,7 +6170,7 @@ dependencies = [
 
 [[package]]
 name = "rclash_rune"
-version = "0.2.8-beta.1"
+version = "0.2.8-beta.2"
 dependencies = [
  "futures",
  "rclash_backend",
@@ -6184,7 +6184,7 @@ dependencies = [
 
 [[package]]
 name = "rclash_script_runner"
-version = "0.2.8-beta.1"
+version = "0.2.8-beta.2"
 dependencies = [
  "boa_engine",
  "boa_gc",
@@ -6195,7 +6195,7 @@ dependencies = [
 
 [[package]]
 name = "rclash_service"
-version = "0.2.8-beta.1"
+version = "0.2.8-beta.2"
 dependencies = [
  "hex",
  "libc",
@@ -6212,7 +6212,7 @@ dependencies = [
 
 [[package]]
 name = "rclash_state"
-version = "0.2.8-beta.1"
+version = "0.2.8-beta.2"
 dependencies = [
  "futures",
  "rclash_core",
