@@ -36,6 +36,18 @@ echo
 3. 发布任务核对草稿状态、提交、公钥及下载摘要。[签名脚本](../scripts/sign-update.py)只在 GitHub 的签名步骤读取私钥，为六份安装包签署更新清单。发布前再次逐项比对八份附件，含 `Rclash-update.json` 和 `SHA256SUMS`。发布时用对应版本的变更记录替换草稿正文。
 4. 含预发布标识的版本仅发布为 Pre-release。正式版同步 Gitee，并从 `website` 分支部署官网。只有开启 Beta 通道的客户端接收测试版。
 
+### 计划中：独立 `macos-x86_64`（Intel Mac）包
+
+下一版本计划新增独立的 `Rclash-<tag>-macos-x86_64.{dmg,zip}`，不与 `arm64` 合并为 Universal 包。可在 Apple Silicon Mac 本机直接交叉构建，无需新增系统或 Homebrew 依赖：
+
+1. **前置工具链**（仅首次）：执行 `rustup +1.100.0 target add x86_64-apple-darwin`（约几十 MB）。Xcode 的 `clang -arch x86_64`、Rosetta 2 与 Concord 指定的 `go1.27.3`（经 `GOMODCACHE` 缓存）均可用于交叉编译 `rclash_*` 及 Concord `tsnet`。
+2. **构建要求**：显式设置 `MACOSX_DEPLOYMENT_TARGET=13.0`（与 `Info.plist` 的 `LSMinimumSystemVersion` 对齐），防止在高版本 macOS SDK 上编出的二进制无法在旧系统启动。
+3. **接入清单**：
+   - 自动更新：[app_update.rs](../crates/rclash_backend/src/app_update.rs) 与 [app_updater.rs](../crates/rclash_backend/src/app_updater.rs) 补充 `("macos", "x86_64") => "macos-x86_64.zip"`。
+   - 构建脚本：[build-macos.sh](../packaging/build-macos.sh) 支持按目标架构构建并输出独立归档；[release-core.py](../scripts/release-core.py) 支持 `--target` 并按架构隔离 `.cache/concord-prebuilt/` 缓存，避免覆盖 `arm64`。
+   - 发布与签名：[release-macos.sh](../scripts/release-macos.sh) 增加 `x86_64` 构建与 `lipo -verify_arch x86_64` 校验并一并上传草稿；同步更新 [release-draft.py](../scripts/release-draft.py)（含附件数量校验，由 8 增至 10）、[sign-update.py](../scripts/sign-update.py) 与 [mirror-gitee.py](../scripts/mirror-gitee.py)。
+4. **验收范围**：本机可借 Rosetta 2 做基础启动冒烟测试，GPU 渲染、TUN 与特权服务仍需在 Intel Mac 实机验收。
+
 ### 分步操作与恢复
 
 - 仅打本机包用 `./packaging/build-macos.sh`。仅构建 Windows 和 Linux 时，在 Desktop release 留空 `publish_tag`。
