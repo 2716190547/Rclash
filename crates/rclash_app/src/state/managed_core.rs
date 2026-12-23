@@ -892,6 +892,10 @@ impl AppStore {
             let _ = cx.foreground_executor().block_on(operation);
         }
         self.managed_exit_watcher = None;
+        self.stop_recording_hotkey();
+        if let Some(host) = cx.try_global::<crate::hotkeys::GlobalHotkeyHost>() {
+            host.0.shutdown();
+        }
         self.cancel_telemetry_tasks();
         let proxy = CrashSafeSystemProxy::new(self.paths.clone(), Arc::new(OsSystemProxyDriver));
         if proxy.is_dirty() {
