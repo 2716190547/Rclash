@@ -1711,7 +1711,9 @@ impl Page<'_> {
         label: &'static str,
     ) -> El {
         let p = self.palette;
-        text_input(edit, TextStyle::new(12.5, 400.))
+        let font = TextStyle::new(12.5, 400.);
+        let height = 32.;
+        text_input(edit, font.clone())
             .key(key)
             .single_line()
             .label(label)
@@ -1719,10 +1721,12 @@ impl Page<'_> {
             .color(color(p.text_primary))
             .grow(1.)
             .shrink()
-            .h(32.0)
+            .min_w(0.)
+            .h(height)
+            .py((height - font.line_px()) * 0.5)
             .px(10.0)
-            .radius(8.0)
-            .fill(color(p.surface_alt()))
+            .radius(tk::RADIUS)
+            .fill(p.control_bg())
             .border(1., color(p.border))
             .focus_border(color(p.accent))
     }

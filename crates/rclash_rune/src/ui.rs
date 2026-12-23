@@ -316,6 +316,17 @@ pub fn button<S: 'static>(
     palette: Palette,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
+    press_feel(button_base(key, ic, title, height, kind, palette)).on_press(on_press)
+}
+
+pub fn button_base(
+    key: impl Into<String>,
+    ic: Option<&'static Icon>,
+    title: impl Into<String>,
+    height: f32,
+    kind: ButtonKind,
+    palette: Palette,
+) -> El {
     let title = title.into();
     let style = button_style(palette, kind);
     let mut button = row()
@@ -337,7 +348,7 @@ pub fn button<S: 'static>(
     if let Some(ic) = ic {
         button = button.child(icon_el(ic, 14.0, style.fg));
     }
-    press_feel(button.child(label(title, 12.0, 500.0, style.fg))).on_press(on_press)
+    button.child(label(title, tk::TEXT_BODY, 500.0, style.fg))
 }
 
 pub fn text_action_base(key: impl Into<String>, title: impl Into<String>, palette: Palette) -> El {

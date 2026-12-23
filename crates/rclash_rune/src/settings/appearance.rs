@@ -358,17 +358,12 @@ impl Page<'_> {
             };
             let input = self
                 .input(edit, key, title)
-                .min_w(0.)
                 .placeholder(
                     format!("#{:06X}", fallback.to_hex_u32()),
                     color(p.text_muted),
                 )
                 .on_edit(move |s: &mut Client| &mut s.theme_drafts.0[dark as usize][i]);
-            let input = if invalid {
-                input.border(1., ink).focus_border(ink)
-            } else {
-                input
-            };
+            let input = self.validated_input(input, !invalid);
             let mut heading = row()
                 .items_center()
                 .gap(tk::TITLE_GAP)
@@ -392,21 +387,18 @@ impl Page<'_> {
                 .child(heading)
                 .child(input.w_full())
         });
-        let valid = drafts.parsed(dark).is_some();
-        let save = button::<Client>(
-            "settings-custom-save",
-            Some(&icons::CHECK),
-            t.settings_save,
-            tk::CONTROL_H,
-            ButtonKind::Primary,
-            p,
-            move |s| {
-                if let Some(value) = s.theme_drafts.parsed(dark) {
-                    s.apply_theme(dark, value);
-                }
-            },
-        );
+        let value = drafts.parsed(dark);
+        let changed = value
+            .as_ref()
+            .is_some_and(|v| v != self.client.preferences.custom_theme.variant(dark));
+        let save = self.settings_save("settings-custom-save", changed, move |s| {
+            if let Some(value) = s.theme_drafts.parsed(dark) {
+                s.apply_theme(dark, value);
+            }
+        });
         let actions = row()
+            .max_w_full()
+            .flex_wrap()
             .items_center()
             .gap(tk::GAP_COMPACT)
             .child(button::<Client>(
@@ -418,11 +410,7 @@ impl Page<'_> {
                 p,
                 move |s| s.apply_theme(dark, CustomThemePalette::default()),
             ))
-            .child(if valid {
-                save
-            } else {
-                save.disabled(true).opacity(0.45)
-            });
+            .child(save);
         card(p)
             .padding(tk::GAP_CARD)
             .gap(tk::GAP_TOOLBAR)

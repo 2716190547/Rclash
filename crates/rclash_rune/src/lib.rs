@@ -88,6 +88,7 @@ struct Client {
     geodb_busy: bool,
     diff_preview: Option<rclash_backend::DiffPreview>,
     diff_busy: bool,
+    core_settings: settings::CoreSettings,
     core_download_busy: bool,
     core_download_status: Option<String>,
     app_update_busy: bool,
@@ -693,6 +694,7 @@ impl Client {
             .session
             .local_proxy_addr(&self.config, self.preferences.managed_mixed_port);
         let mode = self.preferences.subscription_proxy_mode;
+        self.core_settings.error = None;
         self.core_download_busy = true;
         self.core_download_status = None;
         let app = self.app.clone();
@@ -711,12 +713,11 @@ impl Client {
                 app.update_if(move |state, _| {
                     state.core_download_busy = false;
                     match result {
-                        Ok((path, version)) => {
-                            state.core_download_status =
-                                Some(format!("{version} · {}", path.display()));
-                            state.error = None;
+                        Ok((_, version)) => {
+                            state.refresh_core_source();
+                            state.core_download_status = Some(version);
                         }
-                        Err(error) => state.error = Some(format!("Core download: {error}")),
+                        Err(error) => state.core_settings.error = Some(error.to_string()),
                     }
                     true
                 });
@@ -939,6 +940,28 @@ pub fn run(
     );
     spec.min_size = Some((rclash_core::layout::WINDOW_MIN_W, 380.));
     spec.on_key = Some(on_key);
+    #[cfg(debug_assertions)]
+    if host.is_none() {
+        // Rune preview scenes only change the isolated fixture state.
+        spec.scenes = &[
+            ("settings", |s: &mut Client| s.navigate(NavPage::Settings)),
+            ("settings-light", |s: &mut Client| {
+                s.preferences.theme_mode = rclash_core::config::ThemeMode::Light;
+                s.navigate(NavPage::Settings);
+            }),
+            ("settings-core", |s: &mut Client| {
+                s.preferences.theme_mode = rclash_core::config::ThemeMode::Light;
+                s.core_settings.preview_custom();
+                s.navigate(NavPage::Settings);
+            }),
+            ("settings-custom", |s: &mut Client| {
+                s.preferences.theme_mode = rclash_core::config::ThemeMode::Dark;
+                s.preferences.palette = rclash_core::config::CUSTOM_PALETTE_ID.into();
+                s.preferences.sidebar_collapsed = false;
+                s.navigate(NavPage::Settings);
+            }),
+        ];
+    }
     let app = App::new(spec)
         .keep_running()
         .on_close_request(on_close_request)
@@ -998,6 +1021,7 @@ pub fn run(
         runtime,
         endpoints,
         delay_url: rune::TextEdit::new(&preferences.delay_test_url),
+        core_settings: settings::CoreSettings::new(&preferences),
         theme_drafts: settings::ThemeDrafts::new(&preferences.custom_theme),
         endpoint_name: Default::default(),
         endpoint_url: Default::default(),
@@ -1180,7 +1204,7 @@ fn autostart_path() -> Option<PathBuf> {
     Some(PathBuf::new())
 }
 
-fn on_key(state: &mut Client, event: &KeyEvent, _tx: &mut Tx) -> bool {
+fn on_key(state: &mut Client, event: &KeyEvent, tx: &mut Tx) -> bool {
     let primary = event.mods.cmd || event.mods.ctrl;
     match (&event.key, primary) {
         (Key::Text(value), true) if value.eq_ignore_ascii_case("k") => {
@@ -1191,7 +1215,7 @@ fn on_key(state: &mut Client, event: &KeyEvent, _tx: &mut Tx) -> bool {
             state.close_command_palette();
             true
         }
-        (Key::Text(value), false) if !state.command_palette_open => {
+        (Key::Text(value), false) if !state.command_palette_open && !tx.text_focused() => {
             let page = match value.as_str() {
                 "1" => Some(NavPage::Home),
                 "2" => Some(NavPage::Proxies),

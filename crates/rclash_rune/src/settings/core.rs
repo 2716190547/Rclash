@@ -1,0 +1,514 @@
+use crate::{
+    icons,
+    shell::{tk, Page},
+    ui::{
+        self, badge, button, color, icon_button, label, mono_label, segmented, setting_card,
+        setting_row, ButtonKind,
+    },
+    Client,
+};
+use rclash_backend::{resolve_core_binary_for_engine, CoreBinarySource, ResolvedCoreBinary};
+use rclash_core::{
+    config::{CoreChannel, CoreEngine, Preferences},
+    navigation::NavPage,
+};
+use rclash_state::managed::{HostCommand, LocalStatus};
+use rune::{row, El, TextEdit};
+use std::path::Path;
+
+pub(crate) struct CoreSettings {
+    engine: CoreEngine,
+    channel: CoreChannel,
+    path: TextEdit,
+    port: TextEdit,
+    resolved: Option<ResolvedCoreBinary>,
+    pub(crate) error: Option<String>,
+}
+
+impl CoreSettings {
+    pub(crate) fn new(prefs: &Preferences) -> Self {
+        Self {
+            engine: prefs.core_engine,
+            channel: prefs.core_channel,
+            path: TextEdit::new(
+                prefs
+                    .custom_core_path
+                    .as_deref()
+                    .and_then(Path::to_str)
+                    .unwrap_or_default(),
+            ),
+            port: TextEdit::new(prefs.managed_mixed_port.to_string()),
+            resolved: None,
+            error: None,
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn preview_custom(&mut self) {
+        self.channel = CoreChannel::Custom;
+        self.port = TextEdit::new("65536");
+    }
+
+    fn port(&self) -> Option<u16> {
+        self.port.text.trim().parse().ok().filter(|&v| v != 0)
+    }
+
+    fn changed(&self, prefs: &Preferences) -> bool {
+        self.engine != prefs.core_engine
+            || self.channel != prefs.core_channel
+            || self.port() != Some(prefs.managed_mixed_port)
+            || (self.channel == CoreChannel::Custom
+                && Some(Path::new(self.path.text.trim())) != prefs.custom_core_path.as_deref())
+    }
+}
+
+impl Client {
+    pub(crate) fn refresh_core_source(&mut self) {
+        let prefs = &self.preferences;
+        self.core_settings.resolved = resolve_core_binary_for_engine(
+            &self.profiles.paths(),
+            prefs.core_engine,
+            prefs.core_channel,
+            prefs.custom_core_path.as_deref(),
+        );
+    }
+
+    fn can_edit_core(&self) -> bool {
+        self.local.can_edit() && !self.core_download_busy && !self.profiles.is_busy()
+    }
+
+    fn select_engine(&mut self, engine: CoreEngine) {
+        if !self.can_edit_core() || engine == self.core_settings.engine {
+            return;
+        }
+        let draft = &mut self.core_settings;
+        draft.error = None;
+        draft.engine = engine;
+        // A binary selected for one engine must never be reused for another.
+        draft.path = TextEdit::default();
+        if draft.channel == CoreChannel::Custom || !engine.supports_release_download() {
+            draft.channel = CoreChannel::Stable;
+        }
+    }
+
+    fn select_channel(&mut self, channel: CoreChannel) {
+        if self.can_edit_core() {
+            self.core_settings.error = None;
+            self.core_settings.channel = channel;
+        }
+    }
+
+    fn reload_core_settings(&mut self) {
+        self.core_settings = CoreSettings::new(&self.preferences);
+        self.refresh_core_source();
+    }
+
+    fn save_core_settings(&mut self) {
+        if !self.can_edit_core() {
+            return;
+        }
+        let draft = &self.core_settings;
+        let Some(port) = draft.port() else {
+            return;
+        };
+        let mut prefs = self.preferences.clone();
+        if draft.channel == CoreChannel::Custom {
+            let path = Path::new(draft.path.text.trim());
+            if draft.path.text.trim().is_empty() {
+                return;
+            }
+            if !path.is_absolute() || !path.is_file() {
+                let t = rclash_core::i18n::I18nStrings::for_locale(prefs.effective_locale());
+                self.core_settings.error = Some(format!(
+                    "{} · {}",
+                    t.settings_custom_core_path, t.settings_core_source_missing
+                ));
+                return;
+            }
+            prefs.custom_core_path = Some(path.to_owned());
+        } else if draft.engine != prefs.core_engine {
+            prefs.custom_core_path = None;
+        }
+        prefs.core_engine = draft.engine;
+        prefs.core_channel = draft.channel;
+        prefs.managed_mixed_port = port;
+        if let Err(error) = prefs.save_atomic(&self.preferences_path) {
+            self.core_settings.error = Some(error.to_string());
+            return;
+        }
+        self.preferences = prefs;
+        self.session.chain_delays.invalidate();
+        self.core_download_status = None;
+        self.reload_core_settings();
+    }
+}
+
+impl Page<'_> {
+    pub(super) fn core_settings(&self, width: f32) -> El {
+        let p = self.palette;
+        let t = self.strings;
+        let s = self.client;
+        let prefs = &s.preferences;
+        let draft = &s.core_settings;
+        let editable = s.can_edit_core();
+        let changed = editable && draft.changed(prefs);
+        let status = setting_row(
+            t.home_status,
+            s.local.session.error().unwrap_or_default(),
+            self.core_actions(),
+            p,
+        );
+        let engines = [
+            (
+                "engine-mihomo",
+                CoreEngine::Mihomo,
+                t.settings_engine_mihomo,
+            ),
+            ("engine-meow", CoreEngine::Meow, t.settings_engine_meow),
+            (
+                "engine-clash",
+                CoreEngine::ClashRs,
+                t.settings_engine_clash_rs,
+            ),
+            (
+                "engine-concord",
+                CoreEngine::Concord,
+                CoreEngine::Concord.display_name(),
+            ),
+        ];
+        let channels = [
+            (
+                "channel-stable",
+                CoreChannel::Stable,
+                t.settings_channel_stable,
+            ),
+            (
+                "channel-alpha",
+                CoreChannel::Alpha,
+                t.settings_channel_alpha,
+            ),
+            (
+                "channel-custom",
+                CoreChannel::Custom,
+                t.settings_channel_custom,
+            ),
+        ];
+        let engine = self.core_choice(
+            "settings-engine",
+            t.settings_core_engine,
+            if editable {
+                draft.engine
+            } else {
+                prefs.core_engine
+            },
+            engines,
+            width,
+            320.,
+            Client::select_engine,
+        );
+        let channel = self.core_choice(
+            "settings-channel",
+            t.settings_core_channel,
+            if editable {
+                draft.channel
+            } else {
+                prefs.core_channel
+            },
+            channels,
+            width,
+            240.,
+            Client::select_channel,
+        );
+        let mut rows = vec![
+            status,
+            setting_row(t.settings_core_engine, "", engine, p),
+            setting_row(t.settings_core_channel, "", channel, p),
+        ];
+        if editable && draft.channel == CoreChannel::Custom {
+            let mut path = row().w_full().items_center().gap(tk::GAP_COMPACT).child(
+                self.input(
+                    &draft.path,
+                    "settings-custom-path",
+                    t.settings_custom_core_path,
+                )
+                .on_edit(|s: &mut Client| &mut s.core_settings.path),
+            );
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            {
+                path = path.child(
+                    icon_button(
+                        "settings-browse-core",
+                        &icons::FOLDER,
+                        t.settings_custom_core_path,
+                        tk::CONTROL_H,
+                        tk::TEXT_SECTION,
+                        color(p.text_muted),
+                        p,
+                    )
+                    .on_press(move |_: &mut Client, tx: &mut rune::Tx| {
+                        let options = rune::FileDialogOptions {
+                            title: t.settings_custom_core_path.into(),
+                            ..Default::default()
+                        };
+                        tx.open_file(options, |s: &mut Client, result, _| match result {
+                            Ok(Some(file)) if s.can_edit_core() => {
+                                s.core_settings.error = None;
+                                s.core_settings.path =
+                                    TextEdit::new(file.to_string_lossy().as_ref())
+                            }
+                            Err(error) => s.core_settings.error = Some(error.to_string()),
+                            _ => {}
+                        });
+                    }),
+                );
+            }
+            rows.push(setting_row(t.settings_custom_core_path, "", path, p));
+        }
+        let invalid = editable && draft.port().is_none();
+        let port = if editable {
+            let input = self
+                .input(&draft.port, "settings-port", t.settings_managed_port)
+                .on_edit(|s: &mut Client| &mut s.core_settings.port);
+            row().w(104.).child(self.validated_input(input, !invalid))
+        } else {
+            mono_label(
+                prefs.managed_mixed_port.to_string(),
+                tk::TEXT_LABEL,
+                500.,
+                color(p.text_primary),
+            )
+        };
+        rows.push(setting_row(
+            t.settings_managed_port,
+            if invalid { t.settings_invalid_port } else { "" },
+            port,
+            p,
+        ));
+        if changed {
+            let controls = row()
+                .items_center()
+                .gap(tk::GAP_COMPACT)
+                .flex_wrap()
+                .child(button(
+                    "settings-core-cancel",
+                    None,
+                    t.cancel,
+                    tk::CONTROL_H,
+                    ButtonKind::Ghost,
+                    p,
+                    Client::reload_core_settings,
+                ));
+            let valid = !invalid
+                && (draft.channel != CoreChannel::Custom || !draft.path.text.trim().is_empty());
+            let controls = controls.child(self.settings_save(
+                "settings-core-save",
+                valid,
+                Client::save_core_settings,
+            ));
+            rows.push(
+                row()
+                    .w_full()
+                    .justify_end()
+                    .px(tk::GAP_CARD)
+                    .py(tk::GAP_COMPACT)
+                    .child(controls),
+            );
+        }
+        if let Some(message) = &draft.error {
+            rows.push(
+                label(message, tk::TEXT_BODY, 500., p.destructive_text())
+                    .w_full()
+                    .px(tk::GAP_CARD)
+                    .py(tk::GAP_COMPACT)
+                    .wrap(),
+            );
+        }
+        rows.push(self.core_source(changed));
+        setting_card(t.home_local_core, rows, p)
+    }
+
+    fn core_choice<T: Copy + Eq + 'static, const N: usize>(
+        &self,
+        key: &'static str,
+        title: &'static str,
+        selected: T,
+        choices: [(&'static str, T, &'static str); N],
+        width: f32,
+        control_width: f32,
+        select: fn(&mut Client, T),
+    ) -> El {
+        let p = self.palette;
+        if !self.client.can_edit_core() {
+            let name = choices
+                .iter()
+                .find(|(_, value, _)| *value == selected)
+                .map_or("—", |option| option.2);
+            label(name, tk::TEXT_LABEL, 500., color(p.text_primary))
+        } else if width < tk::HOME_CONTROLS_INLINE_W {
+            self.picker(
+                key,
+                title,
+                selected,
+                choices.map(|(_, value, name)| (value, name)),
+                select,
+            )
+        } else {
+            segmented(key, selected, choices, true, p, select)
+                .w(control_width)
+                .shrink()
+        }
+    }
+
+    fn core_source(&self, changed: bool) -> El {
+        let p = self.palette;
+        let t = self.strings;
+        let s = self.client;
+        let prefs = &s.preferences;
+        let draft = &s.core_settings;
+        let (source, path) = match &draft.resolved {
+            Some(binary) => (
+                match binary.source {
+                    CoreBinarySource::Bundled => t.settings_core_source_bundled,
+                    CoreBinarySource::Downloaded(_) => t.settings_core_source_downloaded,
+                    CoreBinarySource::EnvOverride => t.settings_core_source_env,
+                    CoreBinarySource::Custom => t.settings_core_source_custom,
+                },
+                binary.path.display().to_string(),
+            ),
+            None => (t.settings_core_source_missing, String::new()),
+        };
+        let mut actions = row()
+            .max_w_full()
+            .items_center()
+            .flex_wrap()
+            .gap(tk::GAP_COMPACT)
+            .child(badge(source, p.control_bg(), color(p.text_muted)));
+        if s.core_download_busy {
+            actions = actions
+                .child(self.settings_loading("settings-core-busy", t.settings_core_downloading));
+        } else if !changed
+            && !s.local.session.busy()
+            && !s.profiles.is_busy()
+            && prefs.core_engine.supports_release_download()
+            && prefs.core_channel != CoreChannel::Custom
+        {
+            actions = actions.child(button(
+                "settings-download-core",
+                Some(&icons::DOWNLOAD),
+                t.settings_core_download,
+                tk::CONTROL_H,
+                ButtonKind::Secondary,
+                p,
+                Client::download_core,
+            ));
+        }
+        let mut description = prefs.core_engine.display_name().to_string();
+        if changed {
+            let channel = match prefs.core_channel {
+                CoreChannel::Stable => t.settings_channel_stable,
+                CoreChannel::Alpha => t.settings_channel_alpha,
+                CoreChannel::Custom => t.settings_channel_custom,
+            };
+            description.push_str(&format!(" · {channel} · {}", prefs.managed_mixed_port));
+        }
+        if let Some(version) = &s.core_download_status {
+            description.push_str(&format!(" · {} {version}", t.settings_core_updated));
+        }
+        let info = setting_row(t.settings_core_source, description, actions, p);
+        if path.is_empty() {
+            return info;
+        }
+        rune::col().w_full().child(info).child(
+            mono_label(&path, tk::TEXT_SMALL, 400., color(p.text_muted))
+                .w_full()
+                .px(tk::GAP_CARD)
+                .pb(tk::GAP_COMPACT)
+                .help(path)
+                .truncate_fade(),
+        )
+    }
+
+    fn core_actions(&self) -> El {
+        let t = self.strings;
+        let p = self.palette;
+        let s = self.client;
+        let local = &s.local;
+        if local.host.is_some() && local.session.busy() {
+            return self.settings_loading("settings-host-busy", self.local_status());
+        }
+        let running = matches!(local.session.status(), LocalStatus::Running(_));
+        let mut actions = row()
+            .max_w_full()
+            .flex_wrap()
+            .items_center()
+            .gap(tk::GAP_COMPACT)
+            .child(badge(
+                self.local_status(),
+                if running {
+                    color(p.selection_bg())
+                } else {
+                    p.control_bg()
+                },
+                if running {
+                    p.selection_text()
+                } else {
+                    color(p.text_muted)
+                },
+            ));
+        if local.host.is_some() && !s.profiles.is_busy() {
+            if running {
+                actions = actions.child(button::<Client>(
+                    "settings-core-stop",
+                    Some(&icons::POWER),
+                    t.settings_managed_stop,
+                    tk::CONTROL_H,
+                    ButtonKind::Secondary,
+                    p,
+                    |s| s.local_command(HostCommand::Stop),
+                ));
+            } else if local.session.status() == LocalStatus::Unknown {
+                actions = actions.child(button(
+                    "settings-core-query",
+                    Some(&icons::REFRESH),
+                    t.proxies_refresh,
+                    tk::CONTROL_H,
+                    ButtonKind::Secondary,
+                    p,
+                    Client::sync_local,
+                ));
+            } else if s.can_edit_core()
+                && !s.core_settings.changed(&s.preferences)
+                && s.core_settings.resolved.is_some()
+            {
+                if let Some(id) = s.profiles.active_for_host() {
+                    actions = actions.child(button::<Client>(
+                        "settings-core-start",
+                        Some(&icons::PLAY),
+                        t.settings_managed_start,
+                        tk::CONTROL_H,
+                        ButtonKind::Primary,
+                        p,
+                        move |s| {
+                            if s.profiles.active_for_host().as_ref() == Some(&id) {
+                                s.local_command(HostCommand::Start(id.clone()));
+                            }
+                        },
+                    ));
+                } else {
+                    actions = actions.child(self.link(NavPage::Profiles));
+                }
+            }
+        }
+        actions
+    }
+
+    pub(super) fn settings_loading(&self, key: &'static str, title: &str) -> El {
+        let p = self.palette;
+        row()
+            .items_center()
+            .h(tk::CONTROL_H)
+            .gap(tk::TITLE_GAP)
+            .child(ui::spinner(key, tk::TEXT_NAV, color(p.accent)))
+            .child(label(title, tk::TEXT_BODY, 500., color(p.text_muted)))
+    }
+}

@@ -5,7 +5,7 @@ use crate::{
     Client,
 };
 use rclash_core::{config::SupportedLocale, formatting::format_bytes, navigation::NavPage};
-use rune::{col, el, row, El};
+use rune::{col, row, El};
 
 impl Page<'_> {
     pub(super) fn settings(&self, width: f32) -> El {
@@ -39,30 +39,6 @@ impl Page<'_> {
                     }
                 },
             ));
-
-        let core_available = prefs.core_engine.supports_release_download()
-            && prefs.core_channel != rclash_core::config::CoreChannel::Custom;
-        let core_status = s
-            .core_download_status
-            .clone()
-            .unwrap_or_else(|| prefs.core_engine.display_name().to_owned());
-        let core_control = if core_available {
-            button::<Client>(
-                "settings-download-core",
-                Some(&icons::DOWNLOAD),
-                if s.core_download_busy {
-                    t.settings_core_downloading
-                } else {
-                    t.settings_core_download
-                },
-                28.0,
-                ButtonKind::Secondary,
-                p,
-                |s| s.download_core(),
-            )
-        } else {
-            el()
-        };
 
         let launch_control = switch::<Client>(
             "settings-launch-at-login",
@@ -159,16 +135,7 @@ impl Page<'_> {
                 vec![setting_row(t.settings_delay_url, "", delay_control, p)],
                 p,
             ))
-            .child(setting_card(
-                t.settings_core_source,
-                vec![setting_row(
-                    t.settings_core_engine,
-                    core_status,
-                    core_control,
-                    p,
-                )],
-                p,
-            ))
+            .child(self.core_settings(width))
             .child(setting_card(
                 if zh { "桌面" } else { "Desktop" },
                 vec![
@@ -207,9 +174,45 @@ impl Page<'_> {
 }
 
 mod appearance;
+mod core;
 pub(super) use appearance::ThemeDrafts;
+pub(super) use core::CoreSettings;
 
 impl Page<'_> {
+    fn validated_input(&self, input: El, valid: bool) -> El {
+        if valid {
+            return input;
+        }
+        let ink = self.palette.destructive_text();
+        input.border(1., ink).focus_border(ink).invalid(true)
+    }
+
+    fn settings_save(
+        &self,
+        key: &'static str,
+        enabled: bool,
+        save: impl Fn(&mut Client) + 'static,
+    ) -> El {
+        let p = self.palette;
+        let icon = Some(&icons::CHECK);
+        let title = self.strings.settings_save;
+        if enabled {
+            button(
+                key,
+                icon,
+                title,
+                tk::CONTROL_H,
+                ButtonKind::Primary,
+                p,
+                save,
+            )
+        } else {
+            crate::ui::button_base(key, icon, title, tk::CONTROL_H, ButtonKind::Secondary, p)
+                .disabled(true)
+                .opacity(0.6)
+        }
+    }
+
     // Use the platform picker for small, finite settings. On platforms without
     // popup menus, keep the same choices available via a cycle button.
     fn picker<T: Copy + Eq + 'static, const N: usize>(
