@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_tag:
-        description: 'Publish this version from main (vX.Y.Z). Leave empty to build only.'
+        description: 'Publish a staged macOS draft from main (vX.Y.Z). Empty builds Windows/Linux only.'
         type: string
   push:
     tags: ['v*']
@@ -45,10 +45,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
-            source: macos/Rclash-macos
-            platform: macos-arm64
-            formats: .dmg .zip
           - os: ubuntu-24.04
             source: linux/Rclash-linux-x86_64
             platform: linux-x86_64
@@ -98,8 +94,6 @@ jobs:
           choco install nasm --no-progress -y
           'C:\Program Files\NASM' >> $env:GITHUB_PATH
           'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> $env:GITHUB_ENV
-      - if: runner.os == 'macOS'
-        run: ./packaging/build-macos.sh
       - if: runner.os == 'Linux'
         run: ./packaging/build-linux.sh
       - if: runner.os == 'Windows'
@@ -119,8 +113,10 @@ jobs:
   publish:
     if: github.event_name == 'push' || inputs.publish_tag != ''
     needs: [version, build]
+    concurrency: desktop-publish-${{ needs.version.outputs.number }}
     env:
       RELEASE_TAG: v${{ needs.version.outputs.number }}
+      RCLASH_UPDATE_PUBLIC_KEY: ${{ needs.version.outputs.public_key }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -131,34 +127,27 @@ jobs:
           pattern: desktop-*
           merge-multiple: true
           path: output
-      - name: Sign update manifest
-        working-directory: output
-        env:
-          RCLASH_UPDATE_PUBLIC_KEY: ${{ needs.version.outputs.public_key }}
-          RCLASH_UPDATE_PRIVATE_KEY: ${{ secrets.RCLASH_UPDATE_PRIVATE_KEY }}
-        run: |
-          test "$(find . -type f | wc -l)" -eq 6
-          python3 ../scripts/sign-update.py
-      - working-directory: output
+      - name: Verify local macOS draft
         env:
           GH_TOKEN: ${{ github.token }}
-          IS_PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
           awk -v version="${RELEASE_TAG#v}" '
             /^## / { selected = ($2 == version); next }
             selected { print }
-          ' ../CHANGELOG.md > ../release-notes.md
-          test -s ../release-notes.md
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" --silent
-          fi
-          if [[ "$IS_PRERELEASE" == "true" ]]; then
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
-              --title "Rclash $RELEASE_TAG" --notes-file ../release-notes.md Rclash-* SHA256SUMS
-          else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
-              --title "Rclash $RELEASE_TAG" --notes-file ../release-notes.md Rclash-* SHA256SUMS
-          fi
+          ' CHANGELOG.md > release-notes.md
+          grep -q '[^[:space:]]' release-notes.md
+          python3 scripts/release-draft.py collect
+      - name: Sign update manifest
+        working-directory: output
+        env:
+          RCLASH_UPDATE_PRIVATE_KEY: ${{ secrets.RCLASH_UPDATE_PRIVATE_KEY }}
+        run: |
+          test "$(find . -type f | wc -l)" -eq 6
+          python3 ../scripts/sign-update.py
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release-draft.py publish
   mirror:
     if: needs.version.outputs.prerelease != 'true'
     needs: [version, publish]

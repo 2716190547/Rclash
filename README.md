@@ -94,7 +94,7 @@ Rust 和 GPUI 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 
 Windows 安装器需要 NSIS 3，Linux DEB 需要 `dpkg-dev`。仅生成压缩包时，三个平台分别传入 `--no-dmg`、`-ZipOnly`、`--tar-only`。
 
-本机 macOS 更新使用 `./packaging/build-macos.sh --install --no-dmg`。首次发布前需[配置更新签名密钥](docs/release-updates.md)。发布前同步 `Cargo.toml` 的工作区版本、`Cargo.lock` 和 [CHANGELOG.md](CHANGELOG.md)。在 `main` 运行 Desktop release，填写 `publish_tag=vX.Y.Z` 发布正式版，留空仅打包。也可直接推送同名标签。发布成功后自动同步 Gitee。已发布标签不重用。
+本机 macOS 更新使用 `./packaging/build-macos.sh --install --no-dmg`。首次发布前需[配置更新签名密钥](docs/release-updates.md)。发布前同步 `Cargo.toml` 的工作区版本、`Cargo.lock` 和 [CHANGELOG.md](CHANGELOG.md)。将待发布提交推送到 `main` 后，在 Apple Silicon Mac 的干净工作区执行 `./scripts/release-macos.sh`。它会在本机打包 DMG 与 ZIP，上传到草稿，并触发 Desktop release 构建 Windows 和 Linux 版本、签署更新清单并发布。仅正式版同步到 Gitee。已发布标签不重用。
 
 ## 许可与友链
 

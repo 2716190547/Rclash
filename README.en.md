@@ -94,7 +94,7 @@ The [toolchain](rust-toolchain.toml) pins Rust 1.100.0. The UI uses [Mark UI](ve
 
 The Windows installer requires NSIS 3. The Linux DEB requires `dpkg-dev`. For archive-only builds, use `--no-dmg` on macOS, `-ZipOnly` on Windows, or `--tar-only` on Linux.
 
-For local macOS updates, run `./packaging/build-macos.sh --install --no-dmg`. [Configure the update signing keys](docs/release-updates.md) before the first release. Before publishing, sync the workspace version in `Cargo.toml`, `Cargo.lock`, and [CHANGELOG.md](CHANGELOG.md). Run Desktop release on `main` with `publish_tag=vX.Y.Z` to publish, or leave it empty to build packages only. Pushing a matching tag also publishes a release. Stable releases sync to Gitee automatically. Never reuse a published tag.
+For local macOS updates, run `./packaging/build-macos.sh --install --no-dmg`. [Configure the update signing keys](docs/release-updates.md) before the first release. Before publishing, sync the workspace version in `Cargo.toml`, `Cargo.lock`, and [CHANGELOG.md](CHANGELOG.md). After pushing the release commit to `main`, run `./scripts/release-macos.sh` from a clean checkout on an Apple Silicon Mac. It builds the DMG and ZIP locally, uploads them to a draft, and starts Desktop release to build Windows and Linux packages, sign the update manifest and publish. Stable releases sync to Gitee automatically. Never reuse a published tag.
 
 ## License and community
 
