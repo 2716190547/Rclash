@@ -335,6 +335,40 @@ mod tests {
     }
 
     #[test]
+    fn refresh_rejects_renamed_chain_member_and_keeps_saved_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProfileStore::new(AppPaths {
+            config_dir: dir.path().join("cfg"),
+            data_dir: dir.path().join("data"),
+        });
+        let mut index = ProfileIndex::default();
+        let raw = "proxies: [{name: Exit, type: socks5}, {name: Hop, type: socks5}]";
+        let source = "https://example.invalid/sub";
+        let profile = store
+            .create_subscription_profile(&mut index, "Test", source, raw, None, None, None)
+            .unwrap();
+        index.profiles[0]
+            .proxy_chains
+            .insert("Exit".into(), "Hop".into());
+        store.save_index(&index).unwrap();
+        let saved = store.try_load_index().unwrap();
+        assert_eq!(saved, index);
+        let refresh = SubscriptionFetchResult {
+            yaml: raw.replace("Hop", "Renamed"),
+            userinfo: None,
+            update_interval_mins: None,
+            suggested_name: None,
+            route: FetchRoute::Direct,
+        };
+        let err = refresh
+            .refresh_profile(&store, &mut index, &profile.id, source)
+            .unwrap_err();
+        assert!(err.to_string().contains("Exit → Hop"));
+        assert_eq!(store.read_profile_yaml(&profile).unwrap(), raw);
+        assert_eq!(store.try_load_index().unwrap(), saved);
+    }
+
+    #[test]
     fn malformed_import_or_index_does_not_replace_existing_profiles() {
         let dir = tempfile::tempdir().unwrap();
         let store = ProfileStore::new(AppPaths {
