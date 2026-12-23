@@ -3,6 +3,7 @@ pub mod capabilities;
 pub mod config;
 pub mod error;
 pub mod formatting;
+pub mod hotkeys;
 pub mod i18n;
 pub mod layout;
 pub mod models;

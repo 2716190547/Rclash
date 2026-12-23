@@ -6109,6 +6109,7 @@ dependencies = [
  "rclash_core",
  "rclash_service",
  "rclash_state",
+ "rune-shell",
  "serde",
  "serde_json",
  "tempfile",

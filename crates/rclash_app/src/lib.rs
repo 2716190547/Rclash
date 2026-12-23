@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod app_menu;
 pub mod assets;
+pub mod hotkeys;
 pub mod platform;
 pub mod state;
 pub mod theme;

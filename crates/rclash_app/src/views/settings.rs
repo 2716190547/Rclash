@@ -9,6 +9,7 @@ use rclash_core::config::{
     CoreChannel, CoreEngine, Preferences, SupportedLocale, ThemeMode, CUSTOM_PALETTE_ID,
 };
 use rclash_core::formatting::format_bytes;
+use rclash_core::hotkeys::HotkeyAction;
 use rclash_core::i18n::I18nStrings;
 use rclash_core::theme::PaletteSpec;
 use std::sync::Arc;
@@ -18,11 +19,11 @@ use crate::state::{AppStore, AppUpdate, NavPage};
 use crate::theme::{ThemeColors, TooltipColors};
 use crate::tokens as tk;
 use crate::views::components::{
-    palette_preview_theme, render_icon_button, render_install_update_button, render_ios_toggle,
-    render_loading_primary_button, render_loading_secondary_button, render_page_header,
-    render_palette_card, render_primary_button, render_secondary_button, render_section,
-    render_section_title, render_segment, render_segmented, render_setting_group_with_padding,
-    render_setting_row, render_zoom_stepper,
+    palette_preview_theme, render_help_text, render_icon_button, render_install_update_button,
+    render_ios_toggle, render_loading_primary_button, render_loading_secondary_button,
+    render_page_header, render_palette_card, render_primary_button, render_secondary_button,
+    render_section, render_section_title, render_segment, render_segmented,
+    render_setting_group_with_padding, render_setting_row, render_text_button, render_zoom_stepper,
 };
 use crate::views::{motion, svg_icon, ui_px, ui_rem, with_tooltip};
 
@@ -138,6 +139,7 @@ pub fn render_settings(
         .child(palette_section(&p))
         .child(delay_test_section(&p))
         .child(tray_section(&p))
+        .child(hotkeys_section(&p, cx))
         .child(managed_core_section(&p))
         .child(geodb_section(&p))
         .child(service_section(&p))
@@ -710,6 +712,236 @@ fn tray_section(p: &SettingsPage) -> impl IntoElement {
             )
             .into_any_element(),
         ],
+        theme,
+        layout.card_px,
+    )
+}
+
+fn localize_hotkey_action(action: HotkeyAction, i18n: &'static I18nStrings) -> &'static str {
+    match action {
+        HotkeyAction::TogglePanel => i18n.hotkey_toggle_panel,
+        HotkeyAction::ToggleProxyPower => i18n.hotkey_toggle_proxy,
+        HotkeyAction::ToggleSystemProxy => i18n.hotkey_toggle_sysproxy,
+        HotkeyAction::ToggleTun => i18n.hotkey_toggle_tun,
+        HotkeyAction::EnterLightweight => i18n.hotkey_enter_lightweight,
+        HotkeyAction::ReactivateSubscription => i18n.hotkey_reactivate_subscription,
+    }
+}
+
+fn hotkeys_section(p: &SettingsPage, cx: &App) -> impl IntoElement {
+    let SettingsPage {
+        store_entity,
+        store,
+        layout,
+        theme,
+        i18n,
+        reduce_motion,
+        tooltip_colors,
+        ..
+    } = *p;
+    let prefs = &store.preferences.hotkeys;
+    let os = cx.platform_info().os;
+    let pending = store.hotkey_pending;
+    let recording = store.hotkey_recording;
+    let conflict = store.hotkey_conflict.clone();
+    let notice = store.hotkey_notice;
+    let description = if pending {
+        i18n.settings_hotkeys_updating.to_string()
+    } else if let Some(err) = &store.hotkey_error {
+        format!("{} {err}", i18n.settings_hotkeys_failed)
+    } else {
+        i18n.settings_hotkeys_desc.to_string()
+    };
+
+    let mut rows = vec![render_setting_row(
+        i18n.settings_hotkeys_enable,
+        Some(description.into()),
+        div()
+            .flex()
+            .items_center()
+            .gap(ui_rem(tk::GAP_COMPACT))
+            .when(prefs.has_bindings(), |el| {
+                let s_reset = store_entity.clone();
+                el.child(render_secondary_button(
+                    "hotkeys-reset-all",
+                    i18n.settings_hotkeys_reset_all,
+                    theme,
+                    move |_, _, cx| {
+                        s_reset.update(cx, |s, cx| s.reset_all_hotkeys(cx));
+                    },
+                ))
+            })
+            .child(render_ios_toggle(
+                "toggle-global-hotkeys",
+                prefs.enabled,
+                pending,
+                reduce_motion,
+                theme,
+                {
+                    let s_tog = store_entity.clone();
+                    let next = !prefs.enabled;
+                    move |_, _, cx| {
+                        s_tog.update(cx, |s, cx| s.set_hotkeys_enabled(next, cx));
+                    }
+                },
+            )),
+        theme,
+    )
+    .into_any_element()];
+
+    for action in HotkeyAction::ALL {
+        let is_recording = recording == Some(action);
+        let raw_spec = prefs.binding(action);
+        let has_binding = !raw_spec.trim().is_empty();
+        let key_label = if is_recording {
+            i18n.settings_hotkeys_recording.to_string()
+        } else {
+            crate::hotkeys::format_shortcut_spec(raw_spec, os)
+                .unwrap_or_else(|| i18n.settings_hotkeys_unbound.to_string())
+        };
+        let row_conflict = conflict
+            .as_ref()
+            .filter(|(target, _, _)| *target == action)
+            .cloned();
+        let row_notice = notice
+            .filter(|(target, _)| *target == action)
+            .map(|(_, m)| m);
+
+        let pill_bg = if is_recording || has_binding {
+            theme.control_selection_bg()
+        } else {
+            theme.control_bg()
+        };
+        let pill_border = if is_recording {
+            theme.accent
+        } else {
+            gpui::transparent_black()
+        };
+        let pill_text = if is_recording || has_binding {
+            theme.selection_text()
+        } else {
+            theme.text_muted
+        };
+        let s_rec = store_entity.clone();
+        let s_clr = store_entity.clone();
+        let s_rep = store_entity.clone();
+        let s_can = store_entity.clone();
+
+        let control = div()
+            .flex()
+            .items_center()
+            .gap(ui_rem(tk::TITLE_GAP))
+            .child(with_tooltip(
+                div()
+                    .id(SharedString::from(format!("hotkey-btn-{}", action.id())))
+                    .h(ui_rem(tk::CONTROL_H))
+                    .min_w(ui_rem(116.0))
+                    .px(ui_rem(tk::CONTROL_PX))
+                    .rounded(ui_rem(tk::RADIUS))
+                    .border_1()
+                    .border_color(pill_border)
+                    .bg(pill_bg)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(ui_rem(tk::TITLE_GAP))
+                    .text_size(ui_rem(tk::TEXT_BODY))
+                    .when(is_recording, |el| el.font_weight(FontWeight::MEDIUM))
+                    .font_family(platform::DEFAULT_MONO_FONT)
+                    .text_color(pill_text)
+                    .when(!pending, |el| {
+                        el.cursor_pointer()
+                            .hover(|s| s.bg(theme.control_hover_bg()))
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                cx.stop_propagation();
+                                s_rec.update(cx, |s, cx| {
+                                    s.begin_recording_hotkey(action, window, cx);
+                                });
+                            })
+                    })
+                    .child(key_label),
+                i18n.settings_hotkeys_edit_hint,
+                None,
+                tooltip_colors,
+            ))
+            .when(has_binding && !is_recording && !pending, |el| {
+                el.child(render_text_button(
+                    SharedString::from(format!("hotkey-clear-{}", action.id())),
+                    i18n.settings_hotkeys_clear,
+                    theme,
+                    move |_, _, cx| {
+                        cx.stop_propagation();
+                        s_clr.update(cx, |s, cx| s.set_hotkey_binding(action, None, cx));
+                    },
+                ))
+            });
+
+        let row = div()
+            .flex()
+            .flex_col()
+            .gap(ui_rem(tk::TITLE_GAP))
+            .child(render_setting_row(
+                localize_hotkey_action(action, i18n),
+                None,
+                control,
+                theme,
+            ))
+            .when_some(row_notice, |el, msg| el.child(render_help_text(msg, theme)))
+            .when_some(row_conflict, |el, (target, new_spec, conflicting)| {
+                let conflict_name = localize_hotkey_action(conflicting, i18n);
+                let key_display = crate::hotkeys::format_shortcut_spec(&new_spec, os)
+                    .unwrap_or_else(|| new_spec.clone());
+                let msg = format!(
+                    "{} ({key_display})",
+                    i18n.settings_hotkeys_conflict
+                        .replace("{action}", conflict_name)
+                );
+                el.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(ui_rem(tk::GAP_COMPACT))
+                        .pb(ui_rem(tk::TITLE_GAP))
+                        .child(render_help_text(msg, theme))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(ui_rem(tk::TITLE_GAP))
+                                .child(render_text_button(
+                                    SharedString::from(format!("hotkey-cancel-{}", target.id())),
+                                    i18n.cancel,
+                                    theme,
+                                    move |_, _, cx| {
+                                        s_can.update(cx, |s, cx| s.cancel_hotkey_conflict(cx));
+                                    },
+                                ))
+                                .child(render_secondary_button(
+                                    SharedString::from(format!("hotkey-replace-{}", target.id())),
+                                    i18n.settings_hotkeys_replace,
+                                    theme,
+                                    move |_, _, cx| {
+                                        s_rep.update(cx, |s, cx| {
+                                            s.replace_hotkey_conflict(
+                                                target,
+                                                new_spec.clone(),
+                                                conflicting,
+                                                cx,
+                                            );
+                                        });
+                                    },
+                                )),
+                        ),
+                )
+            });
+        rows.push(row.into_any_element());
+    }
+
+    render_setting_group_with_padding(
+        Some(i18n.settings_hotkeys_section.into()),
+        rows,
         theme,
         layout.card_px,
     )

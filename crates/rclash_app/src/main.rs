@@ -189,6 +189,20 @@ fn main() {
         let tray_ok = tray.tray_available();
         cx.set_global(GlobalTray(Arc::new(Mutex::new(tray))));
 
+        let (hotkey_tx, hotkey_rx) =
+            async_channel::bounded::<rclash_core::hotkeys::HotkeyAction>(32);
+        let hotkey_host = rclash_app::hotkeys::HotkeyHost::new(hotkey_tx);
+        cx.set_global(rclash_app::hotkeys::GlobalHotkeyHost(hotkey_host));
+        let store_for_hotkeys = store_entity.clone();
+        cx.spawn(async move |cx| {
+            while let Ok(action) = hotkey_rx.recv().await {
+                let _ = cx.update(|cx| {
+                    rclash_app::hotkeys::dispatch_hotkey(action, &store_for_hotkeys, cx);
+                });
+            }
+        })
+        .detach();
+
         if !tray_ok {
             cx.set_quit_mode(QuitMode::LastWindowClosed);
         }
@@ -249,6 +263,7 @@ fn main() {
         store_entity.update(cx, |store, cx| {
             store.start_app_updates(cx);
             store.start_subscription_updates(cx);
+            store.sync_global_hotkeys(cx);
             store.refresh_geodb_statuses();
             store.refresh_service_status(cx);
             if !early_start {

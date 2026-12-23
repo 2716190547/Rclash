@@ -189,6 +189,16 @@ pub struct AppStore {
     managed_start_generation: u64,
     pub(crate) app_update: AppUpdate,
     pub(crate) settings_scroll_to_about: bool,
+    pub hotkey_pending: bool,
+    pub hotkey_error: Option<String>,
+    pub hotkey_recording: Option<rclash_core::hotkeys::HotkeyAction>,
+    pub hotkey_conflict: Option<(
+        rclash_core::hotkeys::HotkeyAction,
+        String,
+        rclash_core::hotkeys::HotkeyAction,
+    )>,
+    pub hotkey_notice: Option<(rclash_core::hotkeys::HotkeyAction, &'static str)>,
+    pub(crate) hotkey_interceptor: Option<Subscription>,
     resuming_update: bool,
     pub core_download_busy: bool,
     pub core_download_status: Option<String>,
@@ -335,6 +345,12 @@ impl AppStore {
             managed_start_generation: 0,
             app_update: AppUpdate::Idle,
             settings_scroll_to_about: false,
+            hotkey_pending: false,
+            hotkey_error: None,
+            hotkey_recording: None,
+            hotkey_conflict: None,
+            hotkey_notice: None,
+            hotkey_interceptor: None,
             resuming_update: false,
             core_download_busy: false,
             core_download_status: None,
@@ -558,6 +574,7 @@ impl AppStore {
         self.window_epoch = self.window_epoch.wrapping_add(1);
         if !open {
             self.command_palette_open = false;
+            self.stop_recording_hotkey();
             self.sync_streams(cx);
             self.trim_caches_for_lightweight_mode();
         } else {
@@ -584,6 +601,9 @@ impl AppStore {
             return;
         }
         self.nav_page = page;
+        if page != NavPage::Settings {
+            self.stop_recording_hotkey();
+        }
         if page != NavPage::Proxies {
             self.proxy_list.get_mut().take();
         }
