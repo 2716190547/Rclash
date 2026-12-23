@@ -130,7 +130,7 @@ impl Client {
         let Some(id) = self.profiles.active_for_host() else {
             return false;
         };
-        self.local.try_local_command(HostCommand::Apply(id))
+        self.try_local_command(HostCommand::Apply(id))
     }
 }
 

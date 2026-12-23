@@ -44,7 +44,7 @@ pub(super) struct Library {
 impl Library {
     pub(super) fn open(paths: AppPaths, secrets: Arc<dyn SubscriptionSecrets>) -> Self {
         let store = ProfileStore::new(paths);
-        let result = store.try_load_index();
+        let result = rclash_backend::profile_sync::open_library(&store);
         Self {
             locked: result.is_err(),
             error: result.as_ref().err().map(ToString::to_string),
@@ -214,7 +214,7 @@ impl Client {
                                 library.close_form();
                             }
                             if let Some(id) = &activating {
-                                if s.local.try_local_command(HostCommand::Apply(id.clone())) {
+                                if s.try_local_command(HostCommand::Apply(id.clone())) {
                                     s.profile_rollback = Some(previous_index);
                                 }
                             }

@@ -8,6 +8,14 @@ use rclash_core::{
 };
 use std::sync::Arc;
 
+mod recovery;
+pub use recovery::{recover_subscription, RefreshTransaction};
+
+pub fn open_library(store: &ProfileStore) -> Result<ProfileIndex, CoreError> {
+    recover_subscription(store)?;
+    store.try_load_index()
+}
+
 const REFERENCE: &str = "rclash-secret:";
 
 /// Host-owned opaque vault for subscription URLs and controller secrets.
@@ -75,6 +83,7 @@ pub struct SubscriptionRequest {
     user_agent: String,
     mode: SubscriptionProxyMode,
     proxy: Option<String>,
+    original: Option<Profile>,
 }
 
 pub struct SubscriptionDownload {
@@ -91,6 +100,7 @@ impl SubscriptionRequest {
             user_agent: prefs.subscription_user_agent.clone(),
             mode: prefs.subscription_proxy_mode,
             proxy: None,
+            original: None,
         }
     }
 
@@ -103,6 +113,7 @@ impl SubscriptionRequest {
             return None;
         };
         let mut request = Self::add(String::new(), url, prefs);
+        request.original = Some(profile.clone());
         request.task = SubscriptionTask::Refresh(id);
         request.source.clone_from(url);
         if let Some(agent) = user_agent {
@@ -147,12 +158,66 @@ impl SubscriptionRequest {
     }
 }
 
-impl SubscriptionDownload {
+pub struct Candidate {
+    pub(crate) original: ProfileIndex,
+    pub index: ProfileIndex,
+    pub yaml: String,
+    pub id: String,
+    pub changed: bool,
+}
+
+impl Candidate {
     pub fn publish(
         self,
         store: &ProfileStore,
         index: &mut ProfileIndex,
     ) -> Result<String, CoreError> {
+        if self.original != *index || store.try_load_index()? != *index {
+            return Err(CoreError::Validation("Subscription library changed".into()));
+        }
+        if self.changed {
+            let profile = index
+                .profiles
+                .iter()
+                .find(|profile| profile.id == self.id)
+                .ok_or_else(|| CoreError::NotFound("Subscription".into()))?;
+            RefreshTransaction::begin(store, index, profile, false)?
+                .commit(&self.index, &self.yaml)?;
+        } else {
+            store.save_index(&self.index)?;
+        }
+        *index = self.index;
+        Ok(self.id)
+    }
+}
+
+impl SubscriptionDownload {
+    pub fn candidate(
+        self,
+        store: &ProfileStore,
+        index: &ProfileIndex,
+    ) -> Result<Candidate, CoreError> {
+        let original = self
+            .request
+            .original
+            .ok_or_else(|| CoreError::Validation("Expected a refresh".into()))?;
+        if !index.profiles.contains(&original) {
+            return Err(CoreError::Validation(
+                "Subscription changed during download".into(),
+            ));
+        }
+        self.fetched
+            .stage_refresh(store, index, &original.id, &self.request.source)
+    }
+
+    pub fn publish(
+        self,
+        store: &ProfileStore,
+        index: &mut ProfileIndex,
+    ) -> Result<String, CoreError> {
+        if matches!(self.request.task, SubscriptionTask::Refresh(_)) {
+            return self.candidate(store, index)?.publish(store, index);
+        }
         let SubscriptionRequest {
             task,
             source,

@@ -349,6 +349,7 @@ impl AppStore {
             self.last_error = Some(err.to_string());
         } else {
             self.editing_content = new_content;
+            self.editing_revision = self.editing_revision.wrapping_add(1);
             let affects_active = match &target {
                 EditorTarget::GlobalOverride(_) => true,
                 EditorTarget::Profile(pid)

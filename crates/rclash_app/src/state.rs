@@ -322,7 +322,9 @@ impl AppStore {
         let log_level = preferences.managed_log_level;
         let initial_routing_mode = preferences.routing_mode;
         let selected_proxy_group = preferences.selected_proxy_group.clone();
-        let profile_index = ProfileIndex::load_or_default(&paths.profiles_file());
+        let library = rclash_backend::profile_sync::open_library(&ProfileStore::new(paths.clone()));
+        let library_error = library.as_ref().err().map(ToString::to_string);
+        let profile_index = library.unwrap_or_default();
         let selected_profile_id = profile_index
             .active_profile_or_first()
             .map(|profile| profile.id.clone());
@@ -357,7 +359,7 @@ impl AppStore {
             command_palette_open: false,
             window_open: false,
             tray_available: true,
-            last_error: None,
+            last_error: library_error.clone(),
             active_streams: Vec::new(),
             snapshot_refresh: None,
             current_stream_plan: StreamPlan::default(),
@@ -453,7 +455,7 @@ impl AppStore {
             service_probes: ServiceProbeEntry::default_probes(),
             window_epoch: 0,
             config_lock: Arc::default(),
-            activating_profile: false,
+            activating_profile: library_error.is_some(),
             reload_running: false,
             reload_pending: false,
             pending_core_settings: None,

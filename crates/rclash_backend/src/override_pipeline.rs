@@ -192,12 +192,37 @@ fn entry_matches_delete(entry: &Value, del: &Value) -> bool {
 
 /// Prepare a private candidate before asking a host to apply it.
 pub struct OverridePipeline {
+    candidate: Option<crate::profile_sync::Candidate>,
     store: ProfileStore,
 }
 
 impl OverridePipeline {
     pub fn new(store: ProfileStore) -> Self {
-        Self { store }
+        Self {
+            store,
+            candidate: None,
+        }
+    }
+
+    pub fn with_candidate(mut self, candidate: Option<crate::profile_sync::Candidate>) -> Self {
+        self.candidate = candidate;
+        self
+    }
+
+    pub(crate) fn validate_candidate(
+        &self,
+        index: &ProfileIndex,
+        id: &str,
+        yaml: &str,
+    ) -> Result<(), CoreError> {
+        let profile = index
+            .profiles
+            .iter()
+            .find(|profile| profile.id == id)
+            .ok_or_else(|| CoreError::NotFound("Subscription".into()))?;
+        self.merge_profile(index, profile, yaml)
+            .map(|_| ())
+            .map_err(|_| CoreError::Validation("Invalid merged subscription".into()))
     }
 
     /// File-only entry point for callers without a running core. Live hosts must
@@ -248,15 +273,39 @@ impl OverridePipeline {
         F: Fn() -> Fut,
         Fut: std::future::Future<Output = Result<(), CoreError>>,
     {
+        let refresh = if let Some(candidate) = &self.candidate {
+            let previous = self.store.try_load_index()?;
+            if previous != candidate.original {
+                return Err(CoreError::Validation("Subscription library changed".into()));
+            }
+            let profile = previous
+                .active_profile_or_first()
+                .filter(|profile| profile.id == candidate.id)
+                .ok_or_else(|| CoreError::Validation("Active profile changed".into()))?;
+            Some((
+                crate::profile_sync::RefreshTransaction::begin(
+                    &self.store,
+                    &previous,
+                    profile,
+                    true,
+                )?,
+                candidate,
+            ))
+        } else {
+            None
+        };
         let update = self.stage(outcome)?;
         if update.previous().is_none() {
             return Err(CoreError::Validation(
                 "Missing running configuration".into(),
             ));
         }
-        let result = apply().await.and_then(|_| match selection {
-            Some(index) => self.store.save_index(index),
-            None => Ok(()),
+        let result = apply().await.and_then(|_| match refresh {
+            Some((transaction, candidate)) => transaction.commit(&candidate.index, &candidate.yaml),
+            None => match selection {
+                Some(index) => self.store.save_index(index),
+                None => Ok(()),
+            },
         });
         if let Err(err) = result {
             update.rollback().map_err(|restore| {
@@ -290,7 +339,14 @@ impl OverridePipeline {
         if let Err(e) = self.store.ensure_layout() {
             return rejected(e.to_string(), Vec::new(), String::new());
         }
-        let base_yaml = match self.store.read_profile_yaml(profile) {
+        let base_yaml = match self
+            .candidate
+            .as_ref()
+            .filter(|candidate| candidate.id == profile.id)
+            .map_or_else(
+                || self.store.read_profile_yaml(profile),
+                |candidate| Ok(candidate.yaml.clone()),
+            ) {
             Ok(raw) => raw,
             Err(e) => {
                 return rejected(e.to_string(), Vec::new(), String::new());

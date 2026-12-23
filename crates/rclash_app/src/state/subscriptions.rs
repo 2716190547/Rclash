@@ -35,6 +35,8 @@ impl AppStore {
         };
         self.subscription_task = Some(request.task.clone());
         cx.notify();
+        let revision = self.editing_revision;
+        let epoch = self.session.epoch;
         let download = bridge.spawn(request.with_proxy(self.local_proxy_addr()).download(None));
         cx.spawn(async move |this, cx| {
             let result = download
@@ -45,25 +47,48 @@ impl AppStore {
                     return;
                 };
                 let saved = result.and_then(|download| {
-                    download.publish(
-                        &ProfileStore::new(store.paths.clone()),
-                        &mut store.profile_index,
-                    )
+                    let disk = ProfileStore::new(store.paths.clone());
+                    if matches!(task, SubscriptionTask::Add(_)) {
+                        return download.publish(&disk, &mut store.profile_index).map(Some);
+                    }
+                    if revision != store.editing_revision
+                        || epoch != store.session.epoch
+                        || store.reload_running
+                        || store.managed_stopping
+                        || store.tun_busy
+                        || store.managed_core_status.as_deref() == Some("Starting...")
+                    {
+                        return Err(CoreError::Validation(
+                            "Profile or session changed during download".into(),
+                        ));
+                    }
+                    let candidate = download.candidate(&disk, &store.profile_index)?;
+                    let active = store
+                        .profile_index
+                        .active_profile_or_first()
+                        .is_some_and(|profile| profile.id == candidate.id);
+                    if candidate.changed && active && store.managed_backend.is_some() {
+                        if !store.session.capabilities.can_manage_profiles {
+                            return Err(CoreError::Validation("Managed host unavailable".into()));
+                        }
+                        store.apply_profile(Some(candidate.index.clone()), Some(candidate), cx);
+                        return Ok(None);
+                    }
+                    let changed = candidate.changed;
+                    candidate
+                        .publish(&disk, &mut store.profile_index)
+                        .map(|id| changed.then_some(id))
                 });
                 match saved {
-                    Ok(id) if matches!(task, SubscriptionTask::Add(_)) => {
+                    Ok(None) => (),
+                    Ok(Some(id)) if matches!(task, SubscriptionTask::Add(_)) => {
                         store.profiles_tab = ProfilesTab::Managed;
                         store.select_profile(id, cx);
                     }
-                    Ok(id) => {
+                    Ok(Some(id)) => {
                         if store.editing_target.as_ref() == Some(&EditorTarget::Profile(id.clone()))
                         {
                             store.open_editor_target(EditorTarget::Profile(id.clone()), cx);
-                        }
-                        if store.profile_index.active_profile_id.as_ref() == Some(&id)
-                            && store.session.capabilities.is_managed
-                        {
-                            store.reload_managed_core_config(cx);
                         }
                     }
                     Err(err) => store.last_error = Some(err.to_string()),

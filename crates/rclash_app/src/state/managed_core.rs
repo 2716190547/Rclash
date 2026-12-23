@@ -251,6 +251,15 @@ impl AppStore {
         selection: Option<ProfileIndex>,
         cx: &mut Context<Self>,
     ) {
+        self.apply_profile(selection, None, cx);
+    }
+
+    pub(super) fn apply_profile(
+        &mut self,
+        selection: Option<ProfileIndex>,
+        candidate: Option<rclash_backend::profile_sync::Candidate>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.session.capabilities.can_manage_profiles {
             return;
         }
@@ -301,12 +310,13 @@ impl AppStore {
         let epoch = self.session.epoch;
         let window_epoch = self.window_epoch;
         let config_lock = self.config_lock.clone();
-        let switching = selection.is_some();
+        let switching = selection.is_some() && candidate.is_none();
+        let refresh_id = candidate.as_ref().map(|update| update.id.clone());
         let task = bridge.spawn(async move {
             let _guard = config_lock.lock().await;
             let geodb = GeoDbManager::new(paths.clone());
             let _ = geodb.initialize_from_bundled(None);
-            let pipeline = OverridePipeline::new(store);
+            let pipeline = OverridePipeline::new(store).with_candidate(candidate);
             let mut outcome = prepare_runtime(
                 &pipeline,
                 &index,
@@ -338,6 +348,13 @@ impl AppStore {
                     // The local index is independent of the currently viewed endpoint.
                     if matches!(&res, Ok(Ok(outcome)) if outcome.success) {
                         store.profile_index = index;
+                        if let Some(id) = &refresh_id {
+                            if store.editing_target.as_ref()
+                                == Some(&EditorTarget::Profile(id.clone()))
+                            {
+                                store.open_editor_target(EditorTarget::Profile(id.clone()), cx);
+                            }
+                        }
                     }
                     cx.notify();
                 }

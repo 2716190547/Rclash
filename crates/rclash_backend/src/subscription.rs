@@ -492,7 +492,20 @@ impl SubscriptionFetchResult {
         profile_id: &str,
         source_url: &str,
     ) -> Result<(), CoreError> {
+        self.stage_refresh(store, index, profile_id, source_url)?
+            .publish(store, index)?;
+        Ok(())
+    }
+
+    pub(crate) fn stage_refresh(
+        self,
+        store: &ProfileStore,
+        index: &ProfileIndex,
+        profile_id: &str,
+        source_url: &str,
+    ) -> Result<crate::profile_sync::Candidate, CoreError> {
         let mut staged = index.clone();
+        let now = crate::storage::unix_timestamp_str();
         let profile = staged
             .profiles
             .iter_mut()
@@ -503,12 +516,16 @@ impl SubscriptionFetchResult {
                 url,
                 userinfo,
                 update_interval_mins,
+                schedule,
                 ..
             } if url == source_url => {
                 if self.userinfo.is_some() {
                     *userinfo = self.userinfo;
                 }
                 *update_interval_mins = self.update_interval_mins;
+                schedule.checked_at = now.parse().ok();
+                schedule.failed_at = None;
+                schedule.failures = 0;
             }
             _ => return Err(CoreError::Validation("Subscription source changed".into())),
         }
@@ -528,11 +545,21 @@ impl SubscriptionFetchResult {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(e.into()),
         };
-        store.write_profile_yaml(profile, &self.yaml)?;
-        profile.updated_at = Some(crate::storage::unix_timestamp_str());
-        store.save_index_or_restore_yaml(&staged, &path, previous.as_deref())?;
-        *index = staged;
-        Ok(())
+        let changed = previous.as_deref() != Some(self.yaml.as_bytes());
+        if changed {
+            profile.updated_at = Some(now);
+        }
+        if changed {
+            crate::OverridePipeline::new(store.clone())
+                .validate_candidate(&staged, profile_id, &self.yaml)?;
+        }
+        Ok(crate::profile_sync::Candidate {
+            original: index.clone(),
+            index: staged,
+            yaml: self.yaml,
+            id: profile_id.to_owned(),
+            changed,
+        })
     }
 }
 
