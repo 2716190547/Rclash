@@ -64,6 +64,7 @@ impl Client {
                     }
                     app.update(|s, _| {
                         s.local.watching = false;
+                        s.session.chain_delays.invalidate();
                         s.local.session.event(HostEvent::Unreachable);
                     });
                 },
