@@ -1,6 +1,6 @@
 use super::Client;
 use rclash_core::{
-    config::{SupportedLocale, ThemeMode},
+    config::{SupportedLocale, ThemeMode, CUSTOM_PALETTE_ID},
     formatting::{format_bytes, format_speed},
     i18n::I18nStrings,
     models::EndpointHealth,
@@ -419,6 +419,7 @@ impl Page<'_> {
     fn settings(&self) -> El {
         let t = self.strings;
         let prefs = &self.client.preferences;
+        let zoom = prefs.clamped_zoom();
         let mut themes = row().w_full().gap(tk::GAP_INLINE);
         for (mode, label) in [
             (ThemeMode::System, t.settings_theme_system),
@@ -442,6 +443,59 @@ impl Page<'_> {
         self.scroll()
             .child(self.section(t.settings_appearance))
             .child(themes)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(tk::GAP_COMPACT)
+                    .child(
+                        text(t.settings_ui_zoom)
+                            .font(TextStyle::new(tk::TEXT_LABEL, 500.))
+                            .color(color(self.palette.text_muted)),
+                    )
+                    .child(el().grow(1.))
+                    .child(self.action(
+                        "zoom-out".into(),
+                        t.settings_zoom_out_tip,
+                        zoom <= 0.8,
+                        move |s| {
+                            s.preferences.ui_zoom = (zoom - 0.1).max(0.8);
+                            s.save_preferences();
+                        },
+                    ))
+                    .child(
+                        text(format!("{}%", (zoom * 100.0).round() as i32))
+                            .font(TextStyle::new(tk::TEXT_LABEL, 500.))
+                            .color(color(self.palette.text_primary)),
+                    )
+                    .child(self.action(
+                        "zoom-reset".into(),
+                        t.settings_zoom_reset_tip,
+                        (zoom - 1.0).abs() < f32::EPSILON,
+                        |s| {
+                            s.preferences.ui_zoom = 1.0;
+                            s.save_preferences();
+                        },
+                    ))
+                    .child(self.action(
+                        "zoom-in".into(),
+                        t.settings_zoom_in_tip,
+                        zoom >= 1.5,
+                        move |s| {
+                            s.preferences.ui_zoom = (zoom + 0.1).min(1.5);
+                            s.save_preferences();
+                        },
+                    )),
+            )
+            .child(self.action(
+                "reduce-motion".into(),
+                t.settings_reduce_motion,
+                prefs.reduce_motion,
+                |s| {
+                    s.preferences.reduce_motion = !s.preferences.reduce_motion;
+                    s.save_preferences();
+                },
+            ))
             .child(self.line(t.settings_language, locale.native_name()))
             .child(
                 self.action("language".into(), t.settings_language, false, move |s| {
@@ -457,7 +511,8 @@ impl Page<'_> {
             .child(self.line(t.settings_palette, t.palette_name(&prefs.palette)))
             .child(
                 self.action("palette".into(), t.settings_palette, false, move |s| {
-                    let ids = PaletteSpec::ALL_IDS;
+                    let mut ids = PaletteSpec::ALL_IDS.to_vec();
+                    ids.push(CUSTOM_PALETTE_ID);
                     let index = ids
                         .iter()
                         .position(|id| *id == s.preferences.palette)
@@ -466,6 +521,19 @@ impl Page<'_> {
                     s.save_preferences();
                 }),
             )
+            .child(if prefs.palette == CUSTOM_PALETTE_ID {
+                self.action(
+                    "reset-custom-palette".into(),
+                    t.settings_custom_reset,
+                    false,
+                    |s| {
+                        s.preferences.custom_theme = Default::default();
+                        s.save_preferences();
+                    },
+                )
+            } else {
+                el()
+            })
             .child(self.section(t.settings_delay_test))
             .child(
                 row()
@@ -566,6 +634,8 @@ impl Page<'_> {
 
 pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     let prefs = &client.preferences;
+    cx.zoom(prefs.clamped_zoom());
+    cx.reduced_motion(prefs.reduce_motion);
     let dark = match prefs.theme_mode {
         ThemeMode::System => cx.system_dark(),
         ThemeMode::Light => false,
