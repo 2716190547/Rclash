@@ -529,13 +529,28 @@ impl OverridePipeline {
         Ok(())
     }
 
-    /// Chain preview for hosts without script support. No runtime or source file is written.
-    pub fn preview_static_chain(
+    pub(crate) fn static_chain_doc(
         &self,
         index: &ProfileIndex,
         profile: &Profile,
-    ) -> Result<String, CoreError> {
-        self.prepare_static_chain(index, profile, &self.store.read_profile_yaml(profile)?)
+        source: Option<&str>,
+    ) -> Result<Value, CoreError> {
+        if has_script_overrides(index, profile) {
+            return Err(CoreError::Unsupported(
+                "This host cannot preview script overrides".into(),
+            ));
+        }
+        let saved;
+        let yaml = match source {
+            Some(yaml) => yaml,
+            None => {
+                saved = self.store.read_profile_yaml(profile)?;
+                &saved
+            }
+        };
+        let mut doc = self.merge_profile(index, profile, yaml)?;
+        proxy_chain::inject(&mut doc, &profile.proxy_chains)?;
+        Ok(doc)
     }
 
     pub fn prepare_static_chain(
@@ -544,15 +559,7 @@ impl OverridePipeline {
         profile: &Profile,
         source: &str,
     ) -> Result<String, CoreError> {
-        if has_script_overrides(index, profile) {
-            return Err(CoreError::Unsupported(
-                "This host cannot preview script overrides".into(),
-            ));
-        }
-        let mut doc = self.merge_profile(index, profile, source)?;
-        proxy_chain::inject(&mut doc, &profile.proxy_chains)?;
-        serde_yaml_ng::to_string(&doc)
-            .map_err(|_| CoreError::Validation("Could not prepare proxy chain".into()))
+        proxy_chain::serialize(&self.static_chain_doc(index, profile, Some(source))?)
     }
 
     fn merge_profile(

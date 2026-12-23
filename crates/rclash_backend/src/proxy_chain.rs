@@ -1,4 +1,5 @@
 //! Compile profile-owned dialer choices after overrides, without editing source YAML.
+use crate::OverridePipeline;
 use rclash_core::{
     config::{CoreEngine, ProfileIndex, SupportedLocale},
     models::ProxiesSnapshot,
@@ -14,50 +15,77 @@ pub struct ChainEdit {
     pub upstream: Option<String>,
 }
 
-pub fn upstream_candidates(snapshot: &ProxiesSnapshot, landing: &str) -> Vec<String> {
-    let mut names: Vec<_> = snapshot
-        .nodes
-        .iter()
-        .filter(|(name, node)| {
-            name.as_str() != landing && node.node_type.eq_ignore_ascii_case("socks5")
-        })
-        .map(|(name, _)| name.clone())
-        .chain(
-            snapshot
-                .groups
-                .iter()
-                .filter(|group| group.is_selector())
-                .map(|group| group.name.clone()),
-        )
-        .collect();
-    names.sort_unstable();
-    names.dedup();
-    names
+pub struct PreparedChain {
+    pub index: ProfileIndex,
+    pub route: Option<Vec<String>>,
+    doc: Value,
+}
+
+pub(crate) fn serialize(doc: &Value) -> Result<String, CoreError> {
+    serde_yaml_ng::to_string(doc)
+        .map_err(|_| CoreError::Validation("Could not prepare proxy chain".into()))
+}
+
+impl PreparedChain {
+    pub fn yaml(&self) -> Result<String, CoreError> {
+        serialize(&self.doc)
+    }
+}
+
+pub fn upstream_candidates(
+    pipeline: &OverridePipeline,
+    index: &ProfileIndex,
+    landing: &str,
+) -> Result<Vec<String>, CoreError> {
+    let profile = index
+        .active_profile_or_first()
+        .ok_or_else(|| CoreError::NotFound("Active profile".into()))?;
+    let doc = pipeline.static_chain_doc(index, profile, None)?;
+    let choices = BTreeMap::new();
+    Ok(Graph::new(&doc, &choices)?.candidates(landing))
 }
 
 impl ChainEdit {
-    pub fn index(
+    /// Rebuild from current inputs on confirmation, never apply a cached preview.
+    pub fn prepare(
         &self,
+        pipeline: &OverridePipeline,
         current: &ProfileIndex,
         engine: CoreEngine,
-    ) -> Result<ProfileIndex, CoreError> {
-        if self.upstream.is_some() {
-            validate_engine(engine)?;
+        snapshot: Option<&ProxiesSnapshot>,
+    ) -> Result<PreparedChain, CoreError> {
+        if current
+            .active_profile_or_first()
+            .is_none_or(|p| p.id != self.profile_id)
+        {
+            return Err(CoreError::Validation("The managed profile changed".into()));
         }
-        let mut next = current.clone();
-        let profile = next
+        let mut index = current.clone();
+        let (position, profile) = index
             .profiles
             .iter_mut()
-            .find(|profile| profile.id == self.profile_id)
+            .enumerate()
+            .find(|(_, p)| p.id == self.profile_id)
             .ok_or_else(|| CoreError::NotFound("Profile for proxy chain".into()))?;
         if let Some(name) = &self.upstream {
+            validate_engine(engine)?;
             profile
                 .proxy_chains
                 .insert(self.landing.clone(), name.clone());
-        } else {
-            profile.proxy_chains.remove(&self.landing);
+        } else if profile.proxy_chains.remove(&self.landing).is_none() {
+            return Err(CoreError::Validation(
+                "This node has no saved upstream".into(),
+            ));
         }
-        Ok(next)
+        let doc = pipeline.static_chain_doc(&index, &index.profiles[position], None)?;
+        let route = if self.upstream.is_some() {
+            let snapshot = snapshot
+                .ok_or_else(|| CoreError::Validation("Proxy state is unavailable".into()))?;
+            Some(route(&doc, &self.landing, snapshot)?)
+        } else {
+            None
+        };
+        Ok(PreparedChain { index, route, doc })
     }
 }
 
@@ -100,14 +128,9 @@ pub fn labels(locale: SupportedLocale) -> Labels {
 
 /// Resolve the route in dial order. A group's current member must be an
 /// explicit member of the validated runtime configuration.
-pub fn route(
-    runtime: &str,
-    landing: &str,
-    snapshot: &ProxiesSnapshot,
-) -> Result<Vec<String>, CoreError> {
-    let doc = crate::override_pipeline::parse_profile(runtime)?;
+fn route(doc: &Value, landing: &str, snapshot: &ProxiesSnapshot) -> Result<Vec<String>, CoreError> {
     let choices = BTreeMap::new();
-    let graph = Graph::new(&doc, &choices)?;
+    let graph = Graph::new(doc, &choices)?;
     let mut path = Vec::new();
     let mut name = landing;
     let mut visited = HashSet::new();
@@ -256,6 +279,40 @@ impl<'a> Graph<'a> {
         }
     }
 
+    // Walk dependencies backwards once per editor, including inactive group members.
+    fn candidates(&self, landing: &str) -> Vec<String> {
+        let mut parents: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut blocked = HashSet::new();
+        let mut pending = vec![landing];
+        for &name in self.entries.keys() {
+            match self.edges(name, &[]) {
+                Ok(edges) => {
+                    for target in edges {
+                        parents.entry(target).or_default().push(name);
+                        if !self.entries.contains_key(target) {
+                            pending.push(name);
+                        }
+                    }
+                }
+                Err(_) => pending.push(name),
+            }
+        }
+        while let Some(name) = pending.pop() {
+            if blocked.insert(name) {
+                pending.extend(parents.remove(name).unwrap_or_default());
+            }
+        }
+        let mut names: Vec<_> = self
+            .entries
+            .keys()
+            .copied()
+            .filter(|name| !blocked.contains(name))
+            .map(str::to_owned)
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
     fn validate(&self) -> Result<(), CoreError> {
         // Walk every branch, including inactive group members. Keep traversal off the stack
         // because the input and the number of nested groups are controlled by the profile.
@@ -328,6 +385,16 @@ proxy-groups:
 ";
 
     #[test]
+    fn candidates_exclude_inactive_and_indirect_returns_to_landing() {
+        let mut doc = serde_yaml_ng::from_str(YAML).unwrap();
+        inject(&mut doc, &[("Exit".into(), "Select".into())].into()).unwrap();
+        let choices = BTreeMap::new();
+        let graph = Graph::new(&doc, &choices).unwrap();
+        assert_eq!(graph.candidates("Hop"), ["Entry"]);
+        assert_eq!(graph.candidates("Exit"), ["Entry", "Hop", "Select"]);
+    }
+
+    #[test]
     fn multi_hop_group_and_removal_preserve_source() {
         let original: Value = serde_yaml_ng::from_str(YAML).unwrap();
         let mut doc = original.clone();
@@ -340,7 +407,6 @@ proxy-groups:
         assert_eq!(doc["proxies"][0]["dialer-proxy"].as_str(), Some("Select"));
         assert_eq!(doc["proxies"][1]["dialer-proxy"].as_str(), Some("Entry"));
         assert!(doc["proxy-groups"][0].get("dialer-proxy").is_none());
-        let runtime = serde_yaml_ng::to_string(&doc).unwrap();
         let mut snapshot = ProxiesSnapshot::default();
         snapshot.groups.push(rclash_core::models::ProxyGroup {
             name: "Select".into(),
@@ -348,16 +414,16 @@ proxy-groups:
             ..Default::default()
         });
         assert_eq!(
-            route(&runtime, "Exit", &snapshot).unwrap(),
+            route(&doc, "Exit", &snapshot).unwrap(),
             ["Entry", "Hop", "Select", "Exit"]
         );
         snapshot.groups[0].now = "Entry".into();
         assert_eq!(
-            route(&runtime, "Exit", &snapshot).unwrap(),
+            route(&doc, "Exit", &snapshot).unwrap(),
             ["Entry", "Select", "Exit"]
         );
         snapshot.groups[0].now = "DIRECT".into();
-        assert!(route(&runtime, "Exit", &snapshot).is_err());
+        assert!(route(&doc, "Exit", &snapshot).is_err());
         let mut removed = original.clone();
         inject(&mut removed, &BTreeMap::new()).unwrap();
         assert_eq!(removed, original);

@@ -3,7 +3,10 @@ use gpui_component::{
     select::{SearchableVec, Select, SelectState},
     IndexPath, WindowExt,
 };
-use rclash_backend::proxy_chain::{self, ChainEdit};
+use rclash_backend::{
+    proxy_chain::{self, ChainEdit},
+    OverridePipeline, ProfileStore,
+};
 
 pub(super) fn node_menu(
     tile: Stateful<Div>,
@@ -70,7 +73,21 @@ fn choose(
 ) {
     let state = store.read(cx);
     let labels = proxy_chain::labels(state.preferences.effective_locale());
-    let choices = proxy_chain::upstream_candidates(&state.proxies, &edit.landing);
+    let pipeline = OverridePipeline::new(ProfileStore::new(state.paths.clone()));
+    let choices =
+        match proxy_chain::upstream_candidates(&pipeline, &state.profile_index, &edit.landing) {
+            Ok(names) => names,
+            Err(err) => {
+                let _ = window.prompt(
+                    PromptLevel::Warning,
+                    labels.edit,
+                    Some(&err.to_string()),
+                    &[PromptButton::new("OK")],
+                    cx,
+                );
+                return;
+            }
+        };
     let current = state
         .chain_profile()
         .and_then(|p| p.proxy_chains.get(&edit.landing));
@@ -113,7 +130,7 @@ fn confirm(store: &Entity<AppStore>, edit: ChainEdit, window: &mut Window, cx: &
     let labels = proxy_chain::labels(state.preferences.effective_locale());
     let t = I18nStrings::for_locale(state.preferences.effective_locale());
     let preview = match state.preview_chain(&edit) {
-        Ok(route) => route,
+        Ok(prepared) => prepared.route,
         Err(err) => {
             let _ = window.prompt(
                 PromptLevel::Warning,

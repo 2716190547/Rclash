@@ -5,7 +5,7 @@ use super::{
     Client,
 };
 use rclash_backend::profile_sync::schedule::{self, ScheduleChange};
-use rclash_backend::proxy_chain::{self, ChainEdit};
+use rclash_backend::proxy_chain::{self, ChainEdit, PreparedChain};
 use rclash_backend::{
     profile_sync::{
         remove_subscription_secret, SubscriptionRequest, SubscriptionSecrets, SubscriptionTask,
@@ -13,7 +13,7 @@ use rclash_backend::{
     OverridePipeline, ProfileStore,
 };
 use rclash_core::{
-    config::{AppPaths, CoreEngine, ProfileIndex, SubscriptionProxyMode},
+    config::{AppPaths, ProfileIndex, SubscriptionProxyMode},
     models::{OverrideKind, Profile, ProfileKind},
     CoreError,
 };
@@ -46,6 +46,7 @@ pub(super) struct Library {
 
 pub(super) struct ChainDraft {
     pub(super) landing: String,
+    pub(super) candidates: Vec<String>,
     pub(super) input: TextEdit,
     profile_id: String,
     epoch: u64,
@@ -108,7 +109,7 @@ impl Library {
 }
 
 enum Change {
-    Chain(ChainEdit, CoreEngine),
+    Chain(Box<PreparedChain>),
     Schedule(String, ScheduleChange),
     Import(String, String),
     Download(SubscriptionRequest),
@@ -171,17 +172,14 @@ impl Change {
                     download.publish(store, index)?;
                 }
             }
-            Self::Chain(edit, engine) => {
+            Self::Chain(prepared) => {
                 if store.try_load_index()? != *index {
                     return Err(CoreError::Validation("Profile library changed".into()));
                 }
-                let next = edit.index(index, engine)?;
-                let profile = next
+                let profile = prepared
+                    .index
                     .active_profile_or_first()
-                    .filter(|p| p.id == edit.profile_id)
-                    .ok_or_else(|| CoreError::Validation("The managed profile changed".into()))?;
-                let yaml =
-                    OverridePipeline::new(store.clone()).preview_static_chain(&next, profile)?;
+                    .ok_or_else(|| CoreError::NotFound("Active profile".into()))?;
                 if let Some(host) = host.as_ref() {
                     if !matches!(
                         host.status().await?,
@@ -191,13 +189,14 @@ impl Change {
                             "Host changed during proxy chain edit".into(),
                         ));
                     }
-                    host.apply_chain_config(profile.id.clone(), yaml).await?;
+                    host.apply_chain_config(profile.id.clone(), prepared.yaml()?)
+                        .await?;
                 }
                 let saved = store.try_load_index().and_then(|current| {
                     if current != *index {
                         return Err(CoreError::Validation("Profile library changed".into()));
                     }
-                    store.save_index(&next)
+                    store.save_index(&prepared.index)
                 });
                 if let Err(error) = saved {
                     if let Some(host) = host {
@@ -205,7 +204,7 @@ impl Change {
                     }
                     return Err(error);
                 }
-                *index = next;
+                *index = prepared.index;
             }
             Self::Activate(id) => {
                 let mut next = index.clone();
@@ -274,7 +273,19 @@ impl Client {
         let Some(profile) = self.chain_profile() else {
             return;
         };
+        let candidates = match proxy_chain::upstream_candidates(
+            &OverridePipeline::new(self.profiles.store.clone()),
+            &self.profiles.index,
+            &landing,
+        ) {
+            Ok(names) => names,
+            Err(err) => {
+                self.error = Some(err.to_string());
+                return;
+            }
+        };
         self.profiles.chain = Some(ChainDraft {
+            candidates,
             input: TextEdit::new(
                 profile
                     .proxy_chains
@@ -288,22 +299,15 @@ impl Client {
         });
     }
 
-    fn chain_preview(&self, edit: &ChainEdit) -> Result<Option<Vec<String>>, CoreError> {
+    fn chain_preview(&self, edit: &ChainEdit) -> Result<PreparedChain, CoreError> {
         self.chain_profile()
-            .filter(|p| p.id == edit.profile_id)
             .ok_or_else(|| CoreError::Validation("The managed profile changed".into()))?;
-        let index = edit.index(&self.profiles.index, self.preferences.core_engine)?;
-        let profile = index.active_profile_or_first().unwrap();
-        let yaml = OverridePipeline::new(self.profiles.store.clone())
-            .preview_static_chain(&index, profile)?;
-        if edit.upstream.is_none() {
-            return Ok(None);
-        }
-        let snapshot = self
-            .snapshot
-            .as_ref()
-            .ok_or_else(|| CoreError::Validation("Proxy state is unavailable".into()))?;
-        proxy_chain::route(&yaml, &edit.landing, snapshot).map(Some)
+        edit.prepare(
+            &OverridePipeline::new(self.profiles.store.clone()),
+            &self.profiles.index,
+            self.preferences.core_engine,
+            self.snapshot.as_ref(),
+        )
     }
 
     pub(super) fn preview_chain(&mut self, remove: bool) {
@@ -319,8 +323,8 @@ impl Client {
             upstream: (!remove).then(|| draft.input.text.clone()),
         };
         match self.chain_preview(&edit) {
-            Ok(route) => {
-                self.profiles.chain.as_mut().unwrap().preview = Some((edit, route));
+            Ok(prepared) => {
+                self.profiles.chain.as_mut().unwrap().preview = Some((edit, prepared.route));
                 self.error = None;
             }
             Err(err) => {
@@ -340,11 +344,16 @@ impl Client {
         if draft.epoch != self.session.epoch || self.profiles.busy || !self.local.can_activate() {
             return;
         }
-        if !matches!(self.chain_preview(&edit), Ok(route) if route == expected) {
-            self.error = Some("The proxy route changed. Preview it again before applying.".into());
-            return;
+        match self.chain_preview(&edit) {
+            Ok(prepared) if prepared.route == expected => {
+                self.change_profiles(Change::Chain(Box::new(prepared)))
+            }
+            Ok(_) => {
+                self.error =
+                    Some("The proxy route changed. Preview it again before applying.".into())
+            }
+            Err(err) => self.error = Some(err.to_string()),
         }
-        self.change_profiles(Change::Chain(edit, self.preferences.core_engine));
     }
 
     pub(super) fn start_subscription_updates(&mut self) {

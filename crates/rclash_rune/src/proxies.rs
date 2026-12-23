@@ -293,7 +293,7 @@ impl Page<'_> {
         let tile_width = (width + tk::GAP_COMPACT) / columns as f32 - tk::GAP_COMPACT;
         list = list.child(self.filters());
         if let Some(draft) = &self.client.profiles.chain {
-            list = list.child(self.chain_editor(draft, snapshot));
+            list = list.child(self.chain_editor(draft));
         }
         let prefs = &self.client.preferences;
         let resolver = snapshot.batch_resolver();
@@ -388,11 +388,7 @@ impl Page<'_> {
         )
     }
 
-    fn chain_editor(
-        &self,
-        draft: &super::profiles::ChainDraft,
-        snapshot: &rclash_core::models::ProxiesSnapshot,
-    ) -> El {
+    fn chain_editor(&self, draft: &super::profiles::ChainDraft) -> El {
         let labels = proxy_chain::labels(self.client.preferences.effective_locale());
         let removable = self
             .client
@@ -420,8 +416,9 @@ impl Page<'_> {
                 |s| s.preview_chain(false),
             )));
             let query = draft.input.text.to_lowercase();
-            for name in proxy_chain::upstream_candidates(snapshot, &draft.landing)
-                .into_iter()
+            for name in draft
+                .candidates
+                .iter()
                 .filter(|name| name.to_lowercase().contains(&query))
                 .take(4)
             {

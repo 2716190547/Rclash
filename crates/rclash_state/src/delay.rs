@@ -52,12 +52,7 @@ pub enum ChainProbeResult {
 }
 
 #[derive(Clone)]
-pub struct ChainProbe {
-    request: DelayRequest,
-    name: String,
-    epoch: u64,
-    revision: u64,
-}
+pub struct ChainProbe(DelayRequest);
 
 impl ChainDelays {
     pub fn get(&self, name: &str) -> Option<&ChainDelay> {
@@ -87,28 +82,24 @@ impl EndpointSession {
         self.chain_delays
             .results
             .insert(name.clone(), ChainDelay::Running);
-        Some(ChainProbe {
-            request: DelayRequest {
-                name: name.clone().into(),
-                leaf: None,
-                id: self.chain_delays.revision,
-                epoch: self.epoch,
-            },
-            name,
+        Some(ChainProbe(DelayRequest {
+            name: name.into(),
+            leaf: None,
+            id: self.chain_delays.revision,
             epoch: self.epoch,
-            revision: self.chain_delays.revision,
-        })
+        }))
     }
 
     pub fn finish_chain_delay(&mut self, probe: ChainProbe, result: ChainProbeResult) -> bool {
-        if probe.epoch != self.epoch || probe.revision != self.chain_delays.revision {
+        if probe.0.epoch != self.epoch || probe.0.id != self.chain_delays.revision {
             return false;
         }
         match result {
             ChainProbeResult::Measured(delay) => {
-                self.chain_delays
-                    .results
-                    .insert(probe.name, ChainDelay::Finished(delay.filter(|&ms| ms > 0)));
+                self.chain_delays.results.insert(
+                    probe.0.name.to_string(),
+                    ChainDelay::Finished(delay.filter(|&ms| ms > 0)),
+                );
             }
             ChainProbeResult::RouteChanged => self.chain_delays.invalidate(),
         }
@@ -126,7 +117,7 @@ impl ChainProbe {
         let Ok(before) = backend.get_proxies().await else {
             return ChainProbeResult::Measured(None);
         };
-        let result = self.request.execute(backend, url, timeout_ms).await;
+        let result = self.0.execute(backend, url, timeout_ms).await;
         match backend.get_proxies().await {
             Ok(after) if same_groups(&before, &after) => ChainProbeResult::Measured(result.ok()),
             _ => ChainProbeResult::RouteChanged,
