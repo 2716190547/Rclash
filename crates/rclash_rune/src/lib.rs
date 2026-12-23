@@ -30,6 +30,7 @@ mod lists;
 mod local;
 mod profiles;
 mod proxies;
+mod settings;
 mod shell;
 mod traffic;
 mod ui;
@@ -62,6 +63,7 @@ struct Client {
     rules_query: rune::TextEdit,
     logs_query: rune::TextEdit,
     delay_url: rune::TextEdit,
+    theme_drafts: settings::ThemeDrafts,
     endpoint_name: rune::TextEdit,
     endpoint_url: rune::TextEdit,
     endpoint_secret: rune::TextEdit,
@@ -996,6 +998,7 @@ pub fn run(
         runtime,
         endpoints,
         delay_url: rune::TextEdit::new(&preferences.delay_test_url),
+        theme_drafts: settings::ThemeDrafts::new(&preferences.custom_theme),
         endpoint_name: Default::default(),
         endpoint_url: Default::default(),
         endpoint_secret: rune::TextEdit::default().secure(),
