@@ -59,7 +59,16 @@ fn failure(stage: &str, error: &(dyn std::error::Error + 'static)) -> CoreError 
                 .raw_os_error()
                 .map(|value| format!(" (OS {value})"))
                 .unwrap_or_default();
-            return CoreError::Transport(format!("{stage}: {:?}{code}", io.kind()));
+            let message = format!("{stage}: {:?}{code}", io.kind());
+            return match io.kind() {
+                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::TimedOut => {
+                    CoreError::InterruptedDownload(message)
+                }
+                std::io::ErrorKind::InvalidData if stage == "TLS" => {
+                    CoreError::Validation("TLS verification failed".into())
+                }
+                _ => CoreError::Transport(message),
+            };
         }
         current = cause.source();
     }
@@ -242,7 +251,7 @@ pub(crate) async fn get_response(
     };
     timeout(STALL_TIMEOUT, response)
         .await
-        .map_err(|_| CoreError::Transport("HTTP request timed out".into()))?
+        .map_err(|_| CoreError::InterruptedDownload("HTTP request timed out".into()))?
 }
 
 async fn send_once(
@@ -265,7 +274,7 @@ async fn send_once(
     let mut bytes = Vec::new();
     while let Some(frame) = timeout(STALL_TIMEOUT, body.frame())
         .await
-        .map_err(|_| CoreError::Transport("body read stalled".into()))?
+        .map_err(|_| CoreError::InterruptedDownload("body read stalled".into()))?
     {
         let frame = frame.map_err(|e| failure("HTTP body", &e))?;
         if let Some(data) = frame.data_ref() {
@@ -335,7 +344,9 @@ pub async fn fetch_url(
 
     let proxy = proxy_addr.filter(|addr| !proxy_host_port(addr).is_empty());
     let mut failures = Vec::new();
-    for route in [FetchRoute::Direct, FetchRoute::ViaProxy] {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
+    let mut retried = false;
+    'routes: for route in [FetchRoute::Direct, FetchRoute::ViaProxy] {
         let address = match (route, proxy_mode) {
             (FetchRoute::Direct, SubscriptionProxyMode::ViaProxy)
             | (FetchRoute::ViaProxy, SubscriptionProxyMode::Direct) => continue,
@@ -346,18 +357,30 @@ pub async fn fetch_url(
                 break;
             }
         };
-        match fetch_following_redirects(url, ua, address, route).await {
-            Ok(response) => return Ok(response),
-            Err(error) => {
-                failures.push(format!("{route:?}: {error}"));
-                if matches!(
-                    error,
-                    CoreError::Validation(_)
-                        | CoreError::HttpStatus {
-                            status: 401 | 403 | 407,
-                            ..
-                        }
-                ) {
+        loop {
+            let attempt = fetch_following_redirects(url, ua, address, route);
+            let Ok(result) = tokio::time::timeout_at(deadline, attempt).await else {
+                failures.push(format!("{route:?}: download deadline exceeded"));
+                break 'routes;
+            };
+            match result {
+                Ok(response) => return Ok(response),
+                Err(error) => {
+                    failures.push(format!("{route:?}: {error}"));
+                    if !retried && matches!(error, CoreError::InterruptedDownload(_)) {
+                        retried = true;
+                        continue;
+                    }
+                    if matches!(
+                        error,
+                        CoreError::Validation(_)
+                            | CoreError::HttpStatus {
+                                status: 401 | 403 | 407,
+                                ..
+                            }
+                    ) {
+                        break 'routes;
+                    }
                     break;
                 }
             }

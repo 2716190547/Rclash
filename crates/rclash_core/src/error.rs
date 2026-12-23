@@ -9,6 +9,9 @@ pub enum CoreError {
     #[error("http error {status}: {body}")]
     HttpStatus { status: u16, body: String },
 
+    #[error("{0}")]
+    InterruptedDownload(String),
+
     #[error("transport error: {0}")]
     Transport(String),
 

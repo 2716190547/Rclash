@@ -1391,3 +1391,76 @@ fn proxy_env_conflict_detection_flags_mismatched_loopback_ports_and_ignores_matc
     let tun_summary = format_proxy_env_conflict_summary(&tun_only_conflicts, 0, true).unwrap();
     assert!(tun_summary.contains("TUN"));
 }
+
+#[tokio::test]
+async fn subscription_tunnel_failure_hides_proxy_response_and_preserves_routes() {
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = proxy.local_addr().unwrap().to_string();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = proxy.accept().await.unwrap();
+        let mut buf = [0; 1024];
+        stream.read(&mut buf).await.unwrap();
+        assert!(buf.starts_with(b"CONNECT "));
+        stream
+            .write_all(b"HTTP/1.1 407 private-token\r\n\r\nprivate-token")
+            .await
+            .unwrap();
+    });
+    let err = SubscriptionFetcher::new()
+        .fetch(
+            "https://127.0.0.1:0/private-token",
+            "",
+            SubscriptionProxyMode::AutoFallback,
+            Some(&addr),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    server.await.unwrap();
+    for part in ["Direct", "ViaProxy", "CONNECT", "407"] {
+        assert!(err.contains(part));
+    }
+    assert!(!err.contains("private-token"));
+}
+
+#[tokio::test]
+async fn cancelled_tls_handshake_does_not_restart() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("https://{}/", listener.local_addr().unwrap());
+    let download = tokio::spawn(async move {
+        SubscriptionFetcher::new()
+            .fetch(&url, "", SubscriptionProxyMode::Direct, None)
+            .await
+    });
+    let (mut stream, _) = listener.accept().await.unwrap();
+    let mut bytes = [0; 4096];
+    assert!(stream.read(&mut bytes).await.unwrap() > 0);
+    download.abort();
+    assert!(download.await.unwrap_err().is_cancelled());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn handshake_reset_retries_only_once() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("https://{}/", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.read_exact(&mut [0; 1]).await.unwrap();
+            #[allow(deprecated)]
+            stream.set_linger(Some(Duration::ZERO)).unwrap();
+        }
+    });
+    let error = SubscriptionFetcher::new()
+        .fetch(&url, "", SubscriptionProxyMode::Direct, None)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert_eq!(error.matches("ConnectionReset").count(), 2);
+    server.await.unwrap();
+}
