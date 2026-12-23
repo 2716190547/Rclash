@@ -54,3 +54,11 @@ pub const TRAFFIC_AXIS_W: f32 = 80.0;
 pub const TRAFFIC_PAIR_W: f32 = 460.0;
 pub const SETTINGS_THEME_W: f32 = 264.0;
 pub const SETTINGS_LANGUAGE_W: f32 = 176.0;
+
+pub const LOG_LEVEL_W: f32 = 64.0;
+pub const CONNECTION_DRAWER_INLINE_W: f32 = 760.0;
+pub const CONNECTION_DRAWER_MAX_W: f32 = 320.0;
+
+pub fn connection_drawer_width(page_width: f32) -> f32 {
+    (page_width * 0.34).clamp(260.0, CONNECTION_DRAWER_MAX_W)
+}

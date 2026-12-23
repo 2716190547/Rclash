@@ -1389,10 +1389,36 @@ impl Page<'_> {
         if names.is_empty() {
             return el();
         }
-        let mut list = card(self.palette)
-            .padding(14.0)
-            .gap(6.0)
-            .child(section_header(title, None::<String>, None, self.palette));
+        let rules = matches!(kind, ProviderKind::Rule);
+        let expanded = !rules || self.client.data.rules_expanded;
+        let toggle = rules.then(|| {
+            icon_button(
+                "rule-providers-toggle",
+                &icons::CHEVRON_DOWN,
+                title,
+                tk::CONTROL_H,
+                tk::TEXT_SECTION,
+                color(self.palette.text_muted),
+                self.palette,
+            )
+            .rotate(if expanded {
+                0.
+            } else {
+                -std::f32::consts::FRAC_PI_2
+            })
+            .rotate_motion(motion::slide())
+            .on_press(|s: &mut Client| s.data.rules_expanded = !s.data.rules_expanded)
+        });
+        let panel = card(self.palette)
+            .px(tk::CARD_PX)
+            .py(tk::ROW_PY)
+            .child(section_header(
+                title,
+                Some(names.len().to_string()),
+                toggle,
+                self.palette,
+            ));
+        let mut list = col().w_full().pt(tk::GAP_COMPACT).gap(tk::TITLE_GAP);
         for name in names {
             let busy = self.client.data.refreshing.contains(&(kind, name.clone()));
             let target = name.clone();
@@ -1407,19 +1433,44 @@ impl Page<'_> {
                             .truncate_fade(),
                     )
                     .child(el().grow(1.))
-                    .child(self.action(
-                        format!("update-{name}"),
-                        if busy {
-                            self.strings.proxies_refreshing
-                        } else {
-                            self.strings.proxies_refresh
-                        },
-                        busy,
-                        move |s| s.refresh_provider(kind, target.clone()),
-                    )),
+                    .child(if busy {
+                        el().size(tk::CONTROL_H, tk::CONTROL_H)
+                            .center()
+                            .child(ui::spinner(
+                                format!("provider-spin-{name}"),
+                                tk::TEXT_SECTION,
+                                color(self.palette.accent),
+                            ))
+                    } else {
+                        icon_button(
+                            format!("update-{name}"),
+                            &icons::REFRESH,
+                            self.strings.proxies_refresh,
+                            tk::CONTROL_H,
+                            tk::TEXT_SECTION,
+                            color(self.palette.text_muted),
+                            self.palette,
+                        )
+                        .on_press(move |s: &mut Client| s.refresh_provider(kind, target.clone()))
+                    }),
             );
         }
-        list
+        if rules {
+            panel.child(
+                col()
+                    .key("rules-provider-list")
+                    .w_full()
+                    .animated_height_auto(expanded, motion::REFLOW)
+                    .child(
+                        list.max_h(4. * (tk::CONTROL_H + tk::TITLE_GAP))
+                            .scroll(ScrollSpec {
+                                stick_bottom: false,
+                            }),
+                    ),
+            )
+        } else {
+            panel.child(list)
+        }
     }
 
     fn settings(&self) -> El {
@@ -2357,7 +2408,9 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         NavPage::Proxies => page.proxies(inner, content_height),
         NavPage::Profiles => page.profiles(),
         NavPage::Settings => page.settings_cards(),
-        NavPage::Connections | NavPage::Rules | NavPage::Logs => page.diagnostics(),
+        NavPage::Connections | NavPage::Rules | NavPage::Logs => {
+            page.diagnostics(width - sidebar_w, content_height)
+        }
     };
     let title = match client.page {
         NavPage::Home => page.strings.home_dashboard_title,

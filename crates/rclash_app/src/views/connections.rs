@@ -320,12 +320,12 @@ pub fn render_connections(
     let filter = store.connections_status_filter;
     let reduce_motion = store.preferences.reduce_motion;
     let layout_w = layout.width;
-    let inline_drawer = layout_w >= 760.0;
+    let inline_drawer = layout_w >= tk::CONNECTION_DRAWER_INLINE_W;
     let drawer_w = if inline_drawer {
-        (layout_w * 0.34).clamp(260.0, 320.0)
+        tk::connection_drawer_width(layout_w)
     } else {
         ((layout_w - 2.0 * (layout.pad + tk::GAP_COMPACT)) * store.preferences.clamped_zoom())
-            .min(320.0)
+            .min(tk::CONNECTION_DRAWER_MAX_W)
     };
     let active_count = store.connections_tracker.active_count();
     let closed_count = store.connections_tracker.closed_count();

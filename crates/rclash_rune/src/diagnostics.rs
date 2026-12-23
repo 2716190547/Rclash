@@ -29,6 +29,7 @@ pub(super) struct Diagnostics {
     pub logs: LogBuffer,
     pub rules: RuleSnapshot,
     pub rule_providers: Vec<RuleProvider>,
+    pub rules_expanded: bool,
     pub proxy_providers: Vec<ProxyProvider>,
     pub refreshing: HashSet<(ProviderKind, String)>,
     pub selected_connection: Option<ConnectionKey>,
