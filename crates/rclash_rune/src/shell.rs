@@ -987,6 +987,8 @@ impl Page<'_> {
             )
             .child(grid)
             .key(format!("home-quick-{group_name}"))
+            .mount_whole()
+            .transition(rune::Transition::none())
     }
 
     fn runtime_metric(&self, title: &'static str, value: String, divider: bool) -> El {
@@ -2426,6 +2428,8 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     // Each route owns its scroll state. Never composite two full pages during navigation.
     let main_scroll = col()
         .key(format!("main-scroll-{:?}", client.page))
+        .mount_whole()
+        .transition(rune::Transition::none())
         .w_full()
         .grow(1.0)
         .shrink()

@@ -713,6 +713,8 @@ impl Page<'_> {
             ))
             .w_full()
             .h(list_height)
+            .mount_whole()
+            .transition(rune::Transition::none())
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
