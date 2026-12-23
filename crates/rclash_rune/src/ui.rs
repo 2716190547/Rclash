@@ -754,146 +754,9 @@ pub fn pulsing_bar(
     bar
 }
 
-/// 临界阻尼形变弹簧，复用 Rplayer 的播放/暂停按钮动效。
-#[derive(Debug, Clone, Copy)]
-pub struct Morph {
-    last_ms: Option<u64>,
-    position: f32,
-    velocity: f32,
-    target: f32,
-}
-
-impl Default for Morph {
-    fn default() -> Self {
-        Self::settled(false)
-    }
-}
-
-impl Morph {
-    const DAMPING: f32 = 24.0;
-    const EPSILON: f32 = 0.002;
-
-    pub fn settled(active: bool) -> Self {
-        let position = f32::from(active);
-        Self {
-            last_ms: None,
-            position,
-            velocity: 0.0,
-            target: position,
-        }
-    }
-
-    pub fn value(&self) -> f32 {
-        self.position.clamp(0.0, 1.0)
-    }
-
-    pub fn is_animating(&self) -> bool {
-        (self.position - self.target).abs() > Self::EPSILON || self.velocity.abs() > Self::EPSILON
-    }
-
-    pub fn step(&mut self, active: bool, now_ms: u64, animate: bool) -> bool {
-        let target = f32::from(active);
-        let previous = self.position;
-        let was_running = self.is_animating();
-        if !animate {
-            self.last_ms = Some(now_ms);
-            self.position = target;
-            self.velocity = 0.0;
-            self.target = target;
-            return (previous - target).abs() > f32::EPSILON || was_running;
-        }
-        if let Some(last) = self.last_ms.replace(now_ms) {
-            let elapsed = now_ms.saturating_sub(last) as f32 / 1000.0;
-            // Integrate the previous target, as MarkUI does. A click after a
-            // long idle interval must start the new motion, not finish it.
-            let dt = if elapsed >= 0.75 {
-                elapsed
-            } else {
-                elapsed.min(1.0 / 30.0)
-            };
-            let omega = Self::DAMPING * 0.5;
-            let displacement = self.position - self.target;
-            let slope = self.velocity + omega * displacement;
-            let decay = (-omega * dt).exp();
-            self.position = self.target + (displacement + slope * dt) * decay;
-            self.velocity = (self.velocity - omega * slope * dt) * decay;
-        } else {
-            self.position = target;
-            self.velocity = 0.0;
-        }
-        self.target = target;
-        if !self.is_animating() {
-            self.position = target;
-            self.velocity = 0.0;
-        }
-        (self.position - previous).abs() > 0.0005 || was_running != self.is_animating()
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct PlayButtonAnim {
-    plate: Morph,
-    glyph: Morph,
-    arc_angle: f32,
-    arc_last_ms: Option<u64>,
-}
-
-impl PlayButtonAnim {
-    pub fn new(active: bool) -> Self {
-        Self {
-            plate: Morph::settled(active),
-            glyph: Morph::settled(active),
-            arc_angle: 0.0,
-            arc_last_ms: None,
-        }
-    }
-
-    pub fn roundness(&self) -> f32 {
-        self.plate.value()
-    }
-
-    pub fn pause(&self) -> f32 {
-        self.glyph.value()
-    }
-
-    pub fn loading(&self) -> f32 {
-        (self.plate.value() - self.glyph.value()).max(0.0)
-    }
-
-    pub fn arc_angle(&self) -> f32 {
-        self.arc_angle
-    }
-
-    pub fn is_animating(&self) -> bool {
-        self.plate.is_animating() || self.glyph.is_animating()
-    }
-
-    pub fn step(&mut self, active: bool, busy: bool, now_ms: u64, animate: bool) -> bool {
-        let plate_changed = self.plate.step(active || busy, now_ms, animate);
-        let glyph_changed = self.glyph.step(active, now_ms, animate);
-        let loading = self.loading();
-        let mut arc_changed = false;
-        if loading > 0.01 && animate {
-            if let Some(last) = self.arc_last_ms.replace(now_ms) {
-                let dt = (now_ms.saturating_sub(last) as f32 / 1000.0).min(0.1);
-                if dt > 0.0 {
-                    self.arc_angle = (self.arc_angle + dt * std::f32::consts::TAU / 1.05)
-                        .rem_euclid(std::f32::consts::TAU);
-                    arc_changed = true;
-                }
-            } else {
-                arc_changed = true;
-            }
-        } else {
-            self.arc_last_ms = None;
-        }
-        plate_changed || glyph_changed || arc_changed
-    }
-}
-
-pub fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+// Rune retains the spring velocity and samples the shape at paint time.
+pub fn mix_progress(from: &f32, to: &f32, t: f32) -> f32 {
+    from + (to - from) * t.clamp(0., 1.)
 }
 
 pub struct PlayButtonStyle {
@@ -909,7 +772,9 @@ pub fn play_pause_button<S: 'static>(
     key: &'static str,
     action: &'static str,
     style: PlayButtonStyle,
-    anim: PlayButtonAnim,
+    active: bool,
+    busy: bool,
+    animate: bool,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     let PlayButtonStyle {
@@ -919,104 +784,76 @@ pub fn play_pause_button<S: 'static>(
         fg,
         shadow,
     } = style;
-    let roundness = anim.roundness();
-    let pause = anim.pause();
-    let loading = anim.loading();
-    let arc_angle = anim.arc_angle();
-    let square_radius = tk::HERO_ACTION_RADIUS;
-    let glyph_t = smoothstep(0.10, 0.90, pause);
-    let bg_color = color(bg);
-    let fg_color = color(fg);
-    let shape_canvas = rune::canvas_with(move |dims, _| {
-        let width = dims[0];
-        let height = dims[1];
-        let cx = width * 0.5;
-        let cy = height * 0.5;
-        let half = size * 0.5;
-        let radius = square_radius + (half - square_radius) * roundness;
-        let edge = half - radius;
-        let tangent = edge + 0.552_284_8 * radius;
-        let turn = roundness * roundness * (2.0 - roundness) * std::f32::consts::FRAC_PI_2;
-        let angle = roundness * std::f32::consts::PI;
-        let pulse = 1.0 - 0.095 * angle.sin() - 0.022 * (2.0 * angle).sin();
-        let (sin_turn, cos_turn) = turn.sin_cos();
-        let transform = |x: f32, y: f32| -> [f32; 2] {
-            let sx = x * pulse;
-            let sy = y * pulse;
-            [
-                cx + sx * cos_turn - sy * sin_turn,
-                cy + sx * sin_turn + sy * cos_turn,
-            ]
-        };
-        let mut plate = Path::new().move_to(transform(-edge, -half));
-        for (rx, ry) in [(1.0_f32, 0.0_f32), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
-            let rotate = |a: f32, b: f32| transform(a * rx - b * ry, a * ry + b * rx);
-            plate = plate.line_to(rotate(edge, -half)).cubic_to(
-                rotate(tangent, -half),
-                rotate(half, -tangent),
-                rotate(half, -edge),
-            );
-        }
-        plate = plate.close();
+    let half = size * 0.5;
+    let round = active || busy;
+    let radius = if round { half } else { tk::HERO_ACTION_RADIUS };
+    let plate = el()
+        .key("power-plate")
+        .absolute(0., 0.)
+        .size(size, size)
+        .fill(color(bg))
+        .radius(radius)
+        .continuous_corners()
+        .motion(motion::SETTLE)
+        .rotate(if round {
+            std::f32::consts::FRAC_PI_2
+        } else {
+            0.
+        })
+        .rotate_motion(motion::SETTLE);
+    let pause = if active { 1.0_f32 } else { 0.0 };
+    let glyph = el()
+        .key("power-symbol")
+        .size(size, size)
+        .shape_between_morph(
+            [],
+            pause,
+            motion::SETTLE,
+            mix_progress,
+            move |_, pose, shape| {
+                let glyph_t = pose.copied().unwrap_or(pause);
+                let cx = half;
+                let cy = half;
+                let unit = icon_size / 28.0;
+                let mix = |a: f32, b: f32| unit * (a + (b - a) * glyph_t - 14.0);
+                let point = |x: f32, y: f32, u: f32, v: f32| [cx + mix(x, u), cy + mix(y, v)];
+                let mirror = |pt: [f32; 2]| [pt[0], 2.0 * cy - pt[1]];
+                let join = 3.5 + (14.0 - 9.4) * (12.0 - 3.5) / (24.5 - 9.4);
+                let left = [
+                    point(6.0, 5.4, 4.0, 5.0),
+                    point(6.0, 1.6, 4.0, 3.0),
+                    point(9.4, 3.5, 6.0, 3.0),
+                    point(14.0, join, 9.0, 3.0),
+                    point(14.0, join, 11.0, 3.0),
+                    point(14.0, join, 11.0, 5.0),
+                ];
+                let right = [
+                    point(14.0, join, 17.0, 5.0),
+                    point(14.0, join, 17.0, 3.0),
+                    point(14.0, join, 19.0, 3.0),
+                    point(24.5, 12.0, 22.0, 3.0),
+                    point(26.0, 13.0, 24.0, 3.0),
+                    point(26.0, 14.0, 24.0, 5.0),
+                ];
+                let mut glyph = Path::new();
+                for [a, ab, b, c, cd, d] in [left, right] {
+                    glyph = glyph
+                        .move_to(a)
+                        .quad_to(ab, b)
+                        .line_to(c)
+                        .quad_to(cd, d)
+                        .line_to(mirror(d))
+                        .quad_to(mirror(cd), mirror(c))
+                        .line_to(mirror(b))
+                        .quad_to(mirror(ab), mirror(a))
+                        .close();
+                }
 
-        let unit = icon_size / 28.0;
-        let mix = |a: f32, b: f32| unit * (a + (b - a) * glyph_t - 14.0);
-        let point = |x: f32, y: f32, u: f32, v: f32| [cx + mix(x, u), cy + mix(y, v)];
-        let mirror = |pt: [f32; 2]| [pt[0], 2.0 * cy - pt[1]];
-        let join = 3.5 + (14.0 - 9.4) * (12.0 - 3.5) / (24.5 - 9.4);
-        let left = [
-            point(6.0, 5.4, 4.0, 5.0),
-            point(6.0, 1.6, 4.0, 3.0),
-            point(9.4, 3.5, 6.0, 3.0),
-            point(14.0, join, 9.0, 3.0),
-            point(14.0, join, 11.0, 3.0),
-            point(14.0, join, 11.0, 5.0),
-        ];
-        let right = [
-            point(14.0, join, 17.0, 5.0),
-            point(14.0, join, 17.0, 3.0),
-            point(14.0, join, 19.0, 3.0),
-            point(24.5, 12.0, 22.0, 3.0),
-            point(26.0, 13.0, 24.0, 3.0),
-            point(26.0, 14.0, 24.0, 5.0),
-        ];
-        let mut glyph = Path::new();
-        for [a, ab, b, c, cd, d] in [left, right] {
-            glyph = glyph
-                .move_to(a)
-                .quad_to(ab, b)
-                .line_to(c)
-                .quad_to(cd, d)
-                .line_to(mirror(d))
-                .quad_to(mirror(cd), mirror(c))
-                .line_to(mirror(b))
-                .quad_to(mirror(ab), mirror(a))
-                .close();
-        }
+                shape.fill_path(&glyph, color(fg))
+            },
+        );
 
-        let mut shape = Shape::new()
-            .fill_path(&plate, bg_color)
-            .fill_path(&glyph, fg_color);
-        if loading > 0.01 {
-            let arc = Path::arc(
-                [cx, cy],
-                size * (22.0 / 64.0),
-                arc_angle,
-                arc_angle + std::f32::consts::PI * 1.5,
-            );
-            shape = shape.stroke_path(
-                &arc,
-                (size / 26.0).max(1.8),
-                LineCap::Round,
-                alpha(fg, loading),
-            );
-        }
-        shape
-    })
-    .size(size, size);
-
-    let radius = square_radius + (size * 0.5 - square_radius) * roundness;
-    icon_button_base(key, action)
+    let mut button = icon_button_base(key, action)
         .size(size, size)
         .radius(radius)
         .continuous_corners()
@@ -1025,29 +862,29 @@ pub fn play_pause_button<S: 'static>(
         .press_scale(0.96)
         .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
         .shadow(shadow.0, shadow.1, shadow.2)
-        .child(shape_canvas)
-        .on_press(on_press)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Morph;
-
-    #[test]
-    fn new_target_after_idle_keeps_the_first_frame_and_can_reverse() {
-        let mut morph = Morph::default();
-        morph.step(false, 0, true);
-        assert!(morph.step(true, 5_000, true));
-        assert_eq!(morph.value(), 0.);
-        morph.step(true, 5_032, true);
-        let position = morph.value();
-        assert!(position > 0. && position < 1.);
-        let velocity = morph.velocity;
-        morph.step(false, 5_032, true);
-        assert_eq!(morph.value(), position);
-        assert_eq!(morph.velocity, velocity);
-        morph.step(false, 5_048, false);
-        assert_eq!(morph.value(), 0.);
-        assert!(!morph.is_animating());
+        .child(plate)
+        .child(glyph);
+    if busy && !active {
+        let arc = Path::arc(
+            [half, half],
+            size * (22. / 64.),
+            0.,
+            std::f32::consts::PI * 1.5,
+        );
+        let mut spinner = el()
+            .key("power-loading")
+            .absolute(0., 0.)
+            .size(size, size)
+            .shape(Shape::new().stroke_path(
+                &arc,
+                (size / 26.).max(1.8),
+                LineCap::Round,
+                color(fg),
+            ));
+        if animate {
+            spinner = spinner.looping(LoopSpec::rotation(1.05));
+        }
+        button = button.child(spinner);
     }
+    button.on_press(on_press)
 }

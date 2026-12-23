@@ -16,7 +16,7 @@ use rclash_core::{
     models::{ProxiesSnapshot, ProxyGroup, RoutingMode},
 };
 use rclash_state::{proxies as shared, ProviderKind};
-use rune::{col, el, row, Color, Curve, Easing, El, GrowthSpec, ScrollSpec, Transition};
+use rune::{col, el, row, Color, Curve, Easing, El, GrowthSpec, ScrollSpec};
 use std::sync::Arc;
 
 impl Page<'_> {
@@ -716,12 +716,7 @@ impl Page<'_> {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .child(list)
-            .transition(Transition::opacity())
-            .transition_motion(
-                Curve::tween(0.16, Easing::EASE_OUT),
-                Curve::tween(0.10, Easing::EASE_IN),
-            );
+            .child(list);
 
         let mut panel = col().w_full().gap(12.0).child(self.node_toolbar(group));
         if let Some(draft) = &self.client.profiles.chain {

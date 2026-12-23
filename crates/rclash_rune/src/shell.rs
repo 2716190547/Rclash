@@ -23,7 +23,7 @@ use rclash_state::{
 };
 use rune::{
     col, el, row, text, text_input, Color, Curve, Cx, Easing, El, GrowthSpec, Pixels, ScrollSpec,
-    TextStyle, Transition,
+    TextStyle,
 };
 use std::sync::LazyLock;
 
@@ -671,7 +671,9 @@ impl Page<'_> {
                 },
                 shadow: (1., if p.is_dark { 3. } else { 2.5 }, p.card_shadow()),
             },
-            s.power_anim,
+            s.power_active(),
+            s.power_busy(),
+            s.foreground && !s.reduce_motion(),
             |s| s.toggle_power(),
         );
 
@@ -691,14 +693,14 @@ impl Page<'_> {
             })
             .pl(if inline { tk::CONTROL_PX } else { 0. })
             .pr(tk::HOME_ACTION_INSET)
-            .child(s.artwork.orbit(width, height, p));
+            .child(crate::connection::orbit(s, width, height, p));
         if width >= tk::HOME_MODE_W {
             let mark_w = if compact {
                 tk::HOME_MARK_W * tk::HERO_ACTION_SIZE / tk::HOME_HERO_H
             } else {
                 tk::HOME_MARK_W
             };
-            top = top.child(s.artwork.mark(mark_w, p));
+            top = top.child(crate::connection::mark(s, mark_w, p));
         }
         top = top.child(status);
         let mut hero = card(p)
@@ -710,8 +712,7 @@ impl Page<'_> {
             } else {
                 tk::ROW_PY
             })
-            .gap(inset)
-            .frame_motion(motion::REFLOW);
+            .gap(inset);
         hero = if inline {
             hero.child(top.child(controls).child(el().pl(inset).child(power)))
         } else {
@@ -986,11 +987,6 @@ impl Page<'_> {
             )
             .child(grid)
             .key(format!("home-quick-{group_name}"))
-            .transition(Transition::opacity())
-            .transition_motion(
-                Curve::tween(0.18, Easing::EASE_OUT),
-                Curve::tween(0.12, Easing::EASE_IN),
-            )
     }
 
     fn runtime_metric(&self, title: &'static str, value: String, divider: bool) -> El {
@@ -2419,22 +2415,17 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         NavPage::Settings => page.strings.nav_settings,
     };
     let content = col()
-        .key(format!("page-{:?}", client.page))
         .w_full()
         .gap(14.0)
-        .transition(Transition::offset(0.0, 10.0).combined(Transition::opacity()))
-        .transition_motion(
-            Curve::tween(0.18, Easing::EASE_OUT),
-            Curve::tween(0.12, Easing::EASE_IN),
-        )
         .child(page_header(
             title,
             (client.page == NavPage::Home).then(|| page.header_actions()),
             palette,
         ))
         .child(body);
+    // Each route owns its scroll state. Never composite two full pages during navigation.
     let main_scroll = col()
-        .key("main-scroll")
+        .key(format!("main-scroll-{:?}", client.page))
         .w_full()
         .grow(1.0)
         .shrink()

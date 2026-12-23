@@ -89,9 +89,7 @@ struct Client {
     tray_available: bool,
     command_palette_open: bool,
     command_query: rune::TextEdit,
-    artwork: connection::Artwork,
     system_reduce_motion: std::cell::Cell<bool>,
-    power_anim: ui::PlayButtonAnim,
     profiles_tab: profiles::ProfilesTab,
 }
 
@@ -364,9 +362,6 @@ impl Client {
     pub(crate) fn toggle_power(&mut self) {
         if self.local.session.busy() {
             return;
-        }
-        if !self.power_active() && !self.reduce_motion() {
-            self.artwork.start();
         }
         if self.local.host.is_some() {
             match self.local.session.status() {
@@ -914,7 +909,6 @@ pub fn run(
     let mut spec = AppSpec::without_init("Rclash Rune", (1200., 900.), shell::view);
     spec.min_size = Some((rclash_core::layout::WINDOW_MIN_W, 380.));
     spec.on_key = Some(on_key);
-    spec.poll = Some(poll);
     let app = App::new(spec)
         .keep_running()
         .on_close_request(on_close_request)
@@ -1013,9 +1007,7 @@ pub fn run(
         tray_available,
         command_palette_open: false,
         command_query: Default::default(),
-        artwork: Default::default(),
         system_reduce_motion: Default::default(),
-        power_anim: ui::PlayButtonAnim::new(false),
         profiles_tab: profiles::ProfilesTab::Managed,
     })
     .on_ready(move |_| {
@@ -1173,42 +1165,4 @@ fn on_key(state: &mut Client, event: &KeyEvent, _tx: &mut Tx) -> bool {
         }
         _ => false,
     }
-}
-
-fn poll(state: &mut Client, seconds: f64, tx: &mut Tx) -> bool {
-    if state.page != NavPage::Home {
-        return false;
-    }
-    use rclash_state::connection_orbit::Phase;
-    let now_ms = (seconds * 1000.0).max(0.0) as u64;
-    let animate = state.foreground && !state.reduce_motion();
-    let busy = state.power_busy();
-    let active = state.power_active();
-    let phase = if active {
-        Phase::Running
-    } else if busy {
-        Phase::Starting
-    } else {
-        Phase::Idle
-    };
-    let region = state
-        .exit_ip
-        .as_ref()
-        .filter(|_| matches!(state.session.health, EndpointHealth::Connected))
-        .map(|info| info.country_code.as_str());
-    let (art_changed, moving) = state.artwork.step(
-        phase,
-        rclash_state::connection_mark::region_code(region),
-        now_ms,
-        animate,
-    );
-    let changed = state.power_anim.step(active, busy, now_ms, animate);
-    if animate
-        && (moving
-            || state.power_anim.is_animating()
-            || (busy && state.power_anim.loading() > 0.01))
-    {
-        tx.wake_after(Duration::from_millis(16));
-    }
-    changed || art_changed
 }
