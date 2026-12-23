@@ -17,7 +17,7 @@ use rclash_core::{
     models::{OverrideKind, Profile},
     CoreError,
 };
-use rclash_state::managed::HostCommand;
+use rclash_state::managed::{HostCommand, LocalStatus};
 use rune::{col, row, text, text_input, El, TextEdit, TextStyle};
 use std::sync::Arc;
 use tokio::task::JoinSet;
@@ -467,8 +467,32 @@ impl Client {
                                 s.refresh_snapshot();
                             }
                             if let Some(id) = &activating {
-                                if s.try_local_command(HostCommand::Apply(id.clone())) {
-                                    s.profile_rollback = Some(previous_index);
+                                let host_running = s.local.host.is_some()
+                                    && matches!(
+                                        s.local.session.status(),
+                                        LocalStatus::Running(_)
+                                    );
+                                if host_running {
+                                    if s.try_local_command(HostCommand::Apply(id.clone())) {
+                                        s.profile_rollback = Some(previous_index);
+                                    } else {
+                                        let reason =
+                                            "Local host changed before the profile could be applied"
+                                                .to_owned();
+                                        match s.profiles.restore_index(previous_index) {
+                                            Ok(()) => s.error = Some(reason),
+                                            Err(restore) => {
+                                                let message = format!(
+                                                    "{reason}; could not restore the previous profile selection: {}",
+                                                    rclash_core::buffers::redact_secrets(
+                                                        &restore.to_string()
+                                                    )
+                                                );
+                                                s.profiles.error = Some(message.clone());
+                                                s.error = Some(message);
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
