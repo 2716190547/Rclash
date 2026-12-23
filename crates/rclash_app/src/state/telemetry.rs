@@ -233,6 +233,7 @@ impl AppStore {
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
             return;
         };
+        let epoch = self.session.epoch;
 
         if plan.traffic_ws {
             let b = backend.clone();
