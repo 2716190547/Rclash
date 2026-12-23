@@ -70,6 +70,17 @@ pub fn ordered_groups<'a>(
     groups
 }
 
+// Keep location suffixes (e.g. 美国LA) and distinguish otherwise identical protocols.
+pub fn quick_node_parts(name: &str) -> Option<(&str, &str)> {
+    let (place, protocol) = name.strip_prefix("自定义-")?.rsplit_once('-')?;
+    (!place.trim().is_empty()
+        && matches!(
+            protocol,
+            "HY2" | "Reality" | "VMess" | "VLESS" | "Trojan" | "SS" | "TUIC" | "Hysteria2"
+        ))
+    .then_some((place, protocol))
+}
+
 pub fn home_selector_groups<'a>(
     snapshot: &'a ProxiesSnapshot,
     mode: RoutingMode,

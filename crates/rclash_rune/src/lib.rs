@@ -907,7 +907,11 @@ pub fn run(
         })
         .unwrap_or(0);
     let page = NavPage::Home;
-    let mut spec = AppSpec::without_init("Rclash Rune", (1200., 900.), shell::view);
+    let mut spec = AppSpec::without_init(
+        "Rclash Rune",
+        rclash_core::layout::WINDOW_DEFAULT_SIZE,
+        shell::view,
+    );
     spec.min_size = Some((rclash_core::layout::WINDOW_MIN_W, 380.));
     spec.on_key = Some(on_key);
     let app = App::new(spec)

@@ -11,7 +11,7 @@ use crate::{
 use rclash_backend::{ServiceProbeEntry, ServiceProbeStatus};
 use rclash_core::{
     config::{SupportedLocale, ThemeMode, CUSTOM_PALETTE_ID},
-    formatting::{format_bytes, format_delay},
+    formatting::{format_bytes, format_bytes_compact, format_delay},
     i18n::I18nStrings,
     models::{EndpointHealth, RoutingMode},
     navigation::NavPage,
@@ -22,10 +22,8 @@ use rclash_state::{
     ProviderKind,
 };
 use rune::{
-    col, el, row, text, text_input, Color, Curve, Cx, Easing, El, GrowthSpec, Pixels, ScrollSpec,
-    TextStyle,
+    col, el, row, text, text_input, Color, Curve, Cx, Easing, El, GrowthSpec, ScrollSpec, TextStyle,
 };
-use std::sync::LazyLock;
 
 fn command_home(s: &mut Client) {
     s.navigate(NavPage::Home);
@@ -59,26 +57,16 @@ pub(super) mod tk {
     pub use rclash_core::layout::*;
 }
 
-fn symbol(dark: bool) -> &'static Pixels {
-    fn decode(bytes: &[u8]) -> Pixels {
-        let (w, h, data) = rune::image::svg_rgba(bytes, 128).expect("invalid Rclash brand SVG");
-        Pixels::from_rgba(w, h, data)
-    }
-    static DARK: LazyLock<Pixels> = LazyLock::new(|| {
-        decode(include_bytes!(
-            "../../../assets/brand/rclash-symbol-dark-color.svg"
-        ))
-    });
-    static LIGHT: LazyLock<Pixels> = LazyLock::new(|| {
-        decode(include_bytes!(
-            "../../../assets/brand/rclash-symbol-color.svg"
-        ))
-    });
-    if dark {
-        &DARK
-    } else {
-        &LIGHT
-    }
+fn symbol(dark: bool) -> El {
+    static DARK: rune::Icon = rune::Icon::svg(
+        "rclash-symbol-dark",
+        include_str!("../../../assets/brand/rclash-symbol-dark-color.svg"),
+    );
+    static LIGHT: rune::Icon = rune::Icon::svg(
+        "rclash-symbol-light",
+        include_str!("../../../assets/brand/rclash-symbol-color.svg"),
+    );
+    rune::icon(if dark { &DARK } else { &LIGHT }, tk::SIDEBAR_BRAND_ICON).key("sidebar-symbol")
 }
 
 pub(super) struct Page<'a> {
@@ -589,7 +577,7 @@ impl Page<'_> {
         let horizontal = !inline && width >= tk::HOME_CONTROLS_INLINE_W;
         let compact = width < tk::HOME_MARK_COMPACT_BELOW;
         let (status, compact_exit) = self.home_status(width);
-        let mode = s.config.mode;
+        let mode = s.session.pending_mode().unwrap_or(s.config.mode);
         let mode_selector = segmented::<Client, RoutingMode>(
             "home-mode-segments",
             mode,
@@ -603,36 +591,58 @@ impl Page<'_> {
             |s, mode| s.change_mode(mode),
         )
         .h(tk::HOME_MODE_H)
-        .opacity(
-            if s.session.capabilities.allow_runtime_config_patch || s.session.backend.is_some() {
-                1.0
-            } else {
-                0.55
-            },
-        );
+        .opacity(if s.session.capabilities.allow_runtime_config_patch {
+            1.0
+        } else {
+            0.55
+        });
         let caps = s.session.capabilities;
         let takeover = match s.local.session.status() {
             LocalStatus::Running(takeover) => Some(takeover),
             _ => None,
         };
-        let secondary = row()
-            .items_center()
-            .justify_between()
-            .gap(tk::GAP_COMPACT)
-            .child(self.home_toggle(
+        let connected = matches!(s.session.health, EndpointHealth::Connected);
+        let show_proxy = !connected || caps.can_control_sysproxy;
+        let show_tun = !connected || caps.can_control_tun;
+        let mut secondary = row().items_center();
+        if show_proxy {
+            secondary = secondary.child(self.home_toggle(
                 "home-sysproxy",
                 t.home_system_proxy,
                 takeover.is_some_and(|t| t.system_proxy),
                 caps.can_control_sysproxy && takeover.is_some(),
                 false,
-            ))
-            .child(self.home_toggle(
+            ));
+        }
+        if show_proxy && show_tun {
+            secondary = secondary.child(el().w(1.).h(17.).fill(p.hairline()));
+        }
+        if show_tun {
+            secondary = secondary.child(self.home_toggle(
                 "home-tun",
-                t.home_tun,
+                "TUN",
                 takeover.is_some_and(|t| t.tun),
                 caps.can_control_tun && takeover.is_some(),
                 true,
             ));
+        }
+        if !show_proxy && !show_tun {
+            secondary = secondary
+                .gap(tk::GAP_COMPACT)
+                .help(t.home_managed_externally)
+                .child(ui::badge(
+                    t.home_external_managed,
+                    p.control_bg(),
+                    color(p.text_muted),
+                ));
+            if s.config.tun.as_ref().is_some_and(|tun| tun.enable) {
+                secondary = secondary.child(ui::badge(
+                    t.home_tun,
+                    color(p.selection_bg()),
+                    p.selection_text(),
+                ));
+            }
+        }
         let controls = if horizontal {
             row()
                 .w_full()
@@ -645,7 +655,7 @@ impl Page<'_> {
                 .min_h(tk::HOME_HERO_H)
                 .justify_between()
                 .child(mode_selector)
-                .child(secondary.w_full().flex_wrap().py(tk::GAP_INLINE));
+                .child(secondary.w_full().py(tk::TITLE_GAP));
             if inline {
                 controls.w(tk::HOME_MODE_W)
             } else {
@@ -763,10 +773,25 @@ impl Page<'_> {
             control = control.on_press(move |s: &mut Client| s.toggle_takeover(tunnel));
         }
         row()
+            .flex_basis(0.)
+            .grow(1.)
+            .min_w(0.)
             .items_center()
+            .justify_between()
             .gap(tk::TITLE_GAP)
-            .child(label(title, tk::TEXT_BODY, 400., color(p.text_primary)))
-            .child(control)
+            .px(tk::GAP_COMPACT)
+            .child(
+                label(title, tk::TEXT_LABEL, 400., color(p.text_primary))
+                    .opacity(if enabled { 1. } else { 0.55 })
+                    .min_w(0.)
+                    .shrink()
+                    .truncate_fade(),
+            )
+            .child(control.help(if tunnel {
+                self.strings.home_tun_tip
+            } else {
+                self.strings.home_sysproxy_tip
+            }))
     }
 
     fn quick_node_tile(
@@ -803,7 +828,7 @@ impl Page<'_> {
         } else if selected {
             icon_el(&icons::CHECK, tk::TEXT_SECTION, p.selection_text())
         } else {
-            icon_el(&icons::GAUGE, tk::TEXT_SECTION, color(p.text_muted))
+            icon_el(&icons::GAUGE, tk::TEXT_SECTION, color(p.text_muted)).group_opacity(0., 1.)
         };
         let ink = if selected {
             p.selection_text()
@@ -812,6 +837,9 @@ impl Page<'_> {
         };
         let group_name = group.name.clone();
         let node_name = name.to_owned();
+        let nested = snapshot.groups.iter().any(|g| g.name == name);
+        let parts = rclash_state::proxies::quick_node_parts(name).filter(|_| !nested);
+        let title = parts.map_or(name, |(place, _)| place);
         let select = press_feel(
             row()
                 .key(key.clone())
@@ -826,22 +854,31 @@ impl Page<'_> {
                 .min_w(0.)
                 .items_center()
                 .pl(tk::CONTROL_PX)
+                .gap(tk::GAP_COMPACT)
+                .children(
+                    nested.then(|| icon_el(&icons::LAYERS, tk::TEXT_SECTION, color(p.text_muted))),
+                )
                 .child(
                     label(
-                        name,
+                        title,
                         tk::TEXT_LABEL,
                         if selected { 600. } else { 400. },
                         ink,
                     )
                     .shrink()
+                    .min_w(0.)
                     .truncate_fade(),
-                ),
+                )
+                .children(parts.map(|(_, protocol)| {
+                    label(protocol, tk::TEXT_SMALL, 400., color(p.text_muted))
+                })),
         )
         .on_press(move |s: &mut Client| s.select(group_name.clone(), node_name.clone()));
         let target = name.to_owned();
         let testable = rclash_state::delay::is_testable(name);
         let mut tile = row()
             .key(format!("{key}-tile"))
+            .hover_group()
             .motion(motion::SNAP)
             .flex_basis(0.)
             .grow(1.)
@@ -890,40 +927,89 @@ impl Page<'_> {
         let group_name = group.name.clone();
         let row_group = group_name.clone();
         let key_group = group_name.clone();
-        let group_title = label(
-            group.name.clone(),
+        let title = label(
+            group_name.clone(),
             tk::TEXT_SECTION,
             600.,
             color(p.text_primary),
         )
         .shrink()
+        .min_w(0.)
         .truncate_fade();
+        let group_title = if rune::popup_menu_supported() {
+            row()
+                .key("home-group-selector")
+                .role("button")
+                .focusable(true)
+                .label(group_name.clone())
+                .help(t.home_quick_proxies)
+                .h(tk::CONTROL_H)
+                .shrink()
+                .min_w(0.)
+                .items_center()
+                .gap(tk::TITLE_GAP)
+                .radius(tk::RADIUS)
+                .hover_fill(p.hover_bg())
+                .child(title)
+                .child(icon_el(
+                    &icons::CHEVRON_DOWN,
+                    tk::TEXT_BODY,
+                    color(p.text_muted),
+                ))
+                .on_press(|s: &mut Client, tx: &mut rune::Tx| {
+                    let (Some(snapshot), Some(current)) =
+                        (s.snapshot.as_ref(), s.home_selector_group())
+                    else {
+                        return;
+                    };
+                    let groups = rclash_state::proxies::home_selector_groups(
+                        snapshot,
+                        s.config.mode,
+                        &s.preferences,
+                    );
+                    let menu = rune::PopupMenu::picker(
+                        groups.iter().map(|g| (g.name.as_str(), g.name.as_str())),
+                        &current.name,
+                    );
+                    tx.popup_menu(menu, "home-group-selector", |s: &mut Client, picked, _| {
+                        if let Some(name) = picked {
+                            s.preferences.selected_proxy_group = Some(name.to_owned());
+                            s.save_preferences();
+                        }
+                    });
+                })
+        } else {
+            title
+        };
         let actions = row()
             .items_center()
-            .gap(4.0)
-            .child(button::<Client>(
-                "home-test-group",
-                Some(&icons::GAUGE),
-                t.home_test_group,
-                26.0,
-                ButtonKind::Ghost,
-                p,
-                move |s| {
-                    if let Some(group) = s.home_selector_group() {
-                        let names = group.all.clone();
-                        s.measure(&names);
-                    }
-                },
-            ))
-            .child(button::<Client>(
-                "home-all-proxies",
-                Some(&icons::ARROW_RIGHT),
-                t.home_all_proxies,
-                26.0,
-                ButtonKind::Ghost,
-                p,
-                |s| s.navigate(NavPage::Proxies),
-            ));
+            .gap(tk::GAP_INLINE)
+            .child(
+                ui::text_action_base("home-test-group", t.home_test_group, p)
+                    .child(icon_el(&icons::GAUGE, tk::TEXT_LABEL, color(p.text_muted)))
+                    .child(label(
+                        t.home_test_group,
+                        tk::TEXT_LABEL,
+                        500.,
+                        p.selection_text(),
+                    ))
+                    .on_press(|s: &mut Client| {
+                        if let Some(group) = s.home_selector_group() {
+                            let names = group.all.clone();
+                            s.measure(&names);
+                        }
+                    }),
+            )
+            .child(
+                ui::text_action::<Client>("home-all-proxies", t.home_all_proxies, p, |s| {
+                    s.navigate(NavPage::Proxies)
+                })
+                .child(icon_el(
+                    &icons::ARROW_RIGHT,
+                    tk::TEXT_LABEL,
+                    p.selection_text(),
+                )),
+            );
         let rows = group.all.len().div_ceil(columns);
         let step = tk::QUICK_NODE_H + tk::GAP_COMPACT;
         let height = rows.clamp(1, tk::QUICK_NODE_ROWS) as f32 * step - tk::GAP_COMPACT;
@@ -960,7 +1046,7 @@ impl Page<'_> {
                                 colors: p.colors,
                             };
                             let mut line =
-                                row().w_full().h(step).items_start().gap(tk::GAP_COMPACT);
+                                row().w_full().h(step).items_start().gap(tk::GAP_TOOLBAR);
                             for slot in 0..columns {
                                 line = line.child(match group.all.get(index * columns + slot) {
                                     Some(name) => page.quick_node_tile(snapshot, group, name),
@@ -972,12 +1058,12 @@ impl Page<'_> {
                     ),
             );
         card(p)
-            .px(inset)
-            .py(tk::ROW_PY)
-            .gap(tk::GAP_TOOLBAR)
+            .padding(inset)
+            .gap(inset)
             .child(
                 row()
                     .w_full()
+                    .min_h(tk::CONTROL_H)
                     .flex_wrap()
                     .items_center()
                     .justify_between()
@@ -1003,21 +1089,17 @@ impl Page<'_> {
                 .border_sides([0.0, 0.0, 0.0, 1.0], p.hairline())
                 .pl(10.0);
         }
-        col.child(label(title, 11.5, 500.0, color(p.text_muted)))
-            .child(
-                label(
-                    value.clone(),
-                    if value.len() > 7 {
-                        tk::TEXT_SECTION
-                    } else {
-                        tk::HOME_STAT_SIZE
-                    },
-                    600.0,
-                    color(p.text_primary),
-                )
-                .help(value)
+        let (number, unit) = value.split_once(' ').unwrap_or((&value, ""));
+        let mut metric = row().items_baseline().gap(tk::GAP_INLINE).child(
+            label(number, tk::HOME_STAT_SIZE, 600., color(p.text_primary))
+                .shrink()
                 .truncate_fade(),
-            )
+        );
+        if !unit.is_empty() {
+            metric = metric.child(label(unit, tk::TEXT_BODY, 400., color(p.text_muted)));
+        }
+        col.child(label(title, tk::TEXT_BODY, 400., color(p.text_muted)).truncate_fade())
+            .child(metric.help(value))
     }
 
     fn home_runtime(&self) -> El {
@@ -1027,10 +1109,10 @@ impl Page<'_> {
         let core_memory = s
             .data
             .memory
-            .map(|memory| format_bytes(memory.inuse))
+            .map(|memory| format_bytes_compact(memory.inuse))
             .unwrap_or_else(|| "—".to_owned());
         let app_memory = if s.app_memory_bytes > 0 {
-            format_bytes(s.app_memory_bytes)
+            format_bytes_compact(s.app_memory_bytes)
         } else {
             "—".to_owned()
         };
@@ -1041,18 +1123,34 @@ impl Page<'_> {
             .items_center()
             .justify_between()
             .gap(10.0)
-            .child(label(t.home_status, 14.5, 650.0, color(p.text_primary)))
+            .h(tk::CONTROL_H)
+            .child(label(
+                t.home_status,
+                tk::TEXT_SECTION,
+                600.,
+                color(p.text_primary),
+            ))
             .child(
                 row()
                     .items_center()
                     .gap(6.0)
-                    .child(label(t.home_uptime, 11.0, 400.0, color(p.text_muted)))
-                    .child(mono_label(uptime, 11.0, 600.0, color(p.text_muted))),
+                    .child(label(
+                        t.home_uptime,
+                        tk::TEXT_BODY,
+                        400.0,
+                        color(p.text_muted),
+                    ))
+                    .child(mono_label(
+                        uptime,
+                        tk::TEXT_BODY,
+                        400.0,
+                        color(p.text_muted),
+                    )),
             );
         card(p)
             .key("home-runtime")
-            .padding(14.0)
-            .gap(12.0)
+            .padding(tk::CARD_PX)
+            .gap(tk::GAP_TOOLBAR)
             .child(heading)
             .child(
                 row()
@@ -1095,10 +1193,9 @@ impl Page<'_> {
             }
         };
         let id = probe.id;
-        let mark = match icons::service_mark(id, color(p.text_primary)) {
-            Some(shape) => el()
-                .size(tk::SERVICE_ICON_SIZE, tk::SERVICE_ICON_SIZE)
-                .shape(shape),
+        let mark = match icons::service_mark(id) {
+            Some(icon) => icon_el(icon, tk::SERVICE_ICON_SIZE, color(p.text_primary))
+                .key(format!("service-mark-{id}")),
             None => label(probe.badge, tk::TEXT_SMALL, 600., p.selection_text()),
         };
         let mut name = label(probe.name, tk::TEXT_LABEL, 400., color(p.text_primary))
@@ -1144,39 +1241,27 @@ impl Page<'_> {
             .service_probes
             .iter()
             .any(|probe| probe.status == ServiceProbeStatus::Probing);
-        let action = press_feel(
-            row()
-                .key("home-service-test")
-                .role("button")
-                .label(t.home_service_test_action)
-                .focusable(true)
-                .h(26.0)
-                .px(5.0)
-                .gap(4.0)
-                .items_center()
-                .radius(6.0)
-                .hover_fill(p.hover_bg())
-                .help(t.home_service_test_all_tip)
-                .child(if probing {
-                    ui::spinner("service-test-spin", tk::TEXT_LABEL, p.selection_text())
+        let action = ui::text_action_base("home-service-test", t.home_service_test_action, p)
+            .help(t.home_service_test_all_tip)
+            .child(if probing {
+                ui::spinner("service-test-spin", tk::TEXT_LABEL, p.selection_text())
+            } else {
+                icon_el(&icons::REFRESH, tk::TEXT_LABEL, p.selection_text())
+            })
+            .child(label(
+                if probing {
+                    t.home_probe_testing
                 } else {
-                    icon_el(&icons::REFRESH, tk::TEXT_LABEL, p.selection_text())
-                })
-                .child(label(
-                    if probing {
-                        t.home_probe_testing
-                    } else {
-                        t.home_service_test_action
-                    },
-                    12.0,
-                    600.0,
-                    p.selection_text(),
-                )),
-        )
-        .on_press(|s: &mut Client| s.probe_services(None));
-        let mut grid = col().w_full().gap(8.0);
+                    t.home_service_test_action
+                },
+                tk::TEXT_LABEL,
+                500.0,
+                p.selection_text(),
+            ))
+            .on_press(|s: &mut Client| s.probe_services(None));
+        let mut grid = col().w_full().gap(tk::GAP_COMPACT);
         for chunk in self.client.service_probes.chunks(2) {
-            let mut line = row().w_full().gap(8.0);
+            let mut line = row().w_full().gap(tk::GAP_COMPACT);
             for probe in chunk {
                 line = line.child(self.home_service_tile(probe, stacked));
             }
@@ -1184,18 +1269,19 @@ impl Page<'_> {
         }
         card(p)
             .key("home-service-probes")
-            .padding(14.0)
-            .gap(10.0)
+            .padding(tk::CARD_PX)
+            .gap(tk::GAP_COMPACT)
             .child(
                 row()
                     .w_full()
                     .items_center()
                     .justify_between()
                     .gap(8.0)
+                    .h(tk::CONTROL_H)
                     .child(label(
                         t.home_service_test,
-                        14.5,
-                        650.0,
+                        tk::TEXT_SECTION,
+                        600.,
                         color(p.text_primary),
                     ))
                     .child(action),
@@ -1217,8 +1303,8 @@ impl Page<'_> {
             .client
             .home_selector_group()
             .filter(|g| connected && !g.all.is_empty());
-        let pair_width = 2. * tk::QUICK_NODE_MIN_W + tk::GAP_COMPACT;
-        let split = inner >= tk::HOME_STATUS_W + tk::GAP_CARD + pair_width;
+        let pair_width = 2. * tk::QUICK_NODE_MIN_W + tk::GAP_TOOLBAR;
+        let split = inner >= tk::HOME_STATUS_W + tk::GAP_CARD + pair_width + 2.;
         let columns = if !narrow && inner >= pair_width { 2 } else { 1 };
         let mut status = col().gap(tk::GAP_CARD);
         if connected {
@@ -2223,7 +2309,7 @@ impl Page<'_> {
         if !expanded {
             return col()
                 .w_full()
-                .padding(8.0)
+                .padding(tk::GAP_INLINE)
                 .border_sides([1.0, 0.0, 0.0, 0.0], p.hairline())
                 .center()
                 .child(
@@ -2238,7 +2324,7 @@ impl Page<'_> {
                             .hover_fill(p.sidebar_hover_bg())
                             .child(ui::pulsing_dot(
                                 "sidebar-health-collapsed",
-                                7.0,
+                                tk::TITLE_GAP,
                                 p.health_color(&s.session.health),
                                 matches!(s.session.health, EndpointHealth::Reconnecting),
                                 s.reduce_motion(),
@@ -2391,10 +2477,16 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     } else {
         tk::CONTENT_PAD
     };
-    let top_pad = if cfg!(target_os = "macos") {
+    let sidebar_top = if cfg!(target_os = "macos") {
         top.max(36.0)
     } else {
         top + 10.0
+    };
+    // The traffic lights occupy the sidebar on desktop, not the page header.
+    let top_pad = if cfg!(target_os = "macos") && !narrow {
+        tk::CARD_PX
+    } else {
+        sidebar_top
     };
     let inner = (width - sidebar_w - 2.0 * pad).max(240.0);
     let content_height = (cx.window_size().1 - top_pad - 2.0 * pad - 78.0).max(260.0);
@@ -2418,7 +2510,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     };
     let content = col()
         .w_full()
-        .gap(14.0)
+        .gap(tk::GAP_CARD)
         .child(page_header(
             title,
             (client.page == NavPage::Home).then(|| page.header_actions()),
@@ -2461,10 +2553,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                         .radius(9.0)
                         .center()
                         .hover_fill(palette.sidebar_hover_bg())
-                        .child(
-                            el().size(tk::SIDEBAR_BRAND_ICON, tk::SIDEBAR_BRAND_ICON)
-                                .pixels(symbol(palette.is_dark)),
-                        ),
+                        .child(symbol(palette.is_dark)),
                 )
                 .on_press(move |s: &mut Client| {
                     if !compact_sidebar {
@@ -2490,10 +2579,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                             .grow(1.0)
                             .items_center()
                             .gap(8.0)
-                            .child(
-                                el().size(tk::SIDEBAR_BRAND_ICON, tk::SIDEBAR_BRAND_ICON)
-                                    .pixels(symbol(palette.is_dark)),
-                            )
+                            .child(symbol(palette.is_dark))
                             .child(label("Rclash", 15.5, 650.0, color(palette.text_primary))),
                     )
                     .on_press(|s: &mut Client| s.navigate(NavPage::Home)),
@@ -2527,7 +2613,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
             .child(
                 col()
                     .w_full()
-                    .pt(top_pad)
+                    .pt(sidebar_top)
                     .pb(8.0)
                     .gap(8.0)
                     .child(brand)

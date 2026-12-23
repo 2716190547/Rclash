@@ -2041,7 +2041,10 @@ pub fn open_or_focus_main_window(cx: &mut App) {
         window_min_size: Some(size(px(crate::tokens::WINDOW_MIN_W), px(0.))),
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(1100.), px(800.)),
+            size(
+                px(crate::tokens::WINDOW_DEFAULT_SIZE.0),
+                px(crate::tokens::WINDOW_DEFAULT_SIZE.1),
+            ),
             cx,
         ))),
         ..Default::default()

@@ -2,6 +2,7 @@ use gpui::prelude::*;
 use gpui::*;
 use rclash_core::i18n::I18nStrings;
 use rclash_core::models::ProxyGroup;
+use rclash_state::proxies::quick_node_parts;
 
 use crate::state::{AppStore, ProxyNodesUpdated};
 use crate::theme::{ThemeColors, TooltipColors};
@@ -329,17 +330,6 @@ impl Render for QuickNodes {
             |el, d| el.opacity(0.45 + 0.55 * d),
         )
     }
-}
-
-// Keep location suffixes (e.g. 美国LA) and distinguish otherwise identical protocols.
-fn quick_node_parts(name: &str) -> Option<(&str, &str)> {
-    let (place, protocol) = name.strip_prefix("自定义-")?.rsplit_once('-')?;
-    (!place.trim().is_empty()
-        && matches!(
-            protocol,
-            "HY2" | "Reality" | "VMess" | "VLESS" | "Trojan" | "SS" | "TUIC" | "Hysteria2"
-        ))
-    .then_some((place, protocol))
 }
 
 fn quick_node_label(

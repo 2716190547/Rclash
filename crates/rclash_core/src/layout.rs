@@ -1,4 +1,5 @@
 //! Application dimensions shared by the GPUI and Rune layouts.
+pub const WINDOW_DEFAULT_SIZE: (f32, f32) = (1100., 800.);
 pub const WINDOW_MIN_W: f32 = 400.0;
 pub const NARROW_PAGE_W: f32 = 480.0;
 pub const NARROW_CONTENT_PAD: f32 = 16.0;

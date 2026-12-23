@@ -216,6 +216,7 @@ pub fn card(palette: Palette) -> El {
         .continuous_corners()
         .fill(color(palette.surface))
         .border(1.0, color(palette.border))
+        .border_layout()
         .shadow(
             1.0,
             if palette.is_dark { 3. } else { 2.5 },
@@ -332,6 +333,22 @@ pub fn button<S: 'static>(
     press_feel(button.child(label(title, 12.0, 500.0, style.fg))).on_press(on_press)
 }
 
+pub fn text_action_base(key: impl Into<String>, title: impl Into<String>, palette: Palette) -> El {
+    press_feel(
+        row()
+            .key(key.into())
+            .role("button")
+            .label(title.into())
+            .focusable(true)
+            .h(tk::CONTROL_H)
+            .px(tk::TITLE_GAP)
+            .gap(tk::TITLE_GAP)
+            .radius(tk::RADIUS)
+            .center()
+            .hover_fill(palette.hover_bg()),
+    )
+}
+
 pub fn text_action<S: 'static>(
     key: impl Into<String>,
     title: impl Into<String>,
@@ -339,20 +356,9 @@ pub fn text_action<S: 'static>(
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     let title = title.into();
-    press_feel(
-        row()
-            .key(key.into())
-            .role("button")
-            .label(title.clone())
-            .focusable(true)
-            .h(26.0)
-            .px(6.0)
-            .radius(6.0)
-            .center()
-            .hover_fill(palette.hover_bg())
-            .child(label(title, 12.0, 500.0, palette.selection_text())),
-    )
-    .on_press(on_press)
+    text_action_base(key, title.clone(), palette)
+        .child(label(title, tk::TEXT_LABEL, 500., palette.selection_text()))
+        .on_press(on_press)
 }
 
 pub fn badge(value: impl Into<String>, bg: Color, fg: Color) -> El {
@@ -484,10 +490,10 @@ pub fn segmented<S: 'static, T: Copy + Eq + 'static>(
             .child(
                 label(
                     title,
-                    12.0,
-                    if active { 600.0 } else { 500.0 },
+                    tk::TEXT_LABEL,
+                    if active { 600.0 } else { 400.0 },
                     if active {
-                        color(palette.text_primary)
+                        palette.selection_text()
                     } else {
                         color(palette.text_muted)
                     },
