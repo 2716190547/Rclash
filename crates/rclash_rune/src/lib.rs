@@ -4,23 +4,28 @@ use rclash_core::{
     models::{CoreConfig, ProxiesSnapshot, RoutingMode},
     traits::CoreBackend,
 };
-use rclash_state::{EndpointSession, HostCapabilities, ModeRequest, Selection};
+use rclash_state::{
+    managed::{HostCommand, LocalStatus},
+    EndpointSession, HostCapabilities, ModeRequest, Selection,
+};
 use rune::{
     App, AppHandle, AppSpec, CloseResponse, Key, KeyEvent, MenuItem, QuitCleanup, Tray, TrayEvent,
     TrayIcon, TrayItem, TraySpec, Tx,
 };
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::{runtime::Handle, task::JoinSet};
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod desktop;
 mod diagnostics;
 pub mod endpoints;
+mod icons;
 mod lists;
 mod local;
 mod profiles;
 mod proxies;
 mod shell;
+mod ui;
 use rclash_core::navigation::NavPage;
 
 struct Client {
@@ -70,6 +75,7 @@ struct Client {
     tray_available: bool,
     command_palette_open: bool,
     command_query: rune::TextEdit,
+    power_anim: ui::PlayButtonAnim,
 }
 
 impl Client {
@@ -163,6 +169,43 @@ impl Client {
     fn close_command_palette(&mut self) {
         self.command_palette_open = false;
         self.command_query = Default::default();
+    }
+
+    fn power_active(&self) -> bool {
+        matches!(
+            &self.session.health,
+            rclash_core::models::EndpointHealth::Connected
+        ) || matches!(self.local.session.status(), LocalStatus::Running(_))
+    }
+
+    fn power_busy(&self) -> bool {
+        self.local.session.busy()
+            || matches!(
+                &self.session.health,
+                rclash_core::models::EndpointHealth::Reconnecting
+            )
+    }
+
+    pub(crate) fn toggle_power(&mut self) {
+        if self.local.host.is_some() {
+            match self.local.session.status() {
+                LocalStatus::Running(_) => {
+                    self.local_command(HostCommand::Stop);
+                    return;
+                }
+                LocalStatus::Stopped | LocalStatus::PermissionRequired | LocalStatus::Unknown => {
+                    if let Some(profile) = self.profiles.active_for_host() {
+                        self.local_command(HostCommand::Start(profile));
+                        return;
+                    }
+                }
+            }
+        }
+        if self.session.backend.is_some() {
+            self.disconnect();
+        } else {
+            self.connect(self.active);
+        }
     }
 
     fn update_geodb(&mut self) {
@@ -674,14 +717,11 @@ pub fn run(
                 .position(|backend| backend.endpoint().is_some_and(|endpoint| endpoint.id == id))
         })
         .unwrap_or(0);
-    let page = if endpoints.is_empty() {
-        NavPage::Profiles
-    } else {
-        NavPage::Proxies
-    };
+    let page = NavPage::Home;
     let mut spec = AppSpec::without_init("Rclash Rune", (960., 680.), shell::view);
     spec.min_size = Some((rclash_core::layout::WINDOW_MIN_W, 380.));
     spec.on_key = Some(on_key);
+    spec.poll = Some(poll);
     let app = App::new(spec)
         .keep_running()
         .on_close_request(on_close_request)
@@ -773,6 +813,7 @@ pub fn run(
         tray_available,
         command_palette_open: false,
         command_query: Default::default(),
+        power_anim: ui::PlayButtonAnim::new(false),
     })
     .on_ready(move |_| {
         let startup_error = startup_error.clone();
@@ -929,4 +970,22 @@ fn on_key(state: &mut Client, event: &KeyEvent, _tx: &mut Tx) -> bool {
         }
         _ => false,
     }
+}
+
+fn poll(state: &mut Client, seconds: f64, tx: &mut Tx) -> bool {
+    if state.page != NavPage::Home {
+        return false;
+    }
+    let now_ms = (seconds * 1000.0).max(0.0) as u64;
+    let busy = state.power_busy();
+    let changed = state.power_anim.step(
+        state.power_active(),
+        busy,
+        now_ms,
+        !state.preferences.reduce_motion,
+    );
+    if state.power_anim.is_animating() || (busy && state.power_anim.loading() > 0.01) {
+        tx.wake_after(Duration::from_millis(16));
+    }
+    changed
 }
