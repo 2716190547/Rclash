@@ -507,16 +507,19 @@ pub fn current_process_rss_bytes() -> u64 {
     }
     #[cfg(target_os = "linux")]
     {
-        if let Ok(statm) = std::fs::read_to_string("/proc/self/statm") {
-            if let Some(pages) = statm
-                .split_whitespace()
-                .nth(1)
-                .and_then(|s| s.parse::<u64>().ok())
-            {
-                return pages.saturating_mul(4096);
-            }
-        }
-        0
+        std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|status| {
+                status.lines().find_map(|line| {
+                    line.strip_prefix("VmRSS:")?
+                        .split_whitespace()
+                        .next()?
+                        .parse::<u64>()
+                        .ok()
+                })
+            })
+            .unwrap_or_default()
+            .saturating_mul(1024)
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
