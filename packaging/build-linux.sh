@@ -25,14 +25,14 @@ if [[ "$DRY_RUN" == "false" ]]; then
 fi
 
 rm -rf "${APP_DIR}"
-mkdir -p "${APP_DIR}/usr/lib/rclash" \
+mkdir -p "${APP_DIR}/usr/lib/systemd/system" \
          "${APP_DIR}/usr/bin/sidecar" \
          "${APP_DIR}/usr/share/rclash/geodb" \
          "${APP_DIR}/usr/share/applications" \
          "${APP_DIR}/usr/share/icons/hicolor/512x512/apps" \
          "${APP_DIR}/usr/share/icons/hicolor/scalable/apps"
 
-cp "${ROOT_DIR}/assets/brand/Anton-OFL.txt" "${APP_DIR}/usr/bin/"
+cp "${ROOT_DIR}"/LICENSE-{APACHE,MIT} "${ROOT_DIR}/assets/brand/Anton-OFL.txt" "${APP_DIR}/usr/bin/"
 cp "${ROOT_DIR}/packaging/linux/rclash.desktop" "${APP_DIR}/usr/share/applications/rclash.desktop"
 cp "${ROOT_DIR}/assets/brand/rclash-icon-512.png" "${APP_DIR}/usr/share/icons/hicolor/512x512/apps/rclash.png"
 cp "${ROOT_DIR}/assets/brand/rclash-app-icon-light.svg" "${APP_DIR}/usr/share/icons/hicolor/scalable/apps/rclash.svg"
@@ -44,7 +44,8 @@ if [[ "$DRY_RUN" == "false" ]]; then
   chmod +x "${APP_DIR}/usr/bin/rclash_app" \
            "${APP_DIR}/usr/bin/rclash_script_runner" \
            "${APP_DIR}/usr/bin/rclash_service"
-  "${APP_DIR}/usr/bin/rclash_service" --print-install-unit > "${APP_DIR}/usr/lib/rclash/rclash-service.service"
+  "${APP_DIR}/usr/bin/rclash_service" --print-install-unit --unit-binary /usr/lib/rclash/rclash_service > "${APP_DIR}/usr/lib/systemd/system/rclash-service.service"
+  ln -s ../share/rclash/geodb "${APP_DIR}/usr/bin/geodb"
 fi
 
 if [[ "$DRY_RUN" == "false" ]]; then
@@ -64,6 +65,13 @@ if [[ -n "${RCLASH_GEODB_DIR:-}" && -d "${RCLASH_GEODB_DIR}" ]]; then
 fi
 
 if [[ "$DRY_RUN" == "false" ]]; then
+  for file in rclash_app rclash_service rclash_script_runner sidecar/concord; do
+    test -x "$APP_DIR/usr/bin/$file"
+  done
+  for file in Concord-LICENSE Concord-THIRD_PARTY_NOTICES.md Anton-OFL.txt LICENSE-MIT LICENSE-APACHE; do
+    test -s "$APP_DIR/usr/bin/$file"
+  done
+  test -d "$APP_DIR/usr/bin/geodb"
   tar -C "${DIST_DIR}" -czf "${DIST_DIR}/Rclash-linux-x86_64.tar.gz" "Rclash.AppDir"
 fi
 
@@ -80,7 +88,8 @@ if [[ "$DRY_RUN" == "false" && "$TAR_ONLY" == "false" ]]; then
   cp -a "${APP_DIR}/usr/bin/." pkg/usr/lib/rclash/
   cp -a "${APP_DIR}/usr/share" pkg/usr/
   ln -s ../lib/rclash/rclash_app pkg/usr/bin/rclash_app
-  ln -s ../../share/rclash/geodb pkg/usr/lib/rclash/geodb
+  cp -a "$APP_DIR/usr/lib/systemd" pkg/usr/lib/
+  ln -sfn ../../share/rclash/geodb pkg/usr/lib/rclash/geodb
 
   # Resolve versioned dependencies from all shipped executables on the build host.
   cat > debian/control <<'EOF'
@@ -101,7 +110,15 @@ EOF
     echo "Version: $deb_version"
     echo "Depends: ${deps#shlibs:Depends=}, libvulkan1"
   } > pkg/DEBIAN/control
-  dpkg-deb --root-owner-group -Zxz --build pkg "${DIST_DIR}/Rclash-linux-x86_64.deb"
+  deb="$DIST_DIR/Rclash-linux-x86_64.deb"
+  dpkg-deb --root-owner-group -Zxz --build pkg "$deb"
+  dpkg-deb -x "$deb" extracted
+  test -x extracted/usr/bin/rclash_app
+  test -d extracted/usr/lib/rclash/geodb
+  test -x extracted/usr/lib/rclash/sidecar/concord
+  test -x extracted/usr/lib/rclash/rclash_service
+  test -x extracted/usr/lib/rclash/rclash_script_runner
+  grep -q '^ExecStart=/usr/lib/rclash/rclash_service --socket ' extracted/usr/lib/systemd/system/rclash-service.service
 fi
 
 echo "[Rclash Linux] Staged bundle at ${APP_DIR}"

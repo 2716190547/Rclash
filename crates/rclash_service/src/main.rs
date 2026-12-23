@@ -26,6 +26,7 @@ fn main() {
     let mut runtime_root = default_runtime_root();
     let mut trusted_dirs = default_trusted_binary_dirs();
     let mut print_unit = false;
+    let mut unit_binary = None;
     let mut foreground = false;
     #[cfg(windows)]
     let mut install_service = false;
@@ -64,6 +65,9 @@ fn main() {
                 if let Some(v) = args.next() {
                     trusted_dirs.push(PathBuf::from(v));
                 }
+            }
+            "--unit-binary" => {
+                unit_binary = args.next().map(PathBuf::from);
             }
             "--print-install-unit" => {
                 print_unit = true;
@@ -143,7 +147,8 @@ fn main() {
     }
 
     if print_unit {
-        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("rclash_service"));
+        let exe =
+            unit_binary.unwrap_or_else(|| std::env::current_exe().expect("service binary path"));
         if cfg!(target_os = "macos") {
             println!("{}", render_launchd_plist(&exe, &socket_path));
         } else {
