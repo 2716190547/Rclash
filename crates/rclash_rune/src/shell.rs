@@ -1,4 +1,4 @@
-use super::{profiles::ProfilesTab, Client};
+use super::{profiles::ProfilesTab, Client, Sidebar};
 pub(super) use crate::ui::color;
 use crate::{
     icons,
@@ -187,8 +187,20 @@ impl Page<'_> {
         } else if collapsed {
             col().w_full().gap(tk::NAV_GAP).items_center()
         } else {
-            col().w_full().gap(4.0).px(8.0)
+            col().w_full().gap(tk::NAV_GAP).px(tk::GAP_COMPACT)
         };
+        let radius = if collapsed {
+            tk::NAV_COLLAPSED_RADIUS
+        } else {
+            tk::RADIUS
+        };
+        let selection = p.sidebar_selection_bg();
+        let selected_ink = color(rclash_core::theme::readable(p.accent, &[selection], 4.5));
+        let normal_ink = color(rclash_core::theme::readable(
+            p.text_muted,
+            &[p.sidebar_bg()],
+            4.5,
+        ));
         for &target in pages {
             let active = if narrow {
                 self.client.page.primary() == target
@@ -196,19 +208,11 @@ impl Page<'_> {
                 self.client.page == target
             };
             let title = target.title(self.strings);
-            let fg = if active {
-                p.selection_text()
-            } else {
-                color(p.text_muted)
-            };
+            let fg = if active { selected_ink } else { normal_ink };
             let mut item = if narrow {
                 col().grow(1.0).shrink().h(52.0).gap(2.0).center()
             } else if collapsed {
-                row()
-                    .w(tk::NAV_COLLAPSED_W)
-                    .h(tk::NAV_ITEM_H)
-                    .center()
-                    .justify_center()
+                row().w(tk::NAV_COLLAPSED_W).h(tk::NAV_ITEM_H).center()
             } else {
                 row()
                     .w_full()
@@ -223,11 +227,7 @@ impl Page<'_> {
                 .label(title)
                 .checked(active)
                 .focusable(true)
-                .radius(if collapsed {
-                    tk::NAV_COLLAPSED_RADIUS
-                } else {
-                    tk::RADIUS
-                })
+                .radius(radius)
                 .continuous_corners()
                 .hover_fill(if active {
                     Color::TRANSPARENT
@@ -236,6 +236,7 @@ impl Page<'_> {
                 })
                 .press_scale(0.97)
                 .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
+                .motion(motion::SNAP)
                 .on_press(move |s: &mut Client| s.navigate(target));
             if active {
                 item = item.child(
@@ -246,28 +247,32 @@ impl Page<'_> {
                         .absolute(0.0, 0.0)
                         .w_full()
                         .h_full()
-                        .radius(if collapsed {
-                            tk::NAV_COLLAPSED_RADIUS
-                        } else {
-                            tk::RADIUS
-                        })
+                        .radius(radius)
                         .continuous_corners()
-                        .fill(color(p.sidebar_selection_bg())),
+                        .fill(color(selection)),
                 );
             }
-            item = item.child(icon_el(
-                Self::nav_icon(target),
-                if narrow { 18.0 } else { tk::SIDEBAR_NAV_ICON },
-                fg,
-            ));
-            if narrow {
-                item = item.child(label(title, 10.5, if active { 600.0 } else { 500.0 }, fg));
-            } else if !collapsed {
-                item = item.child(
-                    label(title, tk::TEXT_NAV, if active { 600.0 } else { 500.0 }, fg)
-                        .grow(1.0)
-                        .truncate_fade(),
-                );
+            // Inserting the matched pill must not remount the icon or its label.
+            item = item.child(
+                icon_el(
+                    Self::nav_icon(target),
+                    if narrow { 18.0 } else { tk::SIDEBAR_NAV_ICON },
+                    fg,
+                )
+                .key("nav-icon")
+                .transition(rune::Transition::none()),
+            );
+            if collapsed {
+                item = item.help(title);
+            } else {
+                let size = if narrow { 10.5 } else { tk::TEXT_NAV };
+                let mut caption = label(title, size, if active { 600. } else { 500. }, fg)
+                    .key("nav-label")
+                    .transition(rune::Transition::none());
+                if !narrow {
+                    caption = caption.grow(1.).min_w(0.).truncate_fade();
+                }
+                item = item.child(caption);
             }
             nav = nav.child(item);
         }
@@ -2333,6 +2338,90 @@ impl Page<'_> {
             .focus_border(color(p.accent))
     }
 
+    fn sidebar_brand(&self, collapsed: bool) -> El {
+        let p = self.palette;
+        let mut logo = symbol(p);
+        if collapsed {
+            logo = logo
+                .group_opacity(1., 0.)
+                .group_motion(motion::SNAP, motion::SNAP);
+        }
+        let mut button = press_feel(
+            row()
+                .key("sidebar-brand-home")
+                .role("button")
+                .focusable(true)
+                .h(tk::HEADER_H)
+                .items_center()
+                .hover_fill(p.sidebar_hover_bg())
+                .hover_motion(motion::SNAP, motion::SNAP)
+                .child(logo),
+        );
+        let brand = row()
+            .key("sidebar-brand")
+            .w_full()
+            .h(tk::HEADER_H)
+            .items_center();
+        if collapsed {
+            button = button
+                .label(self.strings.sidebar_expand)
+                .help(self.strings.sidebar_expand)
+                .w(tk::NAV_COLLAPSED_W)
+                .radius(tk::NAV_COLLAPSED_RADIUS)
+                .justify_center()
+                .hover_group()
+                .child(
+                    el().key("sidebar-expand-mark")
+                        .absolute(0., 0.)
+                        .w_full()
+                        .h_full()
+                        .center()
+                        .transition(rune::Transition::none())
+                        .group_opacity(0., 1.)
+                        .group_motion(motion::SNAP, motion::SNAP)
+                        .child(icon_el(
+                            &icons::PANEL_LEFT_OPEN,
+                            tk::SIDEBAR_TOGGLE_ICON,
+                            color(p.text_primary),
+                        )),
+                )
+                .on_press(Client::toggle_sidebar);
+            brand.justify_center().child(button)
+        } else {
+            button = button
+                .label("Rclash")
+                .grow(1.)
+                .min_w(0.)
+                .shrink()
+                .radius(tk::RADIUS)
+                .pl(tk::GAP_COMPACT)
+                .gap(tk::GAP_COMPACT)
+                .child(
+                    label(
+                        "Rclash",
+                        tk::SIDEBAR_BRAND_TEXT,
+                        600.,
+                        color(p.text_primary),
+                    )
+                    .min_w(0.)
+                    .truncate_fade(),
+                )
+                .on_press(command_home);
+            brand.px(tk::GAP_COMPACT).child(button).child(
+                icon_button(
+                    "sidebar-collapse",
+                    &icons::PANEL_LEFT_CLOSE,
+                    self.strings.sidebar_collapse,
+                    tk::CONTROL_H,
+                    tk::SIDEBAR_TOGGLE_ICON,
+                    color(p.text_muted),
+                    p,
+                )
+                .on_press(Client::toggle_sidebar),
+            )
+        }
+    }
+
     fn sidebar_footer(&self, expanded: bool) -> El {
         let t = self.strings;
         let s = self.client;
@@ -2349,33 +2438,6 @@ impl Page<'_> {
             RoutingMode::Global => t.mode_global,
             RoutingMode::Direct => t.mode_direct,
         };
-        if !expanded {
-            return col()
-                .w_full()
-                .padding(tk::GAP_INLINE)
-                .border_sides([1.0, 0.0, 0.0, 0.0], p.hairline())
-                .center()
-                .child(
-                    press_feel(
-                        el().key("sidebar-status-collapsed")
-                            .role("button")
-                            .label(health)
-                            .focusable(true)
-                            .size(36.0, 36.0)
-                            .radius(8.0)
-                            .center()
-                            .hover_fill(p.sidebar_hover_bg())
-                            .child(ui::pulsing_dot(
-                                "sidebar-health-collapsed",
-                                tk::TITLE_GAP,
-                                p.health_color(&s.session.health),
-                                matches!(s.session.health, EndpointHealth::Reconnecting),
-                                s.reduce_motion(),
-                            )),
-                    )
-                    .on_press(|s: &mut Client| s.navigate(NavPage::Profiles)),
-                );
-        }
         let endpoint = s
             .endpoints
             .get(s.active)
@@ -2383,10 +2445,37 @@ impl Page<'_> {
             .map(|endpoint| endpoint.short_label())
             .unwrap_or_else(|| t.status_disconnected.to_owned());
         let mut footer = col()
+            .key("sidebar-footer")
             .w_full()
-            .gap(4.0)
-            .padding(8.0)
-            .border_sides([1.0, 0.0, 0.0, 0.0], p.hairline());
+            .gap(tk::GAP_INLINE)
+            .border_sides([1., 0., 0., 0.], p.hairline());
+        let status = press_feel(
+            row()
+                .key("sidebar-status")
+                .role("button")
+                .label(health)
+                .help(format!("{endpoint} · {health} · {mode}"))
+                .focusable(true)
+                .items_center()
+                .hover_fill(p.sidebar_hover_bg())
+                .child(ui::pulsing_dot(
+                    "sidebar-health",
+                    tk::TITLE_GAP,
+                    p.health_color(&s.session.health),
+                    matches!(s.session.health, EndpointHealth::Reconnecting),
+                    s.reduce_motion(),
+                )),
+        )
+        .on_press(command_profiles);
+        if !expanded {
+            return footer.padding(tk::GAP_INLINE).items_center().child(
+                status
+                    .size(tk::NAV_COLLAPSED_W, tk::NAV_ITEM_H)
+                    .radius(tk::NAV_COLLAPSED_RADIUS)
+                    .justify_center(),
+            );
+        }
+        footer = footer.padding(tk::GAP_COMPACT);
         if !s.endpoints.is_empty() {
             footer = footer.child(
                 press_feel(
@@ -2420,55 +2509,35 @@ impl Page<'_> {
                 }),
             );
         }
-        footer
-            .child(
-                press_feel(
-                    row()
-                        .key("sidebar-status")
-                        .role("button")
-                        .label(health)
-                        .focusable(true)
-                        .w_full()
-                        .h(30.0)
-                        .px(8.0)
-                        .gap(8.0)
-                        .items_center()
-                        .radius(7.0)
-                        .hover_fill(p.sidebar_hover_bg())
-                        .child(ui::pulsing_dot(
-                            "sidebar-health",
-                            6.0,
-                            p.health_color(&s.session.health),
-                            matches!(s.session.health, EndpointHealth::Reconnecting),
-                            s.reduce_motion(),
-                        ))
-                        .child(
-                            label(health, 12.0, 500.0, color(p.text_primary))
-                                .grow(1.0)
-                                .truncate_fade(),
-                        )
-                        .child(label(mode, 11.0, 500.0, color(p.text_muted))),
+        footer = footer.child(
+            status
+                .w_full()
+                .h(tk::CONTROL_H)
+                .px(tk::GAP_COMPACT)
+                .gap(tk::GAP_COMPACT)
+                .radius(tk::RADIUS)
+                .child(
+                    label(health, tk::TEXT_BODY, 500., color(p.text_primary))
+                        .grow(1.)
+                        .min_w(0.)
+                        .truncate_fade(),
                 )
-                .on_press(|s: &mut Client| s.navigate(NavPage::Profiles)),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .px(8.0)
-                    .gap(6.0)
-                    .items_center()
-                    .child(ui::pulsing_dot(
-                        "sidebar-local-dot",
-                        5.0,
-                        p.health_color(&s.session.health),
-                        false,
-                        s.reduce_motion(),
-                    ))
-                    .child(
-                        label(self.local_status(), 10.5, 400.0, color(p.text_muted))
-                            .truncate_fade(),
-                    ),
-            )
+                .child(label(mode, tk::TEXT_SMALL, 500., color(p.text_muted))),
+        );
+        if s.local.host.is_some() {
+            footer = footer.child(
+                label(
+                    format!("{} · {}", t.home_local_core, self.local_status()),
+                    tk::TEXT_SMALL,
+                    400.,
+                    color(p.text_muted),
+                )
+                .w_full()
+                .px(tk::GAP_COMPACT)
+                .truncate_fade(),
+            );
+        }
+        footer
     }
 }
 
@@ -2498,10 +2567,23 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     let (window_width, window_height) = cx.window_size();
     let width = window_width - left - right;
     let bottom_inset = bottom.max(cx.keyboard_inset());
-    let narrow = width < tk::BOTTOM_NAV_BREAKPOINT;
-    // GPUI 在桌面窄窗口中临时收起为图标栏，避免主内容被展开侧栏挤压。
-    let compact_sidebar = !narrow && width < tk::DESKTOP_BREAKPOINT;
-    let collapsed = prefs.sidebar_collapsed || compact_sidebar;
+    let layout = if width < tk::BOTTOM_NAV_BREAKPOINT {
+        Sidebar::BottomNav
+    } else if width < tk::DESKTOP_BREAKPOINT {
+        // Only preserve the manual override while we stay in the compact range.
+        match client.sidebar.get() {
+            compact @ Sidebar::Compact { .. } => compact,
+            _ => Sidebar::Compact { collapsed: true },
+        }
+    } else {
+        Sidebar::Desktop
+    };
+    client.sidebar.set(layout);
+    let narrow = matches!(layout, Sidebar::BottomNav);
+    let collapsed = match layout {
+        Sidebar::Compact { collapsed } => collapsed,
+        _ => prefs.sidebar_collapsed,
+    };
     let collapsed_w = if cfg!(target_os = "macos") {
         tk::SIDEBAR_COLLAPSED_W_MACOS
     } else {
@@ -2598,69 +2680,9 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     let sidebar = if narrow {
         el()
     } else {
-        let brand = if collapsed {
-            col().w_full().center().child(
-                press_feel(
-                    el().key("sidebar-brand-toggle")
-                        .role("button")
-                        .label("展开侧边栏")
-                        .focusable(true)
-                        .size(40.0, 40.0)
-                        .radius(9.0)
-                        .center()
-                        .hover_fill(palette.sidebar_hover_bg())
-                        .child(symbol(palette)),
-                )
-                .on_press(move |s: &mut Client| {
-                    if !compact_sidebar {
-                        s.preferences.sidebar_collapsed = false;
-                        s.save_preferences();
-                    }
-                }),
-            )
-        } else {
-            row()
-                .w_full()
-                .h(40.0)
-                .px(10.0)
-                .gap(8.0)
-                .items_center()
-                .child(
-                    press_feel(
-                        row()
-                            .key("sidebar-brand-home")
-                            .role("button")
-                            .label("Rclash")
-                            .focusable(true)
-                            .grow(1.0)
-                            .items_center()
-                            .gap(8.0)
-                            .child(symbol(palette))
-                            .child(label("Rclash", 15.5, 650.0, color(palette.text_primary))),
-                    )
-                    .on_press(|s: &mut Client| s.navigate(NavPage::Home)),
-                )
-                .child(
-                    icon_button(
-                        "sidebar-collapse",
-                        &icons::PANEL_LEFT_CLOSE,
-                        "折叠侧边栏",
-                        28.0,
-                        16.0,
-                        color(palette.text_muted),
-                        palette,
-                    )
-                    .on_press(move |s: &mut Client| {
-                        if !compact_sidebar {
-                            s.preferences.sidebar_collapsed = true;
-                            s.save_preferences();
-                        }
-                    }),
-                )
-        };
         col()
             .key("desktop-sidebar")
-            .animated_width(sidebar_w, motion::REFLOW)
+            .animated_width(sidebar_w, motion::SETTLE)
             .hold_landing_width()
             .clip_x()
             .h_full()
@@ -2670,9 +2692,9 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                 col()
                     .w_full()
                     .pt(sidebar_top)
-                    .pb(8.0)
-                    .gap(8.0)
-                    .child(brand)
+                    .pb(tk::GAP_COMPACT)
+                    .gap(tk::TITLE_GAP)
+                    .child(page.sidebar_brand(collapsed))
                     .child(page.navigation(collapsed, false)),
             )
             .child(el().grow(1.0))

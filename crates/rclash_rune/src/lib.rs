@@ -35,6 +35,13 @@ mod traffic;
 mod ui;
 use rclash_core::navigation::NavPage;
 
+#[derive(Clone, Copy)]
+enum Sidebar {
+    BottomNav,
+    Compact { collapsed: bool },
+    Desktop,
+}
+
 struct Client {
     app: AppHandle<Self>,
     runtime: Handle,
@@ -88,6 +95,7 @@ struct Client {
     app_update_version: Option<String>,
     launch_at_login: bool,
     tray_available: bool,
+    sidebar: std::cell::Cell<Sidebar>,
     command_palette_open: bool,
     command_query: rune::TextEdit,
     system_reduce_motion: std::cell::Cell<bool>,
@@ -331,6 +339,21 @@ impl Client {
     fn save_preferences(&mut self) {
         if let Err(err) = self.preferences.save_atomic(&self.preferences_path) {
             self.error = Some(err.to_string());
+        }
+    }
+
+    fn toggle_sidebar(&mut self) {
+        match self.sidebar.get() {
+            Sidebar::BottomNav => {}
+            Sidebar::Compact { collapsed } => {
+                self.sidebar.set(Sidebar::Compact {
+                    collapsed: !collapsed,
+                });
+            }
+            Sidebar::Desktop => {
+                self.preferences.sidebar_collapsed = !self.preferences.sidebar_collapsed;
+                self.save_preferences();
+            }
         }
     }
 
@@ -921,7 +944,17 @@ pub fn run(
     let handle = app.handle();
     let init = handle.clone();
     let geodb_statuses = rclash_backend::GeoDbManager::new(paths.clone()).statuses();
+    let strings = rclash_core::i18n::I18nStrings::for_locale(preferences.effective_locale());
     let menu_app = app
+        .menu_item(
+            MenuItem::new(strings.menu_view_toggle_sidebar, |s: &mut Client, _| {
+                s.toggle_sidebar()
+            })
+            .id("toggle-sidebar")
+            .menu(strings.menu_view)
+            .key_equivalent("mod+b".parse().expect("valid sidebar shortcut"))
+            .keys_first(),
+        )
         .menu_item(
             MenuItem::new("显示 Rclash", show_window)
                 .id("show")
@@ -1011,6 +1044,7 @@ pub fn run(
         launch_at_login: is_launch_at_login_enabled(),
         core_download_status: None,
         tray_available,
+        sidebar: std::cell::Cell::new(Sidebar::BottomNav),
         command_palette_open: false,
         command_query: Default::default(),
         system_reduce_motion: Default::default(),
