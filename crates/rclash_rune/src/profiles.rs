@@ -5,6 +5,7 @@ use super::{
     Client,
 };
 use rclash_backend::profile_sync::schedule::{self, ScheduleChange};
+use rclash_backend::proxy_chain::{self, ChainEdit};
 use rclash_backend::{
     profile_sync::{
         remove_subscription_secret, SubscriptionRequest, SubscriptionSecrets, SubscriptionTask,
@@ -12,8 +13,8 @@ use rclash_backend::{
     OverridePipeline, ProfileStore,
 };
 use rclash_core::{
-    config::{AppPaths, ProfileIndex, SubscriptionProxyMode},
-    models::{OverrideKind, ProfileKind},
+    config::{AppPaths, CoreEngine, ProfileIndex, SubscriptionProxyMode},
+    models::{OverrideKind, Profile, ProfileKind},
     CoreError,
 };
 use rclash_state::managed::HostCommand;
@@ -40,9 +41,21 @@ pub(super) struct Library {
     name: TextEdit,
     url: TextEdit,
     yaml: TextEdit,
+    pub(super) chain: Option<ChainDraft>,
+}
+
+pub(super) struct ChainDraft {
+    pub(super) landing: String,
+    pub(super) input: TextEdit,
+    profile_id: String,
+    epoch: u64,
+    pub(super) preview: Option<(ChainEdit, Option<Vec<String>>)>,
 }
 
 impl Library {
+    pub(super) fn is_busy(&self) -> bool {
+        self.busy
+    }
     pub(super) fn open(paths: AppPaths, secrets: Arc<dyn SubscriptionSecrets>) -> Self {
         let store = ProfileStore::new(paths);
         let result = rclash_backend::profile_sync::open_library(&store);
@@ -59,6 +72,7 @@ impl Library {
             name: TextEdit::default(),
             url: TextEdit::default().secure(),
             yaml: TextEdit::default(),
+            chain: None,
         }
     }
 
@@ -94,6 +108,7 @@ impl Library {
 }
 
 enum Change {
+    Chain(ChainEdit, CoreEngine),
     Schedule(String, ScheduleChange),
     Import(String, String),
     Download(SubscriptionRequest),
@@ -133,8 +148,18 @@ impl Change {
                                 "Host changed during refresh".into(),
                             ));
                         }
-                        host.apply_candidate(id.clone(), candidate.yaml.clone())
-                            .await?;
+                        let profile = candidate.index.active_profile_or_first().unwrap();
+                        if profile.proxy_chains.is_empty() {
+                            host.apply_candidate(id.clone(), candidate.yaml.clone())
+                                .await?;
+                        } else {
+                            let yaml = OverridePipeline::new(store.clone()).prepare_static_chain(
+                                &candidate.index,
+                                profile,
+                                &candidate.yaml,
+                            )?;
+                            host.apply_chain_config(id.clone(), yaml).await?;
+                        }
                         if let Err(error) = candidate.publish(store, index) {
                             host.apply(id).await?;
                             return Err(error);
@@ -145,6 +170,42 @@ impl Change {
                 } else {
                     download.publish(store, index)?;
                 }
+            }
+            Self::Chain(edit, engine) => {
+                if store.try_load_index()? != *index {
+                    return Err(CoreError::Validation("Profile library changed".into()));
+                }
+                let next = edit.index(index, engine)?;
+                let profile = next
+                    .active_profile_or_first()
+                    .filter(|p| p.id == edit.profile_id)
+                    .ok_or_else(|| CoreError::Validation("The managed profile changed".into()))?;
+                let yaml =
+                    OverridePipeline::new(store.clone()).preview_static_chain(&next, profile)?;
+                if let Some(host) = host.as_ref() {
+                    if !matches!(
+                        host.status().await?,
+                        rclash_state::managed::LocalStatus::Running(_)
+                    ) {
+                        return Err(CoreError::Validation(
+                            "Host changed during proxy chain edit".into(),
+                        ));
+                    }
+                    host.apply_chain_config(profile.id.clone(), yaml).await?;
+                }
+                let saved = store.try_load_index().and_then(|current| {
+                    if current != *index {
+                        return Err(CoreError::Validation("Profile library changed".into()));
+                    }
+                    store.save_index(&next)
+                });
+                if let Err(error) = saved {
+                    if let Some(host) = host {
+                        host.apply(profile.id.clone()).await?;
+                    }
+                    return Err(error);
+                }
+                *index = next;
             }
             Self::Activate(id) => {
                 let mut next = index.clone();
@@ -199,6 +260,93 @@ impl Change {
 }
 
 impl Client {
+    pub(super) fn chain_profile(&self) -> Option<&Profile> {
+        if !self.session.capabilities.can_manage_profiles
+            || self.local.host.is_none()
+            || self.profiles.locked
+        {
+            return None;
+        }
+        self.profiles.index.active_profile_or_first()
+    }
+
+    pub(super) fn open_chain(&mut self, landing: String) {
+        let Some(profile) = self.chain_profile() else {
+            return;
+        };
+        self.profiles.chain = Some(ChainDraft {
+            input: TextEdit::new(
+                profile
+                    .proxy_chains
+                    .get(&landing)
+                    .map_or("", String::as_str),
+            ),
+            profile_id: profile.id.clone(),
+            landing,
+            epoch: self.session.epoch,
+            preview: None,
+        });
+    }
+
+    fn chain_preview(&self, edit: &ChainEdit) -> Result<Option<Vec<String>>, CoreError> {
+        self.chain_profile()
+            .filter(|p| p.id == edit.profile_id)
+            .ok_or_else(|| CoreError::Validation("The managed profile changed".into()))?;
+        let index = edit.index(&self.profiles.index, self.preferences.core_engine)?;
+        let profile = index.active_profile_or_first().unwrap();
+        let yaml = OverridePipeline::new(self.profiles.store.clone())
+            .preview_static_chain(&index, profile)?;
+        if edit.upstream.is_none() {
+            return Ok(None);
+        }
+        let snapshot = self
+            .snapshot
+            .as_ref()
+            .ok_or_else(|| CoreError::Validation("Proxy state is unavailable".into()))?;
+        proxy_chain::route(&yaml, &edit.landing, snapshot).map(Some)
+    }
+
+    pub(super) fn preview_chain(&mut self, remove: bool) {
+        let Some(draft) = &self.profiles.chain else {
+            return;
+        };
+        if draft.epoch != self.session.epoch || self.profiles.busy {
+            return;
+        }
+        let edit = ChainEdit {
+            profile_id: draft.profile_id.clone(),
+            landing: draft.landing.clone(),
+            upstream: (!remove).then(|| draft.input.text.clone()),
+        };
+        match self.chain_preview(&edit) {
+            Ok(route) => {
+                self.profiles.chain.as_mut().unwrap().preview = Some((edit, route));
+                self.error = None;
+            }
+            Err(err) => {
+                self.profiles.chain.as_mut().unwrap().preview = None;
+                self.error = Some(err.to_string());
+            }
+        }
+    }
+
+    pub(super) fn apply_chain(&mut self) {
+        let Some(draft) = &self.profiles.chain else {
+            return;
+        };
+        let Some((edit, expected)) = draft.preview.clone() else {
+            return;
+        };
+        if draft.epoch != self.session.epoch || self.profiles.busy || !self.local.can_activate() {
+            return;
+        }
+        if !matches!(self.chain_preview(&edit), Ok(route) if route == expected) {
+            self.error = Some("The proxy route changed. Preview it again before applying.".into());
+            return;
+        }
+        self.change_profiles(Change::Chain(edit, self.preferences.core_engine));
+    }
+
     pub(super) fn start_subscription_updates(&mut self) {
         let app = self.app.clone();
         self.profiles.tasks.spawn_on(
@@ -259,12 +407,14 @@ impl Client {
             },
             _ => None,
         };
+        let chaining = matches!(&change, Change::Chain(..));
         let allowed = self.local.can_edit()
             || ((activating.is_some()
                 || refreshing.is_some()
+                || chaining
                 || matches!(&change, Change::Schedule(..)))
                 && self.local.can_activate());
-        let host = if refreshing.is_some() && !self.local.can_edit() {
+        let host = if (refreshing.is_some() || chaining) && !self.local.can_edit() {
             self.local.host.clone()
         } else {
             None
@@ -296,6 +446,11 @@ impl Client {
                     library.index = index;
                     match result {
                         Ok(()) => {
+                            if chaining {
+                                library.chain = None;
+                                s.error = None;
+                                s.refresh_snapshot();
+                            }
                             if creating {
                                 library.close_form();
                             }
@@ -305,6 +460,7 @@ impl Client {
                                 }
                             }
                         }
+                        Err(err) if chaining => s.error = Some(err.to_string()),
                         Err(err) if !background => library.error = Some(err.to_string()),
                         Err(_) => (),
                     }

@@ -529,6 +529,32 @@ impl OverridePipeline {
         Ok(())
     }
 
+    /// Chain preview for hosts without script support. No runtime or source file is written.
+    pub fn preview_static_chain(
+        &self,
+        index: &ProfileIndex,
+        profile: &Profile,
+    ) -> Result<String, CoreError> {
+        self.prepare_static_chain(index, profile, &self.store.read_profile_yaml(profile)?)
+    }
+
+    pub fn prepare_static_chain(
+        &self,
+        index: &ProfileIndex,
+        profile: &Profile,
+        source: &str,
+    ) -> Result<String, CoreError> {
+        if has_script_overrides(index, profile) {
+            return Err(CoreError::Unsupported(
+                "This host cannot preview script overrides".into(),
+            ));
+        }
+        let mut doc = self.merge_profile(index, profile, source)?;
+        proxy_chain::inject(&mut doc, &profile.proxy_chains)?;
+        serde_yaml_ng::to_string(&doc)
+            .map_err(|_| CoreError::Validation("Could not prepare proxy chain".into()))
+    }
+
     fn merge_profile(
         &self,
         index: &ProfileIndex,

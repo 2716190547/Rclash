@@ -61,6 +61,7 @@ impl Client {
         self.refreshing = false;
         self.followup = false;
         self.snapshot = None;
+        self.profiles.chain = None;
         self.config = CoreConfig::default();
         self.error = None;
     }
@@ -75,8 +76,13 @@ impl Client {
             self.preferences.active_endpoint_id = Some(endpoint.id.clone());
             self.save_preferences();
         }
-        self.session
-            .connect(self.endpoints[index].clone(), HostCapabilities::default());
+        self.session.connect(
+            self.endpoints[index].clone(),
+            HostCapabilities {
+                profiles: self.local.host.is_some(),
+                ..HostCapabilities::default()
+            },
+        );
         self.refresh_snapshot();
     }
 

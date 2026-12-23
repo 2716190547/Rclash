@@ -312,9 +312,15 @@ impl AppStore {
         let window_epoch = self.window_epoch;
         let config_lock = self.config_lock.clone();
         let switching = selection.is_some() && candidate.is_none();
+        let previous_index = switching.then(|| self.profile_index.clone());
         let refresh_id = candidate.as_ref().map(|update| update.id.clone());
         let task = bridge.spawn(async move {
             let _guard = config_lock.lock().await;
+            if let Some(previous) = &previous_index {
+                if store.try_load_index()? != *previous {
+                    return Err(CoreError::Validation("Profile library changed".into()));
+                }
+            }
             let geodb = GeoDbManager::new(paths.clone());
             let _ = geodb.initialize_from_bundled(None);
             let pipeline = OverridePipeline::new(store).with_candidate(candidate);

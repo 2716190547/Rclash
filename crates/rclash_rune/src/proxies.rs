@@ -2,6 +2,7 @@ use super::{
     shell::{color, tk, Page},
     Client,
 };
+use rclash_backend::proxy_chain;
 use rclash_core::{
     config::ProxySortMode,
     formatting::format_delay,
@@ -161,7 +162,12 @@ impl Page<'_> {
             .h(tk::PROXY_CARD_H)
             .center_y()
             .gap(tk::GAP_INLINE);
-        let select = row()
+        let chainable = self.client.chain_profile().is_some_and(|profile| {
+            node.is_some_and(|node| node.node_type.eq_ignore_ascii_case("socks5"))
+                || profile.proxy_chains.contains_key(name)
+        });
+        let landing = name.to_owned();
+        let mut select = row()
             .grow(1.)
             .shrink()
             .h_full()
@@ -185,6 +191,10 @@ impl Page<'_> {
             .hover_border(color(p.accent))
             .press_fill(color(tint))
             .on_press(move |s: &mut Client| s.select(target.0.clone(), target.1.clone()));
+        if chainable {
+            select = select
+                .on_secondary_press(move |s: &mut Client, _, _| s.open_chain(landing.clone()));
+        }
         let mut bar = el().w(2.5).h(tk::TABLE_ROW_H).radius(tk::TRACK_INSET);
         if selected {
             bar = bar.fill(color(p.accent));
@@ -282,6 +292,9 @@ impl Page<'_> {
             .max(1.) as usize;
         let tile_width = (width + tk::GAP_COMPACT) / columns as f32 - tk::GAP_COMPACT;
         list = list.child(self.filters());
+        if let Some(draft) = &self.client.profiles.chain {
+            list = list.child(self.chain_editor(draft, snapshot));
+        }
         let prefs = &self.client.preferences;
         let resolver = snapshot.batch_resolver();
         let mut groups = shared::ordered_groups(snapshot, prefs);
@@ -373,6 +386,101 @@ impl Page<'_> {
                 })
                 .child(rows),
         )
+    }
+
+    fn chain_editor(
+        &self,
+        draft: &super::profiles::ChainDraft,
+        snapshot: &rclash_core::models::ProxiesSnapshot,
+    ) -> El {
+        let labels = proxy_chain::labels(self.client.preferences.effective_locale());
+        let removable = self
+            .client
+            .chain_profile()
+            .is_some_and(|p| p.proxy_chains.contains_key(&draft.landing));
+        let supported = proxy_chain::validate_engine(self.client.preferences.core_engine);
+        let mut editor = col()
+            .w_full()
+            .gap(tk::GAP_INLINE)
+            .child(self.line(labels.edit, draft.landing.clone()));
+        if let Err(err) = supported {
+            editor = editor.child(text(err.to_string()).color(color(self.colors.health_error)));
+        } else {
+            let input = self
+                .input(&draft.input, "chain-upstream", labels.choose)
+                .on_edit(|s: &mut Client| {
+                    let draft = s.profiles.chain.as_mut().unwrap();
+                    draft.preview = None;
+                    &mut draft.input
+                });
+            editor = editor.child(row().gap(tk::GAP_INLINE).child(input).child(self.action(
+                "chain-preview".into(),
+                labels.preview,
+                true,
+                |s| s.preview_chain(false),
+            )));
+            let query = draft.input.text.to_lowercase();
+            for name in proxy_chain::upstream_candidates(snapshot, &draft.landing)
+                .into_iter()
+                .filter(|name| name.to_lowercase().contains(&query))
+                .take(4)
+            {
+                editor = editor.child(
+                    row()
+                        .key(format!("chain-choice-{name}"))
+                        .h(tk::CONTROL_H)
+                        .px(tk::CONTROL_PX)
+                        .center_y()
+                        .radius(tk::RADIUS)
+                        .hover_border(color(self.palette.accent))
+                        .role("button")
+                        .label(name.clone())
+                        .focusable(true)
+                        .press_on_return()
+                        .on_press({
+                            let name = name.clone();
+                            move |s: &mut Client| {
+                                if let Some(draft) = &mut s.profiles.chain {
+                                    draft.input = rune::TextEdit::new(&name);
+                                }
+                                s.preview_chain(false);
+                            }
+                        })
+                        .child(text(name).color(color(self.palette.text_primary))),
+                );
+            }
+        }
+        let mut actions = row().gap(tk::GAP_INLINE).child(self.action(
+            "chain-cancel".into(),
+            self.strings.cancel,
+            false,
+            |s| s.profiles.chain = None,
+        ));
+        if removable {
+            actions = actions.child(self.action(
+                "chain-remove".into(),
+                labels.remove,
+                false,
+                |s| s.preview_chain(true),
+            ));
+        }
+        if let Some((_, route)) = &draft.preview {
+            editor = editor.child(
+                text(route.as_ref().map_or_else(
+                    || labels.remove.into(),
+                    |route| proxy_chain::describe_route(route, &labels),
+                ))
+                .w_full()
+                .color(color(self.palette.text_primary)),
+            );
+            if !self.client.profiles.is_busy() {
+                actions =
+                    actions.child(self.action("chain-apply".into(), labels.apply, true, |s| {
+                        s.apply_chain()
+                    }));
+            }
+        }
+        editor.child(actions)
     }
 
     fn group_heading(&self, group: &ProxyGroup, count: usize) -> El {

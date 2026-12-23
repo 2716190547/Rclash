@@ -1,6 +1,7 @@
 use gpui::prelude::*;
 use gpui::*;
 use gpui_component::input::{Input, InputState};
+use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
 use rclash_core::config::{ProxySortMode, ProxyViewMode};
 use rclash_core::i18n::I18nStrings;
 
@@ -14,6 +15,8 @@ use crate::views::components::{
 };
 use crate::views::slide_thumb::{SlideThumb, SlotLayout};
 use crate::views::{motion, pill, ui_rem, with_tooltip};
+
+mod chains;
 
 pub fn render_proxies(
     store_entity: &Entity<AppStore>,
@@ -617,49 +620,65 @@ pub fn render_proxies(
                                 })
                                 .child(label)
                                 .child(details);
-                            Some(with_tooltip(
-                                div()
-                                    .id((if grid { "proxy-card" } else { "proxy-row" }, key))
-                                    .min_w_0()
-                                    .h(ui_rem(height))
-                                    .rounded(ui_rem(if grid {
-                                        tk::RADIUS_CARD
-                                    } else {
-                                        tk::RADIUS
-                                    }))
-                                    .border_1()
-                                    .border_color(if selected {
-                                        theme.accent.opacity(0.35)
-                                    } else {
-                                        theme.card_border()
-                                    })
-                                    .bg(if selected {
-                                        theme.control_selection_bg()
-                                    } else {
-                                        theme.card_bg()
-                                    })
-                                    .hover(|s| s.bg(theme.control_hover_bg()))
-                                    .active(|s| s.opacity(0.84))
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .overflow_hidden()
-                                    .on_click(move |_, _, cx| {
-                                        selector.update(cx, |s, cx| {
-                                            s.select_proxy(g.clone(), n.clone(), cx)
-                                        });
-                                    })
-                                    .when(selected, |el| {
-                                        el.child(render_selection_bar(
-                                            if grid { 30.0 } else { 18.0 },
-                                            theme,
-                                        ))
-                                    })
-                                    .child(body),
+                            let tile = div()
+                                .id((if grid { "proxy-card" } else { "proxy-row" }, key))
+                                .min_w_0()
+                                .h(ui_rem(height))
+                                .rounded(ui_rem(if grid { tk::RADIUS_CARD } else { tk::RADIUS }))
+                                .border_1()
+                                .border_color(if selected {
+                                    theme.accent.opacity(0.35)
+                                } else {
+                                    theme.card_border()
+                                })
+                                .bg(if selected {
+                                    theme.control_selection_bg()
+                                } else {
+                                    theme.card_bg()
+                                })
+                                .hover(|s| s.bg(theme.control_hover_bg()))
+                                .active(|s| s.opacity(0.84))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .overflow_hidden()
+                                .on_click(move |_, _, cx| {
+                                    selector.update(cx, |s, cx| {
+                                        s.select_proxy(g.clone(), n.clone(), cx)
+                                    });
+                                })
+                                .when(selected, |el| {
+                                    el.child(render_selection_bar(
+                                        if grid { 30.0 } else { 18.0 },
+                                        theme,
+                                    ))
+                                })
+                                .child(body);
+                            let tile = with_tooltip(
+                                tile,
                                 name.clone(),
                                 Some(format!("{kind}{udp} · {}", i18n.proxies_click_select_tip)),
                                 tooltip_colors,
-                            ))
+                            );
+                            let tile = if let Some(profile) = store.chain_profile() {
+                                let supports_node = kind.eq_ignore_ascii_case("socks5");
+                                let removable = profile.proxy_chains.contains_key(name);
+                                if supports_node || removable {
+                                    chains::node_menu(
+                                        tile,
+                                        &store_nodes,
+                                        &profile.id,
+                                        name,
+                                        removable,
+                                        theme,
+                                    )
+                                } else {
+                                    tile.into_any_element()
+                                }
+                            } else {
+                                tile.into_any_element()
+                            };
+                            Some(tile)
                         }))
                 })
                 .collect()

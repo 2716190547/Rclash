@@ -51,6 +51,19 @@ pub trait ManagedHost: Send + Sync {
             ))
         })
     }
+    /// Validate and apply YAML with profile overrides already merged. The host
+    /// still owns engine checks, runtime settings, acknowledgement and rollback.
+    fn apply_chain_config(
+        &self,
+        _profile: String,
+        _yaml: String,
+    ) -> BoxFuture<'_, Result<(), CoreError>> {
+        Box::pin(async {
+            Err(CoreError::Unsupported(
+                "Host cannot apply managed proxy chains".into(),
+            ))
+        })
+    }
     fn stop(&self) -> BoxFuture<'_, Result<(), CoreError>>;
     /// Only report takeover flags confirmed by the OS.
     fn status(&self) -> BoxFuture<'_, Result<LocalStatus, CoreError>>;

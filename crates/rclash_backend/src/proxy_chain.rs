@@ -1,7 +1,146 @@
 //! Compile profile-owned dialer choices after overrides, without editing source YAML.
-use rclash_core::{config::CoreEngine, CoreError};
+use rclash_core::{
+    config::{CoreEngine, ProfileIndex, SupportedLocale},
+    models::ProxiesSnapshot,
+    CoreError,
+};
 use serde_yaml_ng::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
+
+#[derive(Clone, Debug)]
+pub struct ChainEdit {
+    pub profile_id: String,
+    pub landing: String,
+    pub upstream: Option<String>,
+}
+
+pub fn upstream_candidates(snapshot: &ProxiesSnapshot, landing: &str) -> Vec<String> {
+    let mut names: Vec<_> = snapshot
+        .nodes
+        .iter()
+        .filter(|(name, node)| {
+            name.as_str() != landing && node.node_type.eq_ignore_ascii_case("socks5")
+        })
+        .map(|(name, _)| name.clone())
+        .chain(
+            snapshot
+                .groups
+                .iter()
+                .filter(|group| group.is_selector())
+                .map(|group| group.name.clone()),
+        )
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+impl ChainEdit {
+    pub fn index(
+        &self,
+        current: &ProfileIndex,
+        engine: CoreEngine,
+    ) -> Result<ProfileIndex, CoreError> {
+        if self.upstream.is_some() {
+            validate_engine(engine)?;
+        }
+        let mut next = current.clone();
+        let profile = next
+            .profiles
+            .iter_mut()
+            .find(|profile| profile.id == self.profile_id)
+            .ok_or_else(|| CoreError::NotFound("Profile for proxy chain".into()))?;
+        if let Some(name) = &self.upstream {
+            profile
+                .proxy_chains
+                .insert(self.landing.clone(), name.clone());
+        } else {
+            profile.proxy_chains.remove(&self.landing);
+        }
+        Ok(next)
+    }
+}
+
+pub struct Labels {
+    pub edit: &'static str,
+    pub remove: &'static str,
+    pub preview: &'static str,
+    pub choose: &'static str,
+    pub apply: &'static str,
+    pub limit: &'static str,
+    pub local: &'static str,
+    pub target: &'static str,
+}
+
+pub fn labels(locale: SupportedLocale) -> Labels {
+    if locale == SupportedLocale::ZhCn {
+        Labels {
+            edit: "设置前置出口",
+            remove: "移除前置出口",
+            preview: "预览链路",
+            choose: "选择节点或策略组",
+            apply: "应用链路",
+            limit: "控制器延迟不包含路径证明",
+            local: "本机",
+            target: "目标",
+        }
+    } else {
+        Labels {
+            edit: "Set upstream",
+            remove: "Remove upstream",
+            preview: "Preview chain",
+            choose: "Choose a node or selector",
+            apply: "Apply chain",
+            limit: "Controller latency does not verify the route",
+            local: "This device",
+            target: "Target",
+        }
+    }
+}
+
+/// Resolve the route in dial order. A group's current member must be an
+/// explicit member of the validated runtime configuration.
+pub fn route(
+    runtime: &str,
+    landing: &str,
+    snapshot: &ProxiesSnapshot,
+) -> Result<Vec<String>, CoreError> {
+    let doc = crate::override_pipeline::parse_profile(runtime)?;
+    let choices = BTreeMap::new();
+    let graph = Graph::new(&doc, &choices)?;
+    let mut path = Vec::new();
+    let mut name = landing;
+    let mut visited = HashSet::new();
+    loop {
+        if !visited.insert(name) {
+            return Err(chain_error(&path, name, "cycle"));
+        }
+        let edges = graph.edges(name, &path)?;
+        path.push(name);
+        if matches!(graph.entries.get(name), Some(Entry::Group(_))) {
+            name = snapshot
+                .groups
+                .iter()
+                .find(|group| group.name == name)
+                .map(|group| group.now.as_str())
+                .filter(|selected| edges.contains(selected))
+                .ok_or_else(|| chain_error(&path, name, "the current group member is unknown"))?;
+        } else if let Some(upstream) = edges.first() {
+            name = upstream;
+        } else {
+            break;
+        }
+    }
+    Ok(path.into_iter().rev().map(str::to_owned).collect())
+}
+
+pub fn describe_route(route: &[String], labels: &Labels) -> String {
+    std::iter::once(labels.local)
+        .chain(route.iter().map(String::as_str))
+        .chain([labels.target])
+        .collect::<Vec<_>>()
+        .join(" → ")
+}
 
 pub fn validate_engine(engine: CoreEngine) -> Result<(), CoreError> {
     if engine != CoreEngine::Concord {
@@ -69,7 +208,7 @@ impl<'a> Graph<'a> {
                             "an existing dialer-proxy conflicts with the profile choice",
                         ));
                     }
-                    Ok(vec![upstream])
+                    Ok(vec![upstream.as_str()])
                 } else if let Some(upstream) = node.get("dialer-proxy") {
                     let upstream = upstream
                         .as_str()
@@ -201,6 +340,24 @@ proxy-groups:
         assert_eq!(doc["proxies"][0]["dialer-proxy"].as_str(), Some("Select"));
         assert_eq!(doc["proxies"][1]["dialer-proxy"].as_str(), Some("Entry"));
         assert!(doc["proxy-groups"][0].get("dialer-proxy").is_none());
+        let runtime = serde_yaml_ng::to_string(&doc).unwrap();
+        let mut snapshot = ProxiesSnapshot::default();
+        snapshot.groups.push(rclash_core::models::ProxyGroup {
+            name: "Select".into(),
+            now: "Hop".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            route(&runtime, "Exit", &snapshot).unwrap(),
+            ["Entry", "Hop", "Select", "Exit"]
+        );
+        snapshot.groups[0].now = "Entry".into();
+        assert_eq!(
+            route(&runtime, "Exit", &snapshot).unwrap(),
+            ["Entry", "Select", "Exit"]
+        );
+        snapshot.groups[0].now = "DIRECT".into();
+        assert!(route(&runtime, "Exit", &snapshot).is_err());
         let mut removed = original.clone();
         inject(&mut removed, &BTreeMap::new()).unwrap();
         assert_eq!(removed, original);

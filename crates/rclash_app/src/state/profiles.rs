@@ -1,6 +1,57 @@
 use super::*;
+use rclash_backend::proxy_chain::{self, ChainEdit};
 
 impl AppStore {
+    pub(crate) fn chain_profile(&self) -> Option<&rclash_core::models::Profile> {
+        if !self.session.capabilities.can_manage_profiles || self.managed_backend.is_none() {
+            return None;
+        }
+        self.profile_index.active_profile_or_first()
+    }
+
+    fn chain_index(&self, edit: &ChainEdit) -> Result<ProfileIndex, CoreError> {
+        let profile = self
+            .chain_profile()
+            .filter(|profile| profile.id == edit.profile_id)
+            .ok_or_else(|| CoreError::Validation("The managed profile changed".into()))?;
+        if edit.upstream.is_none() && !profile.proxy_chains.contains_key(&edit.landing) {
+            return Err(CoreError::Validation(
+                "This node has no saved upstream".into(),
+            ));
+        }
+        edit.index(&self.profile_index, self.preferences.core_engine)
+    }
+
+    pub(crate) fn preview_chain(&self, edit: &ChainEdit) -> Result<Option<Vec<String>>, CoreError> {
+        let index = self.chain_index(edit)?;
+        let profile = index.active_profile_or_first().unwrap();
+        let pipeline = OverridePipeline::new(ProfileStore::new(self.paths.clone()));
+        let yaml = pipeline.preview_static_chain(&index, profile)?;
+        if edit.upstream.is_none() {
+            return Ok(None);
+        }
+        proxy_chain::route(&yaml, &edit.landing, &self.proxies).map(Some)
+    }
+
+    pub(crate) fn apply_chain(
+        &mut self,
+        edit: &ChainEdit,
+        expected: &Option<Vec<String>>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), CoreError> {
+        let t = I18nStrings::for_locale(self.preferences.effective_locale());
+        if let Some(reason) = self.profile_delete_blocker(false, t) {
+            return Err(CoreError::Validation(reason.into()));
+        }
+        let index = self.chain_index(edit)?;
+        if self.preview_chain(edit)? != *expected {
+            return Err(CoreError::Validation(
+                "The proxy route changed. Preview it again before applying.".into(),
+            ));
+        }
+        self.reload_profile(Some(index), cx);
+        Ok(())
+    }
     pub fn set_profiles_tab(&mut self, tab: ProfilesTab, cx: &mut Context<Self>) {
         if self.profiles_tab != tab {
             self.profiles_tab = tab;

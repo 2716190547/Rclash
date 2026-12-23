@@ -77,6 +77,9 @@ impl Client {
     }
 
     pub(super) fn try_local_command(&mut self, command: HostCommand) -> bool {
+        if command != HostCommand::Query && self.profiles.is_busy() {
+            return false;
+        }
         if let Some(request) = self.local.session.begin(command) {
             self.execute_local(request);
             true
