@@ -5,7 +5,7 @@ use rclash_core::{
     traits::CoreBackend,
 };
 use rclash_state::{EndpointSession, HostCapabilities, ModeRequest, Selection};
-use rune::{App, AppHandle, AppSpec};
+use rune::{App, AppHandle, AppSpec, Key, KeyEvent, Tx};
 use std::{path::PathBuf, sync::Arc};
 use tokio::{runtime::Handle, task::JoinSet};
 
@@ -51,6 +51,12 @@ struct Client {
     error: Option<String>,
     preferences: Preferences,
     preferences_path: PathBuf,
+    geodb_statuses: Vec<rclash_backend::GeoDbFileStatus>,
+    geodb_busy: bool,
+    diff_preview: Option<rclash_backend::DiffPreview>,
+    diff_busy: bool,
+    command_palette_open: bool,
+    command_query: rune::TextEdit,
 }
 
 impl Client {
@@ -138,6 +144,76 @@ impl Client {
         if let Err(err) = self.preferences.save_atomic(&self.preferences_path) {
             self.error = Some(err.to_string());
         }
+    }
+
+    fn close_command_palette(&mut self) {
+        self.command_palette_open = false;
+        self.command_query = Default::default();
+    }
+
+    fn update_geodb(&mut self) {
+        if self.geodb_busy {
+            return;
+        }
+        let manager = rclash_backend::GeoDbManager::new(self.profiles.paths());
+        let proxy = self
+            .session
+            .local_proxy_addr(&self.config, self.preferences.managed_mixed_port);
+        let mode = self.preferences.subscription_proxy_mode;
+        self.geodb_busy = true;
+        let app = self.app.clone();
+        self.tasks.spawn_on(
+            async move {
+                let result = manager.update_all_default(proxy.as_deref(), mode).await;
+                let statuses = manager.statuses();
+                app.update_if(move |state, _| {
+                    state.geodb_busy = false;
+                    state.geodb_statuses = statuses;
+                    if let Err(error) = result {
+                        state.error = Some(format!("GeoDB: {error}"));
+                    }
+                    true
+                });
+            },
+            &self.runtime,
+        );
+    }
+
+    fn preview_diff(&mut self) {
+        if self.diff_busy {
+            return;
+        }
+        let Some(profile) = self.profiles.index.active_profile_or_first().cloned() else {
+            self.error = Some("Active profile is required for Diff".into());
+            return;
+        };
+        let store = rclash_backend::ProfileStore::new(self.profiles.paths());
+        let base = match store.read_profile_yaml(&profile) {
+            Ok(base) => base,
+            Err(error) => {
+                self.error = Some(error.to_string());
+                return;
+            }
+        };
+        let Some(runtime) = store.read_runtime_config() else {
+            self.error = Some("Runtime config is unavailable".into());
+            return;
+        };
+        self.diff_busy = true;
+        let app = self.app.clone();
+        self.tasks.spawn_on(
+            async move {
+                let diff = rclash_backend::compute_yaml_diff_async(base, runtime)
+                    .await
+                    .ok();
+                app.update_if(move |state, _| {
+                    state.diff_busy = false;
+                    state.diff_preview = diff;
+                    true
+                });
+            },
+            &self.runtime,
+        );
     }
 
     fn change_mode(&mut self, mode: RoutingMode) {
@@ -341,9 +417,11 @@ pub fn run(
     };
     let mut spec = AppSpec::without_init("Rclash Rune", (960., 680.), shell::view);
     spec.min_size = Some((rclash_core::layout::WINDOW_MIN_W, 380.));
+    spec.on_key = Some(on_key);
     let app = App::new(spec);
     let handle = app.handle();
     let init = handle.clone();
+    let geodb_statuses = rclash_backend::GeoDbManager::new(paths.clone()).statuses();
     app.init(move || Client {
         app: init,
         runtime,
@@ -375,6 +453,12 @@ pub fn run(
         snapshot: None,
         error: None,
         tasks: JoinSet::new(),
+        geodb_statuses,
+        geodb_busy: false,
+        diff_preview: None,
+        diff_busy: false,
+        command_palette_open: false,
+        command_query: Default::default(),
     })
     .on_ready(move |_| {
         let startup_error = startup_error.clone();
@@ -390,4 +474,34 @@ pub fn run(
         })
     })
     .run();
+}
+
+fn on_key(state: &mut Client, event: &KeyEvent, _tx: &mut Tx) -> bool {
+    let primary = event.mods.cmd || event.mods.ctrl;
+    match (&event.key, primary) {
+        (Key::Text(value), true) if value.eq_ignore_ascii_case("k") => {
+            state.command_palette_open = !state.command_palette_open;
+            true
+        }
+        (Key::Escape, _) if state.command_palette_open => {
+            state.close_command_palette();
+            true
+        }
+        (Key::Text(value), false) if !state.command_palette_open => {
+            let page = match value.as_str() {
+                "1" => Some(NavPage::Home),
+                "2" => Some(NavPage::Proxies),
+                "3" => Some(NavPage::Profiles),
+                "4" => Some(NavPage::Settings),
+                _ => None,
+            };
+            if let Some(page) = page {
+                state.navigate(page);
+                true
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
 }

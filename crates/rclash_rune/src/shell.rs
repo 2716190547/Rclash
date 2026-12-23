@@ -12,6 +12,31 @@ use rclash_state::ProviderKind;
 use rune::{col, el, row, text, text_input, Color, Cx, El, Pixels, ScrollSpec, TextStyle};
 use std::sync::LazyLock;
 
+fn command_home(s: &mut Client) {
+    s.navigate(NavPage::Home);
+}
+fn command_proxies(s: &mut Client) {
+    s.navigate(NavPage::Proxies);
+}
+fn command_profiles(s: &mut Client) {
+    s.navigate(NavPage::Profiles);
+}
+fn command_settings(s: &mut Client) {
+    s.navigate(NavPage::Settings);
+}
+fn command_refresh(s: &mut Client) {
+    s.refresh_snapshot();
+}
+fn command_geodb(s: &mut Client) {
+    s.update_geodb();
+}
+fn command_diff(s: &mut Client) {
+    s.preview_diff();
+}
+fn command_verge(s: &mut Client) {
+    s.import_clash_verge();
+}
+
 // Mark UI's scalar tokens are independent of GPUI.
 #[allow(dead_code, unexpected_cfgs)]
 pub(super) mod tk {
@@ -338,12 +363,46 @@ impl Page<'_> {
         )
     }
 
+    fn diff_preview(&self) -> El {
+        let Some(diff) = self.client.diff_preview.as_ref() else {
+            return el();
+        };
+        let summary = format!(
+            "+{} / -{} · {} hunks",
+            diff.added_lines, diff.removed_lines, diff.total_hunks
+        );
+        let mut panel = col()
+            .w_full()
+            .gap(tk::GAP_INLINE)
+            .padding(tk::GAP_COMPACT)
+            .radius(tk::RADIUS_CARD)
+            .fill(color(self.palette.surface))
+            .border(1., color(self.palette.border))
+            .child(self.line(self.strings.profiles_preview_diff, summary))
+            .child(
+                text(diff.unified_patch.clone())
+                    .w_full()
+                    .wrap()
+                    .font(TextStyle::new(tk::TEXT_SMALL, 400.).mono())
+                    .color(color(self.palette.text_primary)),
+            );
+        if diff.truncated {
+            panel = panel.child(
+                text(self.strings.profiles_diff_truncated)
+                    .w_full()
+                    .color(color(self.palette.text_muted)),
+            );
+        }
+        panel
+    }
+
     fn profiles(&self) -> El {
         let t = self.strings;
         let s = self.client;
         let mut body = self
             .scroll()
             .child(self.local_profiles())
+            .child(self.diff_preview())
             .child(self.endpoints());
         if let Some(version) = &s.session.version {
             body = body
@@ -549,7 +608,103 @@ impl Page<'_> {
                         }
                     })),
             )
+            .child(self.section(t.settings_geodb_section))
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(tk::GAP_COMPACT)
+                    .child(self.action(
+                        "update-geodb".into(),
+                        if self.client.geodb_busy {
+                            t.profiles_importing
+                        } else {
+                            t.settings_geodb_update
+                        },
+                        self.client.geodb_busy,
+                        |s| s.update_geodb(),
+                    ))
+                    .child(el().grow(1.))
+                    .child(
+                        text(
+                            self.client
+                                .geodb_statuses
+                                .iter()
+                                .map(|status| {
+                                    format!(
+                                        "{} {}",
+                                        status.name,
+                                        if status.exists {
+                                            format_bytes(status.size_bytes)
+                                        } else {
+                                            t.settings_geodb_missing.to_owned()
+                                        }
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                                .join(" · "),
+                        )
+                        .shrink()
+                        .truncate_fade()
+                        .color(color(self.palette.text_muted)),
+                    ),
+            )
             .child(self.link(NavPage::Logs))
+    }
+
+    fn command_palette(&self) -> El {
+        if !self.client.command_palette_open {
+            return el();
+        }
+        let t = self.strings;
+        let query = self.client.command_query.text.trim().to_ascii_lowercase();
+        let mut panel = col()
+            .key("rune-command-palette")
+            .w(tk::SIDEBAR_MIN_EXPANDED_W * 2.4)
+            .max_w(tk::SIDEBAR_MIN_EXPANDED_W * 3.0)
+            .padding(tk::GAP_COMPACT)
+            .gap(tk::GAP_INLINE)
+            .radius(tk::RADIUS_CARD)
+            .fill(color(self.palette.surface))
+            .border(1., color(self.palette.border))
+            .child(
+                self.input(
+                    &self.client.command_query,
+                    "command-query",
+                    t.command_palette_placeholder,
+                )
+                .on_edit(|s: &mut Client| &mut s.command_query),
+            );
+        let commands: Vec<(String, fn(&mut Client))> = vec![
+            ("Home".into(), command_home),
+            ("Proxies".into(), command_proxies),
+            ("Profiles".into(), command_profiles),
+            ("Settings".into(), command_settings),
+            (t.command_action_refresh_proxies.into(), command_refresh),
+            (t.settings_geodb_update.into(), command_geodb),
+            (t.profiles_preview_diff.into(), command_diff),
+            ("Clash Verge".into(), command_verge),
+        ];
+        for (label, action) in commands {
+            if !query.is_empty() && !label.to_ascii_lowercase().contains(&query) {
+                continue;
+            }
+            panel = panel.child(self.action(
+                format!("command-{label}"),
+                label.clone(),
+                false,
+                move |s| {
+                    action(s);
+                    s.close_command_palette();
+                },
+            ));
+        }
+        col()
+            .key("rune-command-overlay")
+            .w_full()
+            .h_full()
+            .center()
+            .child(panel)
     }
 
     pub(super) fn input(
@@ -719,5 +874,6 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     if narrow {
         root = root.child(page.navigation(true));
     }
+    root = root.child(page.command_palette());
     root
 }

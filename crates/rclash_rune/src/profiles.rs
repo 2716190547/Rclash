@@ -10,7 +10,7 @@ use rclash_backend::{
     profile_sync::{
         remove_subscription_secret, SubscriptionRequest, SubscriptionSecrets, SubscriptionTask,
     },
-    OverridePipeline, ProfileStore,
+    ClashVergeImporter, ImportReport, OverridePipeline, ProfileStore,
 };
 use rclash_core::{
     config::{AppPaths, ProfileIndex, SubscriptionProxyMode},
@@ -30,7 +30,7 @@ enum Form {
 
 pub(super) struct Library {
     store: ProfileStore,
-    index: ProfileIndex,
+    pub(super) index: ProfileIndex,
     secrets: Arc<dyn SubscriptionSecrets>,
     tasks: JoinSet<()>,
     locked: bool,
@@ -42,6 +42,14 @@ pub(super) struct Library {
     url: TextEdit,
     yaml: TextEdit,
     pub(super) chain: Option<ChainDraft>,
+    pub(super) import_report: Option<ImportReport>,
+    pub(super) editing: Option<EditTarget>,
+}
+
+#[derive(Clone)]
+pub(super) enum EditTarget {
+    Profile(String),
+    Override(Option<String>, String),
 }
 
 pub(super) struct ChainDraft {
@@ -74,7 +82,13 @@ impl Library {
             url: TextEdit::default().secure(),
             yaml: TextEdit::default(),
             chain: None,
+            import_report: None,
+            editing: None,
         }
+    }
+
+    pub(super) fn paths(&self) -> rclash_core::config::AppPaths {
+        self.store.paths().clone()
     }
 
     pub(super) fn active_for_host(&self) -> Option<String> {
@@ -104,6 +118,11 @@ impl Library {
         self.form = None;
         self.name = TextEdit::default();
         self.url = TextEdit::default().secure();
+        self.yaml = TextEdit::default();
+    }
+
+    fn close_editor(&mut self) {
+        self.editing = None;
         self.yaml = TextEdit::default();
     }
 }
@@ -259,6 +278,122 @@ impl Change {
 }
 
 impl Client {
+    pub(super) fn import_clash_verge(&mut self) {
+        if self.profiles.busy || self.profiles.locked || !self.local.can_edit() {
+            return;
+        }
+        let Some(source) = ClashVergeImporter::detect_source_dir() else {
+            self.error = Some("Clash Verge profiles.yaml was not found".into());
+            return;
+        };
+        self.profiles.busy = true;
+        self.profiles.error = None;
+        let store = self.profiles.store.clone();
+        let app = self.app.clone();
+        self.profiles.tasks.spawn_on(
+            async move {
+                let target = store.paths().clone();
+                let result = tokio::task::spawn_blocking(move || {
+                    ClashVergeImporter::import_from_dir(&source, &target)
+                })
+                .await
+                .map_err(|error| CoreError::Transport(error.to_string()))
+                .and_then(|result| result);
+                app.update(move |s, _| {
+                    s.profiles.busy = false;
+                    match result {
+                        Ok(report) => {
+                            s.profiles.import_report = Some(report);
+                            match rclash_backend::profile_sync::open_library(&s.profiles.store) {
+                                Ok(index) => s.profiles.index = index,
+                                Err(error) => s.profiles.error = Some(error.to_string()),
+                            }
+                            s.sync_local();
+                        }
+                        Err(error) => s.profiles.error = Some(error.to_string()),
+                    }
+                });
+            },
+            &self.runtime,
+        );
+    }
+
+    pub(super) fn begin_profile_edit(&mut self, id: String) {
+        let Some(profile) = self.profiles.index.profiles.iter().find(|p| p.id == id) else {
+            return;
+        };
+        match self.profiles.store.read_profile_yaml(profile) {
+            Ok(content) => {
+                self.profiles.yaml = TextEdit::new(&content);
+                self.profiles.editing = Some(EditTarget::Profile(id));
+                self.profiles.form = None;
+            }
+            Err(error) => self.profiles.error = Some(error.to_string()),
+        }
+    }
+
+    pub(super) fn begin_override_edit(&mut self, profile_id: Option<String>, id: String) {
+        let override_item = profile_id
+            .as_deref()
+            .and_then(|pid| self.profiles.index.profiles.iter().find(|p| p.id == pid))
+            .and_then(|p| p.overrides.iter().find(|o| o.id == id))
+            .or_else(|| {
+                self.profiles
+                    .index
+                    .global_overrides
+                    .iter()
+                    .find(|o| o.id == id)
+            });
+        let Some(override_item) = override_item else {
+            return;
+        };
+        match self.profiles.store.read_override_source(override_item) {
+            Ok(content) => {
+                self.profiles.yaml = TextEdit::new(&content);
+                self.profiles.editing = Some(EditTarget::Override(profile_id, id));
+                self.profiles.form = None;
+            }
+            Err(error) => self.profiles.error = Some(error.to_string()),
+        }
+    }
+
+    pub(super) fn save_profile_edit(&mut self) {
+        let Some(target) = self.profiles.editing.clone() else {
+            return;
+        };
+        let content = self.profiles.yaml.text.clone();
+        let result = match target {
+            EditTarget::Profile(id) => self
+                .profiles
+                .index
+                .profiles
+                .iter()
+                .find(|p| p.id == id)
+                .ok_or_else(|| CoreError::NotFound(id.clone()))
+                .and_then(|p| self.profiles.store.write_profile_yaml(p, &content)),
+            EditTarget::Override(profile_id, id) => profile_id
+                .as_deref()
+                .and_then(|pid| self.profiles.index.profiles.iter().find(|p| p.id == pid))
+                .and_then(|p| p.overrides.iter().find(|o| o.id == id))
+                .or_else(|| {
+                    self.profiles
+                        .index
+                        .global_overrides
+                        .iter()
+                        .find(|o| o.id == id)
+                })
+                .ok_or_else(|| CoreError::NotFound(id))
+                .and_then(|o| self.profiles.store.write_override_source(o, &content)),
+        };
+        match result {
+            Ok(()) => {
+                self.profiles.close_editor();
+                self.sync_local();
+            }
+            Err(error) => self.profiles.error = Some(error.to_string()),
+        }
+    }
+
     pub(super) fn chain_profile(&self) -> Option<&Profile> {
         if !self.session.capabilities.can_manage_profiles
             || self.local.host.is_none()
@@ -528,6 +663,19 @@ impl Page<'_> {
                     .color(color(self.colors.health_error)),
             );
         }
+        if let Some(report) = &lib.import_report {
+            body = body.child(
+                text(format!(
+                    "{}: {} profiles, {} overrides, {} GeoDB",
+                    t.profiles_import_report,
+                    report.imported_profiles.len(),
+                    report.imported_overrides.len(),
+                    report.imported_geodb.len()
+                ))
+                .w_full()
+                .color(color(self.palette.text_muted)),
+            );
+        }
         if lib.locked {
             return body;
         }
@@ -549,6 +697,8 @@ impl Page<'_> {
                 })
                 .color(color(self.palette.text_muted)),
             );
+        } else if lib.editing.is_some() {
+            body = body.child(self.editor_form());
         } else if let Some(form) = lib.form {
             body = body.child(self.import_form(form));
         } else {
@@ -562,9 +712,15 @@ impl Page<'_> {
                     s.profiles.error = None;
                 }));
             }
+            if ClashVergeImporter::detect_source_dir().is_some() {
+                let label = t.profiles_import_from.replace("{}", "Clash Verge");
+                body = body.child(self.action("import-clash-verge".into(), label, false, |s| {
+                    s.import_clash_verge()
+                }));
+            }
         }
         let index = &lib.index;
-        let editing = lib.busy || lib.form.is_some();
+        let editing = lib.busy || lib.form.is_some() || lib.editing.is_some();
         if can_edit && !editing {
             body = self.script_controls(body, None, &index.global_overrides);
         }
@@ -575,6 +731,28 @@ impl Page<'_> {
                 if active { t.profiles_active_badge } else { "" },
                 profile.name.clone(),
             ));
+            if !editing && can_edit {
+                let target = id.clone();
+                let diff_target = id.clone();
+                body = body.child(
+                    row()
+                        .gap(tk::GAP_INLINE)
+                        .child(
+                            self.action(format!("edit-yaml-{id}"), "YAML", false, move |s| {
+                                s.begin_profile_edit(target.clone())
+                            }),
+                        )
+                        .child(self.action(
+                            format!("diff-{id}"),
+                            t.profiles_preview_diff,
+                            false,
+                            move |s| {
+                                let _ = &diff_target;
+                                s.preview_diff();
+                            },
+                        )),
+                );
+            }
             if !editing && can_activate {
                 if let Some(labels) =
                     schedule::labels(profile, self.client.preferences.effective_locale())
@@ -709,10 +887,66 @@ impl Page<'_> {
                     format!("disable-{scope:?}-{id}"),
                     self.strings.profiles_disable_script,
                     false,
-                    move |s| s.change_profiles(Change::DisableScript(scope.clone(), id.clone())),
-                ));
+                    {
+                        let disable_scope = scope.clone();
+                        let disable_id = id.clone();
+                        move |s| {
+                            s.change_profiles(Change::DisableScript(
+                                disable_scope.clone(),
+                                disable_id.clone(),
+                            ))
+                        }
+                    },
+                ))
+                .child(
+                    self.action(format!("edit-js-{scope:?}-{id}"), "JS", false, move |s| {
+                        s.begin_override_edit(scope.clone(), id.clone())
+                    }),
+                );
         }
         body
+    }
+
+    fn editor_form(&self) -> El {
+        let p = self.palette;
+        col()
+            .w_full()
+            .gap(tk::GAP_COMPACT)
+            .child(
+                text_input(
+                    &self.client.profiles.yaml,
+                    TextStyle::new(tk::TEXT_BODY, 400.).mono(),
+                )
+                .key("profile-editor")
+                .w_full()
+                .h(tk::TABLE_ROW_H * 7.)
+                .label("YAML / JavaScript")
+                .placeholder("YAML / JavaScript", color(p.text_muted))
+                .return_inserts_newline(true)
+                .color(color(p.text_primary))
+                .fill(color(p.surface))
+                .radius(tk::RADIUS)
+                .padding(tk::GAP_COMPACT)
+                .border(1., color(p.border))
+                .focus_border(color(p.accent))
+                .on_edit(|s: &mut Client| &mut s.profiles.yaml),
+            )
+            .child(
+                row()
+                    .gap(tk::GAP_COMPACT)
+                    .child(self.action(
+                        "save-profile-editor".into(),
+                        self.strings.profiles_save,
+                        true,
+                        |s| s.save_profile_edit(),
+                    ))
+                    .child(self.action(
+                        "cancel-profile-editor".into(),
+                        self.strings.cancel,
+                        false,
+                        |s| s.profiles.close_editor(),
+                    )),
+            )
     }
 
     fn import_form(&self, mode: Form) -> El {
