@@ -645,6 +645,8 @@ impl Page<'_> {
                 "check-app-update".into(),
                 if self.client.app_update_busy {
                     "正在处理应用更新…"
+                } else if self.client.app_update_package.is_some() {
+                    "安装 Rclash 应用更新"
                 } else if self.client.app_update_release.is_some() {
                     "下载 Rclash 应用更新"
                 } else {
@@ -652,7 +654,9 @@ impl Page<'_> {
                 },
                 self.client.app_update_busy,
                 |s| {
-                    if s.app_update_release.is_some() {
+                    if s.app_update_package.is_some() {
+                        s.install_app_update()
+                    } else if s.app_update_release.is_some() {
                         s.download_app_update()
                     } else {
                         s.check_app_update()

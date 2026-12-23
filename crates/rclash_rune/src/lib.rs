@@ -64,6 +64,8 @@ struct Client {
     app_update_busy: bool,
     app_update_status: Option<String>,
     app_update_release: Option<rclash_backend::app_update::Release>,
+    app_update_package: Option<rclash_backend::app_update::Package>,
+    app_update_version: Option<String>,
     launch_at_login: bool,
     tray_available: bool,
     command_palette_open: bool,
@@ -244,9 +246,18 @@ impl Client {
                 let result = rclash_backend::app_update::check(proxy.as_deref(), false).await;
                 app.update_if(move |state, _| {
                     state.app_update_busy = false;
+                    state.app_update_package = None;
+                    state.app_update_version = None;
                     state.app_update_status = Some(match result {
-                        Ok(Some(release)) => format!("发现版本 {}", release.version),
-                        Ok(None) => format!("已是最新版本（{}）", env!("CARGO_PKG_VERSION")),
+                        Ok(Some(release)) => {
+                            let version = release.version.clone();
+                            state.app_update_release = Some(release);
+                            format!("发现版本 {version}")
+                        }
+                        Ok(None) => {
+                            state.app_update_release = None;
+                            format!("已是最新版本（{}）", env!("CARGO_PKG_VERSION"))
+                        }
                         Err(error) => format!("更新检查失败：{error}"),
                     });
                     true
@@ -272,24 +283,145 @@ impl Client {
             self.check_app_update();
             return;
         };
+        let version = release.version.clone();
+        self.app_update_version = Some(version.clone());
         let paths = self.profiles.paths();
         let proxy = self
             .session
             .local_proxy_addr(&self.config, self.preferences.managed_mixed_port);
         self.app_update_busy = true;
-        self.app_update_status = Some(format!("正在下载 Rclash {}", release.version));
+        self.app_update_status = Some(format!("正在下载 Rclash {}", version));
         let app = self.app.clone();
         self.app_tasks.spawn_on(
             async move {
-                let version = release.version.clone();
                 let result = release.download(&paths, proxy.as_deref()).await;
                 app.update_if(move |state, _| {
                     state.app_update_busy = false;
                     state.app_update_status = Some(match result {
-                        Ok(_) => format!("Rclash {version} 更新包已下载"),
+                        Ok(package) => {
+                            state.app_update_package = Some(package);
+                            format!("Rclash {version} 更新包已下载")
+                        }
                         Err(error) => format!("更新下载失败：{error}"),
                     });
                     true
+                });
+            },
+            &self.runtime,
+        );
+    }
+
+    fn install_app_update(&mut self) {
+        if self.app_update_busy {
+            return;
+        }
+        let (Some(package), Some(version), Some(host)) = (
+            self.app_update_package.take(),
+            self.app_update_version.take(),
+            self.local.host.clone(),
+        ) else {
+            self.app_update_status = Some("更新安装需要正在运行的本机托管内核".into());
+            return;
+        };
+        let preferences = self.preferences.clone();
+        let paths = self.profiles.paths();
+        let app = self.app.clone();
+        self.app_update_busy = true;
+        self.app_update_status = Some("正在确认本机代理状态".into());
+        self.app_tasks.spawn_on(
+            async move {
+                let result = async {
+                    use rclash_state::managed::LocalStatus;
+                    match host.status().await? {
+                        LocalStatus::Running(takeover)
+                            if takeover.system_proxy == preferences.sysproxy_enabled
+                                && takeover.tun == preferences.tun_enabled => {}
+                        _ => {
+                            return Err(rclash_core::CoreError::Validation(
+                                "无法确认本机代理仍在线，已取消应用更新".into(),
+                            ))
+                        }
+                    }
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(2),
+                        tokio::net::TcpStream::connect((
+                            "127.0.0.1",
+                            preferences.managed_mixed_port,
+                        )),
+                    )
+                    .await
+                    .map_err(|_| {
+                        rclash_core::CoreError::Validation(
+                            "本机代理端口无响应，已取消应用更新".into(),
+                        )
+                    })?
+                    .map_err(rclash_core::CoreError::from)?;
+                    let stage = tokio::task::spawn_blocking(move || {
+                        rclash_backend::app_updater::prepare(package)
+                    })
+                    .await
+                    .map_err(|error| rclash_core::CoreError::Validation(error.to_string()))??;
+                    // Staging can take time, so confirm takeover and the local port again.
+                    match host.status().await? {
+                        LocalStatus::Running(takeover)
+                            if takeover.system_proxy == preferences.sysproxy_enabled
+                                && takeover.tun == preferences.tun_enabled => {}
+                        _ => {
+                            return Err(rclash_core::CoreError::Validation(
+                                "本机代理状态已变化，已取消应用更新".into(),
+                            ))
+                        }
+                    }
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(2),
+                        tokio::net::TcpStream::connect((
+                            "127.0.0.1",
+                            preferences.managed_mixed_port,
+                        )),
+                    )
+                    .await
+                    .map_err(|_| {
+                        rclash_core::CoreError::Validation(
+                            "本机代理端口无响应，已取消应用更新".into(),
+                        )
+                    })?
+                    .map_err(rclash_core::CoreError::from)?;
+                    let target_version = version;
+                    let prefs = preferences.clone();
+                    let handoff =
+                        tokio::task::spawn_blocking(move || stage.arm(&target_version, &prefs))
+                            .await
+                            .map_err(|error| {
+                                rclash_core::CoreError::Validation(error.to_string())
+                            })??;
+                    Ok::<_, rclash_core::CoreError>(handoff)
+                }
+                .await;
+                app.update(move |state, _| {
+                    state.app_update_busy = false;
+                    match result {
+                        Ok(handoff) => {
+                            if state.preferences != preferences {
+                                state.app_update_status =
+                                    Some("设置在更新准备期间发生变化，已取消交接".into());
+                                drop(handoff);
+                            } else if let Err(error) =
+                                preferences.save_atomic(&paths.preferences_file())
+                            {
+                                state.app_update_status = Some(format!("保存设置失败：{error}"));
+                                drop(handoff);
+                            } else if let Err(error) = handoff.commit() {
+                                state.app_update_status = Some(format!("更新交接失败：{error}"));
+                            } else {
+                                state.app_update_status =
+                                    Some("更新已准备，正在退出以完成安装".into());
+                                state.app.request_quit();
+                            }
+                        }
+                        Err(error) => {
+                            state.app_update_status = Some(format!("更新安装准备失败：{error}"))
+                        }
+                    }
                 });
             },
             &self.runtime,
@@ -629,6 +761,8 @@ pub fn run(
         app_update_busy: false,
         app_update_status: None,
         app_update_release: None,
+        app_update_package: None,
+        app_update_version: None,
         launch_at_login: is_launch_at_login_enabled(),
         core_download_status: None,
         tray_available,

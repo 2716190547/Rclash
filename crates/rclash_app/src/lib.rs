@@ -7,5 +7,5 @@ pub mod theme;
 pub mod tokens;
 pub mod tokio_bridge;
 pub mod tray;
-pub mod updater;
+pub use rclash_backend::app_updater as updater;
 pub mod views;

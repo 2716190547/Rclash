@@ -1,6 +1,6 @@
 //! Stage while the old proxy is live. A separate copy of this executable owns
 //! the swap and watches the replacement until it acknowledges a healthy start.
-use rclash_backend::app_update::Package;
+use crate::app_update::Package;
 use rclash_core::{
     config::{AppPaths, Preferences},
     CoreError,
@@ -14,8 +14,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-pub(crate) const RECOVERY_TIMEOUT: Duration = Duration::from_secs(45);
-pub(crate) const HELPER_TIMEOUT: Duration = Duration::from_secs(55);
+pub const RECOVERY_TIMEOUT: Duration = Duration::from_secs(45);
+pub const HELPER_TIMEOUT: Duration = Duration::from_secs(55);
 const MAX_LOG_BYTES: u64 = 256 * 1024;
 const RENAME_RETRIES: u32 = 60;
 
@@ -31,7 +31,7 @@ const HELPER: &str = if cfg!(windows) {
     "helper"
 };
 
-pub(crate) fn can_install() -> bool {
+pub fn can_install() -> bool {
     static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *SUPPORTED.get_or_init(|| installation().is_some())
 }
@@ -68,13 +68,13 @@ fn installation() -> Option<PathBuf> {
     None
 }
 
-pub(crate) struct Stage {
+pub struct Stage {
     dir: tempfile::TempDir,
     pub bundle: PathBuf,
     pub live: PathBuf,
 }
 
-pub(crate) struct Handoff {
+pub struct Handoff {
     child: Child,
     lock: File,
     dir: tempfile::TempDir,
@@ -149,7 +149,7 @@ fn rename_backoff(attempt: u32) -> Duration {
     Duration::from_millis((50 + attempt.saturating_mul(15)).min(200) as u64)
 }
 
-pub(crate) fn prepare(package: Package) -> Result<Stage, CoreError> {
+pub fn prepare(package: Package) -> Result<Stage, CoreError> {
     let live = installation().ok_or_else(|| CoreError::Unsupported("Manual install".into()))?;
     let root_name = live
         .file_name()
@@ -574,7 +574,7 @@ fn expected_proxy(prefs: &Preferences) -> String {
     }
 }
 
-pub(crate) fn resume_directory(prefs: &Preferences) -> Option<(PathBuf, bool)> {
+pub fn resume_directory(prefs: &Preferences) -> Option<(PathBuf, bool)> {
     let mut args = std::env::args_os().skip(1);
     if args.next()? != "--update-resume" {
         return None;
@@ -584,7 +584,7 @@ pub(crate) fn resume_directory(prefs: &Preferences) -> Option<(PathBuf, bool)> {
     (valid_stage(&dir) && dir.join("parent").is_file()).then_some((dir, matches))
 }
 
-pub(crate) fn acknowledge(dir: PathBuf) {
+pub fn acknowledge(dir: PathBuf) {
     let Ok(mut ready) = File::create_new(dir.join("ready")) else {
         return;
     };
