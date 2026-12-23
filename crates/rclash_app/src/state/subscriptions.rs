@@ -35,7 +35,7 @@ impl AppStore {
         };
         self.subscription_task = Some(request.task.clone());
         cx.notify();
-        let download = bridge.spawn(request.download(None));
+        let download = bridge.spawn(request.with_proxy(self.local_proxy_addr()).download(None));
         cx.spawn(async move |this, cx| {
             let result = download
                 .await

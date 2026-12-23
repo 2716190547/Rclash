@@ -90,8 +90,7 @@ impl SubscriptionRequest {
             source: url.trim().to_owned(),
             user_agent: prefs.subscription_user_agent.clone(),
             mode: prefs.subscription_proxy_mode,
-            proxy: (prefs.managed_mixed_port > 0)
-                .then(|| format!("127.0.0.1:{}", prefs.managed_mixed_port)),
+            proxy: None,
         }
     }
 
@@ -110,6 +109,11 @@ impl SubscriptionRequest {
             request.user_agent.clone_from(agent);
         }
         Some(request)
+    }
+
+    pub fn with_proxy(mut self, proxy: Option<String>) -> Self {
+        self.proxy = proxy;
+        self
     }
 
     pub async fn download(

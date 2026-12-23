@@ -171,6 +171,15 @@ impl Change {
 
 impl Client {
     fn change_profiles(&mut self, change: Change) {
+        let change = match change {
+            Change::Download(request) => Change::Download(
+                request.with_proxy(
+                    self.session
+                        .local_proxy_addr(&self.config, self.preferences.managed_mixed_port),
+                ),
+            ),
+            other => other,
+        };
         let library = &mut self.profiles;
         let activating = match &change {
             Change::Activate(id) => Some(id.clone()),

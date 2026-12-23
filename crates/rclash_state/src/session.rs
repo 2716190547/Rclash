@@ -65,6 +65,23 @@ pub struct RestoredSnapshot {
 }
 
 impl EndpointSession {
+    pub fn local_proxy_addr(&self, config: &CoreConfig, managed_port: u16) -> Option<String> {
+        let managed = self.capabilities.is_managed;
+        match self.active_endpoint.as_ref() {
+            Some(endpoint) if endpoint.transport.is_remote() => return None,
+            None if !managed => return None,
+            _ => {}
+        }
+        [
+            config.mixed_port,
+            config.port,
+            if managed { managed_port } else { 0 },
+        ]
+        .into_iter()
+        .find(|port| *port != 0)
+        .map(|port| format!("127.0.0.1:{port}"))
+    }
+
     pub fn connect(&mut self, backend: Arc<dyn CoreBackend>, host: HostCapabilities) {
         self.disconnect();
         self.capabilities = host.effective(backend.capabilities());

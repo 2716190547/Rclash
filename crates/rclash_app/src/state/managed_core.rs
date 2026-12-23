@@ -203,9 +203,8 @@ impl AppStore {
             return;
         };
         let paths = self.paths.clone();
-        let proxy_mode = self.preferences.subscription_proxy_mode;
-        let proxy_addr = (self.preferences.managed_mixed_port > 0)
-            .then(|| format!("127.0.0.1:{}", self.preferences.managed_mixed_port));
+        let proxy_mode = SubscriptionProxyMode::AutoFallback;
+        let proxy_addr = self.local_proxy_addr();
 
         self.core_download_busy = true;
         self.core_download_status = None;

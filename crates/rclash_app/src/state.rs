@@ -1062,27 +1062,8 @@ impl AppStore {
     }
 
     fn local_proxy_addr(&self) -> Option<String> {
-        let is_local = self.session.capabilities.is_managed
-            || self
-                .session
-                .active_endpoint
-                .as_ref()
-                .is_some_and(|ep| !ep.transport.is_remote());
-        if !is_local {
-            return None;
-        }
-        let port = if self.core_config.mixed_port > 0 {
-            self.core_config.mixed_port
-        } else if self.session.capabilities.is_managed {
-            self.preferences.managed_mixed_port
-        } else {
-            0
-        };
-        if port > 0 {
-            Some(format!("127.0.0.1:{port}"))
-        } else {
-            None
-        }
+        self.session
+            .local_proxy_addr(&self.core_config, self.preferences.managed_mixed_port)
     }
 
     pub fn set_delay_test_config(&mut self, url: String, timeout_ms: u32, cx: &mut Context<Self>) {
@@ -1857,16 +1838,15 @@ impl AppStore {
     }
 
     pub fn update_geodb(&mut self, cx: &mut Context<Self>) {
-        if self.importing_profiles {
+        if self.importing_profiles || self.geodb_busy {
             return;
         }
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
             return;
         };
         let mgr = GeoDbManager::new(self.paths.clone());
-        let proxy_mode = self.preferences.subscription_proxy_mode;
-        let proxy_addr = (self.preferences.managed_mixed_port > 0)
-            .then(|| format!("127.0.0.1:{}", self.preferences.managed_mixed_port));
+        let proxy_mode = SubscriptionProxyMode::AutoFallback;
+        let proxy_addr = self.local_proxy_addr();
 
         self.geodb_busy = true;
         cx.notify();
