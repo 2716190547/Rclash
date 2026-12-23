@@ -100,4 +100,6 @@ For local macOS updates, run `./packaging/build-macos.sh --install --no-dmg`. [C
 
 Rclash source is available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). The bundled Concord core has a separate [GPL-3.0 license](https://github.com/concord-net/concord/blob/0b9ec3d6200428f03647bda4de7a534878021aa7/LICENSE).
 
+QQ Group: **547372391** (Chinese) — for discussion, troubleshooting, and release updates. For bug reports and feature requests, please use [GitHub Issues](https://github.com/2716190547/Rclash/issues).
+
 [LINUX DO](https://linux.do/) · Chinese-language technology community

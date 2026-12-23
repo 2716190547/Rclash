@@ -15,7 +15,7 @@
 [![Platforms](https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-485260?style=flat-square)](https://github.com/2716190547/Rclash/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-537566?style=flat-square)](LICENSE-MIT)
 
-**简体中文** · [English](README.en.md) · [官网](https://2716190547.github.io/Rclash/zh-cn/) · [下载正式版](https://github.com/2716190547/Rclash/releases/latest) · [快速上手](#快速上手) · [更新记录](CHANGELOG.md)
+**简体中文** · [English](README.en.md) · [官网](https://2716190547.github.io/Rclash/zh-cn/) · [下载正式版](https://github.com/2716190547/Rclash/releases/latest) · [快速上手](#快速上手) · [交流群](#交流群) · [更新记录](CHANGELOG.md)
 
 </div>
 
@@ -95,6 +95,16 @@ Rust 和 GPUI 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 Windows 安装器需要 NSIS 3，Linux DEB 需要 `dpkg-dev`。仅生成压缩包时，三个平台分别传入 `--no-dmg`、`-ZipOnly`、`--tar-only`。
 
 本机 macOS 更新使用 `./packaging/build-macos.sh --install --no-dmg`。首次发布前需[配置更新签名密钥](docs/release-updates.md)。发布前同步 `Cargo.toml` 的工作区版本、`Cargo.lock` 和 [CHANGELOG.md](CHANGELOG.md)。将待发布提交推送到 `main` 后，在 Apple Silicon Mac 的干净工作区执行 `./scripts/release-macos.sh`。它会在本机打包 DMG 与 ZIP，上传到草稿，并触发 Desktop release 构建 Windows 和 Linux 版本、签署更新清单并发布。仅正式版同步到 Gitee。已发布标签不重用。
+
+## 交流群
+
+欢迎加入 Rclash 开源交流群，交流使用经验、排查问题或关注版本更新。问题追踪与功能建议仍建议提交至 [GitHub Issues](https://github.com/2716190547/Rclash/issues)。
+
+<p align="center">
+  <img src="assets/community/qq-group-qr.png" alt="Rclash 开源交流群 QQ 二维码（群号：547372391）" width="220">
+  <br>
+  <sub>开源交流群 · QQ 群号：<code>547372391</code></sub>
+</p>
 
 ## 许可与友链
 
