@@ -443,7 +443,8 @@ impl SubscriptionFetcher {
             .headers
             .get("profile-update-interval")
             .and_then(|raw| raw.trim().parse::<u64>().ok())
-            .map(|hours| hours.saturating_mul(60));
+            .filter(|hours| (1..=8760).contains(hours))
+            .map(|hours| hours * 60);
         let suggested_name = resp
             .headers
             .get("content-disposition")
@@ -507,9 +508,7 @@ impl SubscriptionFetchResult {
                 if self.userinfo.is_some() {
                     *userinfo = self.userinfo;
                 }
-                if self.update_interval_mins.is_some() {
-                    *update_interval_mins = self.update_interval_mins;
-                }
+                *update_interval_mins = self.update_interval_mins;
             }
             _ => return Err(CoreError::Validation("Subscription source changed".into())),
         }

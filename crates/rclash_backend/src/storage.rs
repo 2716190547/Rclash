@@ -245,6 +245,7 @@ impl ProfileStore {
             id: id.clone(),
             name,
             kind: ProfileKind::Subscription {
+                schedule: Default::default(),
                 url,
                 update_interval_mins,
                 user_agent,

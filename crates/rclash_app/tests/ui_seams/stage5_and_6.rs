@@ -1859,6 +1859,7 @@ fn subscription_actions_stay_aligned_across_layouts(cx: &mut TestAppContext) {
                     id: id.into(),
                     name: "Long subscription name ".repeat(4),
                     kind: ProfileKind::Subscription {
+                        schedule: Default::default(),
                         url: "https://example.invalid".into(),
                         update_interval_mins: None,
                         user_agent: None,

@@ -814,7 +814,31 @@ pub struct LogEntry {
     pub timestamp_secs: u64,
 }
 
-// Phase 2 forward-compatible metadata models
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SubscriptionSchedule {
+    pub disabled: bool,
+    pub custom_minutes: Option<u64>,
+    pub checked_at: Option<u64>,
+    pub failed_at: Option<u64>,
+    pub failures: u8,
+}
+
+impl SubscriptionSchedule {
+    pub fn minutes(&self, suggested: Option<u64>) -> Option<u64> {
+        if self.disabled {
+            return None;
+        }
+        Some(
+            [self.custom_minutes, suggested]
+                .into_iter()
+                .flatten()
+                .find(|minutes| (1..=525600).contains(minutes))
+                .unwrap_or(1440),
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProfileKind {
@@ -822,6 +846,8 @@ pub enum ProfileKind {
         url: String,
         #[serde(default)]
         update_interval_mins: Option<u64>,
+        #[serde(default)]
+        schedule: SubscriptionSchedule,
         #[serde(default)]
         user_agent: Option<String>,
         #[serde(default)]
@@ -873,6 +899,19 @@ pub struct RuntimeConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subscription_policy_prefers_valid_custom_period() {
+        let mut policy = SubscriptionSchedule::default();
+        assert_eq!(policy.minutes(Some(0)), Some(1440));
+        assert_eq!(policy.minutes(Some(u64::MAX)), Some(1440));
+        policy.custom_minutes = Some(0);
+        assert_eq!(policy.minutes(Some(120)), Some(120));
+        policy.custom_minutes = Some(30);
+        assert_eq!(policy.minutes(Some(120)), Some(30));
+        policy.disabled = true;
+        assert_eq!(policy.minutes(Some(120)), None);
+    }
 
     fn make_item(
         name: &str,

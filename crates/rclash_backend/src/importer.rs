@@ -359,6 +359,14 @@ fn import_source(
             store.stage_local_profile(&mut index, name.clone(), &yaml_content)?
         };
 
+        if let ProfileKind::Subscription {
+            schedule,
+            update_interval_mins,
+            ..
+        } = &mut prof.kind
+        {
+            schedule.custom_minutes = *update_interval_mins;
+        }
         prof.overrides = profile_overrides;
         if first_import && item.uid.is_some() && item.uid == source.current {
             index.active_profile_id = Some(prof.id.clone());
