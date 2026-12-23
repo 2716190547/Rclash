@@ -91,7 +91,7 @@ impl ProfileStore {
         {
             let path = self.override_file_path(ov);
             if ov.file_name.is_empty()
-                || !override_files.insert(&ov.file_name)
+                || !override_files.insert(ov.file_name.to_ascii_lowercase())
                 || path.parent() != Some(self.paths.overrides_dir().as_path())
             {
                 return Err(CoreError::Validation("Invalid override file".into()));
