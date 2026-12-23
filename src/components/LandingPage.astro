@@ -1,6 +1,7 @@
 ---
 import { Image } from 'astro:assets';
 import bandWcMist from '../assets/art/band-watercolor-mist.jpg';
+import qqGroupQr from '../assets/community/qq-group-qr.png';
 import WorkbenchDemo from './WorkbenchDemo.astro';
 import { getLatestRelease, RELEASE_API_URL, RELEASES_URL, REPO_URL } from '../lib/release';
 import '../styles/landing.css';
@@ -453,6 +454,53 @@ const copy = zh
 					</a>
 				</div>
 			</section>
+
+			{zh && (
+				<section class="rc-community" id="community" data-reveal="up" aria-labelledby="rc-community-title">
+					<div class="rc-community-copy">
+						<h2 id="rc-community-title">开源交流群</h2>
+						<p>
+							扫码加入 QQ 群交流使用经验、排查配置问题或关注版本动态。问题追踪与功能建议请继续提交至
+							<a href={`${repoUrl}/issues`} target="_blank" rel="noopener noreferrer">GitHub Issues</a>。
+						</p>
+						<div class="rc-community-meta">
+							<span class="rc-community-label">QQ 群号</span>
+							<code id="rc-qq-group-num" class="rc-community-code">547372391</code>
+							<span class="rc-copy">
+								<button
+									type="button"
+									class="rc-copy-btn"
+									command="--copy"
+									commandfor="rc-qq-group-num"
+								>
+									<span class="rc-copy-icon" aria-hidden="true">
+										<svg class="rc-ico-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+											<rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+											<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+										</svg>
+										<svg class="rc-ico-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+											<path d="M20 6 9 17l-5-5" />
+										</svg>
+									</span>
+									<span>复制群号</span>
+								</button>
+								<span class="rc-copy-tip" role="status"></span>
+							</span>
+						</div>
+					</div>
+					<div class="rc-community-card">
+						<Image
+							src={qqGroupQr}
+							alt="Rclash 开源交流群 QQ 二维码（群号：547372391）"
+							width={200}
+							densities={[1, 2]}
+							loading="lazy"
+							decoding="async"
+							class="rc-community-qr"
+						/>
+					</div>
+				</section>
+			)}
 		</main>
 
 		<footer class="rc-footer">
@@ -462,9 +510,13 @@ const copy = zh
 					<a href={`${prefix}download/`}>{copy.navDownload}</a>
 					<a href={`${prefix}guide/quickstart/`}>{copy.navGuides}</a>
 					<a href={`${prefix}guide/faq/`}>{zh ? '常见问题' : 'FAQ'}</a>
+					{zh && <a href="#community">交流群</a>}
 					<a href={`${prefix}changelog/`}>{copy.navChangelog}</a>
 					<a href={releasesUrl} target="_blank" rel="noopener noreferrer">Releases</a>
 					<a href={repoUrl} target="_blank" rel="noopener noreferrer">GitHub</a>
+					{!zh && (
+						<a href={`${prefix}guide/faq/#community`}>QQ Group: 547372391 (Chinese)</a>
+					)}
 				</div>
 			</div>
 		</footer>
@@ -754,6 +806,62 @@ const copy = zh
 						inner.style.setProperty('--card-ry', '0deg');
 						inner.style.setProperty('--card-rx', '0deg');
 					});
+				});
+			}
+
+			// Copy button (Invoker Commands with click fallback)
+			const copyTimers = new WeakMap();
+			let lastCopyMessage = '';
+
+			function reportCopy(button, ok) {
+				const tip = button.nextElementSibling;
+				if (!tip) return;
+				clearTimeout(copyTimers.get(button));
+				button.removeAttribute('data-copied');
+				button.removeAttribute('data-failed');
+				let message = ok ? '已复制' : '复制失败';
+				if (message === lastCopyMessage) message += '\u00A0';
+				lastCopyMessage = message;
+				tip.textContent = '';
+				void button.offsetWidth;
+				button.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+				requestAnimationFrame(() => (tip.textContent = message));
+				copyTimers.set(
+					button,
+					setTimeout(() => {
+						button.removeAttribute('data-copied');
+						button.removeAttribute('data-failed');
+						tip.textContent = '';
+					}, 2000)
+				);
+			}
+
+			async function runCopy(button, target) {
+				const text = target.matches('input, textarea') ? target.value : target.innerText.trim();
+				if (!text) return;
+				try {
+					await navigator.clipboard.writeText(text);
+					reportCopy(button, true);
+				} catch {
+					reportCopy(button, false);
+				}
+			}
+
+			if ('CommandEvent' in window) {
+				document.addEventListener(
+					'command',
+					(event) => {
+						if (event.command === '--copy') runCopy(event.source, event.target);
+					},
+					true
+				);
+			} else {
+				document.addEventListener('click', (event) => {
+					if (event.defaultPrevented) return;
+					const button = event.target.closest('button[command="--copy"]');
+					if (!button) return;
+					const target = document.getElementById(button.getAttribute('commandfor'));
+					if (target) runCopy(button, target);
 				});
 			}
 		</script>

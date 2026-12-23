@@ -423,6 +423,15 @@ html.rc-docs-anim .rc-doc-reveal.is-in {
 	transform: scale(0.94);
 }
 
+.sl-markdown-content img[alt*="QQ 二维码"] {
+	max-width: 13.75rem;
+	height: auto;
+	border-radius: 0.75rem;
+	border: 1px solid var(--rc-border);
+	background: #ffffff;
+	padding: 0.35rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
 	html.rc-docs-anim .rc-doc-reveal {
 		opacity: 1;

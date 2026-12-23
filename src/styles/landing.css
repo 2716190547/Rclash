@@ -1260,6 +1260,158 @@ html.rc-anim-ready [data-reveal].is-visible {
 	text-wrap: pretty;
 }
 
+/* Community QQ QR Section */
+.rc-community {
+	border-top: 1px solid var(--rc-border);
+	padding-block: 3rem;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 2rem;
+	scroll-margin-top: 4.5rem;
+}
+
+.rc-community-copy {
+	flex: 1 1 20rem;
+	max-width: 34rem;
+}
+
+.rc-community-copy h2 {
+	margin: 0;
+	font-size: clamp(1.2rem, 1.8vw, 1.5rem);
+	font-weight: 600;
+	letter-spacing: -0.02em;
+	text-wrap: balance;
+}
+
+.rc-community-copy p {
+	margin: 0.5rem 0 0;
+	color: var(--rc-muted);
+	font-size: 0.92rem;
+	line-height: 1.65;
+	text-wrap: pretty;
+}
+
+.rc-community-copy p a {
+	color: var(--rc-link);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
+.rc-community-meta {
+	margin-top: 1.15rem;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.65rem;
+}
+
+.rc-community-label {
+	font-size: 0.84rem;
+	color: var(--rc-muted);
+}
+
+.rc-community-code {
+	font-family: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+	font-size: 0.9rem;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	padding: 0.3rem 0.6rem;
+	border-radius: 0.45rem;
+	background: var(--rc-code-bg);
+	border: 1px solid var(--rc-border);
+	color: var(--rc-text);
+}
+
+.rc-copy {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+}
+
+.rc-copy-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.38rem;
+	min-inline-size: 24px;
+	min-block-size: 32px;
+	padding: 0.3rem 0.7rem;
+	border-radius: 0.45rem;
+	border: 1px solid var(--rc-border-strong);
+	background: var(--rc-surface);
+	color: var(--rc-text);
+	font-size: 0.82rem;
+	font-weight: 500;
+	font-family: inherit;
+	cursor: pointer;
+	transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
+}
+
+.rc-copy-btn:hover {
+	background: var(--rc-accent-soft);
+	border-color: var(--rc-accent);
+	color: var(--rc-accent-text);
+}
+
+.rc-copy-btn:active {
+	transform: scale(0.97);
+}
+
+.rc-copy-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.rc-copy-btn .rc-ico-check,
+.rc-copy-btn[data-copied] .rc-ico-copy {
+	display: none;
+}
+
+.rc-copy-btn[data-copied] .rc-ico-check {
+	display: block;
+	color: var(--rc-green);
+}
+
+.rc-copy-tip {
+	position: absolute;
+	inset-inline-start: 50%;
+	inset-block-end: calc(100% + 0.45rem);
+	transform: translateX(-50%);
+	padding: 0.2rem 0.5rem;
+	border-radius: 0.35rem;
+	background: var(--rc-text);
+	color: var(--rc-canvas);
+	font-size: 0.75rem;
+	font-weight: 500;
+	white-space: nowrap;
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity 0.16s ease;
+}
+
+.rc-copy-btn[data-copied] + .rc-copy-tip,
+.rc-copy-btn[data-failed] + .rc-copy-tip {
+	opacity: 1;
+}
+
+.rc-community-card {
+	flex: 0 0 auto;
+	padding: 0.4rem;
+	border-radius: 0.9rem;
+	background: #ffffff;
+	border: 1px solid var(--rc-border);
+	box-shadow: 0 6px 22px -12px rgba(35, 35, 33, 0.22);
+}
+
+.rc-community-qr {
+	display: block;
+	width: 11.5rem;
+	height: auto;
+	border-radius: 0.6rem;
+}
+
 .rc-footer {
 	border-top: 1px solid var(--rc-border);
 	background: var(--rc-chrome);
@@ -1298,6 +1450,7 @@ html.rc-anim-ready [data-reveal].is-visible {
 	.rc-btn-primary:active,
 	.rc-btn-secondary:hover,
 	.rc-btn-secondary:active,
+	.rc-copy-btn:active,
 	.rc-hero-meta a.rc-hero-ver-pill:hover {
 		transform: none;
 	}

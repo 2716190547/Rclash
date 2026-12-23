@@ -22,3 +22,7 @@ Upgrades keep your previous core selection. Open **Settings** and check **Resolv
 ## How do I report an issue?
 
 Note your OS, Rclash version, core name and version, outbound mode, and reproduction steps. Check **Logs** around the failure timestamp, redact subscription URLs, secrets, and personal paths, and open an issue on [GitHub Issues](https://github.com/2716190547/Rclash/issues).
+
+## Community
+
+Join the Chinese-language QQ Group: **547372391** for general discussion and troubleshooting. For bug reports and feature requests, please use [GitHub Issues](https://github.com/2716190547/Rclash/issues).

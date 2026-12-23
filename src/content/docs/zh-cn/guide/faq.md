@@ -22,3 +22,9 @@ description: 排查订阅、内核、端口、代理链路和安装问题。
 ## 如何报告问题？
 
 记录操作系统、Rclash 版本、内核名称与版本、出站模式和复现步骤。到 **日志** 查找出错时间附近的消息，移除订阅链接、访问密钥、地址和个人路径，再到 [GitHub Issues](https://github.com/2716190547/Rclash/issues) 反馈。
+
+## 如何加入交流群？
+
+如需交流使用经验或日常答疑，可扫码加入 Rclash 开源交流群（QQ 群号：`547372391`）。问题追踪与功能建议请继续提交至 [GitHub Issues](https://github.com/2716190547/Rclash/issues)。
+
+![Rclash 开源交流群 QQ 二维码（群号：547372391）](../../../../assets/community/qq-group-qr.png)
