@@ -1,7 +1,7 @@
 use crate::{
     icons,
     shell::{tk, Page},
-    ui::{alpha, card, color, icon_el, label, Palette},
+    ui::{alpha, card, color, icon_el, label, metric_digits, mono_label, Palette},
     Client,
 };
 use rclash_core::{
@@ -337,7 +337,8 @@ impl Page<'_> {
             tk::TEXT_TRAFFIC_RATE
         };
         let rate_ink = p.text_primary.over(p.text_muted, tk::HOME_RATE_INK_MIX);
-        let muted = color(p.text_muted);
+        let rate_ink = color(readable(rate_ink, &[p.surface], 4.5));
+        let muted = color(readable(p.text_muted, &[p.surface], 4.5));
         col()
             .min_w(0.)
             .gap(tk::GAP_INLINE)
@@ -353,21 +354,24 @@ impl Page<'_> {
                     .items_baseline()
                     .gap(tk::GAP_INLINE)
                     .h(tk::HOME_RATE_LINE_H)
-                    .child(
-                        label(val, size, 600., color(rate_ink))
-                            .shrink()
-                            .truncate_fade(),
-                    )
+                    .child(metric_digits(val, size, rate_ink).shrink().truncate_fade())
                     .child(label(unit, tk::TEXT_BODY, 400., muted)),
             )
             .child(
-                label(
-                    format!("{} {}", self.strings.home_total_prefix, format_bytes(total)),
-                    tk::TEXT_SMALL,
-                    400.,
-                    muted,
-                )
-                .truncate_fade(),
+                row()
+                    .items_baseline()
+                    .gap(tk::GAP_INLINE)
+                    .child(label(
+                        self.strings.home_total_prefix,
+                        tk::TEXT_SMALL,
+                        400.,
+                        muted,
+                    ))
+                    .child(
+                        mono_label(format_bytes(total), tk::TEXT_SMALL, 400., muted)
+                            .shrink()
+                            .truncate_fade(),
+                    ),
             )
     }
 

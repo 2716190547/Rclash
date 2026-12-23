@@ -90,17 +90,16 @@ impl Page<'_> {
     fn header_actions(&self) -> El {
         let p = self.palette;
         let refresh = if self.client.refreshing || self.client.exit_ip_loading {
-            el().size(30.0, 30.0).center().child(ui::spinner(
-                "header-refresh-spin",
-                16.0,
-                color(p.accent),
-            ))
+            el().key("header-refresh")
+                .size(tk::CONTROL_H, tk::CONTROL_H)
+                .center()
+                .child(ui::spinner("header-refresh-spin", 16., color(p.accent)))
         } else {
             icon_button(
                 "header-refresh",
                 &icons::REFRESH,
                 self.strings.home_refresh_tip,
-                30.0,
+                tk::CONTROL_H,
                 16.0,
                 color(p.text_muted),
                 p,
@@ -112,14 +111,14 @@ impl Page<'_> {
                 s.sync_page();
             })
         };
-        let mut actions = row().gap(4.0).items_center();
+        let mut actions = row().gap(tk::GAP_COMPACT).items_center();
         if self.client.tray_available {
             actions = actions.child(
                 icon_button(
                     "home-header-lightweight",
                     &icons::FEATHER,
                     self.strings.home_lightweight_tip,
-                    30.0,
+                    tk::CONTROL_H,
                     16.0,
                     color(p.text_muted),
                     p,
@@ -529,6 +528,11 @@ impl Page<'_> {
         } else {
             tk::HOME_IP_SIZE
         };
+        let address_label = if exit.is_some() {
+            ui::metric_digits(address, size, color(p.text_primary))
+        } else {
+            label(address, size, 600., color(p.text_primary))
+        };
         let mut ip = row()
             .items_center()
             .shrink()
@@ -540,11 +544,7 @@ impl Page<'_> {
             .help(format!("{address} · {}", t.home_exit_ip_refresh_tip))
             .opacity(if s.exit_ip_loading { 0.6 } else { 1. })
             .on_press(|s: &mut Client| s.refresh_exit_ip())
-            .child(
-                label(address, size, 600., color(p.text_primary))
-                    .shrink()
-                    .truncate_fade(),
-            );
+            .child(address_label.shrink().truncate_fade());
         if s.exit_ip_loading {
             ip = ip.child(ui::spinner(
                 "home-exit-spin",
@@ -1105,7 +1105,7 @@ impl Page<'_> {
         }
         let (number, unit) = value.split_once(' ').unwrap_or((&value, ""));
         let mut metric = row().items_baseline().gap(tk::GAP_INLINE).child(
-            label(number, tk::HOME_STAT_SIZE, 600., color(p.text_primary))
+            ui::metric_digits(number, tk::HOME_STAT_SIZE, color(p.text_primary))
                 .shrink()
                 .truncate_fade(),
         );
@@ -1222,7 +1222,7 @@ impl Page<'_> {
             name = name.flex_basis(0.).grow(1.);
         }
         let tile = if stacked {
-            col().py(tk::GAP_COMPACT)
+            col().w_full().py(tk::GAP_COMPACT).items_center()
         } else {
             row()
         };
@@ -1237,7 +1237,11 @@ impl Page<'_> {
             .flex_basis(0.)
             .grow(1.)
             .min_w(0.)
-            .min_h(tk::HOME_SERVICE_ROW_H)
+            .min_h(if stacked {
+                tk::HOME_SERVICE_ROW_H + tk::CONTROL_H
+            } else {
+                tk::HOME_SERVICE_ROW_H
+            })
             .px(tk::TRACK_INSET)
             .clip_soft(0.)
             .gap(tk::TITLE_GAP)
@@ -1278,7 +1282,8 @@ impl Page<'_> {
             ))
             .on_press(|s: &mut Client| s.probe_services(None));
         let mut grid = col().w_full().gap(tk::GAP_COMPACT);
-        for chunk in self.client.service_probes.chunks(2) {
+        let columns = if stacked { 1 } else { 2 };
+        for chunk in self.client.service_probes.chunks(columns) {
             let mut line = row().w_full().gap(tk::GAP_COMPACT);
             for probe in chunk {
                 line = line.child(self.home_service_tile(probe, stacked));

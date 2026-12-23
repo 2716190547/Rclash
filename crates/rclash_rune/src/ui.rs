@@ -199,6 +199,13 @@ pub fn label(value: impl Into<String>, size: f32, weight: f32, ink: Color) -> El
         .color(ink)
 }
 
+/// Keep live numbers steady while allowing punctuation to keep its natural width.
+pub fn metric_digits(value: impl Into<String>, size: f32, ink: Color) -> El {
+    text(value.into())
+        .font(TextStyle::new(size, 700.).features("'tnum' 1"))
+        .color(ink)
+}
+
 pub fn mono_label(value: impl Into<String>, size: f32, weight: f32, ink: Color) -> El {
     text(value.into())
         .font(TextStyle::new(size, weight).mono())
