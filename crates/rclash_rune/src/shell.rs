@@ -608,6 +608,28 @@ impl Page<'_> {
                         }
                     })),
             )
+            .child(self.section(t.settings_core_source))
+            .child(
+                self.line(
+                    t.settings_core_engine,
+                    self.client
+                        .core_download_status
+                        .clone()
+                        .unwrap_or_else(|| prefs.core_engine.display_name().to_owned()),
+                ),
+            )
+            .child(self.action(
+                "download-core".into(),
+                if self.client.core_download_busy {
+                    t.settings_core_downloading
+                } else {
+                    t.settings_core_download
+                },
+                self.client.core_download_busy
+                    || !prefs.core_engine.supports_release_download()
+                    || prefs.core_channel == rclash_core::config::CoreChannel::Custom,
+                |s| s.download_core(),
+            ))
             .child(self.section(t.settings_geodb_section))
             .child(
                 row()

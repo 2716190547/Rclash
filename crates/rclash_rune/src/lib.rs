@@ -55,6 +55,8 @@ struct Client {
     geodb_busy: bool,
     diff_preview: Option<rclash_backend::DiffPreview>,
     diff_busy: bool,
+    core_download_busy: bool,
+    core_download_status: Option<String>,
     command_palette_open: bool,
     command_query: rune::TextEdit,
 }
@@ -209,6 +211,52 @@ impl Client {
                 app.update_if(move |state, _| {
                     state.diff_busy = false;
                     state.diff_preview = diff;
+                    true
+                });
+            },
+            &self.runtime,
+        );
+    }
+
+    fn download_core(&mut self) {
+        if self.core_download_busy || !self.preferences.core_engine.supports_release_download() {
+            return;
+        }
+        let engine = self.preferences.core_engine;
+        let channel = self.preferences.core_channel;
+        if channel == rclash_core::config::CoreChannel::Custom {
+            self.error = Some("Custom core channel has no release download".into());
+            return;
+        }
+        let paths = self.profiles.paths();
+        let proxy = self
+            .session
+            .local_proxy_addr(&self.config, self.preferences.managed_mixed_port);
+        let mode = self.preferences.subscription_proxy_mode;
+        self.core_download_busy = true;
+        self.core_download_status = None;
+        let app = self.app.clone();
+        self.tasks.spawn_on(
+            async move {
+                let result = rclash_backend::CoreReleaseManager::default()
+                    .download_and_install_for_engine(
+                        &paths,
+                        engine,
+                        channel,
+                        proxy.as_deref(),
+                        mode,
+                    )
+                    .await;
+                app.update_if(move |state, _| {
+                    state.core_download_busy = false;
+                    match result {
+                        Ok((path, version)) => {
+                            state.core_download_status =
+                                Some(format!("{version} · {}", path.display()));
+                            state.error = None;
+                        }
+                        Err(error) => state.error = Some(format!("Core download: {error}")),
+                    }
                     true
                 });
             },
@@ -457,6 +505,8 @@ pub fn run(
         geodb_busy: false,
         diff_preview: None,
         diff_busy: false,
+        core_download_busy: false,
+        core_download_status: None,
         command_palette_open: false,
         command_query: Default::default(),
     })
