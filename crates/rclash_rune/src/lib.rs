@@ -315,6 +315,11 @@ impl Client {
         if self.app_update_busy {
             return;
         }
+        if !rclash_backend::app_updater::can_install() {
+            self.app_update_status =
+                Some("当前 Rune 安装位置不支持应用内安装，请使用对应平台安装包".into());
+            return;
+        }
         let (Some(package), Some(version), Some(host)) = (
             self.app_update_package.take(),
             self.app_update_version.take(),
