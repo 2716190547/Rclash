@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${ROOT_DIR}/dist/macos"
-APP_BUNDLE="${DIST_DIR}/Rclash.app"
+TARGET=""
 DRY_RUN=false
 INSTALL=false
 NO_DMG=false
@@ -11,8 +11,8 @@ LAUNCH=true
 CARGO_PROFILE=""
 REBUILD_CONCORD=false
 
-for arg in "$@"; do
-  case "$arg" in
+while [[ $# -gt 0 ]]; do
+  case "$1" in
     --dry-run) DRY_RUN=true ;;
     --install) INSTALL=true ;;
     --no-dmg) NO_DMG=true ;;
@@ -20,8 +20,42 @@ for arg in "$@"; do
     --fast) CARGO_PROFILE="release-local" ;;
     --full-release) CARGO_PROFILE="release" ;;
     --rebuild-concord) REBUILD_CONCORD=true ;;
+    --target)
+      [[ $# -ge 2 ]] || { echo "[Rclash macOS] Missing value for --target" >&2; exit 2; }
+      TARGET="$2"
+      shift
+      ;;
+    --target=*) TARGET="${1#*=}" ;;
+    *) echo "[Rclash macOS] Unknown option: $1" >&2; exit 2 ;;
   esac
+  shift
 done
+
+ARCH=""
+HOST_ARCH="$(uname -m)"
+if [[ -n "$TARGET" ]]; then
+  case "$TARGET" in
+    aarch64-apple-darwin) ARCH="arm64" ;;
+    x86_64-apple-darwin) ARCH="x86_64" ;;
+    *) echo "[Rclash macOS] Unsupported macOS target: ${TARGET}" >&2; exit 2 ;;
+  esac
+  if [[ "$INSTALL" == "true" && "$ARCH" != "$HOST_ARCH" ]]; then
+    echo "[Rclash macOS] Refusing to install cross-built ${ARCH} app on ${HOST_ARCH} host." >&2
+    exit 2
+  fi
+  export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
+  APP_BUNDLE="${DIST_DIR}/${ARCH}/Rclash.app"
+  BIN_DIR="${ROOT_DIR}/target/${TARGET}"
+  ARCHIVE_PREFIX="${DIST_DIR}/Rclash-macos-${ARCH}"
+  CARGO_TARGET_ARGS=(--target "$TARGET")
+  CONCORD_TARGET_ARGS=(--target "$TARGET")
+else
+  APP_BUNDLE="${DIST_DIR}/Rclash.app"
+  BIN_DIR="${ROOT_DIR}/target"
+  ARCHIVE_PREFIX="${DIST_DIR}/Rclash-macos"
+  CARGO_TARGET_ARGS=()
+  CONCORD_TARGET_ARGS=()
+fi
 
 if [[ -z "${CARGO_PROFILE}" ]]; then
   if [[ "$INSTALL" == "true" ]]; then
@@ -45,9 +79,9 @@ if [[ -n "${RCLASH_GEODB_DIR:-}" ]]; then
   fi
 fi
 
-echo "[Rclash macOS] Root: ${ROOT_DIR} (profile: ${CARGO_PROFILE})"
+echo "[Rclash macOS] Root: ${ROOT_DIR} (profile: ${CARGO_PROFILE}${TARGET:+, target: ${TARGET}})"
 if [[ "$DRY_RUN" == "false" ]]; then
-  cargo build --locked --profile "${CARGO_PROFILE}" --manifest-path "${ROOT_DIR}/Cargo.toml" \
+  cargo build --locked --profile "${CARGO_PROFILE}" "${CARGO_TARGET_ARGS[@]}" --manifest-path "${ROOT_DIR}/Cargo.toml" \
     -p rclash_app -p rclash_script_runner -p rclash_service
 fi
 
@@ -90,7 +124,7 @@ fi
 
 if [[ "$DRY_RUN" == "false" ]]; then
   for bin in rclash_app rclash_script_runner rclash_service; do
-    src="${ROOT_DIR}/target/${CARGO_PROFILE}/${bin}"
+    src="${BIN_DIR}/${CARGO_PROFILE}/${bin}"
     dst="${APP_BUNDLE}/Contents/MacOS/${bin}"
     if [[ "$CARGO_PROFILE" == "release-local" ]]; then
       # Keep Cargo's symbols for debugging. The bundle is re-signed below.
@@ -102,21 +136,22 @@ if [[ "$DRY_RUN" == "false" ]]; then
   done
 
   if [[ "$REBUILD_CONCORD" == "true" ]]; then
-    python3 "${ROOT_DIR}/scripts/release-core.py" --rebuild "${APP_BUNDLE}/Contents/Resources/sidecar"
+    python3 "${ROOT_DIR}/scripts/release-core.py" "${CONCORD_TARGET_ARGS[@]}" --rebuild "${APP_BUNDLE}/Contents/Resources/sidecar"
   else
-    python3 "${ROOT_DIR}/scripts/release-core.py" "${APP_BUNDLE}/Contents/Resources/sidecar"
+    python3 "${ROOT_DIR}/scripts/release-core.py" "${CONCORD_TARGET_ARGS[@]}" "${APP_BUNDLE}/Contents/Resources/sidecar"
   fi
 
   codesign --force --sign - "${APP_BUNDLE}/Contents/Resources/sidecar/concord"
   codesign --force --deep --sign - "${APP_BUNDLE}"
   echo "[Rclash macOS] Ad-hoc signed ${APP_BUNDLE}"
   if [[ "$INSTALL" == "false" || "$NO_DMG" == "false" ]]; then
-    ditto -c -k --sequesterRsrc --keepParent "${APP_BUNDLE}" "${DIST_DIR}/Rclash-macos.zip"
+    rm -f "${ARCHIVE_PREFIX}.zip"
+    ditto -c -k --sequesterRsrc --keepParent "${APP_BUNDLE}" "${ARCHIVE_PREFIX}.zip"
   fi
 fi
 
 if [[ "$DRY_RUN" == "false" && "$NO_DMG" == "false" ]] && command -v hdiutil >/dev/null 2>&1; then
-  hdiutil create -volname "Rclash" -srcfolder "${APP_BUNDLE}" -ov -format UDZO "${DIST_DIR}/Rclash-macos.dmg"
+  hdiutil create -volname "Rclash" -srcfolder "${APP_BUNDLE}" -ov -format UDZO "${ARCHIVE_PREFIX}.dmg"
 fi
 
 if [[ "$DRY_RUN" == "false" && "$INSTALL" == "true" ]]; then

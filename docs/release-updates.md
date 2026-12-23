@@ -35,21 +35,18 @@ echo
 ./scripts/release-macos.sh
 ```
 
-1. 本机从仓库变量读取更新公钥，运行完整的 macOS release 构建，检查应用签名与 arm64 架构。脚本不安装、不重启，不采用个人 GeoDB 目录或自定义内核路径。DMG 供手动安装，ZIP 供应用内更新。
-2. 脚本将两份安装包上传到以提交 SHA 为目标的 GitHub 草稿，草稿正文暂存公钥和两个 SHA-256。随后触发 `main` 上的 Desktop release。云端只构建 Windows、Linux 各两份安装包。日常 CI 仍包括 macOS 和 iOS 目标。
-3. 发布任务核对草稿状态、提交、公钥及下载摘要。[签名脚本](../scripts/sign-update.py)只在 GitHub 的签名步骤读取私钥，为六份安装包签署更新清单。发布前再次逐项比对八份附件，含 `Rclash-update.json` 和 `SHA256SUMS`。发布时用对应版本的变更记录替换草稿正文。
+1. 本机从仓库变量读取更新公钥，依次运行 Apple Silicon（`arm64`）与 Intel（`x86_64`）的完整 macOS release 构建，检查应用签名与对应架构。脚本不安装、不重启，不采用个人 GeoDB 目录或自定义内核路径。DMG 供手动安装，ZIP 供应用内更新。
+2. 脚本将四份 macOS 安装包上传到以提交 SHA 为目标的 GitHub 草稿，草稿正文暂存公钥和四个 SHA-256。随后触发 `main` 上的 Desktop release。云端只构建 Windows、Linux 各两份安装包。日常 CI 仍包括 macOS 和 iOS 目标。
+3. 发布任务核对草稿状态、提交、公钥及下载摘要。[签名脚本](../scripts/sign-update.py)只在 GitHub 的签名步骤读取私钥，为八份安装包签署更新清单。发布前再次逐项比对十份附件，含 `Rclash-update.json` 和 `SHA256SUMS`。发布时用对应版本的变更记录替换草稿正文。
 4. 含预发布标识的版本仅发布为 Pre-release。正式版同步 Gitee，并从 `website` 分支部署官网。只有开启 Beta 通道的客户端接收测试版。
 
-### 计划中：独立 `macos-x86_64`（Intel Mac）包
+### 独立 `macos-x86_64`（Intel Mac）包
 
-下一版本计划新增独立的 `Rclash-<tag>-macos-x86_64.{dmg,zip}`，不与 `arm64` 合并为 Universal 包。可在 Apple Silicon Mac 本机直接交叉构建，无需新增系统或 Homebrew 依赖：
+从 `v0.2.8-beta.3` 起提供独立的 `Rclash-<tag>-macos-x86_64.{dmg,zip}`，不与 `arm64` 合并为 Universal 包。在 Apple Silicon Mac 上直接交叉构建：
 
-1. **前置工具链**（仅首次）：执行 `rustup +1.100.0 target add x86_64-apple-darwin`（约几十 MB）。Xcode 的 `clang -arch x86_64`、Rosetta 2 与 Concord 指定的 `go1.27.3`（经 `GOMODCACHE` 缓存）均可用于交叉编译 `rclash_*` 及 Concord `tsnet`。
-2. **构建要求**：显式设置 `MACOSX_DEPLOYMENT_TARGET=13.0`（与 `Info.plist` 的 `LSMinimumSystemVersion` 对齐），防止在高版本 macOS SDK 上编出的二进制无法在旧系统启动。
-3. **接入清单**：
-   - 自动更新：[app_update.rs](../crates/rclash_backend/src/app_update.rs) 与 [app_updater.rs](../crates/rclash_backend/src/app_updater.rs) 补充 `("macos", "x86_64") => "macos-x86_64.zip"`。
-   - 构建脚本：[build-macos.sh](../packaging/build-macos.sh) 支持按目标架构构建并输出独立归档；[release-core.py](../scripts/release-core.py) 支持 `--target` 并按架构隔离 `.cache/concord-prebuilt/` 缓存，避免覆盖 `arm64`。
-   - 发布与签名：[release-macos.sh](../scripts/release-macos.sh) 增加 `x86_64` 构建与 `lipo -verify_arch x86_64` 校验并一并上传草稿；同步更新 [release-draft.py](../scripts/release-draft.py)（含附件数量校验，由 8 增至 10）、[sign-update.py](../scripts/sign-update.py) 与 [mirror-gitee.py](../scripts/mirror-gitee.py)。
+1. **前置工具链**（仅首次）：执行 `rustup +1.100.0 target add x86_64-apple-darwin`（使用 Xcode 的 `clang -arch x86_64` 与 Concord 指定的 `go1.27.3`）。
+2. **构建与缓存**：[build-macos.sh](../packaging/build-macos.sh) 支持 `--target x86_64-apple-darwin`，显式设置 `MACOSX_DEPLOYMENT_TARGET=13.0`（与 `Info.plist` 的 `LSMinimumSystemVersion` 对齐），产物输出到 `dist/macos/x86_64/Rclash.app` 与 `dist/macos/Rclash-macos-x86_64.{dmg,zip}`，并拒绝在 `arm64` 宿主机上 `--install`。 [release-core.py](../scripts/release-core.py) 按目标架构隔离 `.cache/concord-prebuilt/<rev>/<target>/` 缓存，避免覆盖 `arm64`。
+3. **自动更新与发布**：[app_update.rs](../crates/rclash_backend/src/app_update.rs) 与 [app_updater.rs](../crates/rclash_backend/src/app_updater.rs) 已接入 `("macos", "x86_64") => "macos-x86_64.zip"`；[release-macos.sh](../scripts/release-macos.sh)、[release-draft.py](../scripts/release-draft.py)、[release.yml](../.github/workflows/release.yml)、[sign-update.py](../scripts/sign-update.py) 与 [mirror-gitee.py](../scripts/mirror-gitee.py) 已同步为 4 份 macOS 包 / 8 份安装包 / 10 份附件。
 4. **验收范围**：本机可借 Rosetta 2 做基础启动冒烟测试，GPU 渲染、TUN 与特权服务仍需在 Intel Mac 实机验收。
 
 ### 分步操作与恢复
@@ -65,7 +62,7 @@ echo
 | 本机 macOS 安装 | `./packaging/build-macos.sh --install --no-dmg` 使用开启增量编译的 `release-local`，跳过 DMG 和 ZIP。已有归档不会刷新。需要分发时运行不带参数的脚本。 |
 | 日常 CI | 仅改网站、文档或根目录 Markdown 时跳过 Rust CI。其余变更在三平台执行工作区测试，保留脚本集成测试需要的独立 runner，省去先跑一轮 `cargo check`。 |
 | 正式发布 | macOS 复用本机 Cargo 和 Concord 缓存，Windows 与 Linux 优先从 `main` 触发以复用 Actions 缓存。正式包保留 ThinLTO。 |
-| 打包与签名 | Windows、Linux 安装包上传为 Actions artifact，macOS 包从草稿读取。签名脚本复用六个包的 SHA-256，另算一次签名清单摘要生成 `SHA256SUMS`。 |
+| 打包与签名 | Windows、Linux 安装包上传为 Actions artifact，macOS 包从草稿读取。签名脚本复用八个包的 SHA-256，另算一次签名清单摘要生成 `SHA256SUMS`。 |
 
 macOS 的 `release-local` 安装包在签名前裁剪本地符号。排查崩溃时，可使用同一次构建保存在 `target/release-local/` 下的原始可执行文件。
 
@@ -93,7 +90,7 @@ RCLASH_GEODB_DIR="$PWD/.cache/core-assets/arm64/geodb" ./packaging/build-macos.s
 
 发布任务直接调用 [镜像工作流](../.github/workflows/mirror-gitee.yml)。手工在 GitHub 发布正式版时也会触发同步。镜像只存放发行附件和下载说明，源码保留在 GitHub。草稿和预发布版不参与同步。
 
-[镜像脚本](../scripts/mirror-gitee.py) 读取 GitHub 发行页，只下载缺失的附件，按 GitHub 提供的 SHA-256 校验后上传。确认三个平台共六个安装包都已就位，再依次同步 `SHA256SUMS` 和原始的 `Rclash-update.json`。客户端只使用镜像 API 提供的稳定版标签，在固定域名下载并按内置公钥验证。
+[镜像脚本](../scripts/mirror-gitee.py) 读取 GitHub 发行页，只下载缺失的附件，按 GitHub 提供的 SHA-256 校验后上传。确认三个平台共八个安装包都已就位，再依次同步 `SHA256SUMS` 和原始的 `Rclash-update.json`。客户端只使用镜像 API 提供的稳定版标签，在固定域名下载并按内置公钥验证。
 
 若镜像失败，保留已发布的 GitHub 版本，在 **Mirror stable release to Gitee** 中指定原标签补传即可。也可待线上任务结束后，在已登录 `gh` 并配置了 `GITEE_TOKEN` 的发布机上执行 `python3 -u scripts/mirror-gitee.py v0.2.2`。省略标签时同步最新正式版。不要重建同名安装包或重签清单。
 

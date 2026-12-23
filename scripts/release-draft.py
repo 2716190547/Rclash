@@ -29,7 +29,11 @@ def main(mode):
     sha = os.environ["GITHUB_SHA"]
     public_key = os.environ["RCLASH_UPDATE_PUBLIC_KEY"]
     out = Path("output")
-    mac = [out / f"Rclash-{tag}-macos-arm64.{ext}" for ext in ("dmg", "zip")]
+    mac = [
+        out / f"Rclash-{tag}-macos-{arch}.{ext}"
+        for arch in ("arm64", "x86_64")
+        for ext in ("dmg", "zip")
+    ]
     notes, assets = verify_draft(tag, sha)
     if mode == "collect":
         for path in mac:
@@ -44,7 +48,7 @@ def main(mode):
 
     # Retry interrupted uploads without overwriting a published asset.
     files = {p.name: "sha256:" + (sums.get(p.name) or digest(p)) for p in out.iterdir()}
-    if len(files) != 8 or any(files.get(name) != value for name, value in assets.items()):
+    if len(files) != 10 or any(files.get(name) != value for name, value in assets.items()):
         raise SystemExit("Unexpected or modified draft assets")
     missing = files.keys() - assets.keys()
     if missing:

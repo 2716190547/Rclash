@@ -125,18 +125,24 @@ def prepare() -> None:
         ca.write_bytes(pem)
 
 
-def prebuilt_ready() -> bool:
+def prebuilt_dir(target: str | None = None) -> Path:
+    return PREBUILT_DIR / target if target else PREBUILT_DIR
+
+
+def prebuilt_ready(target: str | None = None) -> bool:
+    cache = prebuilt_dir(target)
     return (
-        (PREBUILT_DIR / EXE).is_file()
-        and all((PREBUILT_DIR / f"Concord-{name}").is_file() for name in LICENSE_FILES)
+        (cache / EXE).is_file()
+        and all((cache / f"Concord-{name}").is_file() for name in LICENSE_FILES)
     )
 
 
-def copy_to_prebuilt(bin_path: Path, license_dir: Path) -> None:
-    PREBUILT_DIR.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(bin_path, PREBUILT_DIR / EXE)
+def copy_to_prebuilt(bin_path: Path, license_dir: Path, target: str | None = None) -> None:
+    cache = prebuilt_dir(target)
+    cache.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(bin_path, cache / EXE)
     for name in LICENSE_FILES:
-        shutil.copyfile(license_dir / name, PREBUILT_DIR / f"Concord-{name}")
+        shutil.copyfile(license_dir / name, cache / f"Concord-{name}")
 
 
 def _stage_files(bin_path: Path, dest: Path, license_pairs: list[tuple[Path, Path]]) -> None:
@@ -148,24 +154,26 @@ def _stage_files(bin_path: Path, dest: Path, license_pairs: list[tuple[Path, Pat
         raise SystemExit("Expected exactly one Concord engine")
 
 
-def stage_from_prebuilt(dest: Path) -> None:
+def stage_from_prebuilt(dest: Path, target: str | None = None) -> None:
+    cache = prebuilt_dir(target)
     _stage_files(
-        PREBUILT_DIR / EXE,
+        cache / EXE,
         dest,
-        [(PREBUILT_DIR / f"Concord-{name}", dest.parent / f"Concord-{name}") for name in LICENSE_FILES],
+        [(cache / f"Concord-{name}", dest.parent / f"Concord-{name}") for name in LICENSE_FILES],
     )
 
 
-def stage(dest: Path, rebuild: bool = False) -> None:
+def stage(dest: Path, rebuild: bool = False, target: str | None = None) -> None:
+    cache = prebuilt_dir(target)
     if not rebuild:
         env_bin = os.environ.get("RCLASH_CONCORD_BIN")
         if env_bin:
             bin_path = Path(env_bin)
             if not bin_path.is_file():
                 raise SystemExit(f"RCLASH_CONCORD_BIN does not exist: {bin_path}")
-            if all((PREBUILT_DIR / f"Concord-{name}").is_file() for name in LICENSE_FILES):
+            if all((cache / f"Concord-{name}").is_file() for name in LICENSE_FILES):
                 lic_pairs = [
-                    (PREBUILT_DIR / f"Concord-{name}", dest.parent / f"Concord-{name}")
+                    (cache / f"Concord-{name}", dest.parent / f"Concord-{name}")
                     for name in LICENSE_FILES
                 ]
             else:
@@ -178,43 +186,71 @@ def stage(dest: Path, rebuild: bool = False) -> None:
             _stage_files(bin_path, dest, lic_pairs)
             return
 
-        if prebuilt_ready():
-            stage_from_prebuilt(dest)
+        if prebuilt_ready(target):
+            stage_from_prebuilt(dest, target)
             return
 
-        cached_bin = SOURCE / "target" / "release" / EXE
+        cached_bin = (
+            SOURCE / "target" / target / "release" / EXE
+            if target
+            else SOURCE / "target" / "release" / EXE
+        )
         if cached_bin.is_file() and all((SOURCE / name).is_file() for name in LICENSE_FILES):
-            copy_to_prebuilt(cached_bin, SOURCE)
-            stage_from_prebuilt(dest)
+            copy_to_prebuilt(cached_bin, SOURCE, target)
+            stage_from_prebuilt(dest, target)
             return
 
     prepare()
-    target = SOURCE / "target"
+    target_dir = SOURCE / "target"
     cmd = ["cargo"]
     if shutil.which("rustup"):
         cmd.append("+1.100.0")
-    cmd.extend(["build", "--locked", "--release", "-p", "concord-desktop"])
+    cmd.extend(["build", "--locked", "--release"])
+    if target:
+        cmd.extend(["--target", target])
+    cmd.extend(["-p", "concord-desktop"])
 
     env = dict(os.environ)
-    env["CARGO_TARGET_DIR"] = str(target)
+    env["CARGO_TARGET_DIR"] = str(target_dir)
     if env.get("RCLASH_CONCORD_FAST") == "1" or env.get("CI") == "true":
         env.setdefault("CARGO_PROFILE_RELEASE_LTO", "thin")
         env.setdefault("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "4")
 
     subprocess.run(cmd, cwd=SOURCE, env=env, check=True)
-    copy_to_prebuilt(target / "release" / EXE, SOURCE)
-    stage_from_prebuilt(dest)
+    built_bin = target_dir / target / "release" / EXE if target else target_dir / "release" / EXE
+    copy_to_prebuilt(built_bin, SOURCE, target)
+    stage_from_prebuilt(dest, target)
 
 
 def main(argv: list[str]) -> None:
+    usage = "Usage: release-core.py [--target <triple>] [--check-prebuilt | --prepare [--force] | [--rebuild] <dest>]"
     args = argv[1:]
+    target: str | None = None
+    filtered: list[str] = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--target":
+            if i + 1 >= len(args):
+                raise SystemExit(usage)
+            target = args[i + 1]
+            i += 2
+        elif arg.startswith("--target="):
+            target = arg.split("=", 1)[1]
+            i += 1
+        else:
+            filtered.append(arg)
+            i += 1
+    if target == "":
+        raise SystemExit(usage)
+    args = filtered
     if not args:
-        raise SystemExit("Usage: release-core.py [--check-prebuilt | --prepare [--force] | [--rebuild] <dest>]")
+        raise SystemExit(usage)
     if args[0] == "--check-prebuilt":
-        sys.exit(0 if prebuilt_ready() else 1)
+        sys.exit(0 if prebuilt_ready(target) else 1)
     if args[0] == "--prepare":
         force = "--force" in args[1:]
-        if not force and prebuilt_ready():
+        if not force and prebuilt_ready(target):
             return
         prepare()
         return
@@ -224,8 +260,8 @@ def main(argv: list[str]) -> None:
         rebuild = True
         args = args[1:]
     if len(args) != 1:
-        raise SystemExit("Usage: release-core.py [--check-prebuilt | --prepare [--force] | [--rebuild] <dest>]")
-    stage(Path(args[0]), rebuild=rebuild)
+        raise SystemExit(usage)
+    stage(Path(args[0]), rebuild=rebuild, target=target)
 
 
 if __name__ == "__main__":

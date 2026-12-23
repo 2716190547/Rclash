@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage the two Apple Silicon assets. No installation, restart or signing secret.
+# Stage the Apple Silicon and Intel macOS assets. No installation, restart or signing secret.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
@@ -32,24 +32,39 @@ RCLASH_UPDATE_PUBLIC_KEY="$(gh variable get RCLASH_UPDATE_PUBLIC_KEY --repo "$re
 export RCLASH_UPDATE_PUBLIC_KEY
 export RCLASH_CONCORD_FAST=1
 command -v hdiutil >/dev/null
-./packaging/build-macos.sh --full-release
-check_source
-app=dist/macos/Rclash.app
-codesign --verify --deep --strict "$app"
-for bin in MacOS/{rclash_app,rclash_service,rclash_script_runner} Resources/sidecar/concord; do
-  lipo -verify_arch arm64 "$app/Contents/$bin"
-done
 
-prefix="Rclash-$tag-macos-arm64"
+verify_bundle() {
+  local app="$1" arch="$2" bin
+  codesign --verify --deep --strict "$app"
+  for bin in MacOS/{rclash_app,rclash_service,rclash_script_runner} Resources/sidecar/concord; do
+    lipo -verify_arch "$arch" "$app/Contents/$bin"
+  done
+}
+
+./packaging/build-macos.sh --full-release
+verify_bundle dist/macos/Rclash.app arm64
+
+./packaging/build-macos.sh --full-release --target x86_64-apple-darwin
+verify_bundle dist/macos/x86_64/Rclash.app x86_64
+
+check_source
+
 (
   cd dist/macos
-  for ext in dmg zip; do
-    test -s "Rclash-macos.$ext"
-    cp "Rclash-macos.$ext" "$prefix.$ext"
+  assets=()
+  for spec in arm64:Rclash-macos x86_64:Rclash-macos-x86_64; do
+    arch="${spec%%:*}"
+    src="${spec#*:}"
+    prefix="Rclash-$tag-macos-$arch"
+    for ext in dmg zip; do
+      test -s "$src.$ext"
+      cp "$src.$ext" "$prefix.$ext"
+      assets+=("$prefix.$ext")
+    done
   done
-  notes="$(printf '%s\n' "$RCLASH_UPDATE_PUBLIC_KEY"; shasum -a 256 "$prefix.dmg" "$prefix.zip")"
+  notes="$(printf '%s\n' "$RCLASH_UPDATE_PUBLIC_KEY"; shasum -a 256 "${assets[@]}")"
   gh release create "$tag" --repo "$repo" --draft --target "$sha" --title "Rclash $tag" \
-    --notes "$notes" "$prefix.dmg" "$prefix.zip"
+    --notes "$notes" "${assets[@]}"
 )
 if [[ "${1:-}" != --stage-only ]]; then
   gh workflow run release.yml --repo "$repo" --ref main -f "publish_tag=$tag"

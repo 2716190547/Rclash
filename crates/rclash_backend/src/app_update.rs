@@ -111,6 +111,7 @@ pub fn discard(paths: &AppPaths) {
 fn platform_suffix() -> Result<&'static str, CoreError> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => Ok("macos-arm64.zip"),
+        ("macos", "x86_64") => Ok("macos-x86_64.zip"),
         ("windows", "x86_64") => Ok("windows-x86_64-setup.exe"),
         _ => Err(CoreError::Unsupported("Manual update required".into())),
     }
