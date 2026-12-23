@@ -406,7 +406,7 @@ impl Page<'_> {
                     tk::TITLE_GAP,
                     ink,
                     s.power_busy(),
-                    s.preferences.reduce_motion,
+                    s.reduce_motion(),
                 ))
                 .child(label(
                     status,
@@ -471,7 +471,7 @@ impl Page<'_> {
             );
         }
         if let Some(delay) = s
-            .primary_group()
+            .home_selector_group()
             .and_then(|group| s.snapshot.as_ref()?.resolve_node_delay(&group.name))
             .filter(|ms| *ms > 0 && *ms < 65535)
         {
@@ -558,6 +558,7 @@ impl Page<'_> {
         let org = ui::fade_value(
             label(summary, tk::TEXT_LABEL, 400., color(p.text_muted))
                 .help(details)
+                .opacity(if s.exit_ip_loading { 0.65 } else { 1. })
                 .truncate_fade(),
             format!("home-org-{}-{address}", s.route_revision),
             3.,
@@ -785,7 +786,7 @@ impl Page<'_> {
                 36.,
                 10.,
                 ui::alpha(p.accent, 0.45),
-                self.client.preferences.reduce_motion,
+                self.client.reduce_motion(),
             )
         } else if let Some(ms) = delay {
             ui::fade_value(
@@ -839,6 +840,8 @@ impl Page<'_> {
         let target = name.to_owned();
         let testable = rclash_state::delay::is_testable(name);
         let mut tile = row()
+            .key(format!("{key}-tile"))
+            .motion(motion::SNAP)
             .flex_basis(0.)
             .grow(1.)
             .min_w(0.)
@@ -878,13 +881,14 @@ impl Page<'_> {
     fn home_quick_nodes(
         &self,
         group: &rclash_core::models::ProxyGroup,
-        width: f32,
+        columns: usize,
         inset: f32,
     ) -> El {
         let p = self.palette;
         let t = self.strings;
         let group_name = group.name.clone();
-        let test_group = group_name.clone();
+        let row_group = group_name.clone();
+        let key_group = group_name.clone();
         let group_title = label(
             group.name.clone(),
             tk::TEXT_SECTION,
@@ -904,7 +908,7 @@ impl Page<'_> {
                 ButtonKind::Ghost,
                 p,
                 move |s| {
-                    if let Some(group) = s.primary_group().filter(|g| g.name == test_group) {
+                    if let Some(group) = s.home_selector_group() {
                         let names = group.all.clone();
                         s.measure(&names);
                     }
@@ -919,11 +923,6 @@ impl Page<'_> {
                 p,
                 |s| s.navigate(NavPage::Proxies),
             ));
-        let columns = if width >= 2. * tk::QUICK_NODE_MIN_W + tk::GAP_COMPACT {
-            2
-        } else {
-            1
-        };
         let rows = group.all.len().div_ceil(columns);
         let step = tk::QUICK_NODE_H + tk::GAP_COMPACT;
         let height = rows.clamp(1, tk::QUICK_NODE_ROWS) as f32 * step - tk::GAP_COMPACT;
@@ -942,10 +941,14 @@ impl Page<'_> {
                     .virtual_rows(
                         rows,
                         step,
-                        move |_: &Client, index| format!("quick-row-{columns}-{index}").into(),
+                        move |_: &Client, index| {
+                            format!("quick-row-{key_group}-{columns}-{index}").into()
+                        },
                         move |client: &Client, index| {
-                            let (Some(snapshot), Some(group)) =
-                                (client.snapshot.as_ref(), client.primary_group())
+                            let Some(snapshot) = client.snapshot.as_ref() else {
+                                return row();
+                            };
+                            let Some(group) = snapshot.groups.iter().find(|g| g.name == row_group)
                             else {
                                 return row();
                             };
@@ -1077,7 +1080,7 @@ impl Page<'_> {
                 36.0,
                 10.0,
                 ui::alpha(p.accent, 0.45),
-                self.client.preferences.reduce_motion,
+                self.client.reduce_motion(),
             ),
             ServiceProbeStatus::Ok(ms) => ui::fade_value(
                 mono_label(
@@ -1202,8 +1205,8 @@ impl Page<'_> {
             .child(grid)
     }
 
-    fn home(&self, width: f32) -> El {
-        let inset = if width < tk::NARROW_PAGE_W {
+    fn home(&self, width: f32, narrow: bool) -> El {
+        let inset = if narrow {
             tk::NARROW_CARD_PX
         } else {
             tk::CARD_PX
@@ -1214,36 +1217,30 @@ impl Page<'_> {
         let connected = matches!(self.client.session.health, EndpointHealth::Connected);
         let group = self
             .client
-            .primary_group()
+            .home_selector_group()
             .filter(|g| connected && !g.all.is_empty());
-        let split = group.is_some()
-            && inner
-                >= tk::HOME_STATUS_W + tk::GAP_CARD + 2. * tk::QUICK_NODE_MIN_W + tk::GAP_COMPACT;
+        let pair_width = 2. * tk::QUICK_NODE_MIN_W + tk::GAP_COMPACT;
+        let split = inner >= tk::HOME_STATUS_W + tk::GAP_CARD + pair_width;
+        let columns = if !narrow && inner >= pair_width { 2 } else { 1 };
         let mut status = col().gap(tk::GAP_CARD);
         if connected {
             status = status.child(self.home_service_probes(width < tk::HOME_STATUS_W));
         }
         status = status.child(self.home_runtime());
         let lower = if let Some(group) = group {
+            let grid = self.home_quick_nodes(group, columns, inset);
             if split {
-                let available = inner - tk::HOME_STATUS_W - tk::GAP_CARD;
                 row()
                     .w_full()
                     .items_start()
                     .gap(tk::GAP_CARD)
-                    .child(
-                        col()
-                            .flex_basis(0.)
-                            .grow(1.)
-                            .min_w(0.)
-                            .child(self.home_quick_nodes(group, available, inset)),
-                    )
+                    .child(col().flex_basis(0.).grow(1.).min_w(0.).child(grid))
                     .child(status.w(tk::HOME_STATUS_W))
             } else {
                 col()
                     .w_full()
                     .gap(tk::GAP_CARD)
-                    .child(self.home_quick_nodes(group, inner, inset))
+                    .child(grid)
                     .child(status.w_full())
             }
         } else {
@@ -2246,7 +2243,7 @@ impl Page<'_> {
                                 7.0,
                                 p.health_color(&s.session.health),
                                 matches!(s.session.health, EndpointHealth::Reconnecting),
-                                s.preferences.reduce_motion,
+                                s.reduce_motion(),
                             )),
                     )
                     .on_press(|s: &mut Client| s.navigate(NavPage::Profiles)),
@@ -2316,7 +2313,7 @@ impl Page<'_> {
                             6.0,
                             p.health_color(&s.session.health),
                             matches!(s.session.health, EndpointHealth::Reconnecting),
-                            s.preferences.reduce_motion,
+                            s.reduce_motion(),
                         ))
                         .child(
                             label(health, 12.0, 500.0, color(p.text_primary))
@@ -2338,7 +2335,7 @@ impl Page<'_> {
                         5.0,
                         p.health_color(&s.session.health),
                         false,
-                        s.preferences.reduce_motion,
+                        s.reduce_motion(),
                     ))
                     .child(
                         label(self.local_status(), 10.5, 400.0, color(p.text_muted))
@@ -2404,7 +2401,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     let inner = (width - sidebar_w - 2.0 * pad).max(240.0);
     let content_height = (cx.window_size().1 - top_pad - 2.0 * pad - 78.0).max(260.0);
     let body = match client.page {
-        NavPage::Home => page.home(inner),
+        NavPage::Home => page.home(inner, width - sidebar_w < tk::NARROW_PAGE_W),
         NavPage::Proxies => page.proxies(inner, content_height),
         NavPage::Profiles => page.profiles(),
         NavPage::Settings => page.settings_cards(),

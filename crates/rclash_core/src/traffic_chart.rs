@@ -138,3 +138,25 @@ pub fn format_axis_speed(bps: f64) -> String {
         format!("{:.0} B/s", bps.max(0.0))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::TrafficSample;
+
+    #[test]
+    fn chart_keeps_real_time_gaps_and_the_last_reading_per_second() {
+        let mut history = TrafficHistory::default();
+        for (timestamp_secs, down) in [(1, 9), (50, 1), (50, 2), (65, 3), (64, 4), (70, 0)] {
+            history.push(TrafficSample {
+                timestamp_secs,
+                down,
+                up: 0,
+            });
+        }
+        let points = chart_samples(&history);
+        let readings: Vec<_> = points.iter().map(|p| (p.age_secs, p.down_bps)).collect();
+        assert_eq!(readings, [(20, 2), (6, 4), (0, 0)]);
+        assert_eq!(endpoint_dot_visibility(points.last()), (false, false));
+    }
+}

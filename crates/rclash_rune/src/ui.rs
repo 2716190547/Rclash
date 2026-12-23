@@ -1028,3 +1028,26 @@ pub fn play_pause_button<S: 'static>(
         .child(shape_canvas)
         .on_press(on_press)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Morph;
+
+    #[test]
+    fn new_target_after_idle_keeps_the_first_frame_and_can_reverse() {
+        let mut morph = Morph::default();
+        morph.step(false, 0, true);
+        assert!(morph.step(true, 5_000, true));
+        assert_eq!(morph.value(), 0.);
+        morph.step(true, 5_032, true);
+        let position = morph.value();
+        assert!(position > 0. && position < 1.);
+        let velocity = morph.velocity;
+        morph.step(false, 5_032, true);
+        assert_eq!(morph.value(), position);
+        assert_eq!(morph.velocity, velocity);
+        morph.step(false, 5_048, false);
+        assert_eq!(morph.value(), 0.);
+        assert!(!morph.is_animating());
+    }
+}

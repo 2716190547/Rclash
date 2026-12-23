@@ -230,22 +230,13 @@ impl Client {
         );
     }
 
-    fn primary_group(&self) -> Option<&rclash_core::models::ProxyGroup> {
-        let snapshot = self.snapshot.as_ref()?;
-        let name = rclash_state::proxies::primary_group(
-            snapshot,
+    fn home_selector_group(&self) -> Option<&rclash_core::models::ProxyGroup> {
+        rclash_state::proxies::home_selector_group(
+            self.snapshot.as_ref()?,
             self.config.mode,
-            self.data.rules.catch_all_target(),
             &self.preferences,
+            self.preferences.selected_proxy_group.as_deref(),
         )
-        .or_else(|| {
-            snapshot
-                .groups
-                .iter()
-                .find(|group| !group.hidden && group.is_selector())
-                .map(|group| group.name.as_str())
-        })?;
-        snapshot.groups.iter().find(|group| group.name == name)
     }
 
     fn probe_services(&mut self, only_id: Option<&'static str>) {
@@ -271,7 +262,13 @@ impl Client {
             .snapshot
             .as_ref()
             .and_then(|snapshot| {
-                let group = &self.primary_group()?.name;
+                // Probe the actual outbound, independent of the group being browsed.
+                let group = rclash_state::proxies::primary_group(
+                    snapshot,
+                    self.config.mode,
+                    self.data.rules.catch_all_target(),
+                    &self.preferences,
+                )?;
                 Some(snapshot.resolve_proxy(group).leaf().to_owned())
             })
             .unwrap_or_else(|| "DIRECT".to_owned());
@@ -317,11 +314,16 @@ impl Client {
         // Requests for the previous route can finish after the new ones, even
         // when the controller session and its epoch have not changed.
         self.route_revision = self.route_revision.wrapping_add(1);
-        self.exit_ip = None;
+        // Keep the previous mark dimmed during refresh so a country change
+        // can crossfade directly instead of collapsing and reopening.
         self.exit_ip_loading = false;
         self.exit_ip_failed = false;
         for probe in &mut self.service_probes {
             probe.status = ServiceProbeStatus::Idle;
+        }
+        if !matches!(self.session.health, EndpointHealth::Connected) {
+            self.exit_ip = None;
+            return;
         }
         self.refresh_exit_ip();
         self.probe_services(None);
@@ -336,6 +338,10 @@ impl Client {
     fn close_command_palette(&mut self) {
         self.command_palette_open = false;
         self.command_query = Default::default();
+    }
+
+    fn reduce_motion(&self) -> bool {
+        self.preferences.reduce_motion || self.system_reduce_motion.get()
     }
 
     fn power_active(&self) -> bool {
@@ -356,13 +362,10 @@ impl Client {
     }
 
     pub(crate) fn toggle_power(&mut self) {
-        if self.local.session.busy() || self.power_busy() {
+        if self.local.session.busy() {
             return;
         }
-        if !self.power_active()
-            && !self.preferences.reduce_motion
-            && !self.system_reduce_motion.get()
-        {
+        if !self.power_active() && !self.reduce_motion() {
             self.artwork.start();
         }
         if self.local.host.is_some() {
@@ -1178,8 +1181,7 @@ fn poll(state: &mut Client, seconds: f64, tx: &mut Tx) -> bool {
     }
     use rclash_state::connection_orbit::Phase;
     let now_ms = (seconds * 1000.0).max(0.0) as u64;
-    let animate =
-        state.foreground && !state.preferences.reduce_motion && !state.system_reduce_motion.get();
+    let animate = state.foreground && !state.reduce_motion();
     let busy = state.power_busy();
     let active = state.power_active();
     let phase = if active {

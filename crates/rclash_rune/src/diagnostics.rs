@@ -172,6 +172,9 @@ impl Client {
 
     pub(super) fn navigate(&mut self, page: NavPage) {
         if self.page != page {
+            if self.page == NavPage::Home {
+                self.artwork.unmount();
+            }
             self.data.confirm_close_all = false;
             self.page = page;
             self.sync_page();

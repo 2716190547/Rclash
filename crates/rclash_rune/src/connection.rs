@@ -47,6 +47,11 @@ impl Default for Artwork {
 }
 
 impl Artwork {
+    pub fn unmount(&mut self) {
+        // A remounted Rune loop starts at zero. Sample a fresh base angle.
+        self.looping = false;
+    }
+
     pub fn start(&mut self) {
         self.orbit.start(Instant::now());
     }

@@ -176,34 +176,16 @@ impl AppStore {
     }
 
     pub(crate) fn home_selector_groups(&self) -> Vec<&ProxyGroup> {
-        let mut groups = self.ordered_proxy_groups();
-        groups.retain(|g| g.is_selector());
-        // ordered_proxy_groups always places GLOBAL last.
-        if groups.last().is_some_and(|g| g.name == "GLOBAL") {
-            if self.core_config.mode == RoutingMode::Global {
-                groups.rotate_right(1);
-            } else if groups.len() > 1 {
-                groups.pop();
-            }
-        }
-        groups
+        shared::home_selector_groups(&self.proxies, self.core_config.mode, &self.preferences)
     }
 
     pub(crate) fn home_selector_group(&self) -> Option<&ProxyGroup> {
-        // A valid explicit selection doesn't need the ordered menu on every frame.
-        if let Some(name) = &self.selected_proxy_group {
-            if name != "GLOBAL" || self.core_config.mode == RoutingMode::Global {
-                if let Some(group) = self
-                    .proxies
-                    .groups
-                    .iter()
-                    .find(|g| &g.name == name && !g.hidden && g.is_selector())
-                {
-                    return Some(group);
-                }
-            }
-        }
-        self.home_selector_groups().into_iter().next()
+        shared::home_selector_group(
+            &self.proxies,
+            self.core_config.mode,
+            &self.preferences,
+            self.selected_proxy_group.as_deref(),
+        )
     }
 
     pub fn reorder_proxy_group(

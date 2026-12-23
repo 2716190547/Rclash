@@ -70,6 +70,47 @@ pub fn ordered_groups<'a>(
     groups
 }
 
+pub fn home_selector_groups<'a>(
+    snapshot: &'a ProxiesSnapshot,
+    mode: RoutingMode,
+    prefs: &Preferences,
+) -> Vec<&'a ProxyGroup> {
+    let mut groups = ordered_groups(snapshot, prefs);
+    groups.retain(|g| g.is_selector());
+    // ordered_groups always places GLOBAL last.
+    if groups.last().is_some_and(|g| g.name == "GLOBAL") {
+        if mode == RoutingMode::Global {
+            groups.rotate_right(1);
+        } else if groups.len() > 1 {
+            groups.pop();
+        }
+    }
+    groups
+}
+
+pub fn home_selector_group<'a>(
+    snapshot: &'a ProxiesSnapshot,
+    mode: RoutingMode,
+    prefs: &Preferences,
+    selected: Option<&str>,
+) -> Option<&'a ProxyGroup> {
+    // A valid explicit selection doesn't need the ordered menu on every frame.
+    if let Some(name) = selected {
+        if name != "GLOBAL" || mode == RoutingMode::Global {
+            if let Some(group) = snapshot
+                .groups
+                .iter()
+                .find(|g| g.name == name && !g.hidden && g.is_selector())
+            {
+                return Some(group);
+            }
+        }
+    }
+    home_selector_groups(snapshot, mode, prefs)
+        .into_iter()
+        .next()
+}
+
 pub fn primary_group<'a>(
     snapshot: &'a ProxiesSnapshot,
     mode: RoutingMode,
