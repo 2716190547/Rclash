@@ -192,27 +192,31 @@ impl Client {
         let Some(backend) = self.session.backend.clone() else {
             return;
         };
+        let epoch = self.session.epoch;
         let plan = StreamPlan::for_mode(StreamViewMode::for_page(self.page));
         // The preview has no tray or global speed indicator.
         if self.page == NavPage::Home && plan.traffic_ws {
             self.subscribe(
+                epoch,
                 backend.subscribe_traffic(),
                 |data, sample: TrafficSample, _| data.traffic.push(sample),
             );
         }
         if plan.memory_ws {
-            self.subscribe(backend.subscribe_memory(), |data, sample, _| {
+            self.subscribe(epoch, backend.subscribe_memory(), |data, sample, _| {
                 data.memory = Some(sample)
             });
         }
         if plan.home_connections_poll_3s || plan.connections_ws {
             self.subscribe(
+                epoch,
                 connection_samples(backend.clone(), plan),
                 Diagnostics::ingest,
             );
         }
         if plan.logs_ws && self.preferences.managed_log_level != LogLevel::Silent {
             self.subscribe(
+                epoch,
                 batch_logs_stream(backend.subscribe_logs(self.preferences.managed_log_level)),
                 |data, entries: Vec<LogEntry>, _| {
                     for mut entry in entries {
@@ -225,11 +229,12 @@ impl Client {
         if self.page == NavPage::Rules {
             let app = self.app.clone();
             let revision = self.page_revision;
+            let epoch = self.session.epoch;
             self.page_tasks.spawn_on(
                 async move {
                     let (rules, providers) = rclash_state::fetch_rules(backend.as_ref()).await;
                     app.update_if(move |s, _| {
-                        if s.page_revision != revision {
+                        if s.page_revision != revision || s.session.epoch != epoch {
                             return false;
                         }
                         match rules {
@@ -258,6 +263,7 @@ impl Client {
 
     fn subscribe<T: Send + 'static>(
         &mut self,
+        epoch: u64,
         mut stream: BoxStream<'static, Result<T, CoreError>>,
         apply: fn(&mut Diagnostics, T, Instant),
     ) {
@@ -270,7 +276,7 @@ impl Client {
                     // Do not queue unbounded frames if the window stops servicing updates.
                     let (sent, received) = tokio::sync::oneshot::channel();
                     app.update_if(move |s, _| {
-                        if s.page_revision != revision {
+                        if s.page_revision != revision || s.session.epoch != epoch {
                             return false;
                         }
                         match item {

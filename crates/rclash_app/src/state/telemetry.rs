@@ -91,6 +91,7 @@ impl AppStore {
         let Some(backend) = self.session.backend.clone() else {
             return;
         };
+        let epoch = self.session.epoch;
         let Some(bridge) = cx.try_global::<TokioBridge>() else {
             return;
         };
@@ -101,6 +102,9 @@ impl AppStore {
         let task = cx.spawn(async move |this, cx| {
             let result = request.await;
             let _ = this.update(cx, |store, cx| {
+                if store.session.epoch != epoch {
+                    return;
+                }
                 store.provider_tasks(kind).remove(&name);
                 if let Ok(Ok(())) = result {
                     match kind {
@@ -234,6 +238,7 @@ impl AppStore {
             let b = backend.clone();
             self.forward_stream(
                 StreamKind::Traffic,
+                epoch,
                 &bridge,
                 cx,
                 move || b.subscribe_traffic(),
@@ -244,6 +249,7 @@ impl AppStore {
             let b = backend.clone();
             self.forward_stream(
                 StreamKind::Memory,
+                epoch,
                 &bridge,
                 cx,
                 move || {
@@ -271,6 +277,7 @@ impl AppStore {
             };
             self.forward_stream(
                 kind,
+                epoch,
                 &bridge,
                 cx,
                 move || rclash_backend::streams::connection_samples(b, plan),
@@ -280,6 +287,7 @@ impl AppStore {
         if plan.logs_ws {
             self.forward_stream(
                 StreamKind::Logs(level),
+                epoch,
                 &bridge,
                 cx,
                 move || batch_logs_stream(backend.subscribe_logs(level)),
@@ -316,6 +324,7 @@ impl AppStore {
     fn forward_stream<T: Send + 'static>(
         &mut self,
         kind: StreamKind,
+        epoch: u64,
         bridge: &TokioBridge,
         cx: &mut Context<Self>,
         subscribe: impl FnOnce() -> futures::stream::BoxStream<'static, Result<T, CoreError>>
@@ -339,10 +348,14 @@ impl AppStore {
         });
         let consumer = cx.spawn(async move |this, cx| {
             while let Ok(value) = rx.recv().await {
-                if this
-                    .update(cx, |store, cx| apply(store, value, cx))
-                    .is_err()
-                {
+                let keep = this.update(cx, |store, cx| {
+                    if store.session.epoch != epoch {
+                        return false;
+                    }
+                    apply(store, value, cx);
+                    true
+                });
+                if !matches!(keep, Ok(true)) {
                     break;
                 }
             }
