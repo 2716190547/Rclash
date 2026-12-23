@@ -6,4 +6,4 @@ Exec=rclash_app
 Icon=rclash
 Terminal=false
 Categories=Network;Utility;
-StartupWMClass=rclash_app
+StartupWMClass=rclash

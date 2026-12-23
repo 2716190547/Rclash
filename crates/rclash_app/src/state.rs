@@ -2160,6 +2160,8 @@ pub fn open_or_focus_main_window(cx: &mut App) {
     });
 
     let window_options = WindowOptions {
+        #[cfg(target_os = "linux")]
+        app_id: Some("rclash".into()),
         titlebar: crate::platform::titlebar_options("Rclash", 12.0),
         window_decorations: crate::platform::window_decorations(),
         window_min_size: Some(size(px(crate::tokens::WINDOW_MIN_W), px(0.))),
@@ -2172,6 +2174,8 @@ pub fn open_or_focus_main_window(cx: &mut App) {
     };
 
     let opening = cx.open_window(window_options, move |window, cx| {
+        #[cfg(target_os = "linux")]
+        window.set_app_id("rclash");
         let view =
             cx.new(|cx| crate::views::shell::ShellView::new(store_entity.clone(), window, cx));
         let focus = view.read(cx).focus_handle.clone();
