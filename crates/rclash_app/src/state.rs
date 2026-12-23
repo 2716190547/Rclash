@@ -1884,7 +1884,7 @@ impl AppStore {
                     store.geodb_busy = false;
                     store.geodb_statuses = statuses;
                     if let Err(err) = res {
-                        store.last_error = Some(err.to_string());
+                        store.last_error = Some(format!("GeoDB: {err}"));
                     }
                     cx.notify();
                 });

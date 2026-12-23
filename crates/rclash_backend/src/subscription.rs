@@ -5,7 +5,7 @@ use http_body_util::{BodyExt, Empty};
 use hyper::client::conn::http1;
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
-use rclash_core::buffers::redact_secrets;
+
 use rclash_core::config::{ProfileIndex, SubscriptionProxyMode};
 use rclash_core::models::{Profile, ProfileKind, SubscriptionUserinfo};
 use rclash_core::CoreError;
@@ -48,8 +48,22 @@ pub struct SubscriptionFetchResult {
 type Sender = http1::SendRequest<Empty<Bytes>>;
 
 fn parse_url(url: &str) -> Result<HttpUrl, CoreError> {
-    HttpUrl::parse(url)
-        .map_err(|msg| CoreError::Validation(format!("{msg}: {}", redact_secrets(url.trim()))))
+    HttpUrl::parse(url).map_err(|_| CoreError::Validation("Invalid download URL".into()))
+}
+
+fn failure(stage: &str, error: &(dyn std::error::Error + 'static)) -> CoreError {
+    let mut current = Some(error);
+    while let Some(cause) = current {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            let code = io
+                .raw_os_error()
+                .map(|value| format!(" (OS {value})"))
+                .unwrap_or_default();
+            return CoreError::Transport(format!("{stage}: {:?}{code}", io.kind()));
+        }
+        current = cause.source();
+    }
+    CoreError::Transport(format!("{stage} failed"))
 }
 
 fn proxy_host_port(addr: &str) -> &str {
@@ -65,7 +79,7 @@ where
 {
     let (tx, conn) = http1::handshake(TokioIo::new(io))
         .await
-        .map_err(|e| CoreError::Transport(format!("http1 handshake failed: {e}")))?;
+        .map_err(|e| failure("HTTP handshake", &e))?;
     tokio::spawn(async move {
         let _ = conn.await;
     });
@@ -74,7 +88,7 @@ where
 
 /// Opens an HTTP `CONNECT` tunnel through a proxy that `stream` is already connected to.
 async fn connect_tunnel(stream: &mut TcpStream, url: &HttpUrl) -> Result<(), CoreError> {
-    let io_err = |e: std::io::Error| CoreError::Transport(format!("proxy CONNECT failed: {e}"));
+    let io_err = |e: std::io::Error| failure("CONNECT", &e);
     let authority = url.authority();
     let request = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n");
     stream.write_all(request.as_bytes()).await.map_err(io_err)?;
@@ -83,11 +97,16 @@ async fn connect_tunnel(stream: &mut TcpStream, url: &HttpUrl) -> Result<(), Cor
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line).await.map_err(io_err)?;
-    if line.split_whitespace().nth(1) != Some("200") {
-        return Err(CoreError::Transport(format!(
-            "proxy CONNECT rejected: {}",
-            line.trim()
-        )));
+    let status = line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|code| code.parse::<u16>().ok())
+        .unwrap_or(0);
+    if status != 200 {
+        return Err(CoreError::HttpStatus {
+            status,
+            body: "CONNECT rejected".into(),
+        });
     }
     loop {
         line.clear();
@@ -116,11 +135,11 @@ async fn handshake(
         connect_tunnel(&mut stream, url).await?;
     }
     let server_name = ServerName::try_from(url.host.clone())
-        .map_err(|_| CoreError::Transport(format!("invalid TLS host: {}", url.host)))?;
+        .map_err(|_| CoreError::Validation("Invalid TLS host".into()))?;
     let tls = TlsConnector::from(system_tls_config()?)
         .connect(server_name, stream)
         .await
-        .map_err(|e| CoreError::Transport(format!("TLS handshake failed: {e}")))?;
+        .map_err(|e| failure("TLS", &e))?;
     Ok((spawn_http1(tls).await?, url.path_and_query.clone()))
 }
 
@@ -138,7 +157,7 @@ fn build_request(
         .header("Accept", "*/*")
         .header("Connection", "close")
         .body(Empty::new())
-        .map_err(|e| CoreError::Transport(e.to_string()))
+        .map_err(|e| CoreError::Validation("Invalid HTTP request".into()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,18 +221,24 @@ pub(crate) async fn get_response(
     let proxy = proxy_addr.map(proxy_host_port).filter(|p| !p.is_empty());
     let response = async {
         let stream = match proxy {
-            Some(proxy) => TcpStream::connect(proxy).await.map_err(|e| {
-                CoreError::Transport(format!("proxy connect failed ({proxy}): {e}"))
-            })?,
-            None => TcpStream::connect((parsed.host.as_str(), parsed.port))
+            Some(proxy) => TcpStream::connect(proxy)
                 .await
-                .map_err(|e| CoreError::Transport(format!("connect failed: {e}")))?,
+                .map_err(|e| failure("Proxy TCP", &e))?,
+            None => {
+                let addresses = tokio::net::lookup_host((parsed.host.as_str(), parsed.port))
+                    .await
+                    .map_err(|err| failure("DNS", &err))?
+                    .collect::<Vec<_>>();
+                TcpStream::connect(addresses.as_slice())
+                    .await
+                    .map_err(|err| failure("TCP", &err))?
+            }
         };
         let (mut sender, target) = handshake(&parsed, stream, proxy.is_some()).await?;
         sender
             .send_request(build_request(Method::GET, &target, &parsed, user_agent)?)
             .await
-            .map_err(|e| CoreError::Transport(format!("HTTP request failed: {e}")))
+            .map_err(|e| failure("HTTP headers", &e))
     };
     timeout(STALL_TIMEOUT, response)
         .await
@@ -233,13 +258,16 @@ async fn send_once(
             headers.insert(k.as_str().to_ascii_lowercase(), val.to_string());
         }
     }
+    if !status.is_success() {
+        return Ok((status, headers, Vec::new()));
+    }
     let mut body = resp.into_body();
     let mut bytes = Vec::new();
     while let Some(frame) = timeout(STALL_TIMEOUT, body.frame())
         .await
         .map_err(|_| CoreError::Transport("body read stalled".into()))?
     {
-        let frame = frame.map_err(|e| CoreError::Transport(format!("body read failed: {e}")))?;
+        let frame = frame.map_err(|e| failure("HTTP body", &e))?;
         if let Some(data) = frame.data_ref() {
             bytes.extend_from_slice(data);
         }
@@ -266,6 +294,9 @@ async fn fetch_following_redirects(
         ) {
             if let Some(location) = headers.get("location") {
                 if location.starts_with("http://") || location.starts_with("https://") {
+                    if current.starts_with("https://") && location.starts_with("http://") {
+                        return Err(CoreError::Validation("Insecure redirect".into()));
+                    }
                     current = location.clone();
                     continue;
                 }
@@ -275,7 +306,7 @@ async fn fetch_following_redirects(
         if !status.is_success() {
             return Err(CoreError::HttpStatus {
                 status: status.as_u16(),
-                body: redact_secrets(&String::from_utf8_lossy(&body)),
+                body: "Download rejected".into(),
             });
         }
 
@@ -302,39 +333,40 @@ pub async fn fetch_url(
         user_agent.trim()
     };
 
-    match proxy_mode {
-        SubscriptionProxyMode::Direct => {
-            fetch_following_redirects(url, ua, None, FetchRoute::Direct).await
-        }
-        SubscriptionProxyMode::ViaProxy => {
-            let proxy = proxy_addr.filter(|p| !p.trim().is_empty()).ok_or_else(|| {
-                CoreError::Transport(
-                    "proxy mode selected but no local proxy port is available".into(),
-                )
-            })?;
-            fetch_following_redirects(url, ua, Some(proxy), FetchRoute::ViaProxy).await
-        }
-        SubscriptionProxyMode::AutoFallback => {
-            match fetch_following_redirects(url, ua, None, FetchRoute::Direct).await {
-                Ok(resp) => Ok(resp),
-                Err(direct_err) => {
-                    if let Some(proxy) = proxy_addr.filter(|p| !p.trim().is_empty()) {
-                        fetch_following_redirects(url, ua, Some(proxy), FetchRoute::ViaProxy)
-                            .await
-                            .map_err(|proxy_err| {
-                                CoreError::Transport(redact_secrets(&format!(
-                                    "direct failed ({direct_err}); proxy fallback failed ({proxy_err})"
-                                )))
-                            })
-                    } else {
-                        Err(CoreError::Transport(redact_secrets(
-                            &direct_err.to_string(),
-                        )))
-                    }
+    let proxy = proxy_addr.filter(|addr| !proxy_host_port(addr).is_empty());
+    let mut failures = Vec::new();
+    for route in [FetchRoute::Direct, FetchRoute::ViaProxy] {
+        let address = match (route, proxy_mode) {
+            (FetchRoute::Direct, SubscriptionProxyMode::ViaProxy)
+            | (FetchRoute::ViaProxy, SubscriptionProxyMode::Direct) => continue,
+            (FetchRoute::Direct, _) => None,
+            (FetchRoute::ViaProxy, _) if proxy.is_some() => proxy,
+            _ => {
+                failures.push("ViaProxy: no local HTTP proxy port".to_owned());
+                break;
+            }
+        };
+        match fetch_following_redirects(url, ua, address, route).await {
+            Ok(response) => return Ok(response),
+            Err(error) => {
+                failures.push(format!("{route:?}: {error}"));
+                if matches!(
+                    error,
+                    CoreError::Validation(_)
+                        | CoreError::HttpStatus {
+                            status: 401 | 403 | 407,
+                            ..
+                        }
+                ) {
+                    break;
                 }
             }
         }
     }
+    Err(CoreError::Transport(format!(
+        "{}. Check network, access and local proxy settings.",
+        failures.join(" / ")
+    )))
 }
 
 /// Fetches and validates remote Mihomo subscription profiles.
@@ -353,24 +385,13 @@ impl SubscriptionFetcher {
         proxy_mode: SubscriptionProxyMode,
         proxy_addr: Option<&str>,
     ) -> Result<SubscriptionFetchResult, CoreError> {
-        // Do not propagate request URLs or arbitrary server response bodies to the UI.
         let resp = fetch_url(url, user_agent, proxy_mode, proxy_addr)
             .await
-            .map_err(|err| match err {
-                CoreError::HttpStatus { status, .. } => CoreError::HttpStatus {
-                    status,
-                    body: "Subscription request failed".into(),
-                },
-                CoreError::Validation(_) => {
-                    CoreError::Validation("Invalid subscription URL".into())
-                }
-                _ => CoreError::Transport(
-                    "Subscription download failed. Check the address and proxy settings.".into(),
-                ),
-            })?;
+            .map_err(|err| CoreError::Transport(format!("Subscription: {err}")))?;
         let yaml = String::from_utf8(resp.body)
             .map_err(|_| CoreError::Validation("Subscription body is not UTF-8".into()))?;
-        let parsed = crate::override_pipeline::parse_profile(&yaml)?;
+        let parsed = crate::override_pipeline::parse_profile(&yaml)
+            .map_err(|_| CoreError::Validation("Invalid subscription YAML".into()))?;
         // A 200 response may contain a provider's JSON error message.
         if ![
             "proxies",
@@ -403,7 +424,8 @@ impl SubscriptionFetcher {
         let suggested_name = resp
             .headers
             .get("content-disposition")
-            .and_then(|cd| parse_content_disposition_filename(cd));
+            .and_then(|cd| parse_content_disposition_filename(cd))
+            .filter(|name| !name.contains([':', '/', '?', '=', '@']));
 
         Ok(SubscriptionFetchResult {
             yaml,

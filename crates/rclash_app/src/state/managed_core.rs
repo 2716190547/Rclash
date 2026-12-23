@@ -233,7 +233,7 @@ impl AppStore {
                             store.last_error = None;
                         }
                         Err(err) => {
-                            store.last_error = Some(err.to_string());
+                            store.last_error = Some(format!("Core download: {err}"));
                         }
                     }
                     cx.notify();
