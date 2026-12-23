@@ -194,7 +194,29 @@ impl Client {
         };
         let epoch = self.session.epoch;
         let plan = StreamPlan::for_mode(StreamViewMode::for_page(self.page));
-        // The preview has no tray or global speed indicator.
+        // Keep the uptime display ticking only while the dashboard is visible.
+        if self.page == NavPage::Home {
+            let revision = self.page_revision;
+            let app = self.app.clone();
+            self.page_tasks.spawn_on(
+                async move {
+                    let mut timer = tokio::time::interval(std::time::Duration::from_secs(1));
+                    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    loop {
+                        timer.tick().await;
+                        let rss = rclash_backend::current_process_rss_bytes();
+                        app.update_if(move |s, _| {
+                            if s.page_revision != revision {
+                                return false;
+                            }
+                            s.app_memory_bytes = rss;
+                            true
+                        });
+                    }
+                },
+                &self.runtime,
+            );
+        }
         if self.page == NavPage::Home && plan.traffic_ws {
             self.subscribe(
                 epoch,

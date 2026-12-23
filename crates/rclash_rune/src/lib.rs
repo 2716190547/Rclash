@@ -1,7 +1,8 @@
 use futures::StreamExt;
+use rclash_backend::{ExitIpInfo, ServiceProbeEntry, ServiceProbeStatus};
 use rclash_core::config::Preferences;
 use rclash_core::{
-    models::{CoreConfig, ProxiesSnapshot, RoutingMode},
+    models::{CoreConfig, EndpointHealth, ProxiesSnapshot, RoutingMode},
     traits::CoreBackend,
 };
 use rclash_state::{
@@ -12,7 +13,11 @@ use rune::{
     App, AppHandle, AppSpec, CloseResponse, Key, KeyEvent, MenuItem, QuitCleanup, Tray, TrayEvent,
     TrayIcon, TrayItem, TraySpec, Tx,
 };
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::{runtime::Handle, task::JoinSet};
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -58,6 +63,13 @@ struct Client {
     config: CoreConfig,
     snapshot: Option<ProxiesSnapshot>,
     error: Option<String>,
+    exit_ip: Option<ExitIpInfo>,
+    exit_ip_loading: bool,
+    exit_ip_failed: bool,
+    service_probes: Vec<ServiceProbeEntry>,
+    app_memory_bytes: u64,
+    connected_at: Option<Instant>,
+    route_revision: u64,
     preferences: Preferences,
     preferences_path: PathBuf,
     geodb_statuses: Vec<rclash_backend::GeoDbFileStatus>,
@@ -92,6 +104,14 @@ impl Client {
         self.profiles.chain = None;
         self.config = CoreConfig::default();
         self.error = None;
+        self.exit_ip = None;
+        self.exit_ip_loading = false;
+        self.exit_ip_failed = false;
+        for probe in &mut self.service_probes {
+            probe.status = ServiceProbeStatus::Idle;
+            probe.generation = 0;
+        }
+        self.connected_at = None;
     }
 
     fn connect(&mut self, index: usize) {
@@ -151,6 +171,19 @@ impl Client {
                     if initial && state.snapshot.is_some() {
                         state.sync_page();
                     }
+                    if matches!(state.session.health, EndpointHealth::Connected) {
+                        if state.exit_ip.is_none() && !state.exit_ip_failed {
+                            state.refresh_exit_ip();
+                        }
+                        if state
+                            .service_probes
+                            .iter()
+                            .all(|probe| probe.status == ServiceProbeStatus::Idle)
+                        {
+                            state.probe_services(None);
+                        }
+                        state.connected_at.get_or_insert_with(Instant::now);
+                    }
                     if std::mem::take(&mut state.followup) || update.retry {
                         state.refresh_snapshot();
                     }
@@ -159,6 +192,133 @@ impl Client {
             },
             &self.runtime,
         );
+    }
+
+    fn refresh_exit_ip(&mut self) {
+        if !matches!(self.session.health, EndpointHealth::Connected) || self.exit_ip_loading {
+            return;
+        }
+        let proxy = self
+            .session
+            .local_proxy_addr(&self.config, self.preferences.managed_mixed_port);
+        let epoch = self.session.epoch;
+        let route = self.route_revision;
+        let app = self.app.clone();
+        self.exit_ip_loading = true;
+        self.exit_ip_failed = false;
+        while self.tasks.try_join_next().is_some() {}
+        self.tasks.spawn_on(
+            async move {
+                let info =
+                    rclash_backend::fetch_exit_ip(proxy.as_deref(), Duration::from_secs(4)).await;
+                app.update_if(move |state, _| {
+                    if state.session.epoch != epoch || state.route_revision != route {
+                        return false;
+                    }
+                    state.exit_ip_loading = false;
+                    state.exit_ip_failed = info.is_none();
+                    state.exit_ip = info;
+                    true
+                });
+            },
+            &self.runtime,
+        );
+    }
+
+    fn primary_group(&self) -> Option<&rclash_core::models::ProxyGroup> {
+        let snapshot = self.snapshot.as_ref()?;
+        let name = rclash_state::proxies::primary_group(
+            snapshot,
+            self.config.mode,
+            self.data.rules.catch_all_target(),
+            &self.preferences,
+        )
+        .or_else(|| {
+            snapshot
+                .groups
+                .iter()
+                .find(|group| !group.hidden && group.is_selector())
+                .map(|group| group.name.as_str())
+        })?;
+        snapshot.groups.iter().find(|group| group.name == name)
+    }
+
+    fn probe_services(&mut self, only_id: Option<&'static str>) {
+        let Some(backend) = self.session.backend.clone() else {
+            return;
+        };
+        let mut targets = Vec::new();
+        for probe in &mut self.service_probes {
+            if only_id.is_none_or(|id| id == probe.id)
+                && probe.status != ServiceProbeStatus::Probing
+            {
+                probe.status = ServiceProbeStatus::Probing;
+                targets.push((probe.id, probe.url));
+            }
+        }
+        if targets.is_empty() {
+            return;
+        }
+        let local_proxy = self
+            .session
+            .local_proxy_addr(&self.config, self.preferences.managed_mixed_port);
+        let target_node = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| {
+                let group = &self.primary_group()?.name;
+                Some(snapshot.resolve_proxy(group).leaf().to_owned())
+            })
+            .unwrap_or_else(|| "DIRECT".to_owned());
+        let timeout = self.preferences.delay_test_timeout_ms.clamp(1000, 8000);
+        let epoch = self.session.epoch;
+        let route = self.route_revision;
+        while self.tasks.try_join_next().is_some() {}
+        for (id, url) in targets {
+            let backend = backend.clone();
+            let proxy = local_proxy.clone();
+            let target_node = target_node.clone();
+            let app = self.app.clone();
+            self.tasks.spawn_on(
+                async move {
+                    let status = rclash_backend::probe_service_url(
+                        backend.as_ref(),
+                        proxy.as_deref(),
+                        &target_node,
+                        url,
+                        timeout,
+                    )
+                    .await;
+                    app.update_if(move |state, _| {
+                        if state.session.epoch != epoch || state.route_revision != route {
+                            return false;
+                        }
+                        let Some(probe) = state.service_probes.iter_mut().find(|p| p.id == id)
+                        else {
+                            return false;
+                        };
+                        probe.status = status;
+                        probe.generation = probe.generation.wrapping_add(1);
+                        true
+                    });
+                },
+                &self.runtime,
+            );
+        }
+    }
+
+    fn route_changed(&mut self) {
+        // Requests for the previous route can finish after the new ones, even
+        // when the controller session and its epoch have not changed.
+        self.route_revision = self.route_revision.wrapping_add(1);
+        self.exit_ip = None;
+        self.exit_ip_loading = false;
+        self.exit_ip_failed = false;
+        for probe in &mut self.service_probes {
+            probe.status = ServiceProbeStatus::Idle;
+        }
+        self.refresh_exit_ip();
+        self.probe_services(None);
     }
 
     fn save_preferences(&mut self) {
@@ -552,11 +712,14 @@ impl Client {
                     if update.save {
                         state.save_preferences();
                     }
+                    let failed = update.error.is_some();
                     if let Some(error) = update.error {
                         state.error = Some(error);
                     }
                     if let Some(next) = update.next {
                         state.send_mode(next);
+                    } else if !failed {
+                        state.route_changed();
                     }
                     true
                 });
@@ -680,11 +843,14 @@ impl Client {
                     if update.save {
                         state.save_preferences();
                     }
+                    let failed = update.error.is_some();
                     if let Some(error) = update.error {
                         state.error = Some(error);
                     }
                     if let Some(next) = update.next {
                         state.send(next);
+                    } else if !failed {
+                        state.route_changed();
                     }
                     true
                 });
@@ -802,6 +968,13 @@ pub fn run(
         config: Default::default(),
         snapshot: None,
         error: None,
+        exit_ip: None,
+        exit_ip_loading: false,
+        exit_ip_failed: false,
+        service_probes: ServiceProbeEntry::default_probes(),
+        app_memory_bytes: rclash_backend::current_process_rss_bytes(),
+        connected_at: None,
+        route_revision: 0,
         tasks: JoinSet::new(),
         app_tasks: JoinSet::new(),
         geodb_statuses,

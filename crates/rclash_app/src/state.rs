@@ -16,18 +16,19 @@ mod telemetry;
 use futures::{future::Shared, FutureExt, StreamExt};
 use gpui::*;
 use rclash_backend::core_supervisor::is_port_available;
+pub use rclash_backend::telemetry::{ExitIpInfo, ServiceProbeEntry, ServiceProbeStatus};
 use rclash_backend::{
     batch_logs_stream, compute_yaml_diff_async, detect_active_tun_collision,
     detect_active_verge_controller, detect_collisions, detect_proxy_env_conflicts,
-    discover_local_endpoints, fetch_url, filter_rules_indices, format_proxy_env_conflict_summary,
-    managed_controller_endpoint, probe_url_via_proxy, resolve_core_binary_for_engine,
-    service_install_command_for_engine, service_uninstall_command, shell_proxy_export_snippet,
-    ClashVergeImporter, CollisionKind, CollisionReport, ConnectionsTracker, CoreReleaseManager,
-    CrashSafeSystemProxy, DiffPreview, DualTrackTunManager, ExternalCoreBackend, GeoDbFileStatus,
-    GeoDbManager, ImportReport, ManagedCoreBackend, ManagedCoreConfig, OsSystemProxyDriver,
-    OverridePipeline, PipelineOutcome, ProfileStore, ProxyProbeOutcome, RecoveryOutcome,
-    ResolvedCoreBinary, RuntimeInjection, StreamPlan, StreamViewMode, SystemProxyDriver,
-    SEARCH_DEBOUNCE_MS,
+    discover_local_endpoints, fetch_exit_ip, filter_rules_indices,
+    format_proxy_env_conflict_summary, managed_controller_endpoint, probe_service_url,
+    resolve_core_binary_for_engine, service_install_command_for_engine, service_uninstall_command,
+    shell_proxy_export_snippet, ClashVergeImporter, CollisionKind, CollisionReport,
+    ConnectionsTracker, CoreReleaseManager, CrashSafeSystemProxy, DiffPreview, DualTrackTunManager,
+    ExternalCoreBackend, GeoDbFileStatus, GeoDbManager, ImportReport, ManagedCoreBackend,
+    ManagedCoreConfig, OsSystemProxyDriver, OverridePipeline, PipelineOutcome, ProfileStore,
+    RecoveryOutcome, ResolvedCoreBinary, RuntimeInjection, StreamPlan, StreamViewMode,
+    SystemProxyDriver, SEARCH_DEBOUNCE_MS,
 };
 use rclash_core::buffers::{redact_secrets, LogBuffer, TrafficHistory};
 use rclash_core::config::{
@@ -52,101 +53,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::tokio_bridge::{AbortOnDropHandle, TokioBridge};
 use crate::tray::{TrayController, TraySnapshot};
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ExitIpInfo {
-    pub ip: String,
-    pub country_code: String,
-    pub org: String,
-    pub is_datacenter: Option<bool>,
-}
-
-impl ExitIpInfo {
-    fn parse(body: &[u8]) -> Option<Self> {
-        let data: serde_json::Value = serde_json::from_slice(body).ok()?;
-        let field = |key: &str| {
-            data.get(key)?
-                .as_str()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-        };
-        if field("status").is_some_and(|status| status != "success") {
-            return None;
-        }
-        let ip = field("query").or_else(|| field("ip"))?;
-        ip.parse::<std::net::IpAddr>().ok()?;
-        Some(Self {
-            ip: ip.to_owned(),
-            country_code: field("countryCode")
-                .or_else(|| field("country_code"))
-                .unwrap_or_default()
-                .to_owned(),
-            org: field("org")
-                .or_else(|| field("organization"))
-                .or_else(|| field("isp"))
-                .unwrap_or_default()
-                .to_owned(),
-            is_datacenter: data.get("hosting").and_then(|v| v.as_bool()),
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ServiceProbeStatus {
-    Idle,
-    Probing,
-    Ok(u32),
-    Failed,
-}
-
-#[derive(Debug, Clone)]
-pub struct ServiceProbeEntry {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub badge: &'static str,
-    pub url: &'static str,
-    pub status: ServiceProbeStatus,
-    pub generation: u64,
-}
-
-impl ServiceProbeEntry {
-    pub fn default_probes() -> Vec<Self> {
-        vec![
-            Self {
-                id: "google",
-                name: "Google",
-                badge: "G",
-                url: "https://www.gstatic.com/generate_204",
-                status: ServiceProbeStatus::Idle,
-                generation: 0,
-            },
-            Self {
-                id: "github",
-                name: "GitHub",
-                badge: "GH",
-                url: "https://github.com",
-                status: ServiceProbeStatus::Idle,
-                generation: 0,
-            },
-            Self {
-                id: "youtube",
-                name: "YouTube",
-                badge: "YT",
-                url: "https://www.youtube.com/generate_204",
-                status: ServiceProbeStatus::Idle,
-                generation: 0,
-            },
-            Self {
-                id: "openai",
-                name: "OpenAI",
-                badge: "AI",
-                url: "https://openai.com",
-                status: ServiceProbeStatus::Idle,
-                generation: 0,
-            },
-        ]
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ProfilesTab {
@@ -1287,32 +1193,10 @@ impl AppStore {
         cx.notify();
 
         let proxy_addr = self.local_proxy_addr();
-        let proxy_mode = if proxy_addr.is_some() {
-            SubscriptionProxyMode::ViaProxy
-        } else {
-            SubscriptionProxyMode::Direct
-        };
-
         let (tx, rx) = async_channel::bounded(1);
         let handle = bridge.spawn_cancellable(async move {
-            // Give the fallback its own deadline even if the primary stalls during startup.
-            for url in [
-                "http://ip-api.com/json/?fields=status,countryCode,isp,org,hosting,query",
-                "https://api.ip.sb/geoip",
-            ] {
-                let request = fetch_url(url, "Rclash/1.0", proxy_mode, proxy_addr.as_deref());
-                let Ok(Ok(resp)) = tokio::time::timeout(Duration::from_secs(4), request).await
-                else {
-                    continue;
-                };
-                if resp.status == 200 {
-                    if let Some(info) = ExitIpInfo::parse(&resp.body) {
-                        let _ = tx.send(Some(info)).await;
-                        return;
-                    }
-                }
-            }
-            let _ = tx.send(None).await;
+            let info = fetch_exit_ip(proxy_addr.as_deref(), Duration::from_secs(4)).await;
+            let _ = tx.send(info).await;
         });
         self.exit_ip_task = Some(handle);
 
@@ -1379,29 +1263,14 @@ impl AppStore {
             let local_proxy_c = local_proxy.clone();
             let target_node_c = target_node.to_owned();
             bridge.spawn(async move {
-                let status = if let Some(proxy_addr) = local_proxy_c.as_deref() {
-                    match probe_url_via_proxy(url, proxy_addr, timeout_ms).await {
-                        ProxyProbeOutcome::Ok(ms) => ServiceProbeStatus::Ok(ms),
-                        ProxyProbeOutcome::Failed => ServiceProbeStatus::Failed,
-                        ProxyProbeOutcome::ProxyUnreachable => {
-                            match backend_c
-                                .test_proxy_delay(target_node_c, url.to_string(), timeout_ms)
-                                .await
-                            {
-                                Ok(ms) if ms > 0 => ServiceProbeStatus::Ok(ms),
-                                _ => ServiceProbeStatus::Failed,
-                            }
-                        }
-                    }
-                } else {
-                    match backend_c
-                        .test_proxy_delay(target_node_c, url.to_string(), timeout_ms)
-                        .await
-                    {
-                        Ok(ms) if ms > 0 => ServiceProbeStatus::Ok(ms),
-                        _ => ServiceProbeStatus::Failed,
-                    }
-                };
+                let status = probe_service_url(
+                    backend_c.as_ref(),
+                    local_proxy_c.as_deref(),
+                    &target_node_c,
+                    url,
+                    timeout_ms,
+                )
+                .await;
                 let _ = tx_c.send((id, status)).await;
             });
         }

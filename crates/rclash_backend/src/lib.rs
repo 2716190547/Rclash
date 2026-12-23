@@ -26,6 +26,7 @@ pub mod streams;
 pub mod subscription;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod sysproxy;
+pub mod telemetry;
 pub mod transport;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod tun_service;
@@ -82,6 +83,10 @@ pub use sysproxy::{
     shell_proxy_export_snippet, CrashSafeSystemProxy, DirtyLockRecord, LinuxDesktopProxyKind,
     NicProxySnapshot, OsSystemProxyDriver, ProxyEnvConflict, ProxyEnvSource, RecoveryOutcome,
     SystemProxyBackup, SystemProxyDriver,
+};
+pub use telemetry::{
+    current_process_rss_bytes, fetch_exit_ip, probe_service_url, ExitIpInfo, ServiceProbeEntry,
+    ServiceProbeStatus,
 };
 pub use transport::MihomoTransport;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]

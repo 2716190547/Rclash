@@ -3,11 +3,12 @@ pub(super) use crate::ui::color;
 use crate::{
     icons,
     ui::{
-        self, badge, button, card, icon_button, icon_el, label, mono_label, motion, page_header,
+        self, button, card, icon_button, icon_el, label, mono_label, motion, page_header,
         press_feel, section_header, segmented, setting_card, setting_row, switch, ButtonKind,
         Palette,
     },
 };
+use rclash_backend::{ServiceProbeEntry, ServiceProbeStatus};
 use rclash_core::{
     config::{SupportedLocale, ThemeMode, CUSTOM_PALETTE_ID},
     formatting::{format_bytes, format_delay, format_speed},
@@ -16,10 +17,10 @@ use rclash_core::{
     navigation::NavPage,
     theme::{NetworkSemanticColors, PaletteSpec},
 };
-use rclash_state::{managed::LocalStatus, proxies as shared, ProviderKind};
+use rclash_state::{managed::LocalStatus, ProviderKind};
 use rune::{
-    col, el, row, text, text_input, Color, Curve, Cx, Easing, El, LineCap, Pixels, ScrollSpec,
-    Shape, TextStyle, Transition,
+    col, el, row, text, text_input, Color, Curve, Cx, Easing, El, LineCap, LoopSpec, Pixels,
+    ScrollSpec, Shape, TextStyle, Transition,
 };
 use std::sync::LazyLock;
 
@@ -87,30 +88,7 @@ pub(super) struct Page<'a> {
 impl Page<'_> {
     fn header_actions(&self) -> El {
         let p = self.palette;
-        let mode = self.client.preferences.theme_mode;
-        let theme_icon = match mode {
-            ThemeMode::System => &icons::MONITOR,
-            ThemeMode::Light => &icons::SUN,
-            ThemeMode::Dark => &icons::MOON,
-        };
-        let theme = icon_button(
-            "header-theme",
-            theme_icon,
-            "切换主题",
-            30.0,
-            16.0,
-            color(p.text_muted),
-            p,
-        )
-        .on_press(move |s: &mut Client| {
-            s.preferences.theme_mode = match s.preferences.theme_mode {
-                ThemeMode::System => ThemeMode::Light,
-                ThemeMode::Light => ThemeMode::Dark,
-                ThemeMode::Dark => ThemeMode::System,
-            };
-            s.save_preferences();
-        });
-        let refresh = if self.client.refreshing {
+        let refresh = if self.client.refreshing || self.client.exit_ip_loading {
             el().size(30.0, 30.0).center().child(ui::spinner(
                 "header-refresh-spin",
                 16.0,
@@ -120,7 +98,7 @@ impl Page<'_> {
             icon_button(
                 "header-refresh",
                 &icons::REFRESH,
-                "刷新",
+                self.strings.home_refresh_tip,
                 30.0,
                 16.0,
                 color(p.text_muted),
@@ -128,11 +106,27 @@ impl Page<'_> {
             )
             .on_press(|s: &mut Client| {
                 s.sync_local();
+                s.refresh_exit_ip();
                 s.refresh_snapshot();
                 s.sync_page();
             })
         };
-        row().gap(4.0).items_center().child(theme).child(refresh)
+        let mut actions = row().gap(4.0).items_center();
+        if self.client.tray_available {
+            actions = actions.child(
+                icon_button(
+                    "home-header-lightweight",
+                    &icons::FEATHER,
+                    self.strings.home_lightweight_tip,
+                    30.0,
+                    16.0,
+                    color(p.text_muted),
+                    p,
+                )
+                .on_press(|s: &mut Client| s.app.close()),
+            );
+        }
+        actions.child(refresh)
     }
 
     pub(super) fn action(
@@ -326,24 +320,6 @@ impl Page<'_> {
         col().w_full().gap(14.0)
     }
 
-    fn primary_group(&self) -> Option<&rclash_core::models::ProxyGroup> {
-        let snapshot = self.client.snapshot.as_ref()?;
-        let name = shared::primary_group(
-            snapshot,
-            self.client.config.mode,
-            self.client.data.rules.catch_all_target(),
-            &self.client.preferences,
-        )
-        .or_else(|| {
-            snapshot
-                .groups
-                .iter()
-                .find(|group| !group.hidden && group.is_selector())
-                .map(|group| group.name.as_str())
-        })?;
-        snapshot.groups.iter().find(|group| group.name == name)
-    }
-
     fn active_endpoint_name(&self) -> String {
         self.client
             .endpoints
@@ -351,6 +327,131 @@ impl Page<'_> {
             .and_then(|backend| backend.endpoint())
             .map(|endpoint| endpoint.short_label())
             .unwrap_or_else(|| self.strings.status_disconnected.to_owned())
+    }
+
+    fn region_code(&self) -> Option<String> {
+        if let Some(code) = self
+            .client
+            .exit_ip
+            .as_ref()
+            .map(|info| info.country_code.trim().to_ascii_uppercase())
+            .filter(|code| code.len() == 2 && code.bytes().all(|byte| byte.is_ascii_alphabetic()))
+        {
+            return Some(code);
+        }
+        let snapshot = self.client.snapshot.as_ref()?;
+        let group = self.client.primary_group()?;
+        let leaf = snapshot.resolve_proxy(&group.name).leaf();
+        let letters: Vec<char> = leaf
+            .chars()
+            .take(2)
+            .filter(|ch| ('\u{1F1E6}'..='\u{1F1FF}').contains(ch))
+            .collect();
+        if letters.len() == 2 {
+            return Some(
+                letters
+                    .into_iter()
+                    .map(|ch| (b'A' + (ch as u32 - 0x1F1E6) as u8) as char)
+                    .collect(),
+            );
+        }
+        [
+            ("美国", "US"),
+            ("新加坡", "SG"),
+            ("香港", "HK"),
+            ("台湾", "TW"),
+            ("日本", "JP"),
+            ("韩国", "KR"),
+            ("英国", "GB"),
+            ("德国", "DE"),
+            ("法国", "FR"),
+            ("荷兰", "NL"),
+            ("加拿大", "CA"),
+            ("澳大利亚", "AU"),
+            ("印度", "IN"),
+            ("俄罗斯", "RU"),
+        ]
+        .into_iter()
+        .find_map(|(name, code)| leaf.contains(name).then_some(code.to_owned()))
+    }
+
+    fn region_name(&self, code: &str) -> String {
+        let zh = self.client.preferences.effective_locale() == SupportedLocale::ZhCn;
+        let name = match (code, zh) {
+            ("US", true) => "美国",
+            ("US", false) => "United States",
+            ("SG", true) => "新加坡",
+            ("SG", false) => "Singapore",
+            ("HK", true) => "中国香港",
+            ("HK", false) => "Hong Kong",
+            ("TW", true) => "中国台湾",
+            ("TW", false) => "Taiwan",
+            ("JP", true) => "日本",
+            ("JP", false) => "Japan",
+            ("KR", true) => "韩国",
+            ("KR", false) => "South Korea",
+            ("GB", true) => "英国",
+            ("GB", false) => "United Kingdom",
+            ("DE", true) => "德国",
+            ("DE", false) => "Germany",
+            ("FR", true) => "法国",
+            ("FR", false) => "France",
+            ("NL", true) => "荷兰",
+            ("NL", false) => "Netherlands",
+            ("CA", true) => "加拿大",
+            ("CA", false) => "Canada",
+            ("AU", true) => "澳大利亚",
+            ("AU", false) => "Australia",
+            ("IN", true) => "印度",
+            ("IN", false) => "India",
+            ("RU", true) => "俄罗斯",
+            ("RU", false) => "Russia",
+            _ => code,
+        };
+        name.to_owned()
+    }
+
+    fn home_connection_mark(&self, code: Option<&str>) -> El {
+        let p = self.palette;
+        let mut mark = el()
+            .key("home-connection-mark")
+            .size(94.0, 80.0)
+            .shrink()
+            .clip_rounded(12.0)
+            .child(
+                el().absolute(0.0, 0.0)
+                    .size(94.0, 80.0)
+                    .pixels(symbol(p.is_dark))
+                    .opacity(if p.is_dark { 0.30 } else { 0.22 }),
+            );
+        if let Some(code) = code {
+            mark = mark.child(
+                el().key(format!("home-connection-code-{code}"))
+                    .absolute(19.0, 21.0)
+                    .size(56.0, 38.0)
+                    .center()
+                    .transition(Transition::opacity().combined(Transition::offset(0.0, 3.0)))
+                    .child(
+                        text(code.to_owned())
+                            .font(TextStyle::new(26.0, 800.0).italic())
+                            .color(p.selection_text()),
+                    ),
+            );
+        }
+        mark
+    }
+
+    fn home_orbit(&self, running: bool) -> El {
+        let p = self.palette;
+        let ink = ui::alpha(p.accent, if running { 0.075 } else { 0.04 });
+        let mut ring = el()
+            .size(110.0, 106.0)
+            .center()
+            .child(el().size(92.0, 92.0).radius(46.0).border(2.0, ink));
+        if running {
+            ring = ring.looping(LoopSpec::opacity(6.0, 0.0, 0.68, 1.0));
+        }
+        ring.key("home-connection-orbit")
     }
 
     fn home_hero(&self, width: f32) -> El {
@@ -367,7 +468,8 @@ impl Page<'_> {
             EndpointHealth::RequiresSecret => t.status_requires_secret,
             EndpointHealth::Error(_) => t.status_error,
         };
-        let group = self.primary_group();
+        let group = self.client.primary_group();
+        let region_code = self.region_code();
         let leaf = group.and_then(|group| {
             s.snapshot
                 .as_ref()
@@ -379,21 +481,61 @@ impl Page<'_> {
                 .and_then(|snapshot| snapshot.resolve_proxy(&group.name).delay)
         });
         let headline = if connected {
-            leaf.unwrap_or_else(|| self.active_endpoint_name())
+            s.exit_ip
+                .as_ref()
+                .map(|info| info.ip.clone())
+                .or_else(|| leaf.clone())
+                .unwrap_or_else(|| self.active_endpoint_name())
         } else if let Some(profile) = s.profiles.index.active_profile_or_first() {
             profile.name.clone()
         } else {
             status_text.to_owned()
         };
         let subtitle = if connected {
-            format!(
-                "{} · {} · {}",
-                group
-                    .map(|group| group.name.as_str())
-                    .unwrap_or(t.nav_proxies),
-                self.active_endpoint_name(),
-                s.preferences.core_engine.display_name()
-            )
+            let zh = s.preferences.effective_locale() == SupportedLocale::ZhCn;
+            let mut parts = Vec::new();
+            if let Some(code) = region_code.as_deref() {
+                parts.push(self.region_name(code));
+            }
+            if let Some(info) = s.exit_ip.as_ref() {
+                if !info.org.trim().is_empty() {
+                    parts.push(info.org.trim().to_owned());
+                }
+                if let Some(datacenter) = info.is_datacenter {
+                    parts.push(
+                        if datacenter {
+                            if zh {
+                                "机房"
+                            } else {
+                                "Datacenter"
+                            }
+                        } else if zh {
+                            "住宅"
+                        } else {
+                            "Residential"
+                        }
+                        .to_owned(),
+                    );
+                }
+            } else if let Some(node) = leaf
+                .as_deref()
+                .and_then(|name| s.snapshot.as_ref()?.nodes.get(name))
+            {
+                if !node.node_type.trim().is_empty() {
+                    parts.push(node.node_type.clone());
+                }
+            }
+            if parts.is_empty() {
+                format!(
+                    "{} · {}",
+                    group
+                        .map(|group| group.name.as_str())
+                        .unwrap_or(t.nav_proxies),
+                    self.active_endpoint_name()
+                )
+            } else {
+                parts.join(" · ")
+            }
         } else {
             format!(
                 "{} · {}",
@@ -472,37 +614,26 @@ impl Page<'_> {
             LocalStatus::Running(takeover) => Some(takeover),
             _ => None,
         };
-        let mut secondary = row().w_full().items_center().gap(12.0);
-        if caps.can_control_sysproxy {
-            secondary = secondary.child(self.home_toggle(
+        let secondary = row()
+            .w_full()
+            .items_center()
+            .gap(12.0)
+            .child(self.home_toggle(
                 "home-sysproxy",
                 t.home_system_proxy,
                 takeover.is_some_and(|t| t.system_proxy),
                 local_busy,
-                takeover.is_some(),
+                caps.can_control_sysproxy && takeover.is_some(),
                 false,
-            ));
-        }
-        if caps.can_control_tun {
-            secondary = secondary.child(self.home_toggle(
+            ))
+            .child(self.home_toggle(
                 "home-tun",
                 t.home_tun,
                 takeover.is_some_and(|t| t.tun),
                 local_busy,
-                takeover.is_some(),
+                caps.can_control_tun && takeover.is_some(),
                 true,
             ));
-        }
-        if !caps.can_control_sysproxy && !caps.can_control_tun {
-            secondary = secondary.child(
-                badge(
-                    self.active_endpoint_name(),
-                    p.control_bg(),
-                    color(p.text_muted),
-                )
-                .h(24.0),
-            );
-        }
         let controls = col()
             .w(252.0)
             .shrink()
@@ -536,15 +667,15 @@ impl Page<'_> {
             |s| s.toggle_power(),
         );
 
+        let content_width = (width - 36.0).max(0.0);
         let mut content = if width >= 760.0 {
-            let mut row = row().w_full().items_center().gap(18.0);
+            let mut row = row().w_full().items_center().gap(18.0).child(
+                el().absolute((content_width - 92.0).max(0.0), -18.0)
+                    .size(110.0, 106.0)
+                    .child(self.home_orbit(connected)),
+            );
             if width >= 820.0 {
-                row = row.child(
-                    el().size(86.0, 86.0)
-                        .shrink()
-                        .opacity(if p.is_dark { 0.20 } else { 0.14 })
-                        .pixels(symbol(p.is_dark)),
-                );
+                row = row.child(self.home_connection_mark(region_code.as_deref()));
             }
             row.child(status).child(controls).child(power)
         } else {
@@ -564,7 +695,7 @@ impl Page<'_> {
                 Curve::tween(0.20, Easing::EASE_OUT),
                 Curve::tween(0.12, Easing::EASE_IN),
             );
-        card(p).padding(18.0).child(content)
+        card(p).padding(18.0).clip_rounded(10.0).child(content)
     }
 
     fn home_toggle(
@@ -579,14 +710,16 @@ impl Page<'_> {
         let p = self.palette;
         let control = if busy {
             ui::spinner(format!("{key}-spin"), 16.0, color(p.accent))
-        } else {
+        } else if enabled {
             switch::<Client>(key, on, title, p, move |s| s.toggle_takeover(tunnel))
+        } else {
+            switch::<Client>(key, on, title, p, |_| {})
         };
         row()
             .items_center()
             .gap(6.0)
             .opacity(if enabled { 1.0 } else { 0.55 })
-            .child(label(title, 12.0, 500.0, color(p.text_primary)))
+            .child(label(title, 12.0, 400.0, color(p.text_primary)))
             .child(control)
     }
 
@@ -816,7 +949,7 @@ impl Page<'_> {
     fn home_quick_nodes(&self, width: f32) -> El {
         let p = self.palette;
         let t = self.strings;
-        let Some(group) = self.primary_group() else {
+        let Some(group) = self.client.primary_group() else {
             return card(p).padding(16.0).child(ui::empty_state(
                 &icons::GLOBE,
                 t.proxies_empty,
@@ -918,98 +1051,173 @@ impl Page<'_> {
         let p = self.palette;
         let t = self.strings;
         let s = self.client;
-        let memory = s
+        let core_memory = s
             .data
             .memory
             .map(|memory| format_bytes(memory.inuse))
             .unwrap_or_else(|| "—".to_owned());
+        let app_memory = if s.app_memory_bytes > 0 {
+            format_bytes(s.app_memory_bytes)
+        } else {
+            "—".to_owned()
+        };
+        let seconds = s.connected_at.map_or(0, |start| start.elapsed().as_secs());
+        let uptime = format!(
+            "{:02}:{:02}:{:02}",
+            seconds / 3600,
+            (seconds / 60) % 60,
+            seconds % 60
+        );
+        let heading = row()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap(10.0)
+            .child(label(t.home_status, 14.5, 650.0, color(p.text_primary)))
+            .child(
+                row()
+                    .items_center()
+                    .gap(6.0)
+                    .child(label(t.home_uptime, 11.0, 400.0, color(p.text_muted)))
+                    .child(mono_label(uptime, 11.0, 600.0, color(p.text_muted))),
+            );
         card(p)
+            .key("home-runtime")
             .padding(14.0)
             .gap(12.0)
-            .child(section_header(t.home_status, None::<String>, None, p))
+            .child(heading)
             .child(
                 row()
                     .w_full()
                     .gap(10.0)
-                    .child(self.runtime_metric(t.home_memory, memory, false))
+                    .child(self.runtime_metric(t.home_memory_app, app_memory, false))
+                    .child(self.runtime_metric(t.home_memory_core, core_memory, true))
                     .child(self.runtime_metric(
                         t.home_active_connections,
                         s.data.connections.active_count().to_string(),
                         true,
-                    ))
-                    .child(self.runtime_metric(
-                        t.settings_core_source,
-                        s.preferences.core_engine.display_name().to_owned(),
-                        true,
                     )),
             )
     }
 
-    fn home_endpoint(&self) -> El {
+    fn home_service_tile(&self, probe: &ServiceProbeEntry) -> El {
         let p = self.palette;
         let t = self.strings;
-        let endpoint = self
+        let status = match probe.status {
+            ServiceProbeStatus::Idle => label(t.home_probe_idle, 11.5, 400.0, color(p.text_muted)),
+            ServiceProbeStatus::Probing => ui::pulsing_bar(
+                format!("service-probe-{}", probe.id),
+                36.0,
+                10.0,
+                ui::alpha(p.accent, 0.45),
+                self.client.preferences.reduce_motion,
+            ),
+            ServiceProbeStatus::Ok(ms) => {
+                mono_label(format!("{ms} ms"), 11.5, 500.0, color(p.text_muted))
+            }
+            ServiceProbeStatus::Failed => {
+                label(t.home_probe_failed, 11.5, 500.0, p.destructive_text())
+            }
+        };
+        let mut tile = row()
+            .key(format!("service-probe-{}", probe.id))
+            .role("button")
+            .label(probe.name)
+            .focusable(true)
+            .h(38.0)
+            .px(8.0)
+            .gap(6.0)
+            .items_center()
+            .radius(6.0)
+            .fill(p.control_bg())
+            .hover_fill(p.control_hover_bg());
+        tile = tile.child(
+            el().size(18.0, 18.0)
+                .radius(9.0)
+                .center()
+                .fill(ui::alpha(p.accent, 0.14))
+                .child(label(probe.badge, 9.0, 700.0, p.selection_text())),
+        );
+        let id = probe.id;
+        tile.child(
+            label(probe.name, 12.5, 500.0, color(p.text_primary))
+                .grow(1.0)
+                .truncate_fade(),
+        )
+        .child(status)
+        .on_press(move |s: &mut Client| s.probe_services(Some(id)))
+    }
+
+    fn home_service_probes(&self) -> El {
+        let p = self.palette;
+        let t = self.strings;
+        let probing = self
             .client
-            .endpoints
-            .get(self.client.active)
-            .and_then(|backend| backend.endpoint());
-        let name = endpoint
-            .map(|endpoint| endpoint.short_label())
-            .unwrap_or_else(|| t.status_disconnected.to_owned());
-        let transport = endpoint
-            .map(|endpoint| endpoint.transport.transport_badge())
-            .unwrap_or("—");
+            .service_probes
+            .iter()
+            .any(|probe| probe.status == ServiceProbeStatus::Probing);
+        let action = press_feel(
+            row()
+                .key("home-service-test")
+                .role("button")
+                .label(t.home_service_test_action)
+                .focusable(true)
+                .h(26.0)
+                .px(5.0)
+                .gap(4.0)
+                .items_center()
+                .radius(6.0)
+                .hover_fill(p.hover_bg())
+                .child(icon_el(&icons::REFRESH, 13.0, p.selection_text()))
+                .child(label(
+                    if probing {
+                        t.home_probe_testing
+                    } else {
+                        t.home_service_test_action
+                    },
+                    12.0,
+                    600.0,
+                    p.selection_text(),
+                )),
+        )
+        .on_press(|s: &mut Client| s.probe_services(None));
+        let mut grid = col().w_full().gap(8.0);
+        for chunk in self.client.service_probes.chunks(2) {
+            let mut line = row().w_full().gap(8.0);
+            for probe in chunk {
+                line = line.child(self.home_service_tile(probe));
+            }
+            grid = grid.child(line);
+        }
         card(p)
+            .key("home-service-probes")
             .padding(14.0)
             .gap(10.0)
-            .child(section_header(
-                t.profiles_tab_endpoints,
-                None::<String>,
-                None,
-                p,
-            ))
             .child(
                 row()
                     .w_full()
                     .items_center()
+                    .justify_between()
                     .gap(8.0)
-                    .child(icon_el(&icons::SERVER, 16.0, color(p.text_muted)))
-                    .child(
-                        label(name, 13.0, 550.0, color(p.text_primary))
-                            .grow(1.0)
-                            .truncate_fade(),
-                    )
-                    .child(badge(transport, p.control_bg(), color(p.text_muted))),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .items_center()
-                    .gap(8.0)
-                    .child(ui::pulsing_dot(
-                        "home-endpoint-health",
-                        6.0,
-                        p.health_color(&self.client.session.health),
-                        false,
-                        self.client.preferences.reduce_motion,
+                    .child(label(
+                        t.home_service_test,
+                        14.5,
+                        650.0,
+                        color(p.text_primary),
                     ))
-                    .child(label(self.local_status(), 12.0, 400.0, color(p.text_muted)).grow(1.0))
-                    .child(button::<Client>(
-                        "home-manage-endpoint",
-                        None,
-                        t.profiles_tab_endpoints,
-                        26.0,
-                        ButtonKind::Secondary,
-                        p,
-                        |s| s.navigate(NavPage::Profiles),
-                    )),
+                    .child(action),
             )
+            .child(grid)
     }
 
     fn home(&self, width: f32) -> El {
-        let p = self.palette;
         let hero = self.home_hero(width);
         let traffic = self.home_traffic(width);
+        let mut status_column = col().gap(14.0);
+        if matches!(self.client.session.health, EndpointHealth::Connected) {
+            status_column = status_column.child(self.home_service_probes());
+        }
+        status_column = status_column.child(self.home_runtime());
         let lower = if width >= 820.0 {
             row()
                 .w_full()
@@ -1022,21 +1230,13 @@ impl Page<'_> {
                         .min_w(0.0)
                         .child(self.home_quick_nodes(width - 360.0 - 14.0)),
                 )
-                .child(
-                    col()
-                        .w(346.0)
-                        .shrink()
-                        .gap(14.0)
-                        .child(self.home_runtime())
-                        .child(self.home_endpoint()),
-                )
+                .child(status_column.w(346.0).shrink())
         } else {
             col()
                 .w_full()
                 .gap(14.0)
                 .child(self.home_quick_nodes(width))
-                .child(self.home_runtime())
-                .child(self.home_endpoint())
+                .child(status_column.w_full())
         };
         col()
             .w_full()
@@ -1044,39 +1244,6 @@ impl Page<'_> {
             .child(hero)
             .child(traffic)
             .child(lower)
-            .child(
-                row()
-                    .w_full()
-                    .flex_wrap()
-                    .gap(8.0)
-                    .child(button::<Client>(
-                        "home-open-connections",
-                        Some(&icons::ACTIVITY),
-                        self.strings.nav_connections,
-                        tk::CONTROL_H,
-                        ButtonKind::Secondary,
-                        p,
-                        |s| s.navigate(NavPage::Connections),
-                    ))
-                    .child(button::<Client>(
-                        "home-open-rules",
-                        Some(&icons::LIST_FILTER),
-                        self.strings.nav_rules,
-                        tk::CONTROL_H,
-                        ButtonKind::Secondary,
-                        p,
-                        |s| s.navigate(NavPage::Rules),
-                    ))
-                    .child(button::<Client>(
-                        "home-open-logs",
-                        Some(&icons::TERMINAL),
-                        self.strings.nav_logs,
-                        tk::CONTROL_H,
-                        ButtonKind::Secondary,
-                        p,
-                        |s| s.navigate(NavPage::Logs),
-                    )),
-            )
     }
 
     fn diff_preview(&self) -> El {
@@ -2195,7 +2362,11 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
             Curve::tween(0.18, Easing::EASE_OUT),
             Curve::tween(0.12, Easing::EASE_IN),
         )
-        .child(page_header(title, Some(page.header_actions()), palette))
+        .child(page_header(
+            title,
+            (client.page == NavPage::Home).then(|| page.header_actions()),
+            palette,
+        ))
         .child(body);
     let main_scroll = col()
         .key("main-scroll")
