@@ -299,6 +299,112 @@ impl AppStore {
         }
     }
 
+    pub fn confirm_delete_override(
+        &self,
+        global: bool,
+        profile_id: Option<&str>,
+        override_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.importing_profiles || self.activating_profile {
+            return;
+        }
+        let overrides = if global {
+            &self.profile_index.global_overrides
+        } else {
+            let Some(profile) = self
+                .profile_index
+                .profiles
+                .iter()
+                .find(|p| Some(p.id.as_str()) == profile_id)
+            else {
+                return;
+            };
+            &profile.overrides
+        };
+        let Some(override_item) = overrides.iter().find(|item| item.id == override_id) else {
+            return;
+        };
+        let i18n = I18nStrings::for_locale(self.preferences.effective_locale());
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("{} “{}”？", i18n.profiles_delete, override_item.name),
+            None,
+            &[
+                PromptButton::cancel(i18n.cancel),
+                PromptButton::new(i18n.profiles_delete),
+            ],
+            cx,
+        );
+        let override_id = override_id.to_owned();
+        let profile_id = profile_id.map(str::to_owned);
+        cx.spawn(async move |this, cx| {
+            if let Ok(1) = answer.await {
+                let _ = this.update(cx, |store, cx| {
+                    store.delete_override(global, profile_id.as_deref(), &override_id, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn delete_override(
+        &mut self,
+        global: bool,
+        profile_id: Option<&str>,
+        override_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.importing_profiles || self.activating_profile {
+            return;
+        }
+        let mut index = self.profile_index.clone();
+        let overrides = if global {
+            &mut index.global_overrides
+        } else {
+            let Some(profile) = index
+                .profiles
+                .iter_mut()
+                .find(|p| Some(p.id.as_str()) == profile_id)
+            else {
+                return;
+            };
+            &mut profile.overrides
+        };
+        let Some(position) = overrides.iter().position(|item| item.id == override_id) else {
+            return;
+        };
+        let removed = overrides.remove(position);
+        if !self.save_profile_index(index, cx) {
+            return;
+        }
+        if matches!(
+            &self.editing_target,
+            Some(EditorTarget::GlobalOverride(id)) if global && id == override_id
+        ) || matches!(
+            &self.editing_target,
+            Some(EditorTarget::ProfileOverride { profile_id: id, override_id: oid })
+                if !global && Some(id.as_str()) == profile_id && oid == override_id
+        ) {
+            self.editing_target = None;
+            self.editing_content.clear();
+            self.editing_language = "yaml";
+            self.editing_revision = self.editing_revision.wrapping_add(1);
+        }
+        let store = ProfileStore::new(self.paths.clone());
+        if let Err(err) = store.remove_override_file(&removed) {
+            self.last_error = Some(err.to_string());
+        }
+        let affects_active =
+            global || profile_id == self.profile_index.active_profile_id.as_deref();
+        if affects_active && self.session.capabilities.is_managed && self.managed_backend.is_some()
+        {
+            self.reload_managed_core_config(cx);
+        }
+        cx.notify();
+    }
+
     pub fn open_editor_target(&mut self, target: EditorTarget, cx: &mut Context<Self>) {
         let store = ProfileStore::new(self.paths.clone());
         let loaded = match &target {

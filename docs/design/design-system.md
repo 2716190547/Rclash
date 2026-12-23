@@ -69,7 +69,7 @@
 
 | Token | 值 | 用途 |
 |---|---|---|
-| `WINDOW_MIN_W` | `400px` | 主窗口最小宽度，不随应用内缩放变化 |
+| `WINDOW_MIN_W` / `WINDOW_MIN_H` | `400px` / `520px` | 主窗口最小宽度与高度，不随应用内缩放变化 |
 | `NARROW_PAGE_W` | `480px` | 扣除侧栏后的页面逻辑宽度低于该值时切换到窄屏布局 |
 | `NARROW_CONTENT_PAD` / `NARROW_CARD_PX` / `NARROW_SECTION_GAP` | `16px` / `12px` / `16px` | 窄屏页面内边距、卡片左右内边距与分区间距 |
 | `RULE_STACKED_ROW_H` | `56px` | 窄屏规则列表双行高度 |

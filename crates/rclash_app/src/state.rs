@@ -2038,7 +2038,10 @@ pub fn open_or_focus_main_window(cx: &mut App) {
         app_id: Some("rclash".into()),
         titlebar: crate::platform::titlebar_options("Rclash", 12.0),
         window_decorations: crate::platform::window_decorations(),
-        window_min_size: Some(size(px(crate::tokens::WINDOW_MIN_W), px(0.))),
+        window_min_size: Some(size(
+            px(crate::tokens::WINDOW_MIN_W),
+            px(crate::tokens::WINDOW_MIN_H),
+        )),
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
             size(

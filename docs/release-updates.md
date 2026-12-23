@@ -1,5 +1,9 @@
 # 发布应用更新
 
+## Windows 便携版
+
+运行 `packaging/build-windows.ps1 -Portable -ZipOnly` 可生成便携版 ZIP。包内的 `rclash.portable` 标记会让应用把配置和运行数据保存到可执行文件目录下的 `data`。安装版继续使用用户目录。解压后的副本也可以通过 `rclash_app.exe --portable` 启用同样的行为。
+
 从 v0.2.2 开始，正式版优先从 GitHub Releases 获取 `Rclash-update.json`，连接失败时可从 [Gitee 镜像](https://gitee.com/zeng_sc/rclash-releases/releases) 获取。旧客户端需要先手动安装一次。更新使用独立的 Ed25519 密钥，macOS 仍使用 ad-hoc 签名，Windows 安装器仍未做 Authenticode 签名。
 
 ## 首次配置

@@ -230,7 +230,19 @@ pub fn reclaim_memory() {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub fn reclaim_memory() {
+    // GPUI tears down the window and graphics surfaces before this hook runs.
+    // glibc can then return free arenas retained by the GUI workload to the kernel.
+    unsafe {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> i32;
+        }
+        let _ = malloc_trim(0);
+    }
+}
+
+#[cfg(all(not(target_os = "macos"), not(target_os = "linux")))]
 pub fn reclaim_memory() {}
 
 #[cfg(target_os = "macos")]

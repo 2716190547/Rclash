@@ -26,7 +26,8 @@ fn main() {
         }
         return;
     }
-    let paths = AppPaths::resolve();
+    let portable_requested = std::env::args().any(|arg| arg == "--portable");
+    let paths = AppPaths::resolve_with_portable(portable_requested);
     if std::env::args().any(|a| a == "--import-verge") {
         let Some(src) = rclash_backend::ClashVergeImporter::detect_source_dir() else {
             eprintln!("Clash Verge directory not found");

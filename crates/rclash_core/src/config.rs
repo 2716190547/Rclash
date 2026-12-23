@@ -485,6 +485,11 @@ pub struct AppPaths {
 impl AppPaths {
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     pub fn resolve() -> Self {
+        Self::resolve_with_portable(false)
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    pub fn resolve_with_portable(portable_requested: bool) -> Self {
         #[cfg(target_os = "macos")]
         {
             let base = dirs::data_dir()
@@ -497,6 +502,24 @@ impl AppPaths {
         }
         #[cfg(target_os = "windows")]
         {
+            let executable_dir = std::env::current_exe()
+                .ok()
+                .and_then(|path| path.parent().map(Path::to_path_buf));
+            let portable = portable_requested
+                || std::env::var_os("RCLASH_PORTABLE")
+                    .is_some_and(|value| value == std::ffi::OsStr::new("1"))
+                || executable_dir
+                    .as_ref()
+                    .is_some_and(|dir| dir.join("rclash.portable").is_file());
+            if portable {
+                if let Some(dir) = executable_dir {
+                    let base = dir.join("data");
+                    return Self {
+                        config_dir: base.clone(),
+                        data_dir: base,
+                    };
+                }
+            }
             let base = dirs::config_dir()
                 .unwrap_or_else(|| PathBuf::from("."))
                 .join("Rclash");

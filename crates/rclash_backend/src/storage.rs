@@ -456,6 +456,10 @@ impl ProfileStore {
         write_atomic_secure(&path, content.as_bytes())
     }
 
+    pub fn remove_override_file(&self, ov: &Override) -> Result<(), CoreError> {
+        remove_managed_file(&self.paths.overrides_dir(), &self.override_file_path(ov))
+    }
+
     pub fn read_runtime_config(&self) -> Option<String> {
         fs::read_to_string(self.paths.runtime_config_file()).ok()
     }

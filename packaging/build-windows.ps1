@@ -2,6 +2,7 @@ param(
     [switch]$DryRun,
     [switch]$Fast,
     [switch]$ZipOnly,
+    [switch]$Portable,
     [switch]$SkipConcord,
     [switch]$RebuildConcord
 )
@@ -65,6 +66,9 @@ if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $StageDir "sidecar") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $StageDir "geodb") | Out-Null
+if ($Portable) {
+    New-Item -ItemType File -Force -Path (Join-Path $StageDir "rclash.portable") | Out-Null
+}
 
 Copy-Item (Join-Path $RootDir "assets\brand\Anton-OFL.txt") $StageDir
 if (-not $DryRun) {
@@ -104,11 +108,12 @@ if ($env:RCLASH_GEODB_DIR -and (Test-Path $env:RCLASH_GEODB_DIR)) {
 }
 
 if (-not $DryRun) {
-    $ZipPath = Join-Path $DistDir "Rclash-windows-x86_64.zip"
+    $ZipName = if ($Portable) { "Rclash-windows-x86_64-portable.zip" } else { "Rclash-windows-x86_64.zip" }
+    $ZipPath = Join-Path $DistDir $ZipName
     if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
     Compress-Archive -Path "$StageDir\*" -DestinationPath $ZipPath
     $Packages = @($ZipPath)
-    if (-not $ZipOnly) {
+    if (-not $ZipOnly -and -not $Portable) {
         $MakeNSIS = Get-Command makensis.exe -ErrorAction SilentlyContinue
         if (-not $MakeNSIS) {
             $MakeNSIS = Get-Command "${env:ProgramFiles(x86)}\NSIS\makensis.exe" -ErrorAction SilentlyContinue

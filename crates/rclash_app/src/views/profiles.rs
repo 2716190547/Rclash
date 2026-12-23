@@ -1134,6 +1134,8 @@ fn render_override_group(
             let selected = editing_target.as_ref() == Some(&target);
             let s_open = store_entity.clone();
             let s_tog = store_entity.clone();
+            let s_del = store_entity.clone();
+            let delete_profile_id = profile_id.clone();
             let badge = match ov.kind {
                 OverrideKind::YamlMerge => "YAML",
                 OverrideKind::JsScript => "JS",
@@ -1185,6 +1187,30 @@ fn render_override_group(
                             });
                         },
                     )
+                    .flex_shrink_0(),
+                )
+                .child(
+                    action_btn(
+                        SharedString::from(format!("del-ov-{}", gpui::hash(&ov.file_name))),
+                        i18n.profiles_delete,
+                        false,
+                        theme,
+                        move |event, window, cx| {
+                            event.stop_propagation();
+                            s_del.update(cx, |s, cx| {
+                                s.confirm_delete_override(
+                                    global,
+                                    delete_profile_id.as_deref(),
+                                    &oid,
+                                    window,
+                                    cx,
+                                );
+                            });
+                        },
+                    )
+                    .h(ui_rem(28.0))
+                    .px(ui_rem(8.0))
+                    .text_size(ui_rem(11.0))
                     .flex_shrink_0(),
                 )
         }))
