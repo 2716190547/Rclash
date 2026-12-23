@@ -1,10 +1,11 @@
-use super::Client;
+use super::{profiles::ProfilesTab, Client};
 pub(super) use crate::ui::color;
 use crate::{
     icons,
     ui::{
         self, badge, button, card, icon_button, icon_el, label, mono_label, motion, page_header,
-        press_feel, section_header, segmented, switch, ButtonKind, Palette,
+        press_feel, section_header, segmented, setting_card, setting_row, switch, ButtonKind,
+        Palette,
     },
 };
 use rclash_core::{
@@ -189,6 +190,8 @@ impl Page<'_> {
                 .py(5.0)
                 .fill(color(p.sidebar_bg()))
                 .border_sides([1.0, 0.0, 0.0, 0.0], p.hairline())
+        } else if collapsed {
+            col().w_full().gap(tk::NAV_GAP).items_center()
         } else {
             col().w_full().gap(4.0).px(8.0)
         };
@@ -207,7 +210,11 @@ impl Page<'_> {
             let mut item = if narrow {
                 col().grow(1.0).shrink().h(52.0).gap(2.0).center()
             } else if collapsed {
-                row().w_full().h(tk::NAV_ITEM_H).center().justify_center()
+                row()
+                    .w(tk::NAV_COLLAPSED_W)
+                    .h(tk::NAV_ITEM_H)
+                    .center()
+                    .justify_center()
             } else {
                 row()
                     .w_full()
@@ -222,7 +229,11 @@ impl Page<'_> {
                 .label(title)
                 .checked(active)
                 .focusable(true)
-                .radius(8.0)
+                .radius(if collapsed {
+                    tk::NAV_COLLAPSED_RADIUS
+                } else {
+                    tk::RADIUS
+                })
                 .continuous_corners()
                 .hover_fill(if active {
                     Color::TRANSPARENT
@@ -241,7 +252,11 @@ impl Page<'_> {
                         .absolute(0.0, 0.0)
                         .w_full()
                         .h_full()
-                        .radius(8.0)
+                        .radius(if collapsed {
+                            tk::NAV_COLLAPSED_RADIUS
+                        } else {
+                            tk::RADIUS
+                        })
                         .continuous_corners()
                         .fill(color(p.sidebar_selection_bg())),
                 );
@@ -1072,50 +1087,104 @@ impl Page<'_> {
             "+{} / -{} · {} hunks",
             diff.added_lines, diff.removed_lines, diff.total_hunks
         );
-        let mut panel = col()
-            .w_full()
-            .gap(tk::GAP_INLINE)
-            .padding(tk::GAP_COMPACT)
-            .radius(tk::RADIUS_CARD)
-            .fill(color(self.palette.surface))
-            .border(1., color(self.palette.border))
-            .child(self.line(self.strings.profiles_preview_diff, summary))
+        let p = self.palette;
+        let mut panel = card(p)
+            .padding(14.0)
+            .gap(8.0)
+            .child(section_header(
+                self.strings.profiles_preview_diff,
+                None::<String>,
+                None,
+                p,
+            ))
+            .child(label(summary, 11.5, 500.0, color(p.text_muted)))
             .child(
-                text(diff.unified_patch.clone())
+                col()
                     .w_full()
-                    .wrap()
-                    .font(TextStyle::new(tk::TEXT_SMALL, 400.).mono())
-                    .color(color(self.palette.text_primary)),
+                    .padding(10.0)
+                    .radius(8.0)
+                    .fill(color(p.code_bg))
+                    .child(
+                        text(diff.unified_patch.clone())
+                            .w_full()
+                            .wrap()
+                            .font(TextStyle::new(tk::TEXT_SMALL, 400.).mono())
+                            .color(color(p.text_primary)),
+                    ),
             );
         if diff.truncated {
             panel = panel.child(
-                text(self.strings.profiles_diff_truncated)
-                    .w_full()
-                    .color(color(self.palette.text_muted)),
+                label(
+                    self.strings.profiles_diff_truncated,
+                    11.0,
+                    400.0,
+                    color(p.text_muted),
+                )
+                .w_full(),
             );
         }
         panel
     }
 
     fn profiles(&self) -> El {
+        let p = self.palette;
         let t = self.strings;
         let s = self.client;
-        let mut body = self
-            .scroll()
-            .child(self.local_profiles())
-            .child(self.diff_preview())
-            .child(self.endpoints());
-        if let Some(version) = &s.session.version {
-            body = body
-                .child(self.section(t.profiles_runtime_config))
-                .child(self.line(t.settings_core_version, version.version.clone()));
-            if s.config.mixed_port > 0 {
-                body =
-                    body.child(self.line(t.profiles_mixed_port, s.config.mixed_port.to_string()));
+        let tabs = segmented::<Client, ProfilesTab>(
+            "profiles-tabs",
+            s.profiles_tab,
+            [
+                (
+                    "profiles-tab-managed",
+                    ProfilesTab::Managed,
+                    t.profiles_tab_managed,
+                ),
+                (
+                    "profiles-tab-endpoints",
+                    ProfilesTab::Endpoints,
+                    t.profiles_tab_endpoints,
+                ),
+            ],
+            false,
+            p,
+            |s, tab| s.profiles_tab = tab,
+        );
+        let mut body = col()
+            .w_full()
+            .gap(14.0)
+            .child(row().w_full().items_center().justify_between().child(tabs));
+        match s.profiles_tab {
+            ProfilesTab::Managed => {
+                body = body
+                    .child(self.managed_profiles())
+                    .child(self.diff_preview());
+                if let Some(version) = &s.session.version {
+                    let mut runtime = card(p)
+                        .padding(14.0)
+                        .gap(4.0)
+                        .child(section_header(
+                            t.profiles_runtime_config,
+                            None::<String>,
+                            None,
+                            p,
+                        ))
+                        .child(self.line(t.settings_core_version, version.version.clone()));
+                    if s.config.mixed_port > 0 {
+                        runtime = runtime.child(
+                            self.line(t.profiles_mixed_port, s.config.mixed_port.to_string()),
+                        );
+                    }
+                    body = body.child(runtime);
+                }
+                if !s.data.proxy_providers.is_empty() {
+                    body = body.child(self.providers(ProviderKind::Proxy));
+                }
+            }
+            ProfilesTab::Endpoints => {
+                body = body.child(self.endpoints());
             }
         }
-        body.child(self.providers(ProviderKind::Proxy))
-            .child(self.link(NavPage::Rules))
+        body
     }
 
     pub(super) fn providers(&self, kind: ProviderKind) -> El {
@@ -1142,23 +1211,22 @@ impl Page<'_> {
         if names.is_empty() {
             return el();
         }
-        let mut list = col()
-            .w_full()
-            .gap(tk::GAP_INLINE)
-            .child(self.section(title));
+        let mut list = card(self.palette)
+            .padding(14.0)
+            .gap(6.0)
+            .child(section_header(title, None::<String>, None, self.palette));
         for name in names {
             let busy = self.client.data.refreshing.contains(&(kind, name.clone()));
             let target = name.clone();
             list = list.child(
                 row()
                     .w_full()
-                    .center_y()
+                    .items_center()
                     .gap(tk::GAP_COMPACT)
                     .child(
-                        text(name.clone())
+                        label(name.clone(), 12.5, 500.0, color(self.palette.text_primary))
                             .shrink()
-                            .truncate_fade()
-                            .color(color(self.palette.text_primary)),
+                            .truncate_fade(),
                     )
                     .child(el().grow(1.))
                     .child(self.action(
@@ -1411,6 +1479,377 @@ impl Page<'_> {
                     ),
             )
             .child(self.link(NavPage::Logs))
+    }
+
+    fn settings_cards(&self) -> El {
+        let t = self.strings;
+        let p = self.palette;
+        let s = self.client;
+        let prefs = &s.preferences;
+        let zh = prefs.effective_locale() == SupportedLocale::ZhCn;
+        let zoom = prefs.clamped_zoom();
+        let locale = prefs.effective_locale();
+        let theme_mode = prefs.theme_mode;
+        let reduce_motion = prefs.reduce_motion;
+        let palette_id = prefs.palette.clone();
+        let launch_at_login = s.launch_at_login;
+
+        let theme_control = segmented::<Client, ThemeMode>(
+            "settings-theme-segments",
+            theme_mode,
+            [
+                (
+                    "settings-theme-system",
+                    ThemeMode::System,
+                    t.settings_theme_system,
+                ),
+                (
+                    "settings-theme-light",
+                    ThemeMode::Light,
+                    t.settings_theme_light,
+                ),
+                (
+                    "settings-theme-dark",
+                    ThemeMode::Dark,
+                    t.settings_theme_dark,
+                ),
+            ],
+            false,
+            p,
+            |s, mode| {
+                s.preferences.theme_mode = mode;
+                s.save_preferences();
+            },
+        );
+        let zoom_control = row()
+            .items_center()
+            .gap(4.0)
+            .child(
+                icon_button(
+                    "settings-zoom-out",
+                    &icons::MINUS,
+                    t.settings_zoom_out_tip,
+                    28.0,
+                    14.0,
+                    color(p.text_muted),
+                    p,
+                )
+                .on_press(move |s: &mut Client| {
+                    s.preferences.ui_zoom = (zoom - 0.1).max(0.8);
+                    s.save_preferences();
+                }),
+            )
+            .child(
+                mono_label(
+                    format!("{}%", (zoom * 100.0).round() as i32),
+                    12.0,
+                    600.0,
+                    color(p.text_primary),
+                )
+                .min_w(42.0)
+                .center(),
+            )
+            .child(
+                icon_button(
+                    "settings-zoom-reset",
+                    &icons::ROTATE_CCW,
+                    t.settings_zoom_reset_tip,
+                    28.0,
+                    14.0,
+                    color(p.text_muted),
+                    p,
+                )
+                .on_press(move |s: &mut Client| {
+                    s.preferences.ui_zoom = 1.0;
+                    s.save_preferences();
+                }),
+            )
+            .child(
+                icon_button(
+                    "settings-zoom-in",
+                    &icons::PLUS,
+                    t.settings_zoom_in_tip,
+                    28.0,
+                    14.0,
+                    color(p.text_muted),
+                    p,
+                )
+                .on_press(move |s: &mut Client| {
+                    s.preferences.ui_zoom = (zoom + 0.1).min(1.5);
+                    s.save_preferences();
+                }),
+            );
+        let reduce_motion_control = switch::<Client>(
+            "settings-reduce-motion",
+            reduce_motion,
+            t.settings_reduce_motion,
+            p,
+            |s| {
+                s.preferences.reduce_motion = !s.preferences.reduce_motion;
+                s.save_preferences();
+            },
+        );
+        let language_control = button::<Client>(
+            "settings-language-cycle",
+            Some(&icons::CHEVRON_RIGHT),
+            locale.native_name(),
+            28.0,
+            ButtonKind::Secondary,
+            p,
+            move |s| {
+                let locales = SupportedLocale::ALL;
+                let index = locales
+                    .iter()
+                    .position(|candidate| *candidate == locale)
+                    .unwrap_or_default();
+                s.preferences.locale = Some(locales[(index + 1) % locales.len()]);
+                s.save_preferences();
+            },
+        );
+        let palette_name = t.palette_name(&palette_id);
+        let palette_control = button::<Client>(
+            "settings-palette-cycle",
+            Some(&icons::PALETTE),
+            palette_name,
+            28.0,
+            ButtonKind::Secondary,
+            p,
+            move |s| {
+                let mut ids = PaletteSpec::ALL_IDS.to_vec();
+                ids.push(CUSTOM_PALETTE_ID);
+                let index = ids
+                    .iter()
+                    .position(|id| *id == s.preferences.palette)
+                    .unwrap_or(ids.len() - 1);
+                s.preferences.palette = ids[(index + 1) % ids.len()].to_owned();
+                s.save_preferences();
+            },
+        );
+        let mut palette_row_control = row().items_center().gap(6.0).child(palette_control);
+        if palette_id == CUSTOM_PALETTE_ID {
+            palette_row_control = palette_row_control.child(button::<Client>(
+                "settings-custom-palette-reset",
+                Some(&icons::ROTATE_CCW),
+                t.settings_custom_reset,
+                28.0,
+                ButtonKind::Ghost,
+                p,
+                |s| {
+                    s.preferences.custom_theme = Default::default();
+                    s.save_preferences();
+                },
+            ));
+        }
+        let appearance = vec![
+            setting_row(t.settings_theme_mode, "", theme_control, p),
+            setting_row(
+                t.settings_ui_zoom,
+                format!("{}%", (zoom * 100.0).round() as i32),
+                zoom_control,
+                p,
+            ),
+            setting_row(
+                t.settings_reduce_motion,
+                t.settings_reduce_motion_desc,
+                reduce_motion_control,
+                p,
+            ),
+            setting_row(
+                t.settings_language,
+                locale.native_name(),
+                language_control,
+                p,
+            ),
+            setting_row(t.settings_palette, palette_name, palette_row_control, p),
+        ];
+
+        let delay_field = self
+            .input(&s.delay_url, "delay-url", t.settings_delay_url)
+            .on_edit(|s: &mut Client| &mut s.delay_url);
+        let delay_control = row()
+            .w_full()
+            .items_center()
+            .gap(8.0)
+            .child(delay_field)
+            .child(button::<Client>(
+                "settings-save-delay-url",
+                Some(&icons::CHECK),
+                t.settings_save,
+                28.0,
+                ButtonKind::Primary,
+                p,
+                |s| {
+                    let value = s.delay_url.text.trim();
+                    if !value.is_empty() {
+                        s.preferences.delay_test_url = value.to_owned();
+                        s.session.chain_delays.invalidate();
+                        s.save_preferences();
+                    }
+                },
+            ));
+
+        let core_available = prefs.core_engine.supports_release_download()
+            && prefs.core_channel != rclash_core::config::CoreChannel::Custom;
+        let core_status = s
+            .core_download_status
+            .clone()
+            .unwrap_or_else(|| prefs.core_engine.display_name().to_owned());
+        let core_control = if core_available {
+            button::<Client>(
+                "settings-download-core",
+                Some(&icons::DOWNLOAD),
+                if s.core_download_busy {
+                    t.settings_core_downloading
+                } else {
+                    t.settings_core_download
+                },
+                28.0,
+                ButtonKind::Secondary,
+                p,
+                |s| s.download_core(),
+            )
+        } else {
+            el()
+        };
+
+        let launch_control = switch::<Client>(
+            "settings-launch-at-login",
+            launch_at_login,
+            t.settings_launch_at_login,
+            p,
+            |s| s.toggle_launch_at_login(),
+        );
+        let update_label = if s.app_update_busy {
+            if zh {
+                "正在处理应用更新…".to_owned()
+            } else {
+                "Updating application…".to_owned()
+            }
+        } else if s.app_update_package.is_some() {
+            if zh {
+                "安装 Rclash 应用更新".to_owned()
+            } else {
+                "Install Rclash Update".to_owned()
+            }
+        } else if s.app_update_release.is_some() {
+            if zh {
+                "下载 Rclash 应用更新".to_owned()
+            } else {
+                "Download Rclash Update".to_owned()
+            }
+        } else if zh {
+            "检查 Rclash 应用更新".to_owned()
+        } else {
+            "Check for Updates".to_owned()
+        };
+        let update_control = button::<Client>(
+            "settings-check-app-update",
+            Some(&icons::REFRESH),
+            update_label,
+            28.0,
+            ButtonKind::Secondary,
+            p,
+            |s| {
+                if s.app_update_package.is_some() {
+                    s.install_app_update();
+                } else if s.app_update_release.is_some() {
+                    s.download_app_update();
+                } else {
+                    s.check_app_update();
+                }
+            },
+        );
+        let update_description = s.app_update_status.clone().unwrap_or_else(|| {
+            if zh {
+                "检查新版本并下载对应安装包".to_owned()
+            } else {
+                "Check for a new release and download its installer".to_owned()
+            }
+        });
+
+        let geodb_status = s
+            .geodb_statuses
+            .iter()
+            .map(|status| {
+                format!(
+                    "{} {}",
+                    status.name,
+                    if status.exists {
+                        format_bytes(status.size_bytes)
+                    } else {
+                        t.settings_geodb_missing.to_owned()
+                    }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let geodb_control = button::<Client>(
+            "settings-update-geodb",
+            Some(&icons::DOWNLOAD),
+            if s.geodb_busy {
+                t.profiles_importing
+            } else {
+                t.settings_geodb_update
+            },
+            28.0,
+            ButtonKind::Secondary,
+            p,
+            |s| s.update_geodb(),
+        );
+
+        col()
+            .w_full()
+            .gap(16.0)
+            .child(setting_card(t.settings_appearance, appearance, p))
+            .child(setting_card(
+                t.settings_delay_test,
+                vec![setting_row(t.settings_delay_url, "", delay_control, p)],
+                p,
+            ))
+            .child(setting_card(
+                t.settings_core_source,
+                vec![setting_row(
+                    t.settings_core_engine,
+                    core_status,
+                    core_control,
+                    p,
+                )],
+                p,
+            ))
+            .child(setting_card(
+                if zh { "桌面" } else { "Desktop" },
+                vec![
+                    setting_row(
+                        t.settings_launch_at_login,
+                        t.settings_launch_at_login_desc,
+                        launch_control,
+                        p,
+                    ),
+                    setting_row("Rclash", update_description, update_control, p),
+                ],
+                p,
+            ))
+            .child(setting_card(
+                t.settings_geodb_section,
+                vec![
+                    setting_row(t.settings_geodb_section, geodb_status, geodb_control, p),
+                    setting_row(
+                        if zh { "日志" } else { "Logs" },
+                        "",
+                        button::<Client>(
+                            "settings-open-logs",
+                            Some(&icons::TERMINAL),
+                            t.nav_logs,
+                            28.0,
+                            ButtonKind::Secondary,
+                            p,
+                            |s| s.navigate(NavPage::Logs),
+                        ),
+                        p,
+                    ),
+                ],
+                p,
+            ))
     }
 
     fn command_palette(&self) -> El {
@@ -1701,7 +2140,9 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     let [top, right, bottom, left] = cx.safe_area();
     let width = cx.window_size().0 - left - right;
     let narrow = width < tk::BOTTOM_NAV_BREAKPOINT;
-    let collapsed = prefs.sidebar_collapsed;
+    // GPUI 在桌面窄窗口中临时收起为图标栏，避免主内容被展开侧栏挤压。
+    let compact_sidebar = !narrow && width < tk::DESKTOP_BREAKPOINT;
+    let collapsed = prefs.sidebar_collapsed || compact_sidebar;
     let collapsed_w = if cfg!(target_os = "macos") {
         80.0
     } else {
@@ -1733,7 +2174,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         NavPage::Home => page.home(inner),
         NavPage::Proxies => page.proxies(inner, content_height),
         NavPage::Profiles => page.profiles(),
-        NavPage::Settings => page.settings(),
+        NavPage::Settings => page.settings_cards(),
         NavPage::Connections | NavPage::Rules | NavPage::Logs => page.diagnostics(),
     };
     let title = match client.page {
@@ -1791,9 +2232,11 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                         .hover_fill(palette.sidebar_hover_bg())
                         .child(el().size(24.0, 24.0).pixels(symbol(palette.is_dark))),
                 )
-                .on_press(|s: &mut Client| {
-                    s.preferences.sidebar_collapsed = false;
-                    s.save_preferences();
+                .on_press(move |s: &mut Client| {
+                    if !compact_sidebar {
+                        s.preferences.sidebar_collapsed = false;
+                        s.save_preferences();
+                    }
                 }),
             )
         } else {
@@ -1828,9 +2271,11 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                         color(palette.text_muted),
                         palette,
                     )
-                    .on_press(|s: &mut Client| {
-                        s.preferences.sidebar_collapsed = true;
-                        s.save_preferences();
+                    .on_press(move |s: &mut Client| {
+                        if !compact_sidebar {
+                            s.preferences.sidebar_collapsed = true;
+                            s.save_preferences();
+                        }
                     }),
                 )
         };

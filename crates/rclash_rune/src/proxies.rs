@@ -801,13 +801,7 @@ impl Page<'_> {
         };
         let group_panel = self.group_panel(&groups, &selected.name, split, height);
         let nodes = self.node_panel(snapshot, selected, nodes_width, height);
-        let providers = if s.data.proxy_providers.is_empty() {
-            el()
-        } else {
-            card(p)
-                .padding(14.0)
-                .child(self.providers(ProviderKind::Proxy))
-        };
+        let providers = self.providers(ProviderKind::Proxy);
         let main = if split {
             row()
                 .w_full()

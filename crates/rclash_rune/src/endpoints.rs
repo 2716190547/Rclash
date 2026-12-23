@@ -2,6 +2,7 @@ use super::{
     shell::{color, tk, Page},
     Client,
 };
+use crate::ui::{badge, card, section_header};
 use rclash_backend::{
     profile_sync::{
         remove_secret_reference, resolve_secret_reference, store_secret_reference,
@@ -220,17 +221,7 @@ impl Page<'_> {
         let t = self.strings;
         let s = self.client;
         let p = self.palette;
-        let mut body = col()
-            .w_full()
-            .gap(tk::GAP_COMPACT)
-            .child(self.section(t.profiles_endpoints_title));
-        let mut list = col()
-            .w_full()
-            .padding(tk::GAP_COMPACT)
-            .gap(tk::GAP_INLINE)
-            .radius(tk::RADIUS_CARD)
-            .fill(color(p.surface))
-            .border(1., color(p.border));
+        let mut list = col().w_full().gap(8.0);
         for (index, backend) in s.endpoints.iter().enumerate() {
             let Some(endpoint) = backend.endpoint() else {
                 continue;
@@ -268,11 +259,7 @@ impl Page<'_> {
                         (t.status_disconnected, self.colors.health_error)
                     }
                 };
-                actions = actions.child(
-                    text(status)
-                        .font(TextStyle::new(tk::TEXT_LABEL, 500.))
-                        .color(color(ink)),
-                );
+                actions = actions.child(badge(status, p.control_bg(), color(ink)));
             }
             if saved && s.active != index {
                 let id = endpoint.id.clone();
@@ -286,8 +273,15 @@ impl Page<'_> {
             list = list.child(
                 row()
                     .w_full()
-                    .center_y()
-                    .gap(tk::GAP_COMPACT)
+                    .items_center()
+                    .gap(10.0)
+                    .padding(10.0)
+                    .radius(8.0)
+                    .fill(color(if current {
+                        p.selection_bg()
+                    } else {
+                        p.surface_alt()
+                    }))
                     .child(
                         col()
                             .grow(1.)
@@ -314,8 +308,22 @@ impl Page<'_> {
                     .child(actions),
             );
         }
-        body = body.child(list);
-        body.child(self.section(t.profiles_add_endpoint))
+        card(p)
+            .padding(16.0)
+            .gap(10.0)
+            .child(section_header(
+                t.profiles_endpoints_title,
+                None::<String>,
+                None,
+                p,
+            ))
+            .child(list)
+            .child(section_header(
+                t.profiles_add_endpoint,
+                None::<String>,
+                None,
+                p,
+            ))
             .child(
                 row().w_full().gap(tk::GAP_COMPACT).child(
                     self.input(&s.endpoint_name, "endpoint-name", t.profiles_endpoint_name)

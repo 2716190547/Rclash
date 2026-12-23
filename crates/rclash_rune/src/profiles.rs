@@ -4,6 +4,13 @@ use super::{
     shell::{color, tk, Page},
     Client,
 };
+use crate::{
+    icons,
+    ui::{
+        self, badge, button, card, empty_state, icon_el, label, section_header, setting_row,
+        ButtonKind,
+    },
+};
 use rclash_backend::profile_sync::schedule::{self, ScheduleChange};
 use rclash_backend::proxy_chain::{self, ChainEdit, PreparedChain};
 use rclash_backend::{
@@ -14,11 +21,11 @@ use rclash_backend::{
 };
 use rclash_core::{
     config::{AppPaths, ProfileIndex, SubscriptionProxyMode},
-    models::{OverrideKind, Profile},
+    models::{OverrideKind, Profile, ProfileKind},
     CoreError,
 };
 use rclash_state::managed::{HostCommand, LocalStatus};
-use rune::{col, row, text, text_input, El, TextEdit, TextStyle};
+use rune::{col, el, row, text, text_input, El, TextEdit, TextStyle};
 use std::sync::Arc;
 use tokio::task::JoinSet;
 
@@ -27,6 +34,12 @@ const SCRIPTS_SUPPORTED: bool = cfg!(any(
     target_os = "windows",
     target_os = "linux"
 ));
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ProfilesTab {
+    Managed,
+    Endpoints,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Form {
@@ -1046,5 +1059,437 @@ impl Page<'_> {
                 s.profiles.error = None;
             },
         )))
+    }
+
+    pub(super) fn managed_profiles(&self) -> El {
+        let t = self.strings;
+        let p = self.palette;
+        let s = self.client;
+        let lib = &s.profiles;
+        let can_edit = s.local.can_edit();
+        let can_activate = s.local.can_activate();
+        let editing = lib.busy || lib.form.is_some() || lib.editing.is_some();
+        let mut body = col().w_full().gap(14.0);
+
+        let mut actions = row().w_full().flex_wrap().items_center().gap(8.0);
+        if !lib.locked && lib.editing.is_none() && lib.form.is_none() {
+            actions = actions
+                .child(button::<Client>(
+                    "new-local-profile",
+                    Some(&icons::PLUS),
+                    t.profiles_new_local,
+                    tk::CONTROL_H,
+                    ButtonKind::Secondary,
+                    p,
+                    |s| {
+                        s.profiles.form = Some(Form::Local);
+                        s.profiles.confirm = None;
+                        s.profiles.error = None;
+                    },
+                ))
+                .child(button::<Client>(
+                    "add-subscription-profile",
+                    Some(&icons::DOWNLOAD),
+                    t.profiles_sub_add,
+                    tk::CONTROL_H,
+                    ButtonKind::Secondary,
+                    p,
+                    |s| {
+                        s.profiles.form = Some(Form::Subscription);
+                        s.profiles.confirm = None;
+                        s.profiles.error = None;
+                    },
+                ));
+            if ClashVergeImporter::detect_source_dir().is_some() {
+                actions = actions.child(button::<Client>(
+                    "import-clash-verge",
+                    Some(&icons::FOLDER),
+                    t.profiles_import_from.replace("{}", "Clash Verge"),
+                    tk::CONTROL_H,
+                    ButtonKind::Tinted,
+                    p,
+                    |s| s.import_clash_verge(),
+                ));
+            }
+        }
+        body = body.child(
+            card(p)
+                .padding(14.0)
+                .gap(8.0)
+                .child(section_header(
+                    t.profiles_tab_managed,
+                    None::<String>,
+                    None,
+                    p,
+                ))
+                .child(
+                    label(t.profiles_local_only, 12.0, 400.0, color(p.text_muted))
+                        .w_full()
+                        .wrap(),
+                )
+                .child(actions),
+        );
+
+        if let Some(error) = &lib.error {
+            body = body.child(
+                card(p).padding(14.0).child(
+                    row()
+                        .w_full()
+                        .items_center()
+                        .gap(8.0)
+                        .child(icon_el(&icons::ALERT_TRIANGLE, 16.0, p.destructive_text()))
+                        .child(
+                            label(error.clone(), 12.0, 400.0, p.destructive_text())
+                                .grow(1.0)
+                                .wrap(),
+                        ),
+                ),
+            );
+        }
+        if let Some(report) = &lib.import_report {
+            body = body.child(
+                card(p).padding(14.0).child(
+                    label(
+                        format!(
+                            "{}: {} profiles, {} overrides, {} GeoDB",
+                            t.profiles_import_report,
+                            report.imported_profiles.len(),
+                            report.imported_overrides.len(),
+                            report.imported_geodb.len()
+                        ),
+                        12.0,
+                        400.0,
+                        color(p.text_muted),
+                    )
+                    .w_full()
+                    .wrap(),
+                ),
+            );
+        }
+        if lib.locked {
+            return body;
+        }
+        if !can_edit && !can_activate {
+            return body.child(card(p).padding(14.0).gap(10.0).child(setting_row(
+                t.home_local_core,
+                self.local_status(),
+                button::<Client>(
+                    "profiles-open-overview",
+                    Some(&icons::HOUSE),
+                    t.nav_home,
+                    tk::CONTROL_H,
+                    ButtonKind::Secondary,
+                    p,
+                    |s| s.navigate(rclash_core::navigation::NavPage::Home),
+                ),
+                p,
+            )));
+        }
+        if !can_edit {
+            body = body.child(
+                card(p)
+                    .padding(14.0)
+                    .child(self.line(t.home_local_core, self.local_status())),
+            );
+        } else if lib.busy {
+            body = body.child(
+                card(p).padding(16.0).child(
+                    row()
+                        .w_full()
+                        .items_center()
+                        .gap(8.0)
+                        .child(ui::spinner("profiles-busy-spin", 16.0, color(p.accent)))
+                        .child(label(
+                            if lib.form.is_some() {
+                                t.profiles_importing
+                            } else {
+                                t.proxies_refreshing
+                            },
+                            12.5,
+                            500.0,
+                            color(p.text_muted),
+                        )),
+                ),
+            );
+        } else if lib.editing.is_some() {
+            body = body.child(card(p).padding(14.0).child(self.editor_form()));
+        } else if let Some(form) = lib.form {
+            body = body.child(card(p).padding(14.0).child(self.import_form(form)));
+        }
+
+        if !editing && can_edit {
+            let has_global_scripts = lib
+                .index
+                .global_overrides
+                .iter()
+                .any(|over| over.enabled && over.kind == OverrideKind::JsScript);
+            if has_global_scripts {
+                let scripts = self.script_controls(
+                    col().w_full().gap(6.0),
+                    None,
+                    &lib.index.global_overrides,
+                );
+                body = body.child(
+                    card(p)
+                        .padding(14.0)
+                        .gap(8.0)
+                        .child(section_header("JavaScript", None::<String>, None, p))
+                        .child(scripts),
+                );
+            }
+        }
+
+        if lib.index.profiles.is_empty() && !lib.busy && lib.form.is_none() && lib.editing.is_none()
+        {
+            body = body.child(card(p).child(empty_state(
+                &icons::FOLDER,
+                t.profiles_no_profiles,
+                t.profiles_local_only,
+                None,
+                p,
+            )));
+        }
+
+        let locale = s.preferences.effective_locale();
+        for profile in &lib.index.profiles {
+            if lib.editing.is_some() || lib.form.is_some() {
+                break;
+            }
+            let id = profile.id.clone();
+            let active = lib
+                .index
+                .active_profile_or_first()
+                .is_some_and(|current| current.id == profile.id);
+            let (kind_label, detail) = match &profile.kind {
+                ProfileKind::Local { file_name } => ("LOCAL", file_name.clone()),
+                ProfileKind::Subscription { .. } => (
+                    "SUB",
+                    profile
+                        .updated_at
+                        .clone()
+                        .unwrap_or_else(|| t.profiles_sub_refresh.to_owned()),
+                ),
+            };
+            let mut actions = row().flex_wrap().items_center().gap(6.0);
+            if can_edit {
+                let target = id.clone();
+                actions = actions.child(button::<Client>(
+                    format!("edit-yaml-{id}"),
+                    Some(&icons::EDIT),
+                    "YAML",
+                    26.0,
+                    ButtonKind::Ghost,
+                    p,
+                    move |s| s.begin_profile_edit(target.clone()),
+                ));
+                actions = actions.child(button::<Client>(
+                    format!("diff-{id}"),
+                    Some(&icons::FILE_TEXT),
+                    t.profiles_preview_diff,
+                    26.0,
+                    ButtonKind::Ghost,
+                    p,
+                    |s| s.preview_diff(),
+                ));
+            }
+            if can_activate && !active && !lib.busy {
+                let target = id.clone();
+                actions = actions.child(button::<Client>(
+                    format!("activate-{id}"),
+                    Some(&icons::CHECK),
+                    t.profiles_activate,
+                    26.0,
+                    ButtonKind::Tinted,
+                    p,
+                    move |s| s.change_profiles(Change::Activate(target.clone())),
+                ));
+            }
+            if can_activate
+                && matches!(&profile.kind, ProfileKind::Subscription { .. })
+                && !lib.busy
+            {
+                let target = id.clone();
+                actions = actions.child(button::<Client>(
+                    format!("refresh-{id}"),
+                    Some(&icons::REFRESH),
+                    t.profiles_sub_refresh,
+                    26.0,
+                    ButtonKind::Ghost,
+                    p,
+                    move |s| {
+                        if let Some(request) = SubscriptionRequest::refresh(
+                            &s.profiles.index,
+                            target.clone(),
+                            &s.preferences,
+                        ) {
+                            s.change_profiles(Change::Download(request));
+                        }
+                    },
+                ));
+            }
+            if can_edit && lib.confirm.as_ref() != Some(&id) {
+                let target = id.clone();
+                actions = actions.child(button::<Client>(
+                    format!("delete-{id}"),
+                    Some(&icons::TRASH),
+                    t.profiles_delete,
+                    26.0,
+                    ButtonKind::Danger,
+                    p,
+                    move |s| s.profiles.confirm = Some(target.clone()),
+                ));
+            }
+
+            let mut profile_card = card(p)
+                .padding(14.0)
+                .gap(9.0)
+                .border(
+                    1.0,
+                    color(if active {
+                        p.accent.over(p.surface, 0.35)
+                    } else {
+                        p.border
+                    }),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(10.0)
+                        .child(
+                            row()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(8.0)
+                                .child(label(
+                                    profile.name.clone(),
+                                    14.5,
+                                    650.0,
+                                    color(p.text_primary),
+                                ))
+                                .children(active.then(|| {
+                                    badge(
+                                        t.profiles_active_badge,
+                                        color(p.selection_bg()),
+                                        p.selection_text(),
+                                    )
+                                }))
+                                .child(badge(kind_label, p.control_bg(), color(p.text_muted))),
+                        )
+                        .child(actions),
+                );
+            if !detail.is_empty() {
+                profile_card = profile_card.child(
+                    label(detail, 11.5, 400.0, color(p.text_muted))
+                        .w_full()
+                        .truncate_fade(),
+                );
+            }
+            if let Some(labels) = schedule::labels(profile, locale).filter(|_| can_activate) {
+                let toggle_id = id.clone();
+                let cycle_id = id.clone();
+                profile_card = profile_card
+                    .child(el().w_full().h(1.0).fill(p.hairline()))
+                    .child(
+                        row()
+                            .w_full()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(8.0)
+                            .child(
+                                label(labels.details, 11.5, 400.0, color(p.text_muted))
+                                    .grow(1.0)
+                                    .truncate_fade(),
+                            )
+                            .child(button::<Client>(
+                                format!("toggle-{id}"),
+                                None,
+                                labels.toggle,
+                                26.0,
+                                ButtonKind::Secondary,
+                                p,
+                                move |s| {
+                                    s.change_profiles(Change::Schedule(
+                                        toggle_id.clone(),
+                                        ScheduleChange::Toggle,
+                                    ))
+                                },
+                            ))
+                            .child(button::<Client>(
+                                format!("cycle-{id}"),
+                                None,
+                                labels.cycle,
+                                26.0,
+                                ButtonKind::Secondary,
+                                p,
+                                move |s| {
+                                    s.change_profiles(Change::Schedule(
+                                        cycle_id.clone(),
+                                        ScheduleChange::Cycle,
+                                    ))
+                                },
+                            )),
+                    );
+            }
+            let has_scripts = profile
+                .overrides
+                .iter()
+                .any(|over| over.enabled && over.kind == OverrideKind::JsScript);
+            if can_edit && has_scripts {
+                profile_card = profile_card
+                    .child(el().w_full().h(1.0).fill(p.hairline()))
+                    .child(self.script_controls(
+                        col().w_full().gap(6.0),
+                        Some(&id),
+                        &profile.overrides,
+                    ));
+            }
+            if lib.confirm.as_ref() == Some(&id) {
+                let target = id.clone();
+                profile_card = profile_card
+                    .child(el().w_full().h(1.0).fill(p.hairline()))
+                    .child(
+                        label(
+                            t.profiles_delete_confirm.replace("{name}", &profile.name),
+                            12.5,
+                            500.0,
+                            color(p.text_primary),
+                        )
+                        .w_full()
+                        .wrap(),
+                    )
+                    .child(
+                        label(t.profiles_delete_detail, 11.5, 400.0, color(p.text_muted))
+                            .w_full()
+                            .wrap(),
+                    )
+                    .child(
+                        row()
+                            .gap(8.0)
+                            .child(button::<Client>(
+                                format!("cancel-delete-{id}"),
+                                None,
+                                t.cancel,
+                                26.0,
+                                ButtonKind::Secondary,
+                                p,
+                                |s| s.profiles.confirm = None,
+                            ))
+                            .child(button::<Client>(
+                                format!("confirm-delete-{id}"),
+                                Some(&icons::TRASH),
+                                t.profiles_delete,
+                                26.0,
+                                ButtonKind::Danger,
+                                p,
+                                move |s| s.change_profiles(Change::Delete(target.clone())),
+                            )),
+                    );
+            }
+            body = body.child(profile_card);
+        }
+        body
     }
 }

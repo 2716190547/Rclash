@@ -76,6 +76,7 @@ struct Client {
     command_palette_open: bool,
     command_query: rune::TextEdit,
     power_anim: ui::PlayButtonAnim,
+    profiles_tab: profiles::ProfilesTab,
 }
 
 impl Client {
@@ -701,7 +702,12 @@ pub fn run(
     host: Option<Arc<dyn rclash_state::managed::ManagedHost>>,
 ) {
     let preferences_path = paths.preferences_file();
-    let preferences = Preferences::load_or_default(&preferences_path);
+    let fresh_preferences = !preferences_path.exists();
+    let mut preferences = Preferences::load_or_default(&preferences_path);
+    if fresh_preferences {
+        // Rune 的桌面首屏沿用 GPUI 的紧凑图标栏。
+        preferences.sidebar_collapsed = true;
+    }
     let mut endpoints = endpoints;
     let startup_error = endpoints::restore_saved_endpoints(
         &mut endpoints,
@@ -718,7 +724,7 @@ pub fn run(
         })
         .unwrap_or(0);
     let page = NavPage::Home;
-    let mut spec = AppSpec::without_init("Rclash Rune", (960., 680.), shell::view);
+    let mut spec = AppSpec::without_init("Rclash Rune", (1200., 900.), shell::view);
     spec.min_size = Some((rclash_core::layout::WINDOW_MIN_W, 380.));
     spec.on_key = Some(on_key);
     spec.poll = Some(poll);
@@ -814,6 +820,7 @@ pub fn run(
         command_palette_open: false,
         command_query: Default::default(),
         power_anim: ui::PlayButtonAnim::new(false),
+        profiles_tab: profiles::ProfilesTab::Managed,
     })
     .on_ready(move |_| {
         let startup_error = startup_error.clone();
