@@ -83,13 +83,17 @@ impl ProfileStore {
                 ));
             }
         }
+        let mut override_files = std::collections::HashSet::new();
         for ov in index
             .global_overrides
             .iter()
             .chain(index.profiles.iter().flat_map(|p| &p.overrides))
         {
             let path = self.override_file_path(ov);
-            if path.parent() != Some(self.paths.overrides_dir().as_path()) {
+            if ov.file_name.is_empty()
+                || !override_files.insert(&ov.file_name)
+                || path.parent() != Some(self.paths.overrides_dir().as_path())
+            {
                 return Err(CoreError::Validation("Invalid override file".into()));
             }
             let metadata = fs::symlink_metadata(&path).map_err(|error| {
