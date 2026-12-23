@@ -463,6 +463,25 @@ impl Page<'_> {
                 false,
                 |s| s.preview_chain(true),
             ));
+            let name = draft.landing.clone();
+            let result = rclash_state::delay::chain_delay_label(
+                self.client.session.chain_delays.get(&name),
+                self.client.preferences.effective_locale(),
+            );
+            editor = editor.child(
+                text(labels.limit)
+                    .w_full()
+                    .color(color(self.palette.text_muted)),
+            );
+            if !self.client.profiles.is_busy()
+                && self.client.local.can_activate()
+                && !self.client.local.can_edit()
+            {
+                actions =
+                    actions.child(self.action("chain-delay".into(), result, false, move |s| {
+                        s.test_chain_delay(name.clone())
+                    }));
+            }
         }
         if let Some((_, route)) = &draft.preview {
             editor = editor.child(

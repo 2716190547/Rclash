@@ -35,6 +35,144 @@ pub struct DelayRequest {
     epoch: u64,
 }
 
+#[derive(Default)]
+pub struct ChainDelays {
+    revision: u64,
+    results: HashMap<String, ChainDelay>,
+}
+
+pub enum ChainDelay {
+    Running,
+    Finished(Option<u32>),
+}
+
+pub enum ChainProbeResult {
+    Measured(Option<u32>),
+    RouteChanged,
+}
+
+#[derive(Clone)]
+pub struct ChainProbe {
+    request: DelayRequest,
+    name: String,
+    epoch: u64,
+    revision: u64,
+}
+
+impl ChainDelays {
+    pub fn get(&self, name: &str) -> Option<&ChainDelay> {
+        self.results.get(name)
+    }
+
+    pub fn invalidate(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        self.results.clear();
+    }
+
+    pub fn observe_groups(&mut self, before: &ProxiesSnapshot, after: &ProxiesSnapshot) {
+        if !self.results.is_empty() && !same_groups(before, after) {
+            self.invalidate();
+        }
+    }
+}
+
+impl EndpointSession {
+    pub fn begin_chain_delay(&mut self, name: String) -> Option<ChainProbe> {
+        if !is_testable(&name)
+            || self.selections.has_pending()
+            || matches!(self.chain_delays.get(&name), Some(ChainDelay::Running))
+        {
+            return None;
+        }
+        self.chain_delays
+            .results
+            .insert(name.clone(), ChainDelay::Running);
+        Some(ChainProbe {
+            request: DelayRequest {
+                name: name.clone().into(),
+                leaf: None,
+                id: self.chain_delays.revision,
+                epoch: self.epoch,
+            },
+            name,
+            epoch: self.epoch,
+            revision: self.chain_delays.revision,
+        })
+    }
+
+    pub fn finish_chain_delay(&mut self, probe: ChainProbe, result: ChainProbeResult) -> bool {
+        if probe.epoch != self.epoch || probe.revision != self.chain_delays.revision {
+            return false;
+        }
+        match result {
+            ChainProbeResult::Measured(delay) => {
+                self.chain_delays
+                    .results
+                    .insert(probe.name, ChainDelay::Finished(delay.filter(|&ms| ms > 0)));
+            }
+            ChainProbeResult::RouteChanged => self.chain_delays.invalidate(),
+        }
+        true
+    }
+}
+
+impl ChainProbe {
+    pub async fn execute(
+        &self,
+        backend: &dyn CoreBackend,
+        url: String,
+        timeout_ms: u32,
+    ) -> ChainProbeResult {
+        let Ok(before) = backend.get_proxies().await else {
+            return ChainProbeResult::Measured(None);
+        };
+        let result = self.request.execute(backend, url, timeout_ms).await;
+        match backend.get_proxies().await {
+            Ok(after) if same_groups(&before, &after) => ChainProbeResult::Measured(result.ok()),
+            _ => ChainProbeResult::RouteChanged,
+        }
+    }
+}
+
+fn same_groups(before: &ProxiesSnapshot, after: &ProxiesSnapshot) -> bool {
+    before.groups.len() == after.groups.len()
+        && before
+            .groups
+            .iter()
+            .zip(&after.groups)
+            .all(|(a, b)| a.name == b.name && a.now == b.now && a.all == b.all)
+}
+
+pub fn chain_delay_label(
+    delay: Option<&ChainDelay>,
+    locale: rclash_core::config::SupportedLocale,
+) -> String {
+    let zh = locale == rclash_core::config::SupportedLocale::ZhCn;
+    match delay {
+        Some(ChainDelay::Running) => "…".into(),
+        Some(ChainDelay::Finished(Some(ms))) => format!(
+            "{ms} ms · {}",
+            if zh {
+                "路径未验证"
+            } else {
+                "Route unverified"
+            }
+        ),
+        Some(ChainDelay::Finished(None)) => if zh {
+            "链路测速失败"
+        } else {
+            "Chain probe failed"
+        }
+        .into(),
+        None => if zh {
+            "测量链路延迟"
+        } else {
+            "Test chain latency"
+        }
+        .into(),
+    }
+}
+
 impl DelayTests {
     pub fn revision(&self) -> u64 {
         self.revision
@@ -173,6 +311,36 @@ pub fn measure_delays(
 mod tests {
     use super::*;
     use rclash_core::models::{ProxyGroup, ProxyNode};
+
+    #[test]
+    fn chain_probes_are_invalidated_by_selector_config_and_endpoint_changes() {
+        let mut session = EndpointSession::default();
+        let before = ProxiesSnapshot {
+            groups: vec![ProxyGroup {
+                name: "Upstream".into(),
+                now: "A".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut after = before.clone();
+        after.groups[0].now = "B".into();
+        let probe = session.begin_chain_delay("Exit".into()).unwrap();
+        assert!(session.begin_chain_delay("Exit".into()).is_none());
+        session.chain_delays.observe_groups(&before, &after);
+        assert!(!session.finish_chain_delay(probe, ChainProbeResult::Measured(Some(12))));
+        let probe = session.begin_chain_delay("Exit".into()).unwrap();
+        assert!(session.finish_chain_delay(probe, ChainProbeResult::Measured(Some(30))));
+        assert!(matches!(
+            session.chain_delays.get("Exit"),
+            Some(ChainDelay::Finished(Some(30)))
+        ));
+        session.chain_delays.invalidate();
+        assert!(session.chain_delays.get("Exit").is_none());
+        let probe = session.begin_chain_delay("Exit".into()).unwrap();
+        session.disconnect();
+        assert!(!session.finish_chain_delay(probe, ChainProbeResult::Measured(Some(40))));
+    }
 
     #[test]
     fn direct_leaf_wins_and_switching_does_not_transfer_an_old_delay() {

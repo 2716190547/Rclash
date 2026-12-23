@@ -118,15 +118,16 @@ impl Page<'_> {
     pub(super) fn action(
         &self,
         key: String,
-        label: &'static str,
+        label: impl Into<String>,
         active: bool,
         run: impl Fn(&mut Client) + 'static,
     ) -> El {
         let p = self.palette;
+        let label = label.into();
         row()
             .key(key)
             .role("button")
-            .label(label)
+            .label(label.clone())
             .focusable(true)
             .press_on_return()
             .center()
@@ -475,6 +476,7 @@ impl Page<'_> {
                         let value = s.delay_url.text.trim();
                         if !value.is_empty() {
                             s.preferences.delay_test_url = value.to_owned();
+                            s.session.chain_delays.invalidate();
                             s.save_preferences();
                         }
                     })),

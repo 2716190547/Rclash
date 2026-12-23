@@ -42,6 +42,7 @@ pub struct EndpointSession {
     pub selections: Selections,
     pub epoch: u64,
     pub delays: crate::delay::DelayTests,
+    pub chain_delays: crate::delay::ChainDelays,
     pub(crate) modes: crate::routing::ModeChanges,
 }
 
@@ -95,6 +96,7 @@ impl EndpointSession {
         self.selections.reset();
         self.modes = Default::default();
         self.delays = Default::default();
+        self.chain_delays.invalidate();
         self.backend = None;
         self.active_endpoint = None;
         self.health = EndpointHealth::Disconnected;

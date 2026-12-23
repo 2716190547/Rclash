@@ -88,6 +88,7 @@ impl AppStore {
         if self.preferences.core_engine == engine {
             return;
         }
+        self.session.chain_delays.invalidate();
         self.core_download_status = None;
         if self.managed_backend.is_some() || self.preferences.managed_mode_enabled {
             self.start_managed_core_inner(false, engine, self.preferences.managed_mixed_port, cx);
@@ -306,6 +307,7 @@ impl AppStore {
             return;
         }
         self.reload_running = true;
+        self.session.chain_delays.invalidate();
         self.activating_profile = selection.is_some();
         cx.notify();
         let epoch = self.session.epoch;
@@ -623,6 +625,7 @@ impl AppStore {
         let previous_port = self.preferences.managed_mixed_port;
 
         self.managed_core_status = Some("Starting...".into());
+        self.session.chain_delays.invalidate();
         self.session.health = EndpointHealth::Reconnecting;
         self.last_error = None;
         self.managed_start_generation = self.managed_start_generation.wrapping_add(1);

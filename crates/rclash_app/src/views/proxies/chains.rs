@@ -39,6 +39,17 @@ pub(super) fn node_menu(
         }
         if removable {
             let target = store.clone();
+            let test = store.clone();
+            let name = name.clone();
+            let result = rclash_state::delay::chain_delay_label(
+                state.session.chain_delays.get(&name),
+                state.preferences.effective_locale(),
+            );
+            menu = menu
+                .label(labels.limit)
+                .item(PopupMenuItem::new(result).on_click(move |_, _, cx| {
+                    test.update(cx, |s, cx| s.test_chain_delay(name.clone(), cx));
+                }));
             menu = menu.item(
                 PopupMenuItem::new(labels.remove).on_click(move |_, window, cx| {
                     confirm(&target, edit.clone(), window, cx);
@@ -47,7 +58,7 @@ pub(super) fn node_menu(
         }
         menu
     })
-    .into_any_element()
+    .into_any()
 }
 
 fn choose(

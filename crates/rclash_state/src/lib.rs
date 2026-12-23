@@ -57,6 +57,10 @@ impl Selections {
         self.pending.get(group).map(String::as_str)
     }
 
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     pub fn begin(&mut self, group: String, node: String) -> Option<Selection> {
         if self.pending.insert(group.clone(), node.clone()).is_some() {
             return None;

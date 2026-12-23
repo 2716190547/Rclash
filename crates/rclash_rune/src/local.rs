@@ -56,6 +56,7 @@ impl Client {
                 async move {
                     while let Some(event) = events.next().await {
                         app.update(move |s, _| {
+                            s.session.chain_delays.invalidate();
                             if let Some(query) = s.local.session.event(event) {
                                 s.execute_local(query);
                             }
@@ -81,6 +82,7 @@ impl Client {
             return false;
         }
         if let Some(request) = self.local.session.begin(command) {
+            self.session.chain_delays.invalidate();
             self.execute_local(request);
             true
         } else {

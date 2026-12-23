@@ -198,7 +198,7 @@ impl<'a> Graph<'a> {
         {
             return Err(fail("built-in policies are unsupported"));
         }
-        match self.entries.get(name) {
+        match self.entries.get(name).copied() {
             Some(Entry::Node(_, node))
                 if node.get("type").and_then(Value::as_str) == Some("socks5") =>
             {

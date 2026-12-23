@@ -1069,6 +1069,7 @@ impl AppStore {
     }
 
     pub fn set_delay_test_config(&mut self, url: String, timeout_ms: u32, cx: &mut Context<Self>) {
+        self.session.chain_delays.invalidate();
         if !url.trim().is_empty() {
             self.preferences.delay_test_url = url.trim().to_string();
         }
@@ -1580,6 +1581,7 @@ impl AppStore {
         let saved_selections = self.preferences.selected_proxies.clone();
 
         self.tun_busy = true;
+        self.session.chain_delays.invalidate();
         self.tun_guidance = None;
         cx.notify();
 

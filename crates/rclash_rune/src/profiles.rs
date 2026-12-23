@@ -422,6 +422,9 @@ impl Client {
         if library.locked || library.busy || !allowed {
             return;
         }
+        if chaining || activating.is_some() || (refreshing.is_some() && host.is_some()) {
+            self.session.chain_delays.invalidate();
+        }
         let creating = matches!(&change, Change::Import(..))
             || matches!(&change, Change::Download(request) if matches!(request.task, SubscriptionTask::Add(_)));
         library.busy = true;

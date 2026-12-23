@@ -108,6 +108,9 @@ impl Client {
                     state.error = update.error;
                     let initial = state.snapshot.is_none();
                     if let Some(proxies) = update.proxies {
+                        if let Some(before) = &state.snapshot {
+                            state.session.chain_delays.observe_groups(before, &proxies);
+                        }
                         state.snapshot = Some(proxies);
                     }
                     if let Some(providers) = update.providers {
@@ -231,9 +234,40 @@ impl Client {
 
     fn select(&mut self, group: String, node: String) {
         self.error = None;
+        self.session.chain_delays.invalidate();
         if let Some(request) = self.session.selections.begin(group, node) {
             self.send(request);
         }
+    }
+
+    fn test_chain_delay(&mut self, name: String) {
+        if self.profiles.is_busy()
+            || self.preferences.core_engine != rclash_core::config::CoreEngine::Concord
+            || !self.local.can_activate()
+            || self.local.can_edit()
+            || !self
+                .chain_profile()
+                .is_some_and(|profile| profile.proxy_chains.contains_key(&name))
+        {
+            return;
+        }
+        let Some(backend) = self.session.backend.clone() else {
+            return;
+        };
+        let Some(probe) = self.session.begin_chain_delay(name) else {
+            return;
+        };
+        let url = self.preferences.delay_test_url.clone();
+        let timeout = self.preferences.delay_test_timeout_ms;
+        let app = self.app.clone();
+        while self.tasks.try_join_next().is_some() {}
+        self.tasks.spawn_on(
+            async move {
+                let delay = probe.execute(backend.as_ref(), url, timeout).await;
+                app.update_if(move |s, _| s.session.finish_chain_delay(probe, delay));
+            },
+            &self.runtime,
+        );
     }
 
     fn send(&mut self, request: Selection) {

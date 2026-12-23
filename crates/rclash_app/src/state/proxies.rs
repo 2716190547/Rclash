@@ -47,6 +47,9 @@ async fn send_delay_batches<T>(
 
 impl AppStore {
     pub(super) fn replace_proxies(&mut self, snapshot: ProxiesSnapshot) {
+        self.session
+            .chain_delays
+            .observe_groups(&self.proxies, &snapshot);
         self.quick_nodes.get_mut().take();
         self.proxy_list.get_mut().take();
         if !self.node_delay_gen.is_empty() || !self.group_delay_gen.is_empty() {
@@ -249,6 +252,7 @@ impl AppStore {
         let Some(backend) = self.session.backend.clone() else {
             return;
         };
+        self.session.chain_delays.invalidate();
         if self
             .selection_error
             .take()
@@ -584,6 +588,62 @@ impl AppStore {
             });
         });
         self.single_node_tests.insert(key, task);
+    }
+
+    pub(crate) fn test_chain_delay(&mut self, name: String, cx: &mut Context<Self>) {
+        if self.reload_running
+            || self.tun_busy
+            || self.managed_stopping
+            || self.managed_core_status.as_deref() == Some("Starting...")
+            || self.preferences.core_engine != CoreEngine::Concord
+            || !self
+                .chain_profile()
+                .is_some_and(|profile| profile.proxy_chains.contains_key(&name))
+        {
+            return;
+        }
+        let (Some(backend), Some(bridge)) = (
+            self.session.backend.clone(),
+            cx.try_global::<TokioBridge>().cloned(),
+        ) else {
+            return;
+        };
+        let Some(probe) = self.session.begin_chain_delay(name) else {
+            return;
+        };
+        let url = self.preferences.delay_test_url.clone();
+        let timeout = self.preferences.delay_test_timeout_ms;
+        let failed_probe = probe.clone();
+        Self::notify_proxy_nodes(cx);
+        cx.spawn(async move |this, cx| {
+            let (probe, result) = match bridge
+                .spawn(async move {
+                    let result = probe.execute(backend.as_ref(), url, timeout).await;
+                    (probe, result)
+                })
+                .await
+            {
+                Ok(result) => result,
+                Err(error) => {
+                    let _ = this.update(cx, |store, cx| {
+                        if store.session.finish_chain_delay(
+                            failed_probe,
+                            rclash_state::delay::ChainProbeResult::Measured(None),
+                        ) {
+                            store.last_error = Some(error.to_string());
+                            Self::notify_proxy_nodes(cx);
+                        }
+                    });
+                    return;
+                }
+            };
+            let _ = this.update(cx, |store, cx| {
+                if store.session.finish_chain_delay(probe, result) {
+                    Self::notify_proxy_nodes(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn primary_outbound_group_name(&self) -> Option<&str> {
