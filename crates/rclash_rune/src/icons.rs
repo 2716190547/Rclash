@@ -1,6 +1,6 @@
 //! Lucide 24px 线性图标，沿用 Rplayer 的 Rune 图标定义。
 
-use rune::Icon;
+use rune::{Color, El, Icon, Shape};
 
 macro_rules! icon {
     ($name:ident, $id:literal, $body:literal) => {
@@ -294,11 +294,30 @@ icon!(
     r#"<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4a1 1 0 0 1 1 1z"/></g>"#
 );
 
-pub fn service_mark(id: &str) -> Option<&'static Icon> {
-    static GOOGLE: Icon = Icon::svg(
-        "service-google",
-        include_str!("../../../assets/services/google.svg"),
-    );
+// Paths from assets/services/google.svg. Paint the four colours as one local shape:
+// the rasterized SVG also appeared over unrelated controls on return to Home.
+fn google_mark() -> Shape {
+    Shape::new()
+        .view_box(24.0, 24.0)
+        .fill_svg(
+            "M23.52 12.27c0-.85-.08-1.67-.22-2.45H12v4.64h6.46a5.52 5.52 0 0 1-2.4 3.62v3.01h3.88c2.27-2.09 3.58-5.17 3.58-8.82Z",
+            Color::srgb(0x4285f4),
+        )
+        .fill_svg(
+            "M12 24c3.24 0 5.96-1.07 7.94-2.91l-3.88-3.01c-1.07.72-2.45 1.14-4.06 1.14a7.2 7.2 0 0 1-6.73-4.96H1.26v3.11A12 12 0 0 0 12 24Z",
+            Color::srgb(0x34a853),
+        )
+        .fill_svg(
+            "M5.27 14.26a7.2 7.2 0 0 1 0-4.52V6.63H1.26a12 12 0 0 0 0 10.74Z",
+            Color::srgb(0xfbbc05),
+        )
+        .fill_svg(
+            "M12 4.78c1.76 0 3.34.6 4.58 1.79l3.43-3.43A11.52 11.52 0 0 0 12 0 12 12 0 0 0 1.26 6.63l4.01 3.11A7.2 7.2 0 0 1 12 4.78Z",
+            Color::srgb(0xea4335),
+        )
+}
+
+pub fn service_mark(id: &str, size: f32, ink: Color) -> Option<El> {
     static GITHUB: Icon = Icon::svg(
         "service-github",
         include_str!("../../../assets/services/github.svg"),
@@ -311,11 +330,25 @@ pub fn service_mark(id: &str) -> Option<&'static Icon> {
         "service-openai",
         include_str!("../../../assets/services/openai.svg"),
     );
-    match id {
-        "google" => Some(&GOOGLE),
-        "github" => Some(&GITHUB),
-        "youtube" => Some(&YOUTUBE),
-        "openai" => Some(&OPENAI),
-        _ => None,
-    }
+    let icon = match id {
+        "google" => {
+            return Some(rune::memo("service-mark-google", size.to_bits(), || {
+                rune::el()
+                    .key("service-mark-google")
+                    .size(size, size)
+                    .transition(rune::Transition::none())
+                    .shape(google_mark())
+            }))
+        }
+        "github" => &GITHUB,
+        "youtube" => &YOUTUBE,
+        "openai" => &OPENAI,
+        _ => return None,
+    };
+    Some(
+        rune::icon(icon, size)
+            .color(ink)
+            .key(format!("service-mark-{id}"))
+            .transition(rune::Transition::none()),
+    )
 }

@@ -1209,12 +1209,8 @@ impl Page<'_> {
             }
         };
         let id = probe.id;
-        let mark = match icons::service_mark(id) {
-            Some(icon) => icon_el(icon, tk::SERVICE_ICON_SIZE, color(p.text_primary))
-                .key(format!("service-mark-{id}"))
-                .transition(rune::Transition::none()),
-            None => label(probe.badge, tk::TEXT_SMALL, 600., p.selection_text()),
-        };
+        let mark = icons::service_mark(id, tk::SERVICE_ICON_SIZE, color(p.text_primary))
+            .unwrap_or_else(|| label(probe.badge, tk::TEXT_SMALL, 600., p.selection_text()));
         let mut name = label(probe.name, tk::TEXT_LABEL, 400., color(p.text_primary))
             .min_w(0.)
             .truncate_fade();
