@@ -1195,8 +1195,8 @@ fn render_override_group(
                         i18n.profiles_delete,
                         false,
                         theme,
-                        move |event, window, cx| {
-                            event.stop_propagation();
+                        move |_, window, cx| {
+                            cx.stop_propagation();
                             s_del.update(cx, |s, cx| {
                                 s.confirm_delete_override(
                                     global,
