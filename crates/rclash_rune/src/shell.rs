@@ -22,8 +22,8 @@ use rclash_state::{
     ProviderKind,
 };
 use rune::{
-    col, el, row, text, text_input, Color, Curve, Cx, Easing, El, LineCap, Pixels, ScrollSpec,
-    Shape, TextStyle, Transition,
+    col, el, row, text, text_input, Color, Curve, Cx, Easing, El, GrowthSpec, LineCap, Pixels,
+    ScrollSpec, Shape, TextStyle, Transition,
 };
 use std::sync::LazyLock;
 
@@ -944,9 +944,33 @@ impl Page<'_> {
         let p = self.palette;
         let selected = group.now == name;
         let delay = snapshot.resolve_node_delay(name);
-        let delay_text = delay
-            .map(|delay| format_delay(Some(delay)))
-            .unwrap_or_else(|| "—".to_owned());
+        let pending = self.client.session.selections.pending(&group.name) == Some(name);
+        let testing = self.client.session.delays.running.contains(name);
+        let key = format!("quick-{}-{name}", group.name);
+        let indicator = if pending || testing {
+            ui::pulsing_bar(
+                format!("{key}-pulse"),
+                36.,
+                10.,
+                ui::alpha(p.accent, 0.45),
+                self.client.preferences.reduce_motion,
+            )
+        } else if let Some(ms) = delay {
+            ui::fade_value(
+                mono_label(
+                    format_delay(Some(ms)),
+                    tk::TEXT_BODY,
+                    500.,
+                    p.delay_color(delay),
+                ),
+                format!("{key}-delay-{ms}"),
+                0.,
+            )
+        } else if selected {
+            icon_el(&icons::CHECK, tk::TEXT_SECTION, p.selection_text())
+        } else {
+            icon_el(&icons::GAUGE, tk::TEXT_SECTION, color(p.text_muted))
+        };
         let ink = if selected {
             p.selection_text()
         } else {
@@ -954,78 +978,89 @@ impl Page<'_> {
         };
         let group_name = group.name.clone();
         let node_name = name.to_owned();
-        press_feel(
+        let select = press_feel(
             row()
-                .key(format!("quick-{}-{name}", group.name))
+                .key(key.clone())
                 .role("radio")
                 .label(format!("{} {name}", group.name))
+                .help(name.to_owned())
                 .checked(selected)
                 .focusable(true)
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0)
-                .h(48.0)
-                .px(10.0)
-                .gap(8.0)
+                .h_full()
+                .flex_basis(0.)
+                .grow(1.)
+                .min_w(0.)
                 .items_center()
-                .radius(8.0)
-                .continuous_corners()
-                .fill(color(if selected {
-                    p.selection_bg()
-                } else {
-                    p.surface_alt()
-                }))
-                .hover_fill(if selected {
-                    color(p.selection_bg())
-                } else {
-                    p.control_hover_bg()
-                })
+                .pl(tk::CONTROL_PX)
                 .child(
-                    label(name, 12.5, if selected { 600.0 } else { 500.0 }, ink)
-                        .grow(1.0)
-                        .truncate_fade(),
-                )
-                .child(mono_label(delay_text, 11.5, 500.0, p.delay_color(delay))),
+                    label(
+                        name,
+                        tk::TEXT_LABEL,
+                        if selected { 600. } else { 400. },
+                        ink,
+                    )
+                    .shrink()
+                    .truncate_fade(),
+                ),
         )
-        .on_press(move |s: &mut Client| s.select(group_name.clone(), node_name.clone()))
+        .on_press(move |s: &mut Client| s.select(group_name.clone(), node_name.clone()));
+        let target = name.to_owned();
+        let testable = rclash_state::delay::is_testable(name);
+        let mut tile = row()
+            .flex_basis(0.)
+            .grow(1.)
+            .min_w(0.)
+            .h(tk::QUICK_NODE_H)
+            .pr(tk::GAP_COMPACT)
+            .gap(tk::TITLE_GAP)
+            .items_center()
+            .radius(tk::RADIUS)
+            .fill(color(if selected { p.selection_bg() } else { p.bg }))
+            .hover_fill(if selected {
+                color(p.selection_bg())
+            } else {
+                p.control_hover_bg()
+            })
+            .child(select);
+        if testable {
+            tile = tile.child(
+                ui::icon_button_base(format!("{key}-test"), self.strings.proxies_test_single_tip)
+                    .w(if delay.is_some() || testing || pending {
+                        tk::QUICK_NODE_DELAY_W
+                    } else {
+                        tk::CONTROL_H
+                    })
+                    .h(tk::CONTROL_H)
+                    .center()
+                    .radius(tk::RADIUS_INNER)
+                    .hover_fill(p.control_bg())
+                    .child(indicator)
+                    .on_press(move |s: &mut Client| s.measure(std::slice::from_ref(&target))),
+            );
+        } else if selected || pending {
+            tile = tile.child(indicator);
+        }
+        tile
     }
 
-    fn home_quick_nodes(&self, width: f32) -> El {
+    fn home_quick_nodes(
+        &self,
+        group: &rclash_core::models::ProxyGroup,
+        width: f32,
+        inset: f32,
+    ) -> El {
         let p = self.palette;
         let t = self.strings;
-        let Some(group) = self.client.primary_group() else {
-            return card(p).padding(16.0).child(ui::empty_state(
-                &icons::GLOBE,
-                t.proxies_empty,
-                t.home_no_proxy_groups,
-                Some(button::<Client>(
-                    "home-open-proxies-empty",
-                    Some(&icons::GLOBE),
-                    t.nav_proxies,
-                    tk::CONTROL_H,
-                    ButtonKind::Tinted,
-                    p,
-                    |s| s.navigate(NavPage::Proxies),
-                )),
-                p,
-            ));
-        };
-        let Some(snapshot) = self.client.snapshot.as_ref() else {
-            return card(p);
-        };
         let group_name = group.name.clone();
-        let names = group.all.clone();
-        let test_names = names.clone();
-        let group_title = row()
-            .items_center()
-            .gap(4.0)
-            .child(label(
-                group.name.clone(),
-                14.5,
-                650.0,
-                color(p.text_primary),
-            ))
-            .child(icon_el(&icons::CHEVRON_DOWN, 14.0, color(p.text_muted)));
+        let test_group = group_name.clone();
+        let group_title = label(
+            group.name.clone(),
+            tk::TEXT_SECTION,
+            600.,
+            color(p.text_primary),
+        )
+        .shrink()
+        .truncate_fade();
         let actions = row()
             .items_center()
             .gap(4.0)
@@ -1036,7 +1071,12 @@ impl Page<'_> {
                 26.0,
                 ButtonKind::Ghost,
                 p,
-                move |s| s.measure(&test_names),
+                move |s| {
+                    if let Some(group) = s.primary_group().filter(|g| g.name == test_group) {
+                        let names = group.all.clone();
+                        s.measure(&names);
+                    }
+                },
             ))
             .child(button::<Client>(
                 "home-all-proxies",
@@ -1047,19 +1087,58 @@ impl Page<'_> {
                 p,
                 |s| s.navigate(NavPage::Proxies),
             ));
-        let columns = if width >= 380.0 { 2 } else { 1 };
-        let visible: Vec<&str> = names.iter().take(8).map(String::as_str).collect();
-        let mut grid = col().w_full().gap(8.0);
-        for chunk in visible.chunks(columns) {
-            let mut line = row().w_full().gap(8.0);
-            for name in chunk {
-                line = line.child(self.quick_node_tile(snapshot, group, name));
-            }
-            grid = grid.child(line);
-        }
+        let columns = if width >= 2. * tk::QUICK_NODE_MIN_W + tk::GAP_COMPACT {
+            2
+        } else {
+            1
+        };
+        let rows = group.all.len().div_ceil(columns);
+        let step = tk::QUICK_NODE_H + tk::GAP_COMPACT;
+        let height = rows.clamp(1, tk::QUICK_NODE_ROWS) as f32 * step - tk::GAP_COMPACT;
+        let grid = col()
+            .key(format!("quick-scroll-{group_name}"))
+            .w_full()
+            .h(height)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(
+                col()
+                    .w_full()
+                    .h(height)
+                    .growth(GrowthSpec::default())
+                    .virtual_rows(
+                        rows,
+                        step,
+                        move |_: &Client, index| format!("quick-row-{columns}-{index}").into(),
+                        move |client: &Client, index| {
+                            let (Some(snapshot), Some(group)) =
+                                (client.snapshot.as_ref(), client.primary_group())
+                            else {
+                                return row();
+                            };
+                            let page = Page {
+                                client,
+                                strings: t,
+                                palette: p,
+                                colors: p.colors,
+                            };
+                            let mut line =
+                                row().w_full().h(step).items_start().gap(tk::GAP_COMPACT);
+                            for slot in 0..columns {
+                                line = line.child(match group.all.get(index * columns + slot) {
+                                    Some(name) => page.quick_node_tile(snapshot, group, name),
+                                    None => el().flex_basis(0.).grow(1.),
+                                });
+                            }
+                            line
+                        },
+                    ),
+            );
         card(p)
-            .padding(16.0)
-            .gap(12.0)
+            .px(inset)
+            .py(tk::ROW_PY)
+            .gap(tk::GAP_TOOLBAR)
             .child(
                 row()
                     .w_full()
@@ -1081,14 +1160,31 @@ impl Page<'_> {
 
     fn runtime_metric(&self, title: &'static str, value: String, divider: bool) -> El {
         let p = self.palette;
-        let mut col = col().grow(1.0).min_w(0.0).gap(3.0);
+        let mut col = col()
+            .flex_basis(0.)
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(tk::GAP_INLINE);
         if divider {
             col = col
                 .border_sides([0.0, 0.0, 0.0, 1.0], p.hairline())
                 .pl(10.0);
         }
         col.child(label(title, 11.5, 500.0, color(p.text_muted)))
-            .child(label(value, 16.0, 650.0, color(p.text_primary)).truncate_fade())
+            .child(
+                label(
+                    value.clone(),
+                    if value.len() > 7 {
+                        tk::TEXT_SECTION
+                    } else {
+                        tk::HOME_STAT_SIZE
+                    },
+                    600.0,
+                    color(p.text_primary),
+                )
+                .help(value)
+                .truncate_fade(),
+            )
     }
 
     fn home_runtime(&self) -> El {
@@ -1106,12 +1202,7 @@ impl Page<'_> {
             "—".to_owned()
         };
         let seconds = s.connected_at.map_or(0, |start| start.elapsed().as_secs());
-        let uptime = format!(
-            "{:02}:{:02}:{:02}",
-            seconds / 3600,
-            (seconds / 60) % 60,
-            seconds % 60
-        );
+        let uptime = rclash_core::formatting::format_uptime(seconds);
         let heading = row()
             .w_full()
             .items_center()
@@ -1144,55 +1235,75 @@ impl Page<'_> {
             )
     }
 
-    fn home_service_tile(&self, probe: &ServiceProbeEntry) -> El {
+    fn home_service_tile(&self, probe: &ServiceProbeEntry, stacked: bool) -> El {
         let p = self.palette;
         let t = self.strings;
         let status = match probe.status {
             ServiceProbeStatus::Idle => label(t.home_probe_idle, 11.5, 400.0, color(p.text_muted)),
             ServiceProbeStatus::Probing => ui::pulsing_bar(
-                format!("service-probe-{}", probe.id),
+                format!("probe-pulse-{}", probe.id),
                 36.0,
                 10.0,
                 ui::alpha(p.accent, 0.45),
                 self.client.preferences.reduce_motion,
             ),
-            ServiceProbeStatus::Ok(ms) => {
-                mono_label(format!("{ms} ms"), 11.5, 500.0, color(p.text_muted))
-            }
+            ServiceProbeStatus::Ok(ms) => ui::fade_value(
+                mono_label(
+                    format!("{ms} ms"),
+                    tk::TEXT_BODY,
+                    500.0,
+                    color(p.text_muted),
+                ),
+                format!("probe-value-{}-{}", probe.id, probe.generation),
+                0.,
+            ),
             ServiceProbeStatus::Failed => {
                 label(t.home_probe_failed, 11.5, 500.0, p.destructive_text())
             }
         };
-        let mut tile = row()
-            .key(format!("service-probe-{}", probe.id))
+        let id = probe.id;
+        let mark = match icons::service_mark(id, color(p.text_primary)) {
+            Some(shape) => el()
+                .size(tk::SERVICE_ICON_SIZE, tk::SERVICE_ICON_SIZE)
+                .shape(shape),
+            None => label(probe.badge, tk::TEXT_SMALL, 600., p.selection_text()),
+        };
+        let mut name = label(probe.name, tk::TEXT_LABEL, 400., color(p.text_primary))
+            .min_w(0.)
+            .truncate_fade();
+        if !stacked {
+            name = name.flex_basis(0.).grow(1.);
+        }
+        let tile = if stacked {
+            col().py(tk::GAP_COMPACT)
+        } else {
+            row()
+        };
+        tile.key(format!("service-probe-{id}"))
             .role("button")
             .label(probe.name)
+            .help(format!(
+                "{} · {}",
+                probe.name, t.home_service_test_retest_tip
+            ))
             .focusable(true)
-            .h(38.0)
-            .px(8.0)
-            .gap(6.0)
-            .items_center()
-            .radius(6.0)
-            .fill(p.control_bg())
-            .hover_fill(p.control_hover_bg());
-        tile = tile.child(
-            el().size(18.0, 18.0)
-                .radius(9.0)
-                .center()
-                .fill(ui::alpha(p.accent, 0.14))
-                .child(label(probe.badge, 9.0, 700.0, p.selection_text())),
-        );
-        let id = probe.id;
-        tile.child(
-            label(probe.name, 12.5, 500.0, color(p.text_primary))
-                .grow(1.0)
-                .truncate_fade(),
-        )
-        .child(status)
-        .on_press(move |s: &mut Client| s.probe_services(Some(id)))
+            .flex_basis(0.)
+            .grow(1.)
+            .min_w(0.)
+            .min_h(tk::HOME_SERVICE_ROW_H)
+            .px(tk::TRACK_INSET)
+            .gap(tk::TITLE_GAP)
+            .center()
+            .radius(tk::RADIUS)
+            .fill(color(p.surface))
+            .hover_fill(p.control_bg())
+            .child(mark)
+            .child(name)
+            .child(status)
+            .on_press(move |s: &mut Client| s.probe_services(Some(id)))
     }
 
-    fn home_service_probes(&self) -> El {
+    fn home_service_probes(&self, stacked: bool) -> El {
         let p = self.palette;
         let t = self.strings;
         let probing = self
@@ -1212,7 +1323,12 @@ impl Page<'_> {
                 .items_center()
                 .radius(6.0)
                 .hover_fill(p.hover_bg())
-                .child(icon_el(&icons::REFRESH, 13.0, p.selection_text()))
+                .help(t.home_service_test_all_tip)
+                .child(if probing {
+                    ui::spinner("service-test-spin", tk::TEXT_LABEL, p.selection_text())
+                } else {
+                    icon_el(&icons::REFRESH, tk::TEXT_LABEL, p.selection_text())
+                })
                 .child(label(
                     if probing {
                         t.home_probe_testing
@@ -1229,7 +1345,7 @@ impl Page<'_> {
         for chunk in self.client.service_probes.chunks(2) {
             let mut line = row().w_full().gap(8.0);
             for probe in chunk {
-                line = line.child(self.home_service_tile(probe));
+                line = line.child(self.home_service_tile(probe, stacked));
             }
             grid = grid.child(line);
         }
@@ -1260,36 +1376,50 @@ impl Page<'_> {
         } else {
             tk::CARD_PX
         };
-        let hero = self.home_hero(width - 2. * inset - 2., inset);
+        let inner = width - 2. * inset - 2.;
+        let hero = self.home_hero(inner, inset);
         let traffic = self.home_traffic(width);
-        let mut status_column = col().gap(14.0);
-        if matches!(self.client.session.health, EndpointHealth::Connected) {
-            status_column = status_column.child(self.home_service_probes());
+        let connected = matches!(self.client.session.health, EndpointHealth::Connected);
+        let group = self
+            .client
+            .primary_group()
+            .filter(|g| connected && !g.all.is_empty());
+        let split = group.is_some()
+            && inner
+                >= tk::HOME_STATUS_W + tk::GAP_CARD + 2. * tk::QUICK_NODE_MIN_W + tk::GAP_COMPACT;
+        let mut status = col().gap(tk::GAP_CARD);
+        if connected {
+            status = status.child(self.home_service_probes(width < tk::HOME_STATUS_W));
         }
-        status_column = status_column.child(self.home_runtime());
-        let lower = if width >= 820.0 {
-            row()
-                .w_full()
-                .items_start()
-                .gap(14.0)
-                .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0)
-                        .child(self.home_quick_nodes(width - 360.0 - 14.0)),
-                )
-                .child(status_column.w(346.0).shrink())
+        status = status.child(self.home_runtime());
+        let lower = if let Some(group) = group {
+            if split {
+                let available = inner - tk::HOME_STATUS_W - tk::GAP_CARD;
+                row()
+                    .w_full()
+                    .items_start()
+                    .gap(tk::GAP_CARD)
+                    .child(
+                        col()
+                            .flex_basis(0.)
+                            .grow(1.)
+                            .min_w(0.)
+                            .child(self.home_quick_nodes(group, available, inset)),
+                    )
+                    .child(status.w(tk::HOME_STATUS_W))
+            } else {
+                col()
+                    .w_full()
+                    .gap(tk::GAP_CARD)
+                    .child(self.home_quick_nodes(group, inner, inset))
+                    .child(status.w_full())
+            }
         } else {
-            col()
-                .w_full()
-                .gap(14.0)
-                .child(self.home_quick_nodes(width))
-                .child(status_column.w_full())
+            status.w_full()
         };
         col()
             .w_full()
-            .gap(14.0)
+            .gap(tk::GAP_CARD)
             .child(hero)
             .child(traffic)
             .child(lower)

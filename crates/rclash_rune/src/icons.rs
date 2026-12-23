@@ -293,3 +293,48 @@ icon!(
     "pin",
     r#"<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4a1 1 0 0 1 1 1z"/></g>"#
 );
+
+/// The bundled service marks are 24 × 24 path-only SVGs. Paint them in one
+/// Shape per tile, avoiding separate glyph/image layers inside the probe grid.
+pub fn service_mark(id: &str, ink: rune::Color) -> Option<rune::Shape> {
+    use rune::{Color, Path, Shape};
+    use std::sync::LazyLock;
+    type Paths = Vec<(Path, Option<Color>)>;
+    fn paths(svg: &str) -> Paths {
+        svg.split("<path ")
+            .skip(1)
+            .filter_map(|part| {
+                let attrs = part.split_once('>')?.0;
+                let d = attrs.split_once("d=\"")?.1.split_once('"')?.0;
+                let fill = attrs
+                    .split_once("fill=\"#")
+                    .and_then(|(_, value)| value.split_once('"'))
+                    .and_then(|(hex, _)| u32::from_str_radix(hex, 16).ok())
+                    .map(Color::srgb);
+                Some((Path::from_svg(d), fill))
+            })
+            .collect()
+    }
+    static GOOGLE: LazyLock<Paths> =
+        LazyLock::new(|| paths(include_str!("../../../assets/services/google.svg")));
+    static GITHUB: LazyLock<Paths> =
+        LazyLock::new(|| paths(include_str!("../../../assets/services/github.svg")));
+    static YOUTUBE: LazyLock<Paths> =
+        LazyLock::new(|| paths(include_str!("../../../assets/services/youtube.svg")));
+    static OPENAI: LazyLock<Paths> =
+        LazyLock::new(|| paths(include_str!("../../../assets/services/openai.svg")));
+    let parts = match id {
+        "google" => &*GOOGLE,
+        "github" => &*GITHUB,
+        "youtube" => &*YOUTUBE,
+        "openai" => &*OPENAI,
+        _ => return None,
+    };
+    (!parts.is_empty()).then(|| {
+        parts
+            .iter()
+            .fold(Shape::new().view_box(24., 24.), |shape, (path, fill)| {
+                shape.fill_path(path, fill.unwrap_or(ink))
+            })
+    })
+}

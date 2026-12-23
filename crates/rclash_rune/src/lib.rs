@@ -770,7 +770,7 @@ impl Client {
         self.tasks.spawn_on(
             async move {
                 while let Some(batch) = results.next().await {
-                    app.update_if(move |state, _| {
+                    app.update_if(move |state, tx| {
                         if state.session.epoch != epoch {
                             return false;
                         }
@@ -788,6 +788,7 @@ impl Client {
                             }
                             state.session.finish_delay(request, result.ok(), snapshot);
                         }
+                        tx.animated();
                         snapshot.recompute_group_delays();
                         true
                     });
