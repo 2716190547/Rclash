@@ -85,7 +85,7 @@ pub trait ManagedHost: Send + Sync {
 #[derive(Default)]
 pub struct LocalSession {
     status: LocalStatus,
-    pending: Option<u64>,
+    pending: Option<(u64, HostCommand)>,
     revision: u64,
     query_again: bool,
     error: Option<String>,
@@ -143,6 +143,10 @@ impl LocalSession {
     pub fn status(&self) -> LocalStatus {
         self.status
     }
+    pub fn pending_command(&self) -> Option<&HostCommand> {
+        self.pending.as_ref().map(|(_, command)| command)
+    }
+
     pub fn busy(&self) -> bool {
         self.pending.is_some()
     }
@@ -175,7 +179,7 @@ impl LocalSession {
             return None;
         }
         self.revision = self.revision.wrapping_add(1);
-        self.pending = Some(self.revision);
+        self.pending = Some((self.revision, command.clone()));
         self.error = None;
         Some(LocalRequest {
             revision: self.revision,
@@ -184,7 +188,7 @@ impl LocalSession {
     }
 
     pub fn finish(&mut self, response: LocalResponse) -> Option<LocalRequest> {
-        if self.pending != Some(response.revision) {
+        if self.pending.as_ref().map(|(rev, _)| *rev) != Some(response.revision) {
             return None;
         }
         self.pending = None;

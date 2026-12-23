@@ -20,6 +20,7 @@ use std::{
 };
 use tokio::{runtime::Handle, task::JoinSet};
 
+mod connection;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod desktop;
 mod diagnostics;
@@ -87,6 +88,8 @@ struct Client {
     tray_available: bool,
     command_palette_open: bool,
     command_query: rune::TextEdit,
+    artwork: connection::Artwork,
+    system_reduce_motion: std::cell::Cell<bool>,
     power_anim: ui::PlayButtonAnim,
     profiles_tab: profiles::ProfilesTab,
 }
@@ -211,10 +214,11 @@ impl Client {
             async move {
                 let info =
                     rclash_backend::fetch_exit_ip(proxy.as_deref(), Duration::from_secs(4)).await;
-                app.update_if(move |state, _| {
+                app.update_if(move |state, tx| {
                     if state.session.epoch != epoch || state.route_revision != route {
                         return false;
                     }
+                    tx.animated();
                     state.exit_ip_loading = false;
                     state.exit_ip_failed = info.is_none();
                     state.exit_ip = info;
@@ -289,7 +293,7 @@ impl Client {
                         timeout,
                     )
                     .await;
-                    app.update_if(move |state, _| {
+                    app.update_if(move |state, tx| {
                         if state.session.epoch != epoch || state.route_revision != route {
                             return false;
                         }
@@ -297,6 +301,7 @@ impl Client {
                         else {
                             return false;
                         };
+                        tx.animated();
                         probe.status = status;
                         probe.generation = probe.generation.wrapping_add(1);
                         true
@@ -340,14 +345,25 @@ impl Client {
     }
 
     fn power_busy(&self) -> bool {
-        self.local.session.busy()
-            || matches!(
-                &self.session.health,
-                rclash_core::models::EndpointHealth::Reconnecting
-            )
+        matches!(
+            self.local.session.pending_command(),
+            Some(HostCommand::Start(_))
+        ) || matches!(
+            &self.session.health,
+            rclash_core::models::EndpointHealth::Reconnecting
+        )
     }
 
     pub(crate) fn toggle_power(&mut self) {
+        if self.local.session.busy() || self.power_busy() {
+            return;
+        }
+        if !self.power_active()
+            && !self.preferences.reduce_motion
+            && !self.system_reduce_motion.get()
+        {
+            self.artwork.start();
+        }
         if self.local.host.is_some() {
             match self.local.session.status() {
                 LocalStatus::Running(_) => {
@@ -992,6 +1008,8 @@ pub fn run(
         tray_available,
         command_palette_open: false,
         command_query: Default::default(),
+        artwork: Default::default(),
+        system_reduce_motion: Default::default(),
         power_anim: ui::PlayButtonAnim::new(false),
         profiles_tab: profiles::ProfilesTab::Managed,
     })
@@ -1156,16 +1174,37 @@ fn poll(state: &mut Client, seconds: f64, tx: &mut Tx) -> bool {
     if state.page != NavPage::Home {
         return false;
     }
+    use rclash_state::connection_orbit::Phase;
     let now_ms = (seconds * 1000.0).max(0.0) as u64;
+    let animate =
+        state.foreground && !state.preferences.reduce_motion && !state.system_reduce_motion.get();
     let busy = state.power_busy();
-    let changed = state.power_anim.step(
-        state.power_active(),
-        busy,
+    let active = state.power_active();
+    let phase = if active {
+        Phase::Running
+    } else if busy {
+        Phase::Starting
+    } else {
+        Phase::Idle
+    };
+    let region = state
+        .exit_ip
+        .as_ref()
+        .filter(|_| matches!(state.session.health, EndpointHealth::Connected))
+        .map(|info| info.country_code.as_str());
+    let (art_changed, moving) = state.artwork.step(
+        phase,
+        rclash_state::connection_mark::region_code(region),
         now_ms,
-        !state.preferences.reduce_motion,
+        animate,
     );
-    if state.power_anim.is_animating() || (busy && state.power_anim.loading() > 0.01) {
+    let changed = state.power_anim.step(active, busy, now_ms, animate);
+    if animate
+        && (moving
+            || state.power_anim.is_animating()
+            || (busy && state.power_anim.loading() > 0.01))
+    {
         tx.wake_after(Duration::from_millis(16));
     }
-    changed
+    changed || art_changed
 }

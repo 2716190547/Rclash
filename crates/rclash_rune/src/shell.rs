@@ -17,10 +17,13 @@ use rclash_core::{
     navigation::NavPage,
     theme::{NetworkSemanticColors, PaletteSpec},
 };
-use rclash_state::{managed::LocalStatus, ProviderKind};
+use rclash_state::{
+    managed::{HostCommand, LocalStatus},
+    ProviderKind,
+};
 use rune::{
-    col, el, row, text, text_input, Color, Curve, Cx, Easing, El, LineCap, LoopSpec, Pixels,
-    ScrollSpec, Shape, TextStyle, Transition,
+    col, el, row, text, text_input, Color, Curve, Cx, Easing, El, LineCap, Pixels, ScrollSpec,
+    Shape, TextStyle, Transition,
 };
 use std::sync::LazyLock;
 
@@ -242,7 +245,7 @@ impl Page<'_> {
                     el().key(format!("{group}-active-pill"))
                         .matched(group)
                         .matched_in_place()
-                        .matched_motion(motion::SNAP)
+                        .matched_motion(motion::slide())
                         .absolute(0.0, 0.0)
                         .w_full()
                         .h_full()
@@ -257,14 +260,14 @@ impl Page<'_> {
             }
             item = item.child(icon_el(
                 Self::nav_icon(target),
-                if narrow { 18.0 } else { 17.5 },
+                if narrow { 18.0 } else { tk::SIDEBAR_NAV_ICON },
                 fg,
             ));
             if narrow {
                 item = item.child(label(title, 10.5, if active { 600.0 } else { 500.0 }, fg));
             } else if !collapsed {
                 item = item.child(
-                    label(title, 13.5, if active { 600.0 } else { 500.0 }, fg)
+                    label(title, tk::TEXT_NAV, if active { 600.0 } else { 500.0 }, fg)
                         .grow(1.0)
                         .truncate_fade(),
                 );
@@ -329,52 +332,6 @@ impl Page<'_> {
             .unwrap_or_else(|| self.strings.status_disconnected.to_owned())
     }
 
-    fn region_code(&self) -> Option<String> {
-        if let Some(code) = self
-            .client
-            .exit_ip
-            .as_ref()
-            .map(|info| info.country_code.trim().to_ascii_uppercase())
-            .filter(|code| code.len() == 2 && code.bytes().all(|byte| byte.is_ascii_alphabetic()))
-        {
-            return Some(code);
-        }
-        let snapshot = self.client.snapshot.as_ref()?;
-        let group = self.client.primary_group()?;
-        let leaf = snapshot.resolve_proxy(&group.name).leaf();
-        let letters: Vec<char> = leaf
-            .chars()
-            .take(2)
-            .filter(|ch| ('\u{1F1E6}'..='\u{1F1FF}').contains(ch))
-            .collect();
-        if letters.len() == 2 {
-            return Some(
-                letters
-                    .into_iter()
-                    .map(|ch| (b'A' + (ch as u32 - 0x1F1E6) as u8) as char)
-                    .collect(),
-            );
-        }
-        [
-            ("美国", "US"),
-            ("新加坡", "SG"),
-            ("香港", "HK"),
-            ("台湾", "TW"),
-            ("日本", "JP"),
-            ("韩国", "KR"),
-            ("英国", "GB"),
-            ("德国", "DE"),
-            ("法国", "FR"),
-            ("荷兰", "NL"),
-            ("加拿大", "CA"),
-            ("澳大利亚", "AU"),
-            ("印度", "IN"),
-            ("俄罗斯", "RU"),
-        ]
-        .into_iter()
-        .find_map(|(name, code)| leaf.contains(name).then_some(code.to_owned()))
-    }
-
     fn region_name(&self, code: &str) -> String {
         let zh = self.client.preferences.effective_locale() == SupportedLocale::ZhCn;
         let name = match (code, zh) {
@@ -411,184 +368,226 @@ impl Page<'_> {
         name.to_owned()
     }
 
-    fn home_connection_mark(&self, code: Option<&str>) -> El {
-        let p = self.palette;
-        let mut mark = el()
-            .key("home-connection-mark")
-            .size(94.0, 80.0)
-            .shrink()
-            .clip_rounded(12.0)
-            .child(
-                el().absolute(0.0, 0.0)
-                    .size(94.0, 80.0)
-                    .pixels(symbol(p.is_dark))
-                    .opacity(if p.is_dark { 0.30 } else { 0.22 }),
-            );
-        if let Some(code) = code {
-            mark = mark.child(
-                el().key(format!("home-connection-code-{code}"))
-                    .absolute(19.0, 21.0)
-                    .size(56.0, 38.0)
-                    .center()
-                    .transition(Transition::opacity().combined(Transition::offset(0.0, 3.0)))
-                    .child(
-                        text(code.to_owned())
-                            .font(TextStyle::new(26.0, 800.0).italic())
-                            .color(p.selection_text()),
-                    ),
-            );
-        }
-        mark
-    }
-
-    fn home_orbit(&self, running: bool) -> El {
-        let p = self.palette;
-        let ink = ui::alpha(p.accent, if running { 0.075 } else { 0.04 });
-        let mut ring = el()
-            .size(110.0, 106.0)
-            .center()
-            .child(el().size(92.0, 92.0).radius(46.0).border(2.0, ink));
-        if running {
-            ring = ring.looping(LoopSpec::opacity(6.0, 0.0, 0.68, 1.0));
-        }
-        ring.key("home-connection-orbit")
-    }
-
-    fn home_hero(&self, width: f32) -> El {
-        let p = self.palette;
+    fn home_status(&self, width: f32) -> (El, Option<El>) {
         let s = self.client;
+        let p = self.palette;
         let t = self.strings;
         let health = &s.session.health;
         let connected = matches!(health, EndpointHealth::Connected);
-        let local_busy = s.local.session.busy();
-        let status_text = match health {
-            EndpointHealth::Connected => t.status_connected,
-            EndpointHealth::Disconnected => t.status_disconnected,
+        let compact = width < tk::HOME_MARK_COMPACT_BELOW;
+        let tight = width < 475. || (tk::HOME_HERO_INLINE_W..810.).contains(&width);
+        let ink = p.health_color(health);
+        let status = match health {
+            EndpointHealth::Connected => t.home_running,
+            _ if s.power_busy() => t.home_action_starting,
+            EndpointHealth::Disconnected => t.home_stopped,
             EndpointHealth::Reconnecting => t.status_reconnecting,
             EndpointHealth::RequiresSecret => t.status_requires_secret,
             EndpointHealth::Error(_) => t.status_error,
         };
-        let group = self.client.primary_group();
-        let region_code = self.region_code();
-        let leaf = group.and_then(|group| {
-            s.snapshot
-                .as_ref()
-                .map(|snapshot| snapshot.resolve_proxy(&group.name).leaf().to_owned())
-        });
-        let delay = group.and_then(|group| {
-            s.snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.resolve_proxy(&group.name).delay)
-        });
-        let headline = if connected {
-            s.exit_ip
-                .as_ref()
-                .map(|info| info.ip.clone())
-                .or_else(|| leaf.clone())
-                .unwrap_or_else(|| self.active_endpoint_name())
-        } else if let Some(profile) = s.profiles.index.active_profile_or_first() {
-            profile.name.clone()
-        } else {
-            status_text.to_owned()
-        };
-        let subtitle = if connected {
-            let zh = s.preferences.effective_locale() == SupportedLocale::ZhCn;
-            let mut parts = Vec::new();
-            if let Some(code) = region_code.as_deref() {
-                parts.push(self.region_name(code));
-            }
-            if let Some(info) = s.exit_ip.as_ref() {
-                if !info.org.trim().is_empty() {
-                    parts.push(info.org.trim().to_owned());
-                }
-                if let Some(datacenter) = info.is_datacenter {
-                    parts.push(
-                        if datacenter {
-                            if zh {
-                                "机房"
-                            } else {
-                                "Datacenter"
-                            }
-                        } else if zh {
-                            "住宅"
-                        } else {
-                            "Residential"
-                        }
-                        .to_owned(),
-                    );
-                }
-            } else if let Some(node) = leaf
-                .as_deref()
-                .and_then(|name| s.snapshot.as_ref()?.nodes.get(name))
-            {
-                if !node.node_type.trim().is_empty() {
-                    parts.push(node.node_type.clone());
-                }
-            }
-            if parts.is_empty() {
-                format!(
-                    "{} · {}",
-                    group
-                        .map(|group| group.name.as_str())
-                        .unwrap_or(t.nav_proxies),
-                    self.active_endpoint_name()
-                )
-            } else {
-                parts.join(" · ")
-            }
-        } else {
-            format!(
-                "{} · {}",
-                self.local_status(),
-                s.preferences.core_engine.display_name()
-            )
-        };
-
-        let mut status_line = row()
-            .items_center()
-            .gap(7.0)
-            .child(ui::pulsing_dot(
-                "home-health-dot",
-                7.0,
-                p.health_color(health),
-                matches!(health, EndpointHealth::Reconnecting),
-                s.preferences.reduce_motion,
-            ))
-            .child(label(status_text, 12.5, 500.0, p.health_color(&health)));
-        if connected {
-            if let Some(delay) = delay.filter(|delay| *delay > 0) {
-                status_line = status_line.child(mono_label(
-                    format!("{delay} ms"),
-                    12.0,
-                    500.0,
-                    color(p.text_muted),
-                ));
-            }
+        let mut badge = row().items_center().gap(tk::GAP_INLINE);
+        if !connected {
+            badge = badge
+                .px(tk::RADIUS)
+                .h(20.)
+                .radius(tk::RADIUS)
+                .fill(p.control_bg());
         }
-        let mut status = col()
-            .grow(1.0)
-            .shrink()
-            .min_w(0.0)
-            .gap(5.0)
-            .child(status_line)
-            .child(
+        let mut line = if compact && connected {
+            col().items_start()
+        } else {
+            row().items_center()
+        }
+        .gap(tk::GAP_COMPACT)
+        .child(
+            badge
+                .child(ui::pulsing_dot(
+                    "home-health-dot",
+                    tk::TITLE_GAP,
+                    ink,
+                    s.power_busy(),
+                    s.preferences.reduce_motion,
+                ))
+                .child(label(
+                    status,
+                    if connected {
+                        tk::TEXT_LABEL
+                    } else {
+                        tk::TEXT_SMALL
+                    },
+                    400.,
+                    ink,
+                )),
+        );
+        let stack = col()
+            .flex_basis(0.)
+            .grow(1.)
+            .min_w(0.)
+            .h(tk::HOME_HERO_H)
+            .justify_between();
+        if !connected {
+            let profile = s
+                .profiles
+                .index
+                .active_profile_or_first()
+                .filter(|_| matches!(health, EndpointHealth::Disconnected) && !s.power_busy());
+            let name = profile
+                .map(|profile| profile.name.clone())
+                .unwrap_or_else(|| self.active_endpoint_name());
+            let note = if profile.is_some() {
+                t.home_profile
+            } else {
+                self.local_status()
+            };
+            line = line.child(
                 label(
-                    headline,
-                    if width < 520.0 { 18.0 } else { 26.0 },
-                    650.0,
-                    color(p.text_primary),
+                    s.preferences.core_engine.display_name(),
+                    tk::TEXT_BODY,
+                    400.,
+                    color(p.text_muted),
                 )
+                .shrink()
                 .truncate_fade(),
-            )
-            .child(label(subtitle, 12.5, 400.0, color(p.text_muted)).truncate_fade());
-        if let Some(error) = s.error.as_deref().or(s.data.error.as_deref()) {
-            status = status.child(
-                label(error, 11.5, 400.0, p.destructive_text())
-                    .w_full()
-                    .truncate_fade(),
+            );
+            return (
+                stack
+                    .child(line)
+                    .child(
+                        label(
+                            name.clone(),
+                            if tight {
+                                tk::TEXT_SECTION
+                            } else {
+                                tk::HOME_PROFILE_SIZE
+                            },
+                            600.,
+                            color(p.text_primary),
+                        )
+                        .help(name)
+                        .truncate_fade(),
+                    )
+                    .child(label(note, tk::TEXT_BODY, 400., color(p.text_muted)).truncate_fade()),
+                None,
             );
         }
+        if let Some(delay) = s
+            .primary_group()
+            .and_then(|group| s.snapshot.as_ref()?.resolve_node_delay(&group.name))
+            .filter(|ms| *ms > 0 && *ms < 65535)
+        {
+            line = line.child(ui::fade_value(
+                mono_label(
+                    format!("{delay} ms"),
+                    tk::TEXT_BODY,
+                    400.,
+                    color(p.text_muted),
+                ),
+                format!("home-delay-{delay}"),
+                0.,
+            ));
+        }
+        let exit = s.exit_ip.as_ref();
+        let address = exit
+            .map(|info| info.ip.as_str())
+            .unwrap_or(if s.exit_ip_failed {
+                t.home_exit_retry
+            } else {
+                t.home_exit_loading
+            });
+        let country = exit
+            .map(|info| info.country_code.trim().to_ascii_uppercase())
+            .filter(|cc| cc.len() == 2 && cc != "--")
+            .map(|cc| self.region_name(&cc));
+        let org = exit
+            .map(|info| info.org.trim())
+            .filter(|org| !org.is_empty() && *org != "—" && *org != address);
+        let kind = exit.and_then(|info| info.is_datacenter).map(|dc| {
+            if dc {
+                t.home_ip_datacenter
+            } else {
+                t.home_ip_residential
+            }
+        });
+        let details = [country.as_deref(), org, kind]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let summary = if compact && org.is_some() {
+            [org, kind]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · ")
+        } else {
+            details.clone()
+        };
+        let size = if exit.is_none() {
+            tk::TEXT_SUBTITLE
+        } else if address.len() > 15 || compact {
+            tk::TEXT_SECTION
+        } else if tight {
+            tk::TEXT_TITLE
+        } else {
+            tk::HOME_IP_SIZE
+        };
+        let mut ip = row()
+            .items_center()
+            .shrink()
+            .min_w(0.)
+            .gap(tk::GAP_COMPACT)
+            .role("button")
+            .label(address.to_owned())
+            .focusable(true)
+            .help(format!("{address} · {}", t.home_exit_ip_refresh_tip))
+            .opacity(if s.exit_ip_loading { 0.6 } else { 1. })
+            .on_press(|s: &mut Client| s.refresh_exit_ip())
+            .child(
+                label(address, size, 600., color(p.text_primary))
+                    .shrink()
+                    .truncate_fade(),
+            );
+        if s.exit_ip_loading {
+            ip = ip.child(ui::spinner(
+                "home-exit-spin",
+                tk::TEXT_LABEL,
+                color(p.accent),
+            ));
+        }
+        let ip = ui::fade_value(ip, format!("home-ip-{}-{address}", s.route_revision), 4.);
+        let org = ui::fade_value(
+            label(summary, tk::TEXT_LABEL, 400., color(p.text_muted))
+                .help(details)
+                .truncate_fade(),
+            format!("home-org-{}-{address}", s.route_revision),
+            3.,
+        );
+        if compact {
+            (
+                line.flex_basis(0.).grow(1.).min_w(0.),
+                Some(
+                    row()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap(tk::GAP_TOOLBAR)
+                        .child(ip)
+                        .child(org.shrink().min_w(0.)),
+                ),
+            )
+        } else {
+            (stack.child(line).child(ip).child(org), None)
+        }
+    }
 
+    fn home_hero(&self, width: f32, inset: f32) -> El {
+        let p = self.palette;
+        let s = self.client;
+        let t = self.strings;
+        let inline = width >= tk::HOME_HERO_INLINE_W;
+        let horizontal = !inline && width >= tk::HOME_CONTROLS_INLINE_W;
+        let compact = width < tk::HOME_MARK_COMPACT_BELOW;
+        let (status, compact_exit) = self.home_status(width);
         let mode = s.config.mode;
         let mode_selector = segmented::<Client, RoutingMode>(
             "home-mode-segments",
@@ -602,6 +601,7 @@ impl Page<'_> {
             p,
             |s, mode| s.change_mode(mode),
         )
+        .h(tk::HOME_MODE_H)
         .opacity(
             if s.session.capabilities.allow_runtime_config_patch || s.session.backend.is_some() {
                 1.0
@@ -615,14 +615,13 @@ impl Page<'_> {
             _ => None,
         };
         let secondary = row()
-            .w_full()
             .items_center()
-            .gap(12.0)
+            .justify_between()
+            .gap(tk::GAP_COMPACT)
             .child(self.home_toggle(
                 "home-sysproxy",
                 t.home_system_proxy,
                 takeover.is_some_and(|t| t.system_proxy),
-                local_busy,
                 caps.can_control_sysproxy && takeover.is_some(),
                 false,
             ))
@@ -630,72 +629,109 @@ impl Page<'_> {
                 "home-tun",
                 t.home_tun,
                 takeover.is_some_and(|t| t.tun),
-                local_busy,
                 caps.can_control_tun && takeover.is_some(),
                 true,
             ));
-        let controls = col()
-            .w(252.0)
-            .shrink()
-            .gap(9.0)
-            .child(mode_selector)
-            .child(secondary);
+        let controls = if horizontal {
+            row()
+                .w_full()
+                .items_center()
+                .gap(tk::GAP_TOOLBAR)
+                .child(mode_selector.flex_basis(0.).grow(1.).min_w(0.))
+                .child(secondary.w(tk::HOME_MODE_W))
+        } else {
+            let controls = col()
+                .min_h(tk::HOME_HERO_H)
+                .justify_between()
+                .child(mode_selector)
+                .child(secondary.w_full().flex_wrap().py(tk::GAP_INLINE));
+            if inline {
+                controls.w(tk::HOME_MODE_W)
+            } else {
+                controls.w_full()
+            }
+        };
 
         let power = ui::play_pause_button::<Client>(
             "home-power",
-            if connected {
+            if s.power_active() {
                 t.home_action_stop
             } else {
                 t.home_action_start
             },
             ui::PlayButtonStyle {
-                size: 64.0,
-                icon_size: 28.0,
+                size: tk::HERO_ACTION_SIZE,
+                icon_size: tk::HERO_ACTION_ICON,
                 bg: p.accent,
                 fg: if p.accent.relative_luminance() > 0.32 {
                     rclash_core::theme::RgbColor::from_hex(0x1B1B1A)
                 } else {
                     rclash_core::theme::RgbColor::from_hex(0xFAF9F6)
                 },
-                shadow: (
-                    8.0,
-                    22.0,
-                    Color::srgba_u8(0, 0, 0, if p.is_dark { 96 } else { 28 }),
-                ),
+                shadow: (1., if p.is_dark { 3. } else { 2.5 }, p.card_shadow()),
             },
             s.power_anim,
             |s| s.toggle_power(),
         );
 
-        let content_width = (width - 36.0).max(0.0);
-        let mut content = if width >= 760.0 {
-            let mut row = row().w_full().items_center().gap(18.0).child(
-                el().absolute((content_width - 92.0).max(0.0), -18.0)
-                    .size(110.0, 106.0)
-                    .child(self.home_orbit(connected)),
-            );
-            if width >= 820.0 {
-                row = row.child(self.home_connection_mark(region_code.as_deref()));
-            }
-            row.child(status).child(controls).child(power)
+        let height = if compact && compact_exit.is_some() {
+            tk::HERO_ACTION_SIZE
         } else {
-            col().w_full().gap(14.0).child(status).child(
-                row()
-                    .w_full()
-                    .items_center()
-                    .gap(12.0)
-                    .child(controls.grow(1.0).w_full())
-                    .child(power),
-            )
+            tk::HOME_HERO_H
         };
-        content = content
+        let mut top = row()
+            .w_full()
+            .items_center()
+            .min_h(height)
+            .gap(if compact {
+                tk::GAP_TOOLBAR
+            } else {
+                tk::CONTENT_PAD
+            })
+            .pl(if inline { tk::CONTROL_PX } else { 0. })
+            .pr(tk::HOME_ACTION_INSET)
+            .child(s.artwork.orbit(width, height, p));
+        if width >= tk::HOME_MODE_W {
+            let mark_w = if compact {
+                tk::HOME_MARK_W * tk::HERO_ACTION_SIZE / tk::HOME_HERO_H
+            } else {
+                tk::HOME_MARK_W
+            };
+            top = top.child(s.artwork.mark(mark_w, p));
+        }
+        top = top.child(status);
+        let mut hero = card(p)
             .key("home-hero")
-            .transition(Transition::offset(0.0, 8.0).combined(Transition::opacity()))
-            .transition_motion(
-                Curve::tween(0.20, Easing::EASE_OUT),
-                Curve::tween(0.12, Easing::EASE_IN),
+            .clip_rounded(tk::RADIUS_CARD)
+            .px(inset)
+            .py(if inline {
+                tk::HOME_HERO_PAD_Y
+            } else {
+                tk::ROW_PY
+            })
+            .gap(inset)
+            .frame_motion(motion::REFLOW);
+        hero = if inline {
+            hero.child(top.child(controls).child(el().pl(inset).child(power)))
+        } else {
+            hero.child(top.child(power))
+                .children(compact_exit)
+                .child(controls)
+        };
+        if let Some(error) = s
+            .error
+            .as_deref()
+            .or(s.data.error.as_deref())
+            .or(s.local.session.error())
+        {
+            hero = hero.child(
+                label(error, tk::TEXT_BODY, 400., p.destructive_text())
+                    .help(error.to_owned())
+                    .w_full()
+                    .truncate_fade(),
             );
-        card(p).padding(18.0).clip_rounded(10.0).child(content)
+        }
+        hero
     }
 
     fn home_toggle(
@@ -703,23 +739,31 @@ impl Page<'_> {
         key: &'static str,
         title: &'static str,
         on: bool,
-        busy: bool,
         enabled: bool,
         tunnel: bool,
     ) -> El {
         let p = self.palette;
-        let control = if busy {
-            ui::spinner(format!("{key}-spin"), 16.0, color(p.accent))
-        } else if enabled {
-            switch::<Client>(key, on, title, p, move |s| s.toggle_takeover(tunnel))
-        } else {
-            switch::<Client>(key, on, title, p, |_| {})
+        let local = &self.client.local.session;
+        let target = match local.pending_command() {
+            Some(HostCommand::Tunnel(value)) if tunnel => Some(*value),
+            Some(HostCommand::SystemProxy(value)) if !tunnel => Some(*value),
+            _ => None,
         };
+        let mut control = ui::toggle_track(
+            key,
+            target.unwrap_or(on),
+            title,
+            p,
+            target.is_some(),
+            enabled,
+        );
+        if enabled && !local.busy() {
+            control = control.on_press(move |s: &mut Client| s.toggle_takeover(tunnel));
+        }
         row()
             .items_center()
-            .gap(6.0)
-            .opacity(if enabled { 1.0 } else { 0.55 })
-            .child(label(title, 12.0, 400.0, color(p.text_primary)))
+            .gap(tk::TITLE_GAP)
+            .child(label(title, tk::TEXT_BODY, 400., color(p.text_primary)))
             .child(control)
     }
 
@@ -1211,7 +1255,12 @@ impl Page<'_> {
     }
 
     fn home(&self, width: f32) -> El {
-        let hero = self.home_hero(width);
+        let inset = if width < tk::NARROW_PAGE_W {
+            tk::NARROW_CARD_PX
+        } else {
+            tk::CARD_PX
+        };
+        let hero = self.home_hero(width - 2. * inset - 2., inset);
         let traffic = self.home_traffic(width);
         let mut status_column = col().gap(14.0);
         if matches!(self.client.session.health, EndpointHealth::Connected) {
@@ -1681,13 +1730,15 @@ impl Page<'_> {
                     t.settings_theme_dark,
                 ),
             ],
-            false,
+            true,
             p,
             |s, mode| {
                 s.preferences.theme_mode = mode;
                 s.save_preferences();
             },
-        );
+        )
+        .w(tk::SETTINGS_THEME_W)
+        .shrink();
         let zoom_control = row()
             .items_center()
             .gap(4.0)
@@ -2287,7 +2338,9 @@ impl Page<'_> {
 pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     let prefs = &client.preferences;
     cx.zoom(prefs.clamped_zoom());
-    cx.reduced_motion(prefs.reduce_motion);
+    let system_motion = cx.system_reduced_motion();
+    client.system_reduce_motion.set(system_motion);
+    cx.reduced_motion(prefs.reduce_motion || system_motion);
     let dark = match prefs.theme_mode {
         ThemeMode::System => cx.system_dark(),
         ThemeMode::Light => false,
@@ -2311,7 +2364,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     let compact_sidebar = !narrow && width < tk::DESKTOP_BREAKPOINT;
     let collapsed = prefs.sidebar_collapsed || compact_sidebar;
     let collapsed_w = if cfg!(target_os = "macos") {
-        80.0
+        tk::SIDEBAR_COLLAPSED_W_MACOS
     } else {
         tk::SIDEBAR_COLLAPSED_W
     };
@@ -2325,7 +2378,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     } else {
         expanded_w
     };
-    let pad = if narrow {
+    let pad = if width - sidebar_w < tk::NARROW_PAGE_W {
         tk::NARROW_CONTENT_PAD
     } else {
         tk::CONTENT_PAD
@@ -2401,7 +2454,10 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                         .radius(9.0)
                         .center()
                         .hover_fill(palette.sidebar_hover_bg())
-                        .child(el().size(24.0, 24.0).pixels(symbol(palette.is_dark))),
+                        .child(
+                            el().size(tk::SIDEBAR_BRAND_ICON, tk::SIDEBAR_BRAND_ICON)
+                                .pixels(symbol(palette.is_dark)),
+                        ),
                 )
                 .on_press(move |s: &mut Client| {
                     if !compact_sidebar {
@@ -2427,7 +2483,10 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                             .grow(1.0)
                             .items_center()
                             .gap(8.0)
-                            .child(el().size(24.0, 24.0).pixels(symbol(palette.is_dark)))
+                            .child(
+                                el().size(tk::SIDEBAR_BRAND_ICON, tk::SIDEBAR_BRAND_ICON)
+                                    .pixels(symbol(palette.is_dark)),
+                            )
                             .child(label("Rclash", 15.5, 650.0, color(palette.text_primary))),
                     )
                     .on_press(|s: &mut Client| s.navigate(NavPage::Home)),

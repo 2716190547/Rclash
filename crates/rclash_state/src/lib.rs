@@ -1,4 +1,6 @@
 //! State shared by the desktop and Rune clients.
+pub mod connection_mark;
+pub mod connection_orbit;
 pub mod delay;
 mod diagnostics;
 pub mod managed;

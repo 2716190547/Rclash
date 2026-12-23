@@ -19,8 +19,6 @@ use rclash_state::{proxies as shared, ProviderKind};
 use rune::{col, el, row, Color, Curve, Easing, El, GrowthSpec, ScrollSpec, Transition};
 use std::sync::Arc;
 
-const PROXY_ROW_H: f32 = 36.0;
-
 impl Page<'_> {
     pub(super) fn modes(&self) -> El {
         let p = self.palette;
@@ -107,7 +105,7 @@ impl Page<'_> {
                 el().key("proxy-group-active-pill")
                     .matched("proxy-group-thumb")
                     .matched_in_place()
-                    .matched_motion(motion::SNAP)
+                    .matched_motion(motion::slide())
                     .absolute(0.0, 0.0)
                     .w_full()
                     .h_full()
@@ -460,7 +458,7 @@ impl Page<'_> {
                 .continuous_corners(),
             ProxyViewMode::List => row()
                 .w_full()
-                .h(PROXY_ROW_H)
+                .h(tk::PROXY_ROW_H)
                 .radius(8.0)
                 .continuous_corners(),
         };
@@ -650,13 +648,13 @@ impl Page<'_> {
             ProxyViewMode::List => 1,
             ProxyViewMode::Grid if width >= 760.0 => 4,
             ProxyViewMode::Grid if width >= 560.0 => 3,
-            ProxyViewMode::Grid if width >= 360.0 => 2,
+            ProxyViewMode::Grid if width >= tk::NARROW_PAGE_W => 2,
             ProxyViewMode::Grid => 1,
         };
         let gap = 8.0;
         let row_height = match view_mode {
             ProxyViewMode::Grid => tk::PROXY_CARD_H,
-            ProxyViewMode::List => PROXY_ROW_H,
+            ProxyViewMode::List => tk::PROXY_ROW_H,
         };
         let rows = count.div_ceil(columns);
         let list_height = (height - 96.0).max(240.0);
@@ -709,7 +707,10 @@ impl Page<'_> {
                 },
             );
         let list = col()
-            .key(format!("proxy-nodes-scroll-{group_name}"))
+            .key(format!(
+                "proxy-nodes-scroll-{group_name}-{view_mode:?}-{:?}",
+                prefs.proxy_sort_mode
+            ))
             .w_full()
             .h(list_height)
             .scroll(ScrollSpec {
@@ -793,9 +794,9 @@ impl Page<'_> {
             })
             .copied()
             .unwrap_or(groups[0]);
-        let split = width >= 820.0;
+        let split = width >= tk::PROXIES_SPLIT_BREAKPOINT;
         let nodes_width = if split {
-            (width - 254.0).max(320.0)
+            (width - tk::PROXIES_GROUP_COL_W - tk::GAP_CARD).max(320.0)
         } else {
             width
         };
@@ -809,7 +810,7 @@ impl Page<'_> {
                 .gap(14.0)
                 .child(
                     col()
-                        .w(240.0)
+                        .w(tk::PROXIES_GROUP_COL_W)
                         .shrink()
                         .gap(14.0)
                         .child(group_panel)

@@ -1,6 +1,6 @@
 //! Rune 端共享视觉基座。组件结构与动效沿用 Rplayer，颜色和尺寸对齐 Rclash GPUI。
 
-use crate::icons;
+use crate::{icons, shell::tk};
 use rclash_core::{
     models::EndpointHealth,
     theme::{readable, NetworkSemanticColors, PaletteSpec, RgbColor},
@@ -105,19 +105,11 @@ impl Palette {
     }
 
     pub fn hover_bg(&self) -> Color {
-        if self.is_dark {
-            Color::srgba_u8(255, 255, 255, 14)
-        } else {
-            Color::srgba_u8(0, 0, 0, 10)
-        }
+        alpha(self.text_primary, if self.is_dark { 0.055 } else { 0.04 })
     }
 
     pub fn sidebar_hover_bg(&self) -> Color {
-        if self.is_dark {
-            Color::srgba_u8(255, 255, 255, 10)
-        } else {
-            Color::srgba_u8(0, 0, 0, 7)
-        }
+        alpha(self.text_primary, if self.is_dark { 0.04 } else { 0.028 })
     }
 
     pub fn control_bg(&self) -> Color {
@@ -182,7 +174,12 @@ impl Palette {
 
 /// 与 Rplayer、MarkUI 一致的弹簧令牌。
 pub mod motion {
-    use rune::Spring;
+    use rune::{Curve, Easing, Spring};
+
+    // MarkUI SlideThumb uses a 200 ms ease-out quint.
+    pub fn slide() -> Curve {
+        Curve::tween(0.20, Easing::cubic(0.22, 1.0, 0.36, 1.0))
+    }
 
     pub const SNAP: Spring = Spring::new(0.22, 0.0);
     pub const SETTLE: Spring = Spring::new(0.28, 0.0);
@@ -215,11 +212,15 @@ pub fn icon_el(ic: &'static Icon, size: f32, ink: Color) -> El {
 pub fn card(palette: Palette) -> El {
     col()
         .w_full()
-        .radius(10.0)
+        .radius(tk::RADIUS_CARD)
         .continuous_corners()
         .fill(color(palette.surface))
         .border(1.0, color(palette.border))
-        .shadow(1.0, 2.5, palette.card_shadow())
+        .shadow(
+            1.0,
+            if palette.is_dark { 3. } else { 2.5 },
+            palette.card_shadow(),
+        )
 }
 
 pub fn icon_button_base(key: impl Into<String>, action: impl Into<String>) -> El {
@@ -367,10 +368,19 @@ pub fn badge(value: impl Into<String>, bg: Color, fg: Color) -> El {
 pub fn page_header(title: impl Into<String>, trailing: Option<El>, palette: Palette) -> El {
     let mut header = row()
         .w_full()
-        .h(40.0)
+        .h(tk::HEADER_H)
         .items_center()
         .justify_between()
-        .child(label(title, 18.0, 650.0, color(palette.text_primary)));
+        .child(label(
+            title,
+            if trailing.is_some() {
+                tk::HOME_TITLE_SIZE
+            } else {
+                tk::TEXT_TITLE
+            },
+            600.0,
+            color(palette.text_primary),
+        ));
     if let Some(trailing) = trailing {
         header = header.child(trailing);
     }
@@ -416,10 +426,10 @@ pub fn segmented<S: 'static, T: Copy + Eq + 'static>(
     let mut strip = row()
         .key(group)
         .role("tablist")
-        .h(34.0)
-        .px(3.0)
-        .gap(2.0)
-        .radius(10.0)
+        .h(tk::CONTROL_H)
+        .padding(tk::TRACK_INSET)
+        .gap(tk::TRACK_INSET)
+        .radius(tk::RADIUS)
         .continuous_corners()
         .items_center()
         .fill(color(palette.surface_alt()));
@@ -434,53 +444,62 @@ pub fn segmented<S: 'static, T: Copy + Eq + 'static>(
             .label(title)
             .focusable(true)
             .checked(active)
-            .h(28.0)
-            .radius(7.0)
+            .h_full()
+            .radius(tk::RADIUS_INNER)
             .continuous_corners()
             .center();
         tab = if fill {
-            tab.grow(1.0).min_w(0.0)
+            tab.flex_basis(0.).grow(1.0).min_w(0.0)
         } else {
-            tab.px(12.0)
+            tab.px(tk::CONTROL_PX)
         };
         if active {
             tab = tab.child(
                 el().key(format!("{group}-active-pill"))
                     .matched(group)
                     .matched_in_place()
-                    .matched_motion(motion::SNAP)
+                    .matched_motion(motion::slide())
                     .absolute(0.0, 0.0)
                     .w_full()
                     .h_full()
-                    .radius(7.0)
+                    .radius(tk::RADIUS_INNER)
                     .continuous_corners()
-                    .fill(color(palette.surface))
+                    .fill(color(if palette.is_dark {
+                        RgbColor::from_hex(0xffffff).over(palette.surface, 0.08)
+                    } else {
+                        palette.surface
+                    }))
+                    .border(
+                        1.,
+                        if palette.is_dark {
+                            alpha(palette.text_primary, 0.08)
+                        } else {
+                            alpha(palette.border, 0.55)
+                        },
+                    )
                     .shadow(1.0, 3.0, palette.thumb_shadow()),
             );
         }
-        press_feel(tab)
-            .child(label(
-                title,
-                12.0,
-                if active { 600.0 } else { 500.0 },
-                if active {
-                    color(palette.text_primary)
-                } else {
-                    color(palette.text_muted)
-                },
-            ))
+        tab.help(title)
+            .child(
+                label(
+                    title,
+                    12.0,
+                    if active { 600.0 } else { 500.0 },
+                    if active {
+                        color(palette.text_primary)
+                    } else {
+                        color(palette.text_muted)
+                    },
+                )
+                .truncate_fade(),
+            )
             .on_press(move |state: &mut S| select(state, value))
     }))
 }
 
 pub fn setting_card(title: impl Into<String>, rows: Vec<El>, palette: Palette) -> El {
-    let mut card = col()
-        .w_full()
-        .radius(10.0)
-        .continuous_corners()
-        .fill(color(palette.surface))
-        .border(1.0, color(palette.border))
-        .shadow(1.0, 2.5, palette.card_shadow());
+    let mut card = card(palette);
     for (index, item) in rows.into_iter().enumerate() {
         let item = if index > 0 {
             item.border_sides([1.0, 0.0, 0.0, 0.0], palette.hairline())
@@ -530,41 +549,59 @@ pub fn switch<S: 'static>(
     palette: Palette,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
-    let thumb_id = format!("switch-thumb-{key}");
-    press_feel(
-        el().key(key)
-            .role("switch")
-            .checked(on)
-            .label(aria.to_owned())
-            .focusable(true)
-            .size(42.0, 24.0)
-            .radius(12.0)
-            .fill(color(if on {
-                palette.accent
-            } else {
-                palette.text_muted
-            }))
-            .child(
-                el().key(thumb_id.clone())
-                    .matched(thumb_id)
-                    .matched_in_place()
-                    .matched_motion(motion::POP)
-                    .absolute(if on { 20.0 } else { 2.0 }, 2.0)
-                    .size(20.0, 20.0)
-                    .radius(10.0)
-                    .fill(color(if on {
-                        if palette.accent.relative_luminance() > 0.32 {
-                            RgbColor::from_hex(0x1B1B1A)
-                        } else {
-                            RgbColor::from_hex(0xFAF9F6)
-                        }
-                    } else {
-                        palette.surface
-                    }))
-                    .shadow(1.0, 3.0, Color::srgba_u8(0, 0, 0, 42)),
-            ),
-    )
-    .on_press(on_press)
+    toggle_track(key, on, aria, palette, false, true).on_press(on_press)
+}
+
+pub fn toggle_track(
+    key: &'static str,
+    on: bool,
+    aria: &str,
+    palette: Palette,
+    busy: bool,
+    enabled: bool,
+) -> El {
+    let mut thumb = el()
+        .key(format!("{key}-thumb"))
+        .absolute(tk::TRACK_INSET, tk::TRACK_INSET)
+        .offset(if on { 16. } else { 0. }, 0.)
+        .offset_motion(motion::slide())
+        .size(16., 16.)
+        .radius(8.)
+        .fill(Color::srgb(0xffffff))
+        .shadow(1., 2.5, palette.thumb_shadow())
+        .center();
+    if busy {
+        thumb = thumb.child(spinner(
+            format!("{key}-spin"),
+            tk::TEXT_BODY,
+            color(palette.accent),
+        ));
+    }
+    el().key(key)
+        .role("switch")
+        .checked(on)
+        .label(aria.to_owned())
+        .focusable(enabled && !busy)
+        .size(36., 20.)
+        .radius(10.)
+        .motion(rune::Spring::new(0.20, 0.))
+        .fill(if on {
+            color(palette.accent)
+        } else {
+            palette.control_hover_bg()
+        })
+        .opacity(if enabled { 1. } else { 0.45 })
+        .child(thumb)
+}
+
+pub fn fade_value(value: El, key: String, rise: f32) -> El {
+    value
+        .key(key)
+        .transition(Transition::asymmetric(
+            Transition::opacity().combined(Transition::offset(0., rise)),
+            Transition::none(),
+        ))
+        .transition_motion(Curve::tween(0.22, Easing::EASE_OUT), Curve::Instant)
 }
 
 pub fn empty_state(
@@ -674,7 +711,7 @@ pub fn spinner(key: impl Into<String>, size: f32, ink: Color) -> El {
     el().key(key.into())
         .size(size, size)
         .center()
-        .looping(LoopSpec::rotation(1.0))
+        .looping(LoopSpec::rotation(0.85))
         .child(icon_el(&icons::LOADER, size, ink))
 }
 
@@ -691,7 +728,7 @@ pub fn pulsing_dot(
         .radius(size * 0.5)
         .fill(ink);
     if pulse && !reduce_motion {
-        dot = dot.looping(LoopSpec::opacity(1.8, 0.0, 0.35, 1.0));
+        dot = dot.looping(LoopSpec::opacity(1.1, 0.0, 0.38, 1.0));
     }
     dot
 }
@@ -710,7 +747,9 @@ pub fn pulsing_bar(
         .radius(height * 0.5)
         .fill(ink);
     if !reduce_motion {
-        bar = bar.looping(LoopSpec::opacity(1.15, 0.0, 0.35, 0.95));
+        bar = bar.looping(LoopSpec::opacity(1.1, 0.0, 0.28, 0.78));
+    } else {
+        bar = bar.opacity(0.55);
     }
     bar
 }
@@ -731,7 +770,6 @@ impl Default for Morph {
 }
 
 impl Morph {
-    const STIFFNESS: f32 = 144.0;
     const DAMPING: f32 = 24.0;
     const EPSILON: f32 = 0.002;
 
@@ -766,19 +804,19 @@ impl Morph {
         }
         if let Some(last) = self.last_ms.replace(now_ms) {
             let elapsed = now_ms.saturating_sub(last) as f32 / 1000.0;
-            if elapsed >= 0.75 {
-                self.position = target;
-                self.velocity = 0.0;
-            } else if elapsed > 0.0 {
-                let dt = elapsed.min(1.0 / 30.0);
-                let step = dt / 2.0;
-                for _ in 0..2 {
-                    let acceleration =
-                        Self::STIFFNESS * (target - self.position) - Self::DAMPING * self.velocity;
-                    self.velocity += acceleration * step;
-                    self.position += self.velocity * step;
-                }
-            }
+            // Integrate the previous target, as MarkUI does. A click after a
+            // long idle interval must start the new motion, not finish it.
+            let dt = if elapsed >= 0.75 {
+                elapsed
+            } else {
+                elapsed.min(1.0 / 30.0)
+            };
+            let omega = Self::DAMPING * 0.5;
+            let displacement = self.position - self.target;
+            let slope = self.velocity + omega * displacement;
+            let decay = (-omega * dt).exp();
+            self.position = self.target + (displacement + slope * dt) * decay;
+            self.velocity = (self.velocity - omega * slope * dt) * decay;
         } else {
             self.position = target;
             self.velocity = 0.0;
@@ -885,7 +923,7 @@ pub fn play_pause_button<S: 'static>(
     let pause = anim.pause();
     let loading = anim.loading();
     let arc_angle = anim.arc_angle();
-    let square_radius = size * 0.30;
+    let square_radius = tk::HERO_ACTION_RADIUS;
     let glyph_t = smoothstep(0.10, 0.90, pause);
     let bg_color = color(bg);
     let fg_color = color(fg);
@@ -983,8 +1021,8 @@ pub fn play_pause_button<S: 'static>(
         .radius(radius)
         .continuous_corners()
         .center()
-        .hover_scale(1.035)
-        .press_scale(0.93)
+        .hover_scale(1.015)
+        .press_scale(0.96)
         .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
         .shadow(shadow.0, shadow.1, shadow.2)
         .child(shape_canvas)
