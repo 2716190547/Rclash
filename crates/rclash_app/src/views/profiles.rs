@@ -354,7 +354,8 @@ fn render_managed_tab(
     let outcome = store.last_pipeline_outcome.as_ref();
     let diff_preview = store.last_diff_preview.as_ref();
     let import_report = store.last_import_report.as_ref();
-    let sub_proxy_mode = store.preferences.subscription_proxy_mode;
+    let default_mode = store.preferences.subscription_proxy_mode;
+    let sub_proxy_mode = store.subscription_add_mode.unwrap_or(default_mode);
     let reduce_motion = store.preferences.reduce_motion;
     let subscription_task = store.subscription_task.as_ref();
     let adding = matches!(subscription_task, Some(SubscriptionTask::Add(_)));
@@ -488,9 +489,7 @@ fn render_managed_tab(
                                             theme,
                                             move |_, _, cx| {
                                                 s_c.update(cx, |s, cx| {
-                                                    s.preferences.subscription_proxy_mode =
-                                                        mode_opt;
-                                                    s.save_preferences();
+                                                    s.subscription_add_mode = Some(mode_opt);
                                                     cx.notify();
                                                 });
                                             },
@@ -605,10 +604,10 @@ fn render_managed_tab(
                             user_agent,
                             ..
                         } => (
-                            proxy_mode.unwrap_or(sub_proxy_mode),
+                            proxy_mode.unwrap_or(default_mode),
                             user_agent.clone().unwrap_or_default(),
                         ),
-                        _ => (sub_proxy_mode, String::new()),
+                        _ => (default_mode, String::new()),
                     };
                     let details_id = prof.id.clone();
                     let toggle = store_entity.clone();

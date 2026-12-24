@@ -90,8 +90,6 @@ impl AppStore {
         if url.is_empty() || self.subscription_task.is_some() {
             return;
         }
-        self.preferences.subscription_proxy_mode = proxy_mode;
-        self.save_preferences();
         self.fetch_subscription(
             SubscriptionRequest::add(name, url, &self.preferences)
                 .with_options(proxy_mode, &user_agent),
@@ -195,6 +193,7 @@ impl AppStore {
                 match saved {
                     Ok(None) => (),
                     Ok(Some(id)) if matches!(task, SubscriptionTask::Add(_)) => {
+                        store.subscription_add_mode = None;
                         store.profiles_tab = ProfilesTab::Managed;
                         store.select_profile(id, cx);
                     }

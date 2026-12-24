@@ -71,6 +71,7 @@ pub(super) struct Library {
     confirm: Option<ConfirmDelete>,
     selected_profile_id: Option<String>,
     show_diff: bool,
+    add_mode: Option<SubscriptionProxyMode>,
     name: TextEdit,
     url: TextEdit,
     yaml: TextEdit,
@@ -130,6 +131,7 @@ impl Library {
             confirm: None,
             selected_profile_id,
             show_diff: false,
+            add_mode: None,
             name: TextEdit::default(),
             url: TextEdit::default().secure(),
             yaml,
@@ -191,6 +193,7 @@ impl Library {
     }
 
     fn clear_sub_inputs(&mut self) {
+        self.add_mode = None;
         self.name = TextEdit::default();
         self.url = TextEdit::default().secure();
     }
@@ -1212,7 +1215,8 @@ impl Page<'_> {
             .on_edit(|s: &mut Client| &mut s.profiles.name);
         let sub_modes = segmented::<Client, SubscriptionProxyMode>(
             "seg-sub-proxy-mode",
-            s.preferences.subscription_proxy_mode,
+            lib.add_mode
+                .unwrap_or(s.preferences.subscription_proxy_mode),
             [
                 (
                     "sub-mode-auto",
@@ -1233,8 +1237,7 @@ impl Page<'_> {
             false,
             p,
             |s, mode| {
-                s.preferences.subscription_proxy_mode = mode;
-                s.save_preferences();
+                s.profiles.add_mode = Some(mode);
             },
         );
         let add_btn = if adding {
@@ -1260,6 +1263,12 @@ impl Page<'_> {
                         s.profiles.name.text.clone(),
                         &s.profiles.url.text,
                         &s.preferences,
+                    )
+                    .with_options(
+                        s.profiles
+                            .add_mode
+                            .unwrap_or(s.preferences.subscription_proxy_mode),
+                        "",
                     );
                     s.change_profiles(Change::Download(request));
                 },
