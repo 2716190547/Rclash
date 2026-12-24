@@ -996,18 +996,7 @@ impl Client {
             .snapshot
             .as_ref()
             .map(|snap| {
-                snap.groups
-                    .iter()
-                    .filter(|g| !g.hidden && g.is_selector() && g.name != "GLOBAL")
-                    .take(8)
-                    .map(|g| {
-                        (
-                            g.name.clone(),
-                            g.now.clone(),
-                            g.all.iter().take(40).cloned().collect(),
-                        )
-                    })
-                    .collect()
+                rclash_state::proxies::tray_groups(snap, self.config.mode, &self.preferences)
             })
             .unwrap_or_default();
         let connected = matches!(self.session.health, EndpointHealth::Connected);
@@ -1336,8 +1325,7 @@ pub fn run(
             }),
         ];
     }
-    let launched_via_autostart = host.is_some() && std::env::args().any(|arg| arg == "--autostart");
-    let silent_autostart = launched_via_autostart && preferences.silent_start;
+    let silent_start = host.is_some() && preferences.silent_start;
     #[cfg(target_os = "macos")]
     if host.is_some() && preferences.launch_at_login {
         let _ = set_launch_at_login(true);
@@ -1438,14 +1426,14 @@ pub fn run(
     .ok()
     .map(Arc::new);
     let tray_available = tray.is_some();
-    if silent_autostart && tray_available {
+    if silent_start && tray_available {
         app = app.windowless();
         if preferences.macos_hide_dock_when_closed {
             handle.set_dock_icon(false);
         }
     }
     let client_tray = tray.clone();
-    let start_foreground = !(silent_autostart && tray_available);
+    let start_foreground = !(silent_start && tray_available);
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     let app = if host.is_some() && preferences.hotkeys.enabled {
         register_hotkeys(app, &preferences)

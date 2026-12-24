@@ -401,7 +401,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_launch_at_login: "Запуск при входе в систему",
     settings_launch_at_login_desc: "Автоматически запускать Rclash при входе в систему",
     settings_silent_start: "Тихий старт (только лоток)",
-    settings_silent_start_desc: "Скрыть главное окно при автоматическом запуске при входе в систему",
+    settings_silent_start_desc: "Скрывать главное окно при каждом запуске",
     sidebar_resize_tip: "Перетащите, чтобы изменить размер боковой панели · Дважды щелкните, чтобы сбросить настройки",
     sidebar_status_tip: "Нажмите, чтобы управлять профилями и конечными точками",
     home_mode_rule_tip: "Маршрутизировать трафик в соответствии с правилами соответствия",

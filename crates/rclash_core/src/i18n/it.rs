@@ -401,7 +401,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_launch_at_login: "Apri al login",
     settings_launch_at_login_desc: "Avvia Rclash automaticamente al login",
     settings_silent_start: "Avvio silenzioso (solo icona)",
-    settings_silent_start_desc: "Nascondi la finestra principale all’avvio automatico",
+    settings_silent_start_desc: "Nascondi la finestra principale a ogni avvio",
     sidebar_resize_tip: "Trascina per ridimensionare, doppio clic per ripristinare",
     sidebar_status_tip: "Gestisci profili ed endpoint",
     home_mode_rule_tip: "Instrada il traffico secondo le regole corrispondenti",

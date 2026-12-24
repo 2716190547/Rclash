@@ -401,7 +401,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_launch_at_login: "Khởi chạy lúc đăng nhập",
     settings_launch_at_login_desc: "Tự động khởi động Rclash khi bạn đăng nhập",
     settings_silent_start: "Khởi động im lặng (Chỉ khay)",
-    settings_silent_start_desc: "Ẩn cửa sổ chính khi tự động khởi chạy khi đăng nhập",
+    settings_silent_start_desc: "Ẩn cửa sổ chính mỗi khi khởi chạy",
     sidebar_resize_tip: "Kéo để thay đổi kích thước thanh bên · Nhấp đúp để đặt lại",
     sidebar_status_tip: "Nhấp để quản lý hồ sơ và điểm cuối",
     home_mode_rule_tip: "Định tuyến lưu lượng truy cập theo quy tắc phù hợp",

@@ -99,6 +99,18 @@ pub fn home_selector_groups<'a>(
     groups
 }
 
+/// Keep tray order and GLOBAL visibility consistent with the quick selector.
+pub fn tray_groups(
+    snapshot: &ProxiesSnapshot,
+    mode: RoutingMode,
+    prefs: &Preferences,
+) -> Vec<(String, String, Vec<String>)> {
+    home_selector_groups(snapshot, mode, prefs)
+        .into_iter()
+        .map(|group| (group.name.clone(), group.now.clone(), group.all.clone()))
+        .collect()
+}
+
 pub fn home_selector_group<'a>(
     snapshot: &'a ProxiesSnapshot,
     mode: RoutingMode,
@@ -150,6 +162,27 @@ pub fn primary_group<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tray_keeps_last_group_and_selected_node_beyond_old_limits() {
+        let snapshot = ProxiesSnapshot {
+            groups: (0..10)
+                .map(|i| ProxyGroup {
+                    name: format!("group-{i}"),
+                    group_type: "Selector".into(),
+                    hidden: i == 0,
+                    now: "node-40".into(),
+                    all: (0..41).map(|j| format!("node-{j}")).collect(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let groups = tray_groups(&snapshot, RoutingMode::Rule, &Preferences::default());
+        assert_eq!(groups.len(), 9);
+        assert_eq!(groups[8].0, "group-9");
+        assert_eq!(groups[8].2[40], groups[8].1);
+    }
+
     #[test]
     fn pin_limit_and_filtered_sort_preserve_original_indices() {
         let mut prefs = Preferences::default();

@@ -132,7 +132,7 @@ fn main() {
     if migrated {
         let _ = preferences.save_atomic(&paths.preferences_file());
     }
-    let silent_autostart = launched_via_autostart && preferences.silent_start;
+    let silent_start = preferences.silent_start;
     let hide_dock_when_closed = preferences.macos_hide_dock_when_closed;
 
     let tokio_bridge = TokioBridge::new().expect("failed to initialize TokioBridge");
@@ -157,7 +157,8 @@ fn main() {
         cx.set_global(GlobalAppStore(store_entity.clone()));
         // Overlap the collision probe with tray/menu initialization at logon.
         // Update resume must still set its recovery flags before starting a core.
-        let early_start = cfg!(target_os = "windows") && silent_autostart && !resuming;
+        let early_start =
+            cfg!(target_os = "windows") && launched_via_autostart && silent_start && !resuming;
         let start_proxy = |store: &mut AppStore, cx: &mut Context<AppStore>| {
             store.run_startup_crash_recovery(cx);
             eprintln!(
@@ -271,7 +272,7 @@ fn main() {
             }
         });
 
-        if silent_autostart && tray_ok {
+        if silent_start && tray_ok {
             if hide_dock_when_closed {
                 platform::set_dock_policy(true);
             }

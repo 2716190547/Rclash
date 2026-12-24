@@ -401,7 +401,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_launch_at_login: "Ouvrir à la connexion",
     settings_launch_at_login_desc: "Lancer Rclash automatiquement à l’ouverture de session",
     settings_silent_start: "Démarrage discret (icône seule)",
-    settings_silent_start_desc: "Masquer la fenêtre principale au démarrage automatique",
+    settings_silent_start_desc: "Masquer la fenêtre principale à chaque démarrage",
     sidebar_resize_tip: "Glisser pour redimensionner, double-cliquer pour réinitialiser",
     sidebar_status_tip: "Gérer les profils et les points d’accès",
     home_mode_rule_tip: "Acheminer le trafic selon les règles correspondantes",

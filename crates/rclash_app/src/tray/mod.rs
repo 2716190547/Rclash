@@ -23,7 +23,7 @@ pub struct TraySnapshot {
     pub tun_enabled: bool,
     pub mixed_port: u16,
     pub active_outbound: Option<String>,
-    /// `(group_name, current_now, candidate_nodes)` capped to 8 Selector groups x 40 nodes.
+    /// `(group_name, current_now, candidate_nodes)`.
     pub selector_groups: Vec<(String, String, Vec<String>)>,
     pub locale: SupportedLocale,
     pub menubar_speed_enabled: bool,
@@ -198,10 +198,9 @@ pub fn build_menu_spec(snapshot: &TraySnapshot) -> Vec<TrayMenuSpec> {
 
     if !snapshot.selector_groups.is_empty() {
         out.push(TrayMenuSpec::Separator);
-        for (group, now, nodes) in snapshot.selector_groups.iter().take(8) {
+        for (group, now, nodes) in snapshot.selector_groups.iter() {
             let items = nodes
                 .iter()
-                .take(40)
                 .map(|node| TrayMenuSpec::Action {
                     label: node.clone(),
                     checked: Some(node == now),

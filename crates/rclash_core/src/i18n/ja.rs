@@ -401,7 +401,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_launch_at_login: "ログイン時に起動",
     settings_launch_at_login_desc: "ログイン時に Rclash を自動的に起動",
     settings_silent_start: "非表示で起動（トレイのみ）",
-    settings_silent_start_desc: "ログイン時の自動起動でメインウインドウを隠す",
+    settings_silent_start_desc: "起動時は常にメインウインドウを隠す",
     sidebar_resize_tip: "ドラッグで幅を変更、ダブルクリックでリセット",
     sidebar_status_tip: "プロファイルと接続先を管理",
     home_mode_rule_tip: "一致するルールに従って通信を振り分ける",

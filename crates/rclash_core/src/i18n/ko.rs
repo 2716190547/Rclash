@@ -401,7 +401,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_launch_at_login: "로그인 시 실행",
     settings_launch_at_login_desc: "로그인하면 Rclash 자동 실행",
     settings_silent_start: "조용히 실행(트레이만)",
-    settings_silent_start_desc: "로그인 시 자동 실행할 때 기본 창 숨기기",
+    settings_silent_start_desc: "실행할 때마다 기본 창 숨기기",
     sidebar_resize_tip: "드래그하여 사이드바 크기 조절 · 두 번 클릭하여 초기화",
     sidebar_status_tip: "프로필과 엔드포인트 관리",
     home_mode_rule_tip: "일치하는 규칙에 따라 트래픽 전달",

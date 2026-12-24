@@ -448,20 +448,11 @@ impl AppStore {
     }
 
     pub fn tray_snapshot(&self) -> TraySnapshot {
-        let selector_groups = self
-            .proxies
-            .groups
-            .iter()
-            .filter(|g| !g.hidden && g.is_selector() && g.name != "GLOBAL")
-            .take(8)
-            .map(|g| {
-                (
-                    g.name.clone(),
-                    g.now.clone(),
-                    g.all.iter().take(40).cloned().collect(),
-                )
-            })
-            .collect();
+        let selector_groups = rclash_state::proxies::tray_groups(
+            &self.proxies,
+            self.core_config.mode,
+            &self.preferences,
+        );
         let connected = matches!(self.session.health, EndpointHealth::Connected);
         let active_outbound = if connected {
             self.active_outbound().map(|resolved| {

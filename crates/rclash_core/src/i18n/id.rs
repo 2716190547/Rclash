@@ -401,7 +401,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_launch_at_login: "Luncurkan saat Login",
     settings_launch_at_login_desc: "Secara otomatis memulai Rclash saat Anda masuk",
     settings_silent_start: "Mulai Senyap (Hanya Baki)",
-    settings_silent_start_desc: "Sembunyikan jendela utama saat diluncurkan secara otomatis saat login",
+    settings_silent_start_desc: "Sembunyikan jendela utama setiap kali aplikasi dimulai",
     sidebar_resize_tip: "Seret untuk mengubah ukuran sidebar · Klik dua kali untuk mengatur ulang",
     sidebar_status_tip: "Klik untuk mengelola profil & titik akhir",
     home_mode_rule_tip: "Rutekan lalu lintas sesuai dengan aturan yang cocok",

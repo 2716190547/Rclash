@@ -401,7 +401,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_launch_at_login: "Bei Anmeldung öffnen",
     settings_launch_at_login_desc: "Rclash bei der Anmeldung automatisch starten",
     settings_silent_start: "Stiller Start (nur Symbol)",
-    settings_silent_start_desc: "Hauptfenster beim automatischen Start ausblenden",
+    settings_silent_start_desc: "Bei jedem Start das Hauptfenster ausblenden",
     sidebar_resize_tip: "Zum Anpassen ziehen, zum Zurücksetzen doppelklicken",
     sidebar_status_tip: "Profile und Endpunkte verwalten",
     home_mode_rule_tip: "Datenverkehr nach passenden Regeln leiten",

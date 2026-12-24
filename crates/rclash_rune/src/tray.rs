@@ -55,7 +55,7 @@ pub(super) struct TraySnapshot {
     pub tun_enabled: bool,
     pub mixed_port: u16,
     pub active_outbound: Option<String>,
-    /// `(group_name, current_now, candidate_nodes)` capped to 8 Selector groups × 40 nodes.
+    /// `(group_name, current_now, candidate_nodes)`.
     pub selector_groups: Vec<(String, String, Vec<String>)>,
     pub locale: SupportedLocale,
     pub menubar_speed_enabled: bool,
@@ -186,10 +186,9 @@ pub(super) fn build_tray_menu(snapshot: &TraySnapshot) -> Vec<TrayItem> {
     }
     if !snapshot.selector_groups.is_empty() {
         items.push(TrayItem::Separator);
-        for (g_idx, (group, now, nodes)) in snapshot.selector_groups.iter().take(8).enumerate() {
+        for (g_idx, (group, now, nodes)) in snapshot.selector_groups.iter().enumerate() {
             let children = nodes
                 .iter()
-                .take(40)
                 .enumerate()
                 .map(|(n_idx, node)| TrayItem::Check {
                     id: format!("select:{g_idx}:{n_idx}"),
