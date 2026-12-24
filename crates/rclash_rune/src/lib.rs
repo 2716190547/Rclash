@@ -637,6 +637,18 @@ impl Client {
         if self.app_update_busy {
             return;
         }
+        if self.profiles.is_busy()
+            || self.service_busy
+            || self.core_download_busy
+            || self.local.session.busy()
+        {
+            self.app_update_status = Some(
+                rclash_core::i18n::I18nStrings::for_locale(self.preferences.effective_locale())
+                    .update_busy
+                    .into(),
+            );
+            return;
+        }
         if !rclash_backend::app_updater::can_install() {
             self.app_update_status =
                 Some("当前 Rune 安装位置不支持应用内安装，请使用对应平台安装包".into());
@@ -688,6 +700,17 @@ impl Client {
                     })
                     .await
                     .map_err(|error| rclash_core::CoreError::Validation(error.to_string()))??;
+                    let core = rclash_backend::resolve_core_binary_for_engine(
+                        &paths,
+                        preferences.core_engine,
+                        preferences.core_channel,
+                        preferences.custom_core_path.as_deref(),
+                    )
+                    .ok_or_else(|| rclash_core::CoreError::NotFound("Managed core".into()))?;
+                    let running = host.running_binary_path().await;
+                    stage
+                        .prepare_core(&preferences, &core.path, running.as_deref())
+                        .await?;
                     // Staging can take time, so confirm takeover and the local port again.
                     match host.status().await? {
                         LocalStatus::Running(takeover)
@@ -728,7 +751,12 @@ impl Client {
                     state.app_update_busy = false;
                     match result {
                         Ok(handoff) => {
-                            if state.preferences != preferences {
+                            if state.preferences != preferences
+                                || state.profiles.is_busy()
+                                || state.service_busy
+                                || state.core_download_busy
+                                || state.local.session.busy()
+                            {
                                 state.app_update_status =
                                     Some("设置在更新准备期间发生变化，已取消交接".into());
                                 drop(handoff);

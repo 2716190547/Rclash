@@ -3,7 +3,7 @@ use futures::{future::BoxFuture, stream::BoxStream};
 use rclash_backend::{
     core_supervisor::is_port_available,
     desktop::{
-        prepare_config, restore_selector_selections, sync_trusted_core, validator, ManagedLaunch,
+        prepare_config, resolve_trusted_core, restore_selector_selections, validator, ManagedLaunch,
     },
     detect_active_tun_collision, managed_controller_endpoint, resolve_core_binary_for_engine,
     CrashSafeSystemProxy, DualTrackTunManager, GeoDbManager, ManagedCoreBackend, ManagedCoreConfig,
@@ -63,7 +63,9 @@ impl DesktopHost {
 
     pub async fn bootstrap(&self) -> Result<(), CoreError> {
         if self.startup.managed_mode_enabled {
-            self.start(String::new()).await?;
+            let allow_prompt =
+                rclash_backend::app_updater::resume_directory(&self.startup).is_none();
+            self.launch("", None, allow_prompt).await?;
         }
         Ok(())
     }
@@ -147,7 +149,12 @@ impl DesktopHost {
         });
     }
 
-    async fn launch(&self, id: &str, tunnel: Option<bool>) -> Result<(), CoreError> {
+    async fn launch(
+        &self,
+        id: &str,
+        tunnel: Option<bool>,
+        allow_prompt: bool,
+    ) -> Result<(), CoreError> {
         let _guard = self.operations.lock().await;
         let mut current = self.current();
         if tunnel.is_some() && current.is_none() {
@@ -211,7 +218,7 @@ impl DesktopHost {
             if let Some(device) = detect_active_tun_collision() {
                 return Err(CoreError::Collision(device));
             }
-            sync_trusted_core(engine, &binary, None).await?
+            resolve_trusted_core(engine, &binary, None, allow_prompt).await?
         } else {
             binary
         };
@@ -318,14 +325,18 @@ impl DesktopHost {
 }
 
 impl ManagedHost for DesktopHost {
+    fn running_binary_path(&self) -> BoxFuture<'_, Option<std::path::PathBuf>> {
+        Box::pin(async move { self.current()?.running_binary_path().await })
+    }
+
     fn backend(&self) -> Option<Arc<dyn CoreBackend>> {
         self.current().map(|core| core as Arc<dyn CoreBackend>)
     }
     fn start(&self, id: String) -> BoxFuture<'_, Result<(), CoreError>> {
-        Box::pin(async move { self.launch(&id, None).await })
+        Box::pin(async move { self.launch(&id, None, true).await })
     }
     fn set_tunnel(&self, enabled: bool) -> BoxFuture<'_, Result<(), CoreError>> {
-        Box::pin(self.launch("", Some(enabled)))
+        Box::pin(self.launch("", Some(enabled), true))
     }
     fn set_system_proxy(&self, enabled: bool) -> BoxFuture<'_, Result<(), CoreError>> {
         Box::pin(async move {

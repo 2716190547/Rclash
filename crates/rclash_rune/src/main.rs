@@ -61,17 +61,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    let resume = rclash_backend::app_updater::resume_directory(&preferences);
+    if matches!(resume, Some((_, false))) {
+        return Err("Updated Rune preferences changed during installation".into());
+    }
     if let Err(err) = runtime.block_on(host.bootstrap()) {
+        if resume.is_some() {
+            return Err(err.into());
+        }
         eprintln!("Rune managed host: {err}");
     }
-    if let Some((dir, settings_match)) = rclash_backend::app_updater::resume_directory(&preferences)
-    {
-        if !settings_match {
-            return Err("Updated Rune preferences changed during installation".into());
-        }
+    if let Some((dir, _)) = resume {
         use rclash_state::managed::{LocalStatus, ManagedHost};
         let deadline = std::time::Instant::now() + rclash_backend::app_updater::RECOVERY_TIMEOUT;
-        loop {
+        while preferences.managed_mode_enabled {
             let status = runtime.block_on(host.status());
             let proxy_ready = std::net::TcpStream::connect_timeout(
                 &(
@@ -90,7 +93,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 _ => false,
             });
             if takeover_ready && proxy_ready {
-                rclash_backend::app_updater::acknowledge(dir);
                 break;
             }
             if std::time::Instant::now() >= deadline {
@@ -98,6 +100,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             std::thread::sleep(std::time::Duration::from_millis(250));
         }
+        rclash_backend::app_updater::acknowledge(dir);
+        rclash_backend::app_update::discard(&paths);
     }
     use rclash_state::managed::ManagedHost;
     if let Some(backend) = host.backend() {

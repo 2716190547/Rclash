@@ -46,6 +46,10 @@ pub trait ManagedHost: Send + Sync {
     fn backend(&self) -> Option<std::sync::Arc<dyn rclash_core::traits::CoreBackend>> {
         None
     }
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    fn running_binary_path(&self) -> BoxFuture<'_, Option<std::path::PathBuf>> {
+        Box::pin(async { None })
+    }
     fn set_system_proxy(&self, _enabled: bool) -> BoxFuture<'_, Result<(), CoreError>> {
         Box::pin(async { Err(CoreError::Unsupported("System proxy".into())) })
     }

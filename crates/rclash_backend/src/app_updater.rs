@@ -201,6 +201,31 @@ pub fn prepare(package: Package) -> Result<Stage, CoreError> {
 }
 
 impl Stage {
+    /// While the current proxy is still running, prepare the replacement and
+    /// make sure the rollback binary will remain usable without a prompt.
+    pub async fn prepare_core(
+        &self,
+        prefs: &Preferences,
+        core: &Path,
+        running: Option<&Path>,
+    ) -> Result<(), CoreError> {
+        use crate::desktop::{resolve_trusted_core, sync_trusted_core};
+        let binary = match core.strip_prefix(&self.live) {
+            Ok(path) => self.bundle.join(path),
+            Err(_) => core.to_owned(),
+        };
+        if !binary.is_file() {
+            return Err(CoreError::NotFound("Core missing from update".into()));
+        }
+        if prefs.tun_enabled {
+            let running = running.ok_or_else(|| CoreError::NotFound("Running TUN core".into()))?;
+            resolve_trusted_core(prefs.core_engine, core, None, false).await?;
+            sync_trusted_core(prefs.core_engine, &binary, Some(running)).await?;
+            resolve_trusted_core(prefs.core_engine, core, None, false).await?;
+        }
+        Ok(())
+    }
+
     pub fn arm(self, version: &str, prefs: &Preferences) -> io::Result<Handoff> {
         let live_name = self
             .live

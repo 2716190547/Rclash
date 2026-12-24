@@ -364,23 +364,10 @@ impl AppStore {
                 .map_err(|e| CoreError::Validation(e.to_string()))??;
             if let Some(managed) = managed {
                 let core = core.ok_or_else(|| CoreError::NotFound("Managed core".into()))?;
-                let binary = match core.path.strip_prefix(&stage.live) {
-                    Ok(path) => stage.bundle.join(path),
-                    Err(_) => core.path.clone(),
-                };
-                if !binary.is_file() {
-                    return Err(CoreError::NotFound("Core missing from update".into()));
-                }
-                if prefs.tun_enabled {
-                    let running = managed
-                        .running_binary_path()
-                        .await
-                        .ok_or_else(|| CoreError::NotFound("Running TUN core".into()))?;
-                    // Both installations must be able to start without prompting.
-                    resolve_trusted_core(prefs.core_engine, &core.path, None, false).await?;
-                    sync_trusted_core(prefs.core_engine, &binary, Some(&running)).await?;
-                    resolve_trusted_core(prefs.core_engine, &core.path, None, false).await?;
-                }
+                let running = managed.running_binary_path().await;
+                stage
+                    .prepare_core(&prefs, &core.path, running.as_deref())
+                    .await?;
                 managed
                     .wait_for_mixed_port(prefs.managed_mixed_port)
                     .await?;
