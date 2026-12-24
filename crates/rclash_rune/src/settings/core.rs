@@ -21,6 +21,7 @@ pub(crate) struct CoreSettings {
     channel: CoreChannel,
     path: TextEdit,
     port: TextEdit,
+    bypass: TextEdit,
     resolved: Option<ResolvedCoreBinary>,
     pub(crate) error: Option<String>,
 }
@@ -38,6 +39,7 @@ impl CoreSettings {
                     .unwrap_or_default(),
             ),
             port: TextEdit::new(prefs.managed_mixed_port.to_string()),
+            bypass: TextEdit::new(prefs.sysproxy_bypass.join(", ")),
             resolved: None,
             error: None,
         }
@@ -131,6 +133,31 @@ impl Client {
     fn reload_core_settings(&mut self) {
         self.core_settings = CoreSettings::new(&self.preferences);
         self.refresh_core_source();
+    }
+
+    fn save_sysproxy_bypass(&mut self) {
+        let parsed: Vec<String> = self
+            .core_settings
+            .bypass
+            .text
+            .split([',', '\n'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+        let next = if parsed.is_empty() {
+            rclash_core::config::default_sysproxy_bypass()
+        } else {
+            parsed
+        };
+        self.core_settings.bypass = TextEdit::new(next.join(", "));
+        self.change_appearance(|prefs| prefs.sysproxy_bypass = next);
+    }
+
+    fn reset_sysproxy_bypass(&mut self) {
+        let next = rclash_core::config::default_sysproxy_bypass();
+        self.core_settings.bypass = TextEdit::new(next.join(", "));
+        self.change_appearance(|prefs| prefs.sysproxy_bypass = next);
     }
 
     fn save_core_settings(&mut self) {
@@ -354,6 +381,45 @@ impl Page<'_> {
             );
         }
         rows.push(self.core_source(changed));
+        let bypass_input = self
+            .input(
+                &draft.bypass,
+                "settings-sysproxy-bypass",
+                t.settings_sysproxy_bypass,
+            )
+            .min_w(200.)
+            .max_w(280.)
+            .on_edit(|s: &mut Client| &mut s.core_settings.bypass);
+        let bypass_controls = row()
+            .max_w_full()
+            .flex_wrap()
+            .items_center()
+            .gap(tk::GAP_COMPACT)
+            .child(bypass_input)
+            .child(button(
+                "settings-reset-bypass",
+                None,
+                t.settings_sysproxy_reset_default,
+                tk::CONTROL_H,
+                ButtonKind::Secondary,
+                p,
+                Client::reset_sysproxy_bypass,
+            ))
+            .child(button(
+                "settings-save-bypass",
+                Some(&icons::CHECK),
+                t.settings_save,
+                tk::CONTROL_H,
+                ButtonKind::Primary,
+                p,
+                Client::save_sysproxy_bypass,
+            ));
+        rows.push(setting_row(
+            t.settings_sysproxy_bypass,
+            t.settings_sysproxy_bypass_desc,
+            bypass_controls,
+            p,
+        ));
         setting_card(t.home_local_core, rows, p)
     }
 

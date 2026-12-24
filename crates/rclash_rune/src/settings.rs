@@ -1,10 +1,17 @@
 use crate::{
     icons,
+    profiles::ProfilesTab,
     shell::{tk, Page},
-    ui::{self, button, color, label, mono_label, setting_card, setting_row, ButtonKind},
+    ui::{
+        self, button, button_base, color, icon_button, label, mono_label, press_feel, setting_card,
+        setting_row, switch, ButtonKind,
+    },
     Client,
 };
-use rclash_core::{config::Preferences, formatting::format_bytes, navigation::NavPage};
+use rclash_core::{
+    config::Preferences, formatting::format_bytes, hotkeys::HotkeyAction, i18n::I18nStrings,
+    models::CoreConfigPatch, navigation::NavPage,
+};
 use rune::{col, el, row, El, TextEdit};
 
 mod appearance;
@@ -12,21 +19,36 @@ mod core;
 pub(super) use appearance::ThemeDrafts;
 pub(super) use core::CoreSettings;
 
+fn format_hotkey_display(spec: &str) -> String {
+    spec.split('+')
+        .map(|part| match part {
+            "ctrl" => "⌃",
+            "alt" => "⌥",
+            "shift" => "⇧",
+            "super" | "cmd" | "meta" => "⌘",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join(if cfg!(target_os = "macos") { "" } else { "+" })
+}
+
+fn localize_hotkey_action(action: HotkeyAction, t: &'static I18nStrings) -> &'static str {
+    match action {
+        HotkeyAction::TogglePanel => t.hotkey_toggle_panel,
+        HotkeyAction::ToggleProxyPower => t.hotkey_toggle_proxy,
+        HotkeyAction::ToggleSystemProxy => t.hotkey_toggle_sysproxy,
+        HotkeyAction::ToggleTun => t.hotkey_toggle_tun,
+        HotkeyAction::EnterLightweight => t.hotkey_enter_lightweight,
+        HotkeyAction::ReactivateSubscription => t.hotkey_reactivate_subscription,
+    }
+}
+
 impl Client {
-    // Keep draft inputs editable on write failure. A failed save must not silently
-    // become part of a later, unrelated preference write.
     fn commit_settings(&mut self, prefs: Preferences) -> bool {
-        match prefs.save_atomic(&self.preferences_path) {
-            Ok(()) => {
-                self.preferences = prefs;
-                self.settings_error = None;
-                true
-            }
-            Err(err) => {
-                self.settings_error = Some(err.to_string());
-                false
-            }
-        }
+        self.preferences = prefs;
+        self.settings_error = None;
+        self.save_preferences();
+        true
     }
 
     fn change_appearance(&mut self, edit: impl FnOnce(&mut Preferences)) {
@@ -58,6 +80,209 @@ impl Client {
             self.session.chain_delays.invalidate();
         }
     }
+
+    pub(super) fn refresh_lan_ip_async(&self) {
+        let app = self.app.clone();
+        self.runtime.spawn(async move {
+            let ip = tokio::task::spawn_blocking(|| {
+                let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+                sock.connect("8.8.8.8:80").ok()?;
+                let ip = sock.local_addr().ok()?.ip();
+                if ip.is_loopback() || ip.is_unspecified() {
+                    return None;
+                }
+                Some(ip.to_string())
+            })
+            .await
+            .ok()
+            .flatten();
+            app.update_if(move |s, _| {
+                if s.lan_ip == ip {
+                    return false;
+                }
+                s.lan_ip = ip;
+                true
+            });
+        });
+    }
+
+    fn toggle_allow_lan(&mut self) {
+        if !self.session.capabilities.allow_runtime_config_patch {
+            return;
+        }
+        let prev = self.config.allow_lan;
+        let next = !prev;
+        self.config.allow_lan = next;
+        if self.session.capabilities.is_managed {
+            self.change_appearance(|prefs| prefs.managed_allow_lan = next);
+        }
+        let Some(backend) = self.session.backend.clone() else {
+            return;
+        };
+        let epoch = self.session.epoch;
+        let app = self.app.clone();
+        self.runtime.spawn(async move {
+            let res = backend
+                .patch_configs(CoreConfigPatch {
+                    allow_lan: Some(next),
+                    ..Default::default()
+                })
+                .await;
+            if let Err(err) = res {
+                let msg = err.to_string();
+                app.update_if(move |s, _| {
+                    if s.session.epoch != epoch {
+                        return false;
+                    }
+                    s.config.allow_lan = prev;
+                    s.settings_error = Some(msg);
+                    true
+                });
+            }
+        });
+    }
+
+    pub(super) fn set_hotkey_binding(&mut self, action: HotkeyAction, spec: Option<String>) {
+        self.hotkey_recording = None;
+        self.hotkey_conflict = None;
+        self.change_appearance(|prefs| prefs.hotkeys.set_binding(action, spec));
+    }
+
+    pub(super) fn record_hotkey_binding(&mut self, action: HotkeyAction, spec: String) {
+        self.hotkey_recording = None;
+        if let Some(conflicting) = self.preferences.hotkeys.find_conflict(action, &spec) {
+            self.hotkey_conflict = Some((action, spec, conflicting));
+            return;
+        }
+        self.set_hotkey_binding(action, Some(spec));
+    }
+
+    fn replace_hotkey_conflict(
+        &mut self,
+        target: HotkeyAction,
+        spec: String,
+        conflicting: HotkeyAction,
+    ) {
+        self.hotkey_conflict = None;
+        self.change_appearance(|prefs| {
+            prefs.hotkeys.set_binding(conflicting, None);
+            prefs.hotkeys.set_binding(target, Some(spec));
+        });
+    }
+
+    pub(super) fn refresh_service_status_async(&self) {
+        if self.local.host.is_none() {
+            return;
+        }
+        let app = self.app.clone();
+        self.runtime.spawn(async move {
+            let status = rclash_backend::DualTrackTunManager::default()
+                .detect_available_track()
+                .await;
+            app.update_if(move |s, _| {
+                if s.service_running == status.service_reachable {
+                    return false;
+                }
+                s.service_running = status.service_reachable;
+                true
+            });
+        });
+    }
+
+    fn install_service(&mut self) {
+        if self.local.host.is_none() || self.service_busy {
+            return;
+        }
+        let service_bin = std::env::current_exe()
+            .ok()
+            .and_then(|e| {
+                e.parent().map(|d| {
+                    d.join(if cfg!(windows) {
+                        "rclash_service.exe"
+                    } else {
+                        "rclash_service"
+                    })
+                })
+            })
+            .unwrap_or_else(|| std::path::PathBuf::from("rclash_service"));
+        if !service_bin.is_file() {
+            self.service_notice = Some(format!(
+                "Service binary not found: {}",
+                service_bin.display()
+            ));
+            return;
+        }
+        let engine = self.preferences.core_engine;
+        let core_bin = rclash_backend::resolve_core_binary_for_engine(
+            &self.profiles.paths(),
+            engine,
+            self.preferences.core_channel,
+            self.preferences.custom_core_path.as_deref(),
+        )
+        .map(|r| r.path);
+        let cmd_args = rclash_backend::service_install_command_for_engine(
+            &service_bin,
+            engine,
+            core_bin.as_deref(),
+        );
+        self.service_busy = true;
+        self.service_notice = None;
+        let app = self.app.clone();
+        self.runtime.spawn(async move {
+            let res = tokio::task::spawn_blocking(move || {
+                rclash_backend::desktop::run_elevated_command(&cmd_args)
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            let status = match &res {
+                Ok(()) => Some(
+                    rclash_backend::DualTrackTunManager::default()
+                        .detect_available_track()
+                        .await,
+                ),
+                Err(_) => None,
+            };
+            app.update_if(move |s, _| {
+                s.service_busy = false;
+                match res {
+                    Ok(()) => {
+                        s.service_running = status.is_some_and(|st| st.service_reachable);
+                        s.service_notice = None;
+                    }
+                    Err(err) => s.service_notice = Some(err),
+                }
+                true
+            });
+        });
+    }
+
+    fn uninstall_service(&mut self) {
+        if self.local.host.is_none() || self.service_busy {
+            return;
+        }
+        let cmd_args = rclash_backend::service_uninstall_command();
+        self.service_busy = true;
+        self.service_notice = None;
+        let app = self.app.clone();
+        self.runtime.spawn(async move {
+            let res = tokio::task::spawn_blocking(move || {
+                rclash_backend::desktop::run_elevated_command(&cmd_args)
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            app.update_if(move |s, _| {
+                s.service_busy = false;
+                match res {
+                    Ok(()) => {
+                        s.service_running = false;
+                        s.service_notice = None;
+                    }
+                    Err(err) => s.service_notice = Some(err),
+                }
+                true
+            });
+        });
+    }
 }
 
 impl Page<'_> {
@@ -74,9 +299,12 @@ impl Page<'_> {
             .child(self.appearance(width))
             .child(self.palette_section(width))
             .child(self.delay_settings(width))
+            .child(self.tray_settings())
+            .child(self.hotkeys_settings())
             .child(self.core_settings(width))
             .child(self.geodb_settings(width))
-            .child(self.about_settings())
+            .child(self.service_settings())
+            .child(self.about_settings(width))
     }
 
     fn delay_settings(&self, width: f32) -> El {
@@ -115,6 +343,85 @@ impl Page<'_> {
                     .child(self.validated_input(timeout, timeout_valid)),
             )
             .child(self.settings_save("settings-save-delay-url", changed, Client::save_delay));
+
+        let lan_ip_text = s.lan_ip.as_deref().unwrap_or("—");
+        let lan_copied = s.lan_ip_copied_until.is_some();
+        let can_patch = s.session.capabilities.allow_runtime_config_patch;
+        let lan_copy = if let Some(ip) = s.lan_ip.clone() {
+            icon_button(
+                "settings-copy-lan-ip",
+                if lan_copied {
+                    &icons::CHECK
+                } else {
+                    &icons::COPY
+                },
+                if lan_copied {
+                    t.home_copied
+                } else {
+                    t.home_lan_ip
+                },
+                tk::CONTROL_H,
+                14.0,
+                if lan_copied {
+                    p.selection_text()
+                } else {
+                    color(p.text_muted)
+                },
+                p,
+            )
+            .on_press(move |_: &mut Client, tx: &mut rune::Tx| {
+                tx.copy_then(ip.clone(), |s: &mut Client, res, tx| {
+                    if res.is_ok() {
+                        let until = tx.clock() + 1.5;
+                        s.lan_ip_copied_until = Some(until);
+                        tx.wake_at(until);
+                    }
+                });
+            })
+        } else {
+            icon_button(
+                "settings-copy-lan-ip",
+                &icons::COPY,
+                t.home_lan_ip,
+                tk::CONTROL_H,
+                14.0,
+                color(p.text_muted),
+                p,
+            )
+            .disabled(true)
+            .opacity(0.4)
+        };
+        let lan_toggle = ui::toggle_track(
+            "settings-lan-toggle",
+            s.config.allow_lan,
+            t.home_lan_proxy,
+            p,
+            false,
+            can_patch,
+        );
+        let lan_toggle = if can_patch {
+            lan_toggle.on_press(Client::toggle_allow_lan)
+        } else {
+            lan_toggle.disabled(true)
+        };
+        let ep_label = s
+            .session
+            .active_endpoint
+            .as_ref()
+            .map(|e| format!("{} ({})", e.short_label(), e.transport.transport_badge()))
+            .unwrap_or_else(|| t.status_disconnected.to_owned());
+        let manage_ep = button::<Client>(
+            "settings-manage-endpoints",
+            None,
+            t.settings_manage_endpoints,
+            tk::CONTROL_H,
+            ButtonKind::Secondary,
+            p,
+            |s| {
+                s.profiles_tab = ProfilesTab::Endpoints;
+                s.navigate(NavPage::Profiles);
+            },
+        );
         setting_card(
             t.settings_delay_test,
             vec![
@@ -125,9 +432,264 @@ impl Page<'_> {
                     controls,
                     p,
                 ),
+                setting_row(
+                    t.home_lan_proxy,
+                    format!(
+                        "{} ({}: {lan_ip_text})",
+                        t.settings_lan_proxy_desc, t.home_lan_ip
+                    ),
+                    row()
+                        .items_center()
+                        .gap(tk::GAP_COMPACT)
+                        .child(lan_copy)
+                        .child(lan_toggle),
+                    p,
+                ),
+                setting_row(t.settings_endpoints_section, ep_label, manage_ep, p),
             ],
             p,
         )
+    }
+
+    fn tray_settings(&self) -> El {
+        let t = self.strings;
+        let p = self.palette;
+        let s = self.client;
+        let prefs = &s.preferences;
+        let desktop = s.local.host.is_some();
+        let login = ui::toggle_track(
+            "settings-launch-at-login",
+            s.launch_at_login || prefs.launch_at_login,
+            t.settings_launch_at_login,
+            p,
+            false,
+            desktop,
+        );
+        let login = if desktop {
+            login.on_press(|s: &mut Client| {
+                s.toggle_launch_at_login();
+                let next = s.launch_at_login;
+                s.change_appearance(|prefs| prefs.launch_at_login = next);
+            })
+        } else {
+            login.disabled(true)
+        };
+        setting_card(
+            t.settings_tray_section,
+            vec![
+                setting_row(
+                    t.settings_launch_at_login,
+                    if desktop {
+                        t.settings_launch_at_login_desc
+                    } else {
+                        t.local_unavailable
+                    },
+                    login,
+                    p,
+                ),
+                setting_row(
+                    t.settings_silent_start,
+                    t.settings_silent_start_desc,
+                    switch::<Client>(
+                        "settings-silent-start",
+                        prefs.silent_start,
+                        t.settings_silent_start,
+                        p,
+                        |s| s.change_appearance(|p| p.silent_start = !p.silent_start),
+                    ),
+                    p,
+                ),
+                setting_row(
+                    t.settings_menubar_speed,
+                    "",
+                    switch::<Client>(
+                        "settings-menubar-speed",
+                        prefs.macos_menubar_speed,
+                        t.settings_menubar_speed,
+                        p,
+                        |s| s.change_appearance(|p| p.macos_menubar_speed = !p.macos_menubar_speed),
+                    ),
+                    p,
+                ),
+                setting_row(
+                    t.settings_hide_dock_when_closed,
+                    "",
+                    switch::<Client>(
+                        "settings-hide-dock",
+                        prefs.macos_hide_dock_when_closed,
+                        t.settings_hide_dock_when_closed,
+                        p,
+                        |s| {
+                            s.change_appearance(|p| {
+                                p.macos_hide_dock_when_closed = !p.macos_hide_dock_when_closed
+                            })
+                        },
+                    ),
+                    p,
+                ),
+            ],
+            p,
+        )
+    }
+
+    fn hotkeys_settings(&self) -> El {
+        let t = self.strings;
+        let p = self.palette;
+        let s = self.client;
+        let prefs = &s.preferences.hotkeys;
+        let mut header_ctrl = row().items_center().gap(tk::GAP_COMPACT);
+        if prefs.has_bindings() {
+            header_ctrl = header_ctrl.child(button::<Client>(
+                "hotkeys-reset-all",
+                None,
+                t.settings_hotkeys_reset_all,
+                tk::CONTROL_H,
+                ButtonKind::Secondary,
+                p,
+                |s| {
+                    s.hotkey_recording = None;
+                    s.hotkey_conflict = None;
+                    s.change_appearance(|p| p.hotkeys.reset_all());
+                },
+            ));
+        }
+        header_ctrl = header_ctrl.child(switch::<Client>(
+            "toggle-global-hotkeys",
+            prefs.enabled,
+            t.settings_hotkeys_enable,
+            p,
+            |s| s.change_appearance(|p| p.hotkeys.enabled = !p.hotkeys.enabled),
+        ));
+        let mut rows = vec![setting_row(
+            t.settings_hotkeys_enable,
+            t.settings_hotkeys_desc,
+            header_ctrl,
+            p,
+        )];
+        for action in HotkeyAction::ALL {
+            let recording = s.hotkey_recording == Some(action);
+            let raw = prefs.binding(action);
+            let has_binding = !raw.trim().is_empty();
+            let key_label = if recording {
+                t.settings_hotkeys_recording.to_owned()
+            } else if has_binding {
+                format_hotkey_display(raw)
+            } else {
+                t.settings_hotkeys_unbound.to_owned()
+            };
+            let mut ctrl = row().items_center().gap(tk::TITLE_GAP).child(
+                press_feel(
+                    row()
+                        .key(format!("hotkey-btn-{}", action.id()))
+                        .role("button")
+                        .focusable(true)
+                        .label(localize_hotkey_action(action, t))
+                        .help(t.settings_hotkeys_edit_hint)
+                        .h(tk::CONTROL_H)
+                        .min_w(116.0)
+                        .px(tk::CONTROL_PX)
+                        .radius(tk::RADIUS)
+                        .continuous_corners()
+                        .center()
+                        .fill(if recording || has_binding {
+                            color(p.selection_bg())
+                        } else {
+                            p.control_bg()
+                        })
+                        .border(
+                            1.0,
+                            if recording {
+                                color(p.accent)
+                            } else {
+                                rune::Color::TRANSPARENT
+                            },
+                        )
+                        .hover_fill(p.control_hover_bg())
+                        .child(mono_label(
+                            key_label,
+                            tk::TEXT_BODY,
+                            if recording { 500. } else { 400. },
+                            if recording || has_binding {
+                                p.selection_text()
+                            } else {
+                                color(p.text_muted)
+                            },
+                        )),
+                )
+                .on_press(move |s: &mut Client| {
+                    s.hotkey_conflict = None;
+                    s.hotkey_recording = if s.hotkey_recording == Some(action) {
+                        None
+                    } else {
+                        Some(action)
+                    };
+                }),
+            );
+            if has_binding && !recording {
+                ctrl = ctrl.child(ui::text_action::<Client>(
+                    format!("hotkey-clear-{}", action.id()),
+                    t.settings_hotkeys_clear,
+                    p,
+                    move |s| s.set_hotkey_binding(action, None),
+                ));
+            }
+            let mut item =
+                col()
+                    .w_full()
+                    .child(setting_row(localize_hotkey_action(action, t), "", ctrl, p));
+            if let Some((target, new_spec, conflicting)) = s
+                .hotkey_conflict
+                .as_ref()
+                .filter(|(target, _, _)| *target == action)
+                .cloned()
+            {
+                let msg = format!(
+                    "{} ({})",
+                    t.settings_hotkeys_conflict
+                        .replace("{action}", localize_hotkey_action(conflicting, t)),
+                    format_hotkey_display(&new_spec)
+                );
+                item = item.child(
+                    row()
+                        .w_full()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .px(14.0)
+                        .pb(tk::GAP_COMPACT)
+                        .gap(tk::GAP_COMPACT)
+                        .child(label(msg, tk::TEXT_SMALL, 400., color(p.text_muted)).wrap())
+                        .child(
+                            row()
+                                .items_center()
+                                .gap(tk::TITLE_GAP)
+                                .child(ui::text_action::<Client>(
+                                    format!("hotkey-cancel-{}", target.id()),
+                                    t.cancel,
+                                    p,
+                                    |s| s.hotkey_conflict = None,
+                                ))
+                                .child(button::<Client>(
+                                    format!("hotkey-replace-{}", target.id()),
+                                    None,
+                                    t.settings_hotkeys_replace,
+                                    tk::CONTROL_H,
+                                    ButtonKind::Secondary,
+                                    p,
+                                    move |s| {
+                                        s.replace_hotkey_conflict(
+                                            target,
+                                            new_spec.clone(),
+                                            conflicting,
+                                        )
+                                    },
+                                )),
+                        ),
+                );
+            }
+            rows.push(item);
+        }
+        setting_card(t.settings_hotkeys_section, rows, p)
     }
 
     fn geodb_settings(&self, width: f32) -> El {
@@ -189,24 +751,158 @@ impl Page<'_> {
         setting_card(t.settings_geodb_section, vec![content], p)
     }
 
-    fn about_settings(&self) -> El {
+    fn service_settings(&self) -> El {
         let t = self.strings;
         let p = self.palette;
         let s = self.client;
         let desktop = s.local.host.is_some();
-        let login = ui::toggle_track(
-            "settings-launch-at-login",
-            s.launch_at_login,
-            t.settings_launch_at_login,
-            p,
-            false,
-            desktop,
-        );
-        let login = if desktop {
-            login.on_press(Client::toggle_launch_at_login)
+        let status_desc = if !desktop {
+            t.local_unavailable
+        } else if s.service_running {
+            t.settings_service_installed
         } else {
-            login.disabled(true)
+            t.settings_service_not_installed
         };
+        let install_btn = if !desktop || s.service_busy {
+            button_base(
+                "settings-install-service",
+                Some(if s.service_busy {
+                    &icons::LOADER
+                } else {
+                    &icons::SHIELD
+                }),
+                if s.service_busy {
+                    t.settings_service_installing
+                } else {
+                    t.settings_service_install
+                },
+                tk::CONTROL_H,
+                ButtonKind::Primary,
+                p,
+            )
+            .disabled(true)
+            .opacity(0.5)
+        } else {
+            button(
+                "settings-install-service",
+                Some(&icons::SHIELD),
+                t.settings_service_install,
+                tk::CONTROL_H,
+                ButtonKind::Primary,
+                p,
+                Client::install_service,
+            )
+            .help(t.settings_service_install_tip)
+        };
+        let uninstall_btn = if !desktop || s.service_busy {
+            button_base(
+                "settings-uninstall-service",
+                Some(&icons::TRASH),
+                if s.service_busy {
+                    t.settings_service_uninstalling
+                } else {
+                    t.settings_service_uninstall
+                },
+                tk::CONTROL_H,
+                ButtonKind::Secondary,
+                p,
+            )
+            .disabled(true)
+            .opacity(0.5)
+        } else {
+            button(
+                "settings-uninstall-service",
+                Some(&icons::TRASH),
+                t.settings_service_uninstall,
+                tk::CONTROL_H,
+                ButtonKind::Secondary,
+                p,
+                Client::uninstall_service,
+            )
+            .help(t.settings_service_uninstall_tip)
+        };
+        let port = if s.config.mixed_port > 0 {
+            s.config.mixed_port
+        } else {
+            s.preferences.managed_mixed_port
+        };
+        let snippet = rclash_backend::shell_proxy_export_snippet(
+            "127.0.0.1",
+            port,
+            &s.preferences.sysproxy_bypass,
+        );
+        let copied = s.shell_export_copied_until.is_some();
+        let copy_snippet = snippet.clone();
+        let copy_btn = press_feel(button_base(
+            "copy-shell-export-btn",
+            Some(if copied { &icons::CHECK } else { &icons::COPY }),
+            if copied {
+                t.home_copied
+            } else {
+                t.settings_copy_shell_proxy
+            },
+            tk::CONTROL_H,
+            ButtonKind::Secondary,
+            p,
+        ))
+        .on_press(move |_: &mut Client, tx: &mut rune::Tx| {
+            tx.copy_then(copy_snippet.clone(), |s: &mut Client, res, tx| {
+                if res.is_ok() {
+                    let until = tx.clock() + 1.5;
+                    s.shell_export_copied_until = Some(until);
+                    tx.wake_at(until);
+                }
+            });
+        })
+        .help(t.settings_copy_shell_tip);
+
+        let mut rows = vec![setting_row(
+            t.settings_service_section,
+            status_desc,
+            row()
+                .flex_wrap()
+                .items_center()
+                .gap(tk::GAP_COMPACT)
+                .child(install_btn)
+                .child(uninstall_btn),
+            p,
+        )];
+        if let Some(notice) = &s.service_notice {
+            rows.push(
+                row()
+                    .w_full()
+                    .px(14.0)
+                    .py(tk::GAP_COMPACT)
+                    .child(self.settings_message(notice)),
+            );
+        }
+        rows.push(
+            row()
+                .w_full()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .px(14.0)
+                .py(11.0)
+                .gap(tk::GAP_COMPACT)
+                .child(
+                    mono_label(snippet, tk::TEXT_SMALL, 400., color(p.text_muted))
+                        .flex_basis(0.)
+                        .grow(1.)
+                        .min_w(0.)
+                        .truncate_fade(),
+                )
+                .child(copy_btn),
+        );
+        setting_card(t.settings_service_section, rows, p)
+    }
+
+    fn about_settings(&self, width: f32) -> El {
+        let t = self.strings;
+        let p = self.palette;
+        let s = self.client;
+        let desktop = s.local.host.is_some();
+        let configured = rclash_backend::app_update::configured();
         let update = if s.app_update_busy {
             self.settings_loading(
                 "settings-update-busy",
@@ -217,7 +913,7 @@ impl Page<'_> {
                 },
             )
         } else if !desktop {
-            ui::button_base(
+            button_base(
                 "settings-check-app-update",
                 Some(&icons::REFRESH),
                 t.update_check,
@@ -249,22 +945,18 @@ impl Page<'_> {
                 action,
             )
         };
-        let endpoint = s
-            .session
-            .active_endpoint
-            .as_ref()
-            .map(|ep| ep.short_label())
-            .unwrap_or_else(|| t.status_disconnected.to_owned());
-        let version = match &s.session.version {
-            Some(v) if !v.version.is_empty() => {
-                format!("{endpoint} · {} {}", t.settings_core_version, v.version)
-            }
-            _ => endpoint,
-        };
         let mut app_version = format!("{} · Rune", env!("CARGO_PKG_VERSION"));
         if let Some(status) = &s.app_update_status {
             app_version.push_str(&format!(" · {status}"));
         }
+        let core_version = s
+            .session
+            .version
+            .as_ref()
+            .map(|v| v.version.clone())
+            .unwrap_or_else(|| "—".to_owned());
+        let paths = s.profiles.paths();
+        let website_url = rclash_backend::app_update::website_url(s.preferences.effective_locale());
         let logs = button::<Client>(
             "settings-open-logs",
             Some(&icons::TERMINAL),
@@ -274,24 +966,112 @@ impl Page<'_> {
             p,
             |s| s.navigate(NavPage::Logs),
         );
-        setting_card(
-            t.settings_about,
-            vec![
-                setting_row(t.settings_app_version, app_version, update, p),
-                setting_row(t.settings_endpoints_section, version, logs, p),
-                setting_row(
-                    t.settings_launch_at_login,
-                    if desktop {
-                        t.settings_launch_at_login_desc
-                    } else {
-                        t.local_unavailable
-                    },
-                    login,
+        let diag_item = |title: &'static str, value: String| {
+            row()
+                .min_w(0.)
+                .items_center()
+                .justify_between()
+                .gap(12.)
+                .py(2.)
+                .child(label(title, tk::TEXT_BODY, 400., color(p.text_muted)))
+                .child(
+                    mono_label(value.clone(), tk::TEXT_SMALL, 400., color(p.text_primary))
+                        .shrink()
+                        .truncate_fade()
+                        .help(value),
+                )
+        };
+        let mut rows = vec![setting_row(t.settings_app_version, app_version, update, p)];
+        if s.app_update_status
+            .as_deref()
+            .is_some_and(|st| st.contains("失败"))
+        {
+            let releases_url = if s.preferences.beta_updates {
+                rclash_backend::app_update::RELEASES.to_owned()
+            } else {
+                format!("{}/latest", rclash_backend::app_update::RELEASES)
+            };
+            rows.push(setting_row(
+                "GitHub Releases",
+                "",
+                press_feel(button_base(
+                    "app-update-manual",
+                    Some(&icons::EXTERNAL_LINK),
+                    t.update_download,
+                    tk::CONTROL_H,
+                    ButtonKind::Secondary,
                     p,
+                ))
+                .on_press(move |_: &mut Client, tx: &mut rune::Tx| {
+                    let _ = tx.open_url(&releases_url);
+                }),
+                p,
+            ));
+        }
+        if configured {
+            rows.push(setting_row(
+                t.update_beta_channel,
+                "",
+                switch::<Client>(
+                    "toggle-beta-updates",
+                    s.preferences.beta_updates,
+                    t.update_beta_channel,
+                    p,
+                    |s| s.change_appearance(|p| p.beta_updates = !p.beta_updates),
                 ),
-            ],
+                p,
+            ));
+        }
+        rows.push(setting_row(
+            t.settings_website,
+            "2716190547.github.io/Rclash",
+            press_feel(button_base(
+                "settings-open-website",
+                Some(&icons::ARROW_UP_RIGHT),
+                t.menu_help_open_website,
+                tk::CONTROL_H,
+                ButtonKind::Secondary,
+                p,
+            ))
+            .on_press(move |_: &mut Client, tx: &mut rune::Tx| {
+                let _ = tx.open_url(website_url);
+            }),
             p,
-        )
+        ));
+        rows.push(setting_row(
+            "GitHub",
+            "github.com/2716190547/Rclash",
+            press_feel(button_base(
+                "settings-open-github",
+                Some(&icons::ARROW_UP_RIGHT),
+                t.menu_help_open_github,
+                tk::CONTROL_H,
+                ButtonKind::Secondary,
+                p,
+            ))
+            .on_press(|_: &mut Client, tx: &mut rune::Tx| {
+                let _ = tx.open_url(rclash_backend::app_update::GITHUB_REPO);
+            }),
+            p,
+        ));
+        rows.push(setting_row(t.nav_logs, "", logs, p));
+        rows.push(
+            el().w_full()
+                .px(14.0)
+                .py(11.0)
+                .equal_columns(if width >= 720. { 2 } else { 1 })
+                .gap(tk::GAP_COMPACT)
+                .child(diag_item(t.settings_core_version, core_version))
+                .child(diag_item(
+                    t.settings_config_dir,
+                    paths.config_dir.display().to_string(),
+                ))
+                .child(diag_item(
+                    t.settings_data_dir,
+                    paths.data_dir.display().to_string(),
+                )),
+        );
+        setting_card(t.settings_about, rows, p)
     }
 
     fn settings_message(&self, message: &str) -> El {
@@ -346,7 +1126,7 @@ impl Page<'_> {
                 save,
             )
         } else {
-            crate::ui::button_base(key, icon, title, tk::CONTROL_H, ButtonKind::Secondary, p)
+            button_base(key, icon, title, tk::CONTROL_H, ButtonKind::Secondary, p)
                 .disabled(true)
                 .opacity(0.6)
         }

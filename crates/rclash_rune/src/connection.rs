@@ -41,9 +41,14 @@ pub(super) fn orbit(s: &Client, p: Palette) -> El {
         .inert()
         .transition(rune::Transition::none());
     if let Some(period) = period.filter(|_| s.foreground && !s.reduce_motion()) {
-        petals = petals.looping(LoopSpec::rotation(period).fps(30.));
-        layer =
-            layer.looping(LoopSpec::scale(BREATH_PERIOD.as_secs_f64(), 0., 0.984, 1.016).fps(12.));
+        // Drive at native display refresh rate so ProMotion panels stay smooth.
+        petals = petals.looping(LoopSpec::rotation(period));
+        layer = layer.looping(LoopSpec::scale(
+            BREATH_PERIOD.as_secs_f64(),
+            0.,
+            0.984,
+            1.016,
+        ));
     }
     layer.child(petals)
 }

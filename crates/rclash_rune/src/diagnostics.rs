@@ -203,15 +203,27 @@ impl Diagnostics {
 
 impl Client {
     pub(super) fn poll_log_feedback(&mut self, time: f64, _tx: &mut rune::Tx) -> bool {
+        let mut changed = false;
         if self
             .data
             .log_copy_feedback
             .is_some_and(|(_, until)| time >= until)
         {
             self.data.log_copy_feedback = None;
-            return true;
+            changed = true;
         }
-        false
+        if self.lan_ip_copied_until.is_some_and(|until| time >= until) {
+            self.lan_ip_copied_until = None;
+            changed = true;
+        }
+        if self
+            .shell_export_copied_until
+            .is_some_and(|until| time >= until)
+        {
+            self.shell_export_copied_until = None;
+            changed = true;
+        }
+        changed
     }
 
     pub(super) fn set_log_level(&mut self, level: LogLevel) {

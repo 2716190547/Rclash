@@ -87,6 +87,19 @@ struct Client {
     route_revision: u64,
     preferences: Preferences,
     preferences_path: PathBuf,
+    prefs_tx: tokio::sync::mpsc::UnboundedSender<(PathBuf, Preferences)>,
+    lan_ip: Option<String>,
+    lan_ip_copied_until: Option<f64>,
+    shell_export_copied_until: Option<f64>,
+    service_busy: bool,
+    service_running: bool,
+    service_notice: Option<String>,
+    hotkey_recording: Option<rclash_core::hotkeys::HotkeyAction>,
+    hotkey_conflict: Option<(
+        rclash_core::hotkeys::HotkeyAction,
+        String,
+        rclash_core::hotkeys::HotkeyAction,
+    )>,
     geodb_statuses: Vec<rclash_backend::GeoDbFileStatus>,
     geodb_busy: bool,
     geodb_error: Option<String>,
@@ -345,9 +358,9 @@ impl Client {
     }
 
     fn save_preferences(&mut self) {
-        if let Err(err) = self.preferences.save_atomic(&self.preferences_path) {
-            self.error = Some(err.to_string());
-        }
+        let _ = self
+            .prefs_tx
+            .send((self.preferences_path.clone(), self.preferences.clone()));
     }
 
     fn toggle_sidebar(&mut self) {
@@ -1028,6 +1041,26 @@ pub fn run(
         .on_quit_cleanup(std::time::Duration::from_secs(10), on_quit_cleanup);
     let handle = app.handle();
     let init = handle.clone();
+    let (prefs_tx, mut prefs_rx) = tokio::sync::mpsc::unbounded_channel::<(PathBuf, Preferences)>();
+    {
+        let err_handle = handle.clone();
+        runtime.spawn(async move {
+            while let Some(mut latest) = prefs_rx.recv().await {
+                while let Ok(next) = prefs_rx.try_recv() {
+                    latest = next;
+                }
+                let (path, prefs) = latest;
+                let res = tokio::task::spawn_blocking(move || prefs.save_atomic(&path)).await;
+                if let Ok(Err(err)) = res {
+                    let message = err.to_string();
+                    err_handle.update_if(move |s, _| {
+                        s.settings_error = Some(message);
+                        true
+                    });
+                }
+            }
+        });
+    }
     let geodb_statuses = rclash_backend::GeoDbManager::new(paths.clone()).statuses();
     let mut import_sources = Vec::new();
     if let Some(dir) = rclash_backend::ClashVergeImporter::detect_source_dir() {
@@ -1120,6 +1153,15 @@ pub fn run(
         local: local::Local::new(host),
         session: Default::default(),
         preferences_path,
+        prefs_tx,
+        lan_ip: None,
+        lan_ip_copied_until: None,
+        shell_export_copied_until: None,
+        service_busy: false,
+        service_running: false,
+        service_notice: None,
+        hotkey_recording: None,
+        hotkey_conflict: None,
         active,
         search: Default::default(),
         config: Default::default(),
@@ -1159,6 +1201,8 @@ pub fn run(
         let startup_error = startup_error.clone();
         handle.update(move |s, _| {
             s.sync_local();
+            s.refresh_lan_ip_async();
+            s.refresh_service_status_async();
             s.start_subscription_updates();
             if !s.endpoints.is_empty() {
                 s.connect(s.active);
@@ -1221,12 +1265,14 @@ fn on_close_request(state: &mut Client, _tx: &mut Tx) -> CloseResponse {
 }
 
 fn on_quit_cleanup(state: &mut Client, cleanup: QuitCleanup, _tx: &mut Tx) {
-    let Some(host) = state.local.host.clone() else {
-        cleanup.finish();
-        return;
-    };
+    let path = state.preferences_path.clone();
+    let prefs = state.preferences.clone();
+    let host = state.local.host.clone();
     state.runtime.spawn(async move {
-        let _ = host.stop().await;
+        let _ = tokio::task::spawn_blocking(move || prefs.save_atomic(&path)).await;
+        if let Some(host) = host {
+            let _ = host.stop().await;
+        }
         cleanup.finish();
     });
 }
@@ -1319,6 +1365,25 @@ fn autostart_path() -> Option<PathBuf> {
 }
 
 fn on_key(state: &mut Client, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if let Some(action) = state.hotkey_recording {
+        match &event.key {
+            Key::Escape => {
+                state.hotkey_recording = None;
+                return true;
+            }
+            Key::Backspace | Key::Delete => {
+                state.set_hotkey_binding(action, None);
+                return true;
+            }
+            _ => {
+                if let Some(spec) = record_hotkey_spec(event) {
+                    state.record_hotkey_binding(action, spec);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
     let primary = event.mods.cmd || event.mods.ctrl;
     match (&event.key, primary) {
         (Key::Text(value), true) if value.eq_ignore_ascii_case("k") => {
@@ -1346,4 +1411,53 @@ fn on_key(state: &mut Client, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         _ => false,
     }
+}
+
+fn record_hotkey_spec(event: &KeyEvent) -> Option<String> {
+    let key_part = match &event.key {
+        Key::Text(s) if !s.trim().is_empty() => {
+            if s == " " {
+                "space".to_owned()
+            } else {
+                s.to_ascii_lowercase()
+            }
+        }
+        Key::Command(ch) => {
+            if *ch == ' ' {
+                "space".to_owned()
+            } else {
+                ch.to_ascii_lowercase().to_string()
+            }
+        }
+        Key::Function(n) => format!("f{n}"),
+        Key::Enter => "enter".to_owned(),
+        Key::Tab => "tab".to_owned(),
+        Key::Left => "left".to_owned(),
+        Key::Right => "right".to_owned(),
+        Key::Up => "up".to_owned(),
+        Key::Down => "down".to_owned(),
+        Key::Home => "home".to_owned(),
+        Key::End => "end".to_owned(),
+        Key::PageUp => "pageup".to_owned(),
+        Key::PageDown => "pagedown".to_owned(),
+        _ => return None,
+    };
+    let mut parts = Vec::new();
+    if event.mods.ctrl {
+        parts.push("ctrl".to_owned());
+    }
+    if event.mods.alt {
+        parts.push("alt".to_owned());
+    }
+    if event.mods.shift {
+        parts.push("shift".to_owned());
+    }
+    if event.mods.cmd {
+        parts.push("super".to_owned());
+    }
+    if parts.is_empty() && !matches!(event.key, Key::Function(_)) {
+        return None;
+    }
+    parts.push(key_part);
+    Some(parts.join("+"))
 }
