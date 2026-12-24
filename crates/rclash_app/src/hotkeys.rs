@@ -11,11 +11,11 @@ use gpui_component::kbd::Kbd;
 use rclash_core::hotkeys::{update_bindings, HotkeyAction, HotkeyPreferences};
 use rclash_core::models::ProfileKind;
 use rune_shell::shortcuts::{
-    backend, system_owner, Backend, NativeBackend, Shortcut, ShortcutDetails, ShortcutError,
-    ShortcutId, ShortcutPhase, Sink,
+    backend, system_owner, NativeBackend, Shortcut, ShortcutDetails, ShortcutError, ShortcutId,
+    ShortcutPhase, Sink,
 };
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub struct GlobalHotkeyHost(pub Arc<HotkeyHost>);
@@ -58,7 +58,7 @@ thread_local! {
 pub struct HotkeyHost {
     sink: Sink,
     actions: IdMap,
-    next_id: Arc<AtomicU64>,
+    next_id: Arc<AtomicU32>,
     #[cfg(target_os = "linux")]
     worker: std::sync::mpsc::Sender<Option<LinuxCommand>>,
 }
@@ -79,7 +79,7 @@ impl HotkeyHost {
                 let _ = tx.try_send(action);
             }
         });
-        let next_id = Arc::new(AtomicU64::new(1));
+        let next_id = Arc::new(AtomicU32::new(1));
 
         #[cfg(target_os = "linux")]
         let worker = {
@@ -222,10 +222,10 @@ fn format_shortcut_error(shortcut: &Shortcut, err: &ShortcutError) -> String {
 fn apply_on_backend(
     slot: &mut Option<NativeBackend>,
     ids: &mut HashMap<Shortcut, ShortcutId>,
-    wanted: &Wanted,
+    wanted: &[(Shortcut, HotkeyAction)],
     sink: &Sink,
     actions: &IdMap,
-    next_id: &AtomicU64,
+    next_id: &AtomicU32,
 ) -> Result<(), String> {
     if wanted.is_empty() && ids.is_empty() {
         *slot = None;
@@ -235,7 +235,8 @@ fn apply_on_backend(
         let created = backend(false, sink.clone()).map_err(|err| err.to_string())?;
         *slot = Some(created);
     }
-    let native = slot.as_mut().expect("backend initialized");
+    // update_bindings calls the two callbacks sequentially on the owner thread.
+    let native = std::cell::RefCell::new(slot.as_mut().expect("backend initialized"));
     let action_by_chord: HashMap<Shortcut, HotkeyAction> = wanted.iter().cloned().collect();
     let chords: Vec<Shortcut> = wanted.iter().map(|(s, _)| s.clone()).collect();
 
@@ -249,14 +250,14 @@ fn apply_on_backend(
                 format!("rclash.{}", action.id()),
                 format!("Rclash {}", action.id()),
             );
-            native.register_with(id, &shortcut, &details)?;
+            native.borrow_mut().register_with(id, &shortcut, &details)?;
             if let Ok(mut map) = actions.lock() {
                 map.insert(id, action);
             }
             Ok(id)
         },
         |id| {
-            let res = native.unregister(id);
+            let res = native.borrow_mut().unregister(id);
             if matches!(res, Ok(()) | Err(ShortcutError::UnknownId)) {
                 if let Ok(mut map) = actions.lock() {
                     map.remove(&id);
