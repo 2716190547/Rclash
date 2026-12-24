@@ -332,6 +332,7 @@ fn home_dashboard_bento_tabs_responsive_and_motion_seams(cx: &mut TestAppContext
             store.service_probes[0].status = ServiceProbeStatus::Failed;
             store.service_probes[1].status = ServiceProbeStatus::Ok(1608);
             store.ingest_connections_snapshot(ConnectionSnapshot {
+                memory: None,
                 download_total: 4096,
                 upload_total: 1024,
                 connections: vec![
@@ -487,6 +488,7 @@ fn disconnect_and_stop_reset_all_runtime_telemetry_and_render_home(cx: &mut Test
         );
         store.filtered_rule_indices = Some(Arc::new(vec![0]));
         store.ingest_connections_snapshot(ConnectionSnapshot {
+            memory: None,
             download_total: 4096,
             upload_total: 1024,
             connections: vec![ConnectionRecord {

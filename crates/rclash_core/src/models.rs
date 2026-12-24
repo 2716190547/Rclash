@@ -772,6 +772,7 @@ impl ConnectionRow {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ConnectionSnapshot {
+    pub memory: Option<u64>,
     pub download_total: u64,
     pub upload_total: u64,
     #[serde(deserialize_with = "null_as_default")]

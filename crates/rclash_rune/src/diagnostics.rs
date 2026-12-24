@@ -25,6 +25,7 @@ use std::{
 pub(super) struct Diagnostics {
     pub traffic: TrafficHistory,
     pub memory: Option<MemorySample>,
+    memory_clock: rclash_backend::telemetry::MemoryClock,
     pub runtime_region: rune::RetainedRegion,
     pub connections: ConnectionsTracker,
     pub logs: LogBuffer,
@@ -80,6 +81,12 @@ impl Diagnostics {
             .unwrap_or_default()
             .as_secs();
         self.last_connection_update = Some(updated_at);
+        if let Some(inuse) = self
+            .memory_clock
+            .observe(snapshot.memory, false, updated_at)
+        {
+            self.memory = Some(MemorySample { inuse, oslimit: 0 });
+        }
         let changes = self.connections.ingest(snapshot, now);
         if changes.affects(self.filter) {
             self.cache.get_mut().take();
@@ -266,6 +273,9 @@ impl Client {
                                 return false;
                             }
                             s.app_memory_bytes = rss;
+                            if s.data.memory_clock.stale(Instant::now()) {
+                                s.data.memory = None;
+                            }
                             tx.retained_only(s.data.runtime_region.token());
                             true
                         });
@@ -282,7 +292,14 @@ impl Client {
             );
         }
         if plan.memory_ws {
-            self.subscribe(epoch, backend.subscribe_memory(), |data, sample, _, tx| {
+            self.subscribe(epoch, backend.subscribe_memory(), |data, sample, at, tx| {
+                if data
+                    .memory_clock
+                    .observe(Some(sample.inuse), true, at)
+                    .is_none()
+                {
+                    return;
+                }
                 data.memory = Some(sample);
                 if let Some(token) = data.runtime_region.mount_token() {
                     tx.retained_only(token);

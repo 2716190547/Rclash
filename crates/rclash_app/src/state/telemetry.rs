@@ -4,6 +4,7 @@ use super::*;
 enum StreamKind {
     Traffic,
     Memory,
+    AppMemory,
     HomePoll,
     Connections,
     Logs(LogLevel),
@@ -220,20 +221,42 @@ impl AppStore {
             !stream.consumer.is_ready()
                 && match stream.kind {
                     StreamKind::Traffic => plan.traffic_ws,
-                    StreamKind::Memory => plan.memory_ws,
+                    StreamKind::Memory | StreamKind::AppMemory => plan.memory_ws,
                     StreamKind::HomePoll => plan.home_connections_poll_3s,
                     StreamKind::Connections => plan.connections_ws,
                     StreamKind::Logs(l) => plan.logs_ws && l == level,
                 }
         });
 
-        let Some(backend) = self.session.backend.clone() else {
-            return;
-        };
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
             return;
         };
         let epoch = self.session.epoch;
+        if plan.memory_ws {
+            self.forward_stream(
+                StreamKind::AppMemory,
+                epoch,
+                &bridge,
+                cx,
+                || {
+                    futures::stream::unfold((), |()| async {
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        Some((Ok(crate::platform::current_process_rss_bytes()), ()))
+                    })
+                    .boxed()
+                },
+                |store, bytes, cx| {
+                    store.app_memory_bytes = bytes;
+                    if store.memory_clock.stale(Instant::now()) {
+                        store.latest_memory = MemorySample::default();
+                    }
+                    cx.notify();
+                },
+            );
+        }
+        let Some(backend) = self.session.backend.clone() else {
+            return;
+        };
 
         if plan.traffic_ws {
             let b = backend.clone();
@@ -253,19 +276,16 @@ impl AppStore {
                 epoch,
                 &bridge,
                 cx,
-                move || {
-                    b.subscribe_memory()
-                        .map(|result| {
-                            result.map(|sample| {
-                                (sample, crate::platform::current_process_rss_bytes())
-                            })
-                        })
-                        .boxed()
-                },
-                |store, (sample, bytes), cx| {
-                    store.latest_memory = sample;
-                    store.app_memory_bytes = bytes;
-                    cx.notify();
+                move || b.subscribe_memory(),
+                |store, sample, cx| {
+                    if store
+                        .memory_clock
+                        .observe(Some(sample.inuse), true, Instant::now())
+                        .is_some()
+                    {
+                        store.latest_memory = sample;
+                        cx.notify();
+                    }
                 },
             );
         }
@@ -339,7 +359,12 @@ impl AppStore {
         let (tx, rx) = async_channel::bounded(2);
         let producer = bridge.spawn_cancellable(async move {
             let mut stream = subscribe();
+            let mut warned = false;
             while let Some(item) = stream.next().await {
+                if item.is_err() && kind == StreamKind::Memory && !warned {
+                    eprintln!("Memory stream unavailable, using connection snapshots");
+                    warned = true;
+                }
                 if let Ok(value) = item {
                     if tx.send(value).await.is_err() {
                         break;

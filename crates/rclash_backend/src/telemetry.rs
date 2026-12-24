@@ -208,8 +208,82 @@ pub fn current_process_rss_bytes() -> u64 {
             .unwrap_or_default()
             .saturating_mul(1024)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::System::{
+            ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+            Threading::GetCurrentProcess,
+        };
+        let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        // SAFETY: the pseudo-handle is valid for this process. The call writes
+        // exactly the supplied structure and retains neither pointer nor handle.
+        unsafe {
+            let mut counters: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+            counters.cb = size;
+            if K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) != 0 {
+                counters.WorkingSetSize as u64
+            } else {
+                0
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         0
+    }
+}
+
+/// Stream samples take precedence over the slower connections snapshot.
+/// A zero frame is a chart origin or an unavailable counter, never a live RSS.
+#[derive(Default)]
+pub struct MemoryClock {
+    live: Option<std::time::Instant>,
+    updated: Option<std::time::Instant>,
+}
+impl MemoryClock {
+    pub fn observe(
+        &mut self,
+        bytes: Option<u64>,
+        live: bool,
+        now: std::time::Instant,
+    ) -> Option<u64> {
+        let bytes = bytes.filter(|&n| n > 0)?;
+        if self.updated.is_some_and(|at| at > now) {
+            return None;
+        }
+        if live {
+            self.live = Some(now);
+        } else if self
+            .live
+            .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(3))
+        {
+            return None;
+        }
+        self.updated = Some(now);
+        Some(bytes)
+    }
+
+    pub fn stale(&self, now: std::time::Instant) -> bool {
+        self.updated
+            .is_some_and(|at| now.saturating_duration_since(at) > Duration::from_secs(10))
+    }
+}
+
+#[cfg(test)]
+mod memory_tests {
+    use super::*;
+    #[test]
+    fn prefer_live_and_expire_disconnected_samples() {
+        let mut clock = MemoryClock::default();
+        let start = std::time::Instant::now();
+        assert_eq!(clock.observe(Some(12), false, start), Some(12));
+        assert_eq!(clock.observe(Some(0), true, start), None);
+        assert_eq!(clock.observe(Some(24), true, start), Some(24));
+        assert_eq!(clock.observe(Some(11), false, start), None);
+        assert_eq!(
+            clock.observe(Some(16), false, start + Duration::from_secs(3)),
+            Some(16)
+        );
+        assert!(clock.stale(start + Duration::from_secs(14)));
     }
 }

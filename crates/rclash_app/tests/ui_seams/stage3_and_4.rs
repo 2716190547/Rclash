@@ -242,6 +242,7 @@ fn stage3_high_load_connections_rules_logs_and_custom_theme(cx: &mut TestAppCont
 
     // Populate 1,000 connections, 20,000 rules, and 5,000 logs
     let conns = ConnectionSnapshot {
+        memory: None,
         download_total: 1024 * 1024 * 50,
         upload_total: 1024 * 1024 * 5,
         connections: (0..1_000)
