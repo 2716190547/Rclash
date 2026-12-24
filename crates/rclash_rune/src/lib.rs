@@ -1007,6 +1007,18 @@ pub fn run(
                 s.preferences.sidebar_collapsed = false;
                 s.navigate(NavPage::Settings);
             }),
+            ("settings-color", |s: &mut Client| {
+                s.preferences.theme_mode = rclash_core::config::ThemeMode::Light;
+                s.preferences.palette = rclash_core::config::CUSTOM_PALETTE_ID.into();
+                s.navigate(NavPage::Settings);
+                s.theme_drafts.selected.set(Some((false, 5)));
+            }),
+            ("settings-color-dark", |s: &mut Client| {
+                s.preferences.theme_mode = rclash_core::config::ThemeMode::Dark;
+                s.preferences.palette = rclash_core::config::CUSTOM_PALETTE_ID.into();
+                s.navigate(NavPage::Settings);
+                s.theme_drafts.selected.set(Some((true, 5)));
+            }),
         ];
     }
     let app = App::new(spec)

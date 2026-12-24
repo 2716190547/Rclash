@@ -10,6 +10,7 @@ rclash_backend = { path = "../rclash_backend" }
 rclash_core = { path = "../rclash_core" }
 rclash_state = { path = "../rclash_state" }
 rune = { workspace = true, features = ["icons", "virtual-list", "text-edit", "uber-shaders", "svg", "svg-raster"] }
+rune-kit-core.workspace = true
 tokio.workspace = true
 futures.workspace = true
 

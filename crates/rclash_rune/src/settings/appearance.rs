@@ -15,13 +15,21 @@ use rclash_core::{
     theme::{PaletteSpec, RgbColor},
 };
 use rune::{col, el, row, El, TextEdit};
+use rune_kit_core::{ColorPicker, Hsv, Kit, PaletteSeed};
+use std::cell::Cell;
 
 type Fields = [TextEdit; 6];
-pub(crate) struct ThemeDrafts([Fields; 2]);
+pub(crate) struct ThemeDrafts {
+    pub(crate) fields: [Fields; 2],
+    pub(crate) selected: Cell<Option<(bool, usize)>>,
+}
 
 impl ThemeDrafts {
     pub(crate) fn new(theme: &CustomThemePreferences) -> Self {
-        Self([Self::fields(&theme.light), Self::fields(&theme.dark)])
+        Self {
+            fields: [Self::fields(&theme.light), Self::fields(&theme.dark)],
+            selected: Cell::new(None),
+        }
     }
 
     fn fields(theme: &CustomThemePalette) -> Fields {
@@ -38,7 +46,7 @@ impl ThemeDrafts {
 
     fn parsed(&self, dark: bool) -> Option<CustomThemePalette> {
         let [bg, surface, border, text_primary, text_muted, accent] =
-            self.0[dark as usize].each_ref().map(|v| {
+            self.fields[dark as usize].each_ref().map(|v| {
                 let text = v.text.trim();
                 if text.is_empty() {
                     Some(None)
@@ -58,6 +66,14 @@ impl ThemeDrafts {
 }
 
 impl Client {
+    fn set_theme_draft_color(&mut self, dark: bool, index: usize, hsv: Hsv) {
+        self.theme_drafts.fields[dark as usize][index] = TextEdit::new(hsv.hex());
+    }
+
+    fn select_theme_color(&mut self, dark: bool, index: usize) {
+        self.theme_drafts.selected.set(Some((dark, index)));
+    }
+
     fn apply_theme(&mut self, dark: bool, value: CustomThemePalette) {
         let mut prefs = self.preferences.clone();
         let theme = &mut prefs.custom_theme;
@@ -67,7 +83,7 @@ impl Client {
             theme.light = value
         }
         if self.commit_settings(prefs) {
-            self.theme_drafts.0[dark as usize] =
+            self.theme_drafts.fields[dark as usize] =
                 ThemeDrafts::fields(self.preferences.custom_theme.variant(dark));
         }
     }
@@ -328,7 +344,7 @@ impl Page<'_> {
             1
         };
         let defaults = PaletteSpec::resolve("default", dark);
-        let fields = [
+        let field_specs = [
             ("palette-bg", t.settings_custom_bg, defaults.bg),
             (
                 "palette-surface",
@@ -347,49 +363,61 @@ impl Page<'_> {
                 defaults.text_muted,
             ),
             ("palette-accent", t.settings_custom_accent, defaults.accent),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(i, (key, title, fallback))| {
-            let edit = &drafts.0[dark as usize][i];
-            let rgb = RgbColor::from_hex_str(&edit.text);
-            let invalid = !edit.text.trim().is_empty() && rgb.is_none();
-            let ink = if invalid {
-                p.destructive_text()
-            } else {
-                color(p.text_muted)
-            };
-            let input = self
-                .input(edit, key, title)
-                .placeholder(
-                    format!("#{:06X}", fallback.to_hex_u32()),
-                    color(p.text_muted),
-                )
-                .on_edit(move |s: &mut Client| &mut s.theme_drafts.0[dark as usize][i]);
-            let input = self.validated_input(input, !invalid);
-            let mut heading = row()
-                .items_center()
-                .gap(tk::TITLE_GAP)
-                .child(
-                    el().size(12., 12.)
+        ];
+        let fields = field_specs
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(i, (key, title, fallback))| {
+                let edit = &drafts.fields[dark as usize][i];
+                let rgb = RgbColor::from_hex_str(&edit.text);
+                let invalid = !edit.text.trim().is_empty() && rgb.is_none();
+                let ink = if invalid {
+                    p.destructive_text()
+                } else {
+                    color(p.text_muted)
+                };
+                let input = self
+                    .input(edit, key, title)
+                    .placeholder(
+                        format!("#{:06X}", fallback.to_hex_u32()),
+                        color(p.text_muted),
+                    )
+                    .on_edit(move |s: &mut Client| &mut s.theme_drafts.fields[dark as usize][i]);
+                let input = self.validated_input(input, !invalid);
+                let selected = drafts.selected.get() == Some((dark, i));
+                let swatch = press_feel(
+                    el().key(format!("palette-swatch-{i}"))
+                        .role("button")
+                        .label(format!("{title} color picker"))
+                        .focusable(true)
+                        .size(16., 16.)
                         .radius(4.)
                         .fill(color(rgb.unwrap_or(fallback)))
-                        .border(1., p.hairline()),
+                        .border(
+                            2.,
+                            if selected {
+                                color(p.accent)
+                            } else {
+                                p.hairline()
+                            },
+                        ),
                 )
-                .child(
+                .on_press(move |s: &mut Client| s.select_theme_color(dark, i));
+                let mut heading = row().items_center().gap(tk::TITLE_GAP).child(swatch).child(
                     label(title, tk::TEXT_BODY, 500., ink)
                         .shrink()
                         .truncate_fade(),
                 );
-            if invalid {
-                heading = heading.child(mono_label("#RRGGBB", tk::TEXT_SMALL, 500., ink));
-            }
-            col()
-                .min_w(0.)
-                .gap(tk::GAP_INLINE)
-                .child(heading)
-                .child(input.w_full())
-        });
+                if invalid {
+                    heading = heading.child(mono_label("#RRGGBB", tk::TEXT_SMALL, 500., ink));
+                }
+                col()
+                    .min_w(0.)
+                    .gap(tk::GAP_INLINE)
+                    .child(heading)
+                    .child(input.w_full())
+            });
         let value = drafts.parsed(dark);
         let changed = value
             .as_ref()
@@ -414,6 +442,43 @@ impl Page<'_> {
                 move |s| s.apply_theme(dark, CustomThemePalette::default()),
             ))
             .child(save);
+        let picker = drafts.selected.get().and_then(|(selected_dark, index)| {
+            if selected_dark != dark || index >= field_specs.len() {
+                return None;
+            }
+            let edit = &drafts.fields[dark as usize][index];
+            let hsv = Hsv::from_hex(edit.text.trim())
+                .unwrap_or_else(|| Hsv::from_hex(defaults_for_picker(index)).unwrap());
+            let picker_edit = TextEdit::new(hsv.hex());
+            let title = field_specs[index].1;
+            let kit = Kit::from_palette(PaletteSeed {
+                bg: color(p.bg),
+                fg: color(p.text_primary),
+                accent: color(p.accent),
+            });
+            let picker_width = (width - tk::GAP_CARD * 2.).clamp(180., 280.);
+            Some(
+                card(p)
+                    .key("settings-color-picker")
+                    .w(picker_width + tk::GAP_COMPACT * 2.)
+                    .padding(tk::GAP_COMPACT)
+                    .child(
+                        ColorPicker::new(hsv)
+                            .label(title)
+                            .size(picker_width, if width < 400. { 108. } else { 128. })
+                            .hex_field(&picker_edit, move |s: &mut Client| {
+                                &mut s.theme_drafts.fields[dark as usize][index]
+                            })
+                            .on_change(move |s: &mut Client, hsv, _tx| {
+                                s.set_theme_draft_color(dark, index, hsv);
+                            })
+                            .on_commit(move |s: &mut Client, hsv, _tx| {
+                                s.set_theme_draft_color(dark, index, hsv);
+                            })
+                            .build(&kit),
+                    ),
+            )
+        });
         card(p)
             .padding(tk::GAP_CARD)
             .gap(tk::GAP_TOOLBAR)
@@ -441,5 +506,12 @@ impl Page<'_> {
                     .gap(tk::GAP_COMPACT)
                     .children(fields),
             )
+            .children(picker)
     }
+}
+
+fn defaults_for_picker(index: usize) -> &'static str {
+    [
+        "#171716", "#222220", "#454541", "#F4F1EA", "#AAA69D", "#7AA2F7",
+    ][index]
 }
