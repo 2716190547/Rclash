@@ -461,12 +461,182 @@ impl Page<'_> {
         let t = self.strings;
         let health = &s.session.health;
         let connected = matches!(health, EndpointHealth::Connected);
+        let starting = s.power_starting() && !connected;
+        let stopping = s.power_stopping();
         let compact = width < tk::HOME_MARK_COMPACT_BELOW;
         let tight = width < 475. || (tk::HOME_HERO_INLINE_W..810.).contains(&width);
+        let managed = s.local.host.is_some();
+        let core_note = format!(
+            "{} · {}",
+            t.home_local_core,
+            s.preferences.core_engine.display_name()
+        );
+        let stack = col()
+            .key(if stopping {
+                "home-status-stopping"
+            } else if starting {
+                "home-status-starting"
+            } else if connected {
+                "home-status-connected"
+            } else {
+                "home-status-idle"
+            })
+            .transition(ui::content_fade_transition())
+            .transition_motion(motion::content_enter(), Curve::Instant)
+            .flex_basis(0.)
+            .grow(1.)
+            .min_w(0.)
+            .h(tk::HOME_HERO_H)
+            .justify_between();
+        if starting {
+            let dot_ink = color(p.accent);
+            let badge = row()
+                .items_center()
+                .gap(tk::GAP_INLINE)
+                .px(tk::RADIUS)
+                .h(20.)
+                .radius(tk::RADIUS)
+                .fill(color(p.selection_bg()))
+                .child(ui::pulsing_dot(
+                    "home-health-dot",
+                    tk::TITLE_GAP,
+                    dot_ink,
+                    true,
+                    s.reduce_motion(),
+                ))
+                .child(label(
+                    if managed {
+                        t.home_action_starting
+                    } else {
+                        t.status_reconnecting
+                    },
+                    tk::TEXT_SMALL,
+                    500.,
+                    p.selection_text(),
+                ));
+            let line = row()
+                .items_center()
+                .gap(tk::GAP_COMPACT)
+                .child(badge)
+                .child(
+                    label(core_note, tk::TEXT_BODY, 400., color(p.text_muted))
+                        .shrink()
+                        .truncate_fade(),
+                );
+            let skel = row()
+                .items_center()
+                .gap(tk::GAP_COMPACT)
+                .child(label(
+                    t.home_exit_ip,
+                    tk::TEXT_LABEL,
+                    400.,
+                    color(p.text_muted),
+                ))
+                .child(ui::pulsing_bar(
+                    "home-starting-ip-skeleton",
+                    if compact { tk::HERO_ACTION_SIZE } else { 148. },
+                    16.,
+                    p.control_hover_bg(),
+                    s.reduce_motion(),
+                ));
+            return (
+                stack.child(line).child(skel).child(
+                    label(
+                        if managed {
+                            t.home_status_starting
+                        } else {
+                            t.status_reconnecting
+                        },
+                        tk::TEXT_BODY,
+                        400.,
+                        color(p.text_muted),
+                    )
+                    .truncate_fade(),
+                ),
+                None,
+            );
+        }
+        if stopping {
+            let dot_ink = color(p.colors.health_reconnecting);
+            let badge = row()
+                .items_center()
+                .gap(tk::GAP_INLINE)
+                .px(tk::RADIUS)
+                .h(20.)
+                .radius(tk::RADIUS)
+                .fill(ui::alpha(p.colors.health_reconnecting, 0.14))
+                .child(ui::pulsing_dot(
+                    "home-health-dot",
+                    tk::TITLE_GAP,
+                    dot_ink,
+                    true,
+                    s.reduce_motion(),
+                ))
+                .child(label(t.home_action_stop, tk::TEXT_SMALL, 500., dot_ink));
+            let line = row()
+                .items_center()
+                .gap(tk::GAP_COMPACT)
+                .child(badge)
+                .child(
+                    label(core_note, tk::TEXT_BODY, 400., color(p.text_muted))
+                        .shrink()
+                        .truncate_fade(),
+                );
+            let title = s
+                .exit_ip
+                .as_ref()
+                .map(|info| info.ip.clone())
+                .or_else(|| {
+                    s.profiles
+                        .index
+                        .active_profile_or_first()
+                        .map(|prof| prof.name.clone())
+                })
+                .unwrap_or_else(|| self.active_endpoint_name());
+            return (
+                stack
+                    .child(line)
+                    .child(
+                        row()
+                            .items_center()
+                            .gap(tk::GAP_COMPACT)
+                            .child(
+                                label(
+                                    title,
+                                    if tight {
+                                        tk::TEXT_SECTION
+                                    } else {
+                                        tk::HOME_PROFILE_SIZE
+                                    },
+                                    600.,
+                                    color(p.text_muted),
+                                )
+                                .shrink()
+                                .truncate_fade(),
+                            )
+                            .child(ui::pulsing_bar(
+                                "home-stopping-skeleton",
+                                68.,
+                                12.,
+                                p.control_hover_bg(),
+                                s.reduce_motion(),
+                            )),
+                    )
+                    .child(
+                        label(
+                            self.local_status(),
+                            tk::TEXT_BODY,
+                            400.,
+                            color(p.text_muted),
+                        )
+                        .truncate_fade(),
+                    ),
+                None,
+            );
+        }
         let ink = p.health_color(health);
         let status = match health {
             EndpointHealth::Connected => t.home_running,
-            _ if s.power_busy() => t.home_action_starting,
             EndpointHealth::Disconnected => t.home_stopped,
             EndpointHealth::Reconnecting => t.status_reconnecting,
             EndpointHealth::RequiresSecret => t.status_requires_secret,
@@ -492,7 +662,7 @@ impl Page<'_> {
                     "home-health-dot",
                     tk::TITLE_GAP,
                     ink,
-                    s.power_busy(),
+                    false,
                     s.reduce_motion(),
                 ))
                 .child(label(
@@ -506,25 +676,12 @@ impl Page<'_> {
                     ink,
                 )),
         );
-        let stack = col()
-            .key(if connected {
-                "home-status-connected"
-            } else {
-                "home-status-idle"
-            })
-            .transition(ui::content_fade_transition())
-            .transition_motion(motion::content_enter(), Curve::Instant)
-            .flex_basis(0.)
-            .grow(1.)
-            .min_w(0.)
-            .h(tk::HOME_HERO_H)
-            .justify_between();
         if !connected {
             let profile = s
                 .profiles
                 .index
                 .active_profile_or_first()
-                .filter(|_| matches!(health, EndpointHealth::Disconnected) && !s.power_busy());
+                .filter(|_| matches!(health, EndpointHealth::Disconnected));
             let name = profile
                 .map(|profile| profile.name.clone())
                 .unwrap_or_else(|| self.active_endpoint_name());
@@ -534,14 +691,9 @@ impl Page<'_> {
                 self.local_status()
             };
             line = line.child(
-                label(
-                    s.preferences.core_engine.display_name(),
-                    tk::TEXT_BODY,
-                    400.,
-                    color(p.text_muted),
-                )
-                .shrink()
-                .truncate_fade(),
+                label(core_note, tk::TEXT_BODY, 400., color(p.text_muted))
+                    .shrink()
+                    .truncate_fade(),
             );
             return (
                 stack
@@ -803,7 +955,7 @@ impl Page<'_> {
             },
             s.power_active(),
             s.power_busy(),
-            s.foreground && !s.reduce_motion(),
+            s.visible && !s.reduce_motion(),
             |s| s.toggle_power(),
         );
 
@@ -2285,14 +2437,12 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                 s.foreground = focused;
                 if focused {
                     s.sync_local();
-                }
-                if focused && s.session.backend.is_some() {
-                    s.refresh_snapshot();
-                }
-                if !focused {
+                    if s.session.backend.is_some() {
+                        s.refresh_snapshot();
+                    }
+                } else {
                     s.data.trim_caches();
                 }
-                s.sync_page();
             }
         })
         .children((!narrow).then_some(sidebar))

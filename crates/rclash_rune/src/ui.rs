@@ -1055,8 +1055,8 @@ pub fn play_pause_button<S: 'static>(
     let half = size * 0.5;
     let round = active || busy;
     let radius = if round { half } else { tk::HERO_ACTION_RADIUS };
-    // Keep the outer shadow and hit bounds unrotated and moving in lockstep with
-    // the inner plate so corners and drop shadows never snap during state flips.
+    // Keep the outer shadow unrotated and locked to the same corner spring as the
+    // turning inner plate so the morph matches GPUI without sideways shadows.
     let plate = el()
         .key("power-plate")
         .transition(Transition::none())
@@ -1066,7 +1066,12 @@ pub fn play_pause_button<S: 'static>(
         .radius(radius)
         .continuous_corners()
         .motion(motion::SETTLE)
-        .shadow(shadow.0, shadow.1, shadow.2);
+        .rotate(if round {
+            std::f32::consts::FRAC_PI_2
+        } else {
+            0.
+        })
+        .rotate_motion(motion::SETTLE);
     let pause = if active { 1.0_f32 } else { 0.0 };
     let glyph = el()
         .key("power-symbol")
@@ -1126,6 +1131,7 @@ pub fn play_pause_button<S: 'static>(
         .radius(radius)
         .continuous_corners()
         .motion(motion::SETTLE)
+        .shadow(shadow.0, shadow.1, shadow.2)
         .center()
         .hover_scale(1.02)
         .press_scale(0.95)
@@ -1134,6 +1140,23 @@ pub fn play_pause_button<S: 'static>(
         .child(plate)
         .child(glyph);
     if busy {
+        if animate {
+            let halo_size = size + 10.;
+            button = button.child(
+                el().key("power-halo")
+                    .transition(Transition::opacity())
+                    .transition_motion(
+                        Curve::tween(0.14, Easing::EASE_OUT),
+                        Curve::tween(0.14, Easing::EASE_IN),
+                    )
+                    .absolute(-5., -5.)
+                    .size(halo_size, halo_size)
+                    .radius(halo_size * 0.5)
+                    .border(1.5, alpha(bg, 0.34))
+                    .inert()
+                    .looping(LoopSpec::scale(1.25, 0., 0.94, 1.09)),
+            );
+        }
         let arc = Path::arc(
             [half, half],
             size * (22. / 64.),

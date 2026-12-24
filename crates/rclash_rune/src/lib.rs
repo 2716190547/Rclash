@@ -57,6 +57,7 @@ struct Client {
     page_tasks: JoinSet<()>,
     data: diagnostics::Diagnostics,
     chart_hover: traffic::ChartHover,
+    visible: bool,
     foreground: bool,
     refreshing: bool,
     followup: bool,
@@ -218,13 +219,17 @@ impl Client {
         self.tasks.spawn_on(
             async move {
                 let snapshot = request.await;
-                app.update_if(move |state, _| {
+                app.update_if(move |state, tx| {
+                    let prev_health = state.session.health.clone();
                     let Some(update) = state.session.restore(snapshot) else {
                         return false;
                     };
                     state.refreshing = false;
                     state.error = update.error;
                     let initial = state.snapshot.is_none();
+                    if state.session.health != prev_health || initial {
+                        tx.animated();
+                    }
                     if let Some(proxies) = update.proxies {
                         if let Some(before) = &state.snapshot {
                             state.session.chain_delays.observe_groups(before, &proxies);
@@ -432,14 +437,25 @@ impl Client {
         ) || matches!(self.local.session.status(), LocalStatus::Running(_))
     }
 
-    fn power_busy(&self) -> bool {
+    pub(crate) fn power_starting(&self) -> bool {
         matches!(
             self.local.session.pending_command(),
-            Some(HostCommand::Start(_) | HostCommand::Stop)
+            Some(HostCommand::Start(_))
         ) || matches!(
             &self.session.health,
             rclash_core::models::EndpointHealth::Reconnecting
         )
+    }
+
+    pub(crate) fn power_stopping(&self) -> bool {
+        matches!(
+            self.local.session.pending_command(),
+            Some(HostCommand::Stop)
+        )
+    }
+
+    fn power_busy(&self) -> bool {
+        self.power_starting() || self.power_stopping()
     }
 
     pub(crate) fn toggle_power(&mut self) {
@@ -1128,7 +1144,7 @@ impl Client {
             return;
         }
         // Reuse Home's active `/traffic` WebSocket instead of opening a second stream.
-        if self.foreground && self.page == NavPage::Home && self.snapshot.is_some() {
+        if self.visible && self.page == NavPage::Home && self.snapshot.is_some() {
             if self.tray_traffic_active {
                 self.tray_traffic_revision = self.tray_traffic_revision.wrapping_add(1);
                 self.tray_traffic_task.abort_all();
@@ -1472,6 +1488,7 @@ pub fn run(
         page_tasks: JoinSet::new(),
         data: Default::default(),
         chart_hover: Default::default(),
+        visible: start_foreground,
         foreground: start_foreground,
         refreshing: false,
         followup: false,
@@ -1601,18 +1618,22 @@ fn show_window(state: &mut Client, _tx: &mut Tx) {
         state.app.set_dock_icon(true);
     }
     state.app.open();
-    if !state.foreground {
+    if !state.visible {
+        state.visible = true;
         state.foreground = true;
         if state.session.backend.is_some() {
             state.refresh_snapshot();
         }
         state.sync_page();
+    } else {
+        state.foreground = true;
     }
     state.sync_desktop_chrome();
 }
 
 fn on_close_request(state: &mut Client, _tx: &mut Tx) -> CloseResponse {
     if state.tray_available {
+        state.visible = false;
         state.foreground = false;
         state.stop_page();
         state.trim_for_lightweight_mode();
@@ -1623,7 +1644,7 @@ fn on_close_request(state: &mut Client, _tx: &mut Tx) -> CloseResponse {
             // Allow Rune & AppKit to finish tearing down the window and GPU resources first.
             tokio::time::sleep(Duration::from_millis(80)).await;
             app.update_if(move |s, _| {
-                if !s.foreground {
+                if !s.visible {
                     if hide_dock && s.preferences.macos_hide_dock_when_closed {
                         s.app.set_dock_icon(false);
                     }

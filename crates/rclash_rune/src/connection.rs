@@ -20,12 +20,22 @@ static PETALS: Icon = Icon::svg(
 pub(super) fn orbit(s: &Client, p: Palette) -> El {
     let size = tk::HOME_ORBIT_SIZE;
     let offset = (tk::HERO_ACTION_SIZE - size) / 2.;
-    let (alpha, period) = if s.power_active() {
-        (tk::HOME_ORBIT_RUNNING_ALPHA, Some(RUN_PERIOD.as_secs_f64()))
-    } else if s.power_busy() {
-        (tk::HOME_ORBIT_START_ALPHA, Some(START_PERIOD.as_secs_f64()))
+    let (alpha, period, breath) = if s.power_stopping() {
+        (0.085, Some(16.0), Some((2.4, 0.978, 1.008)))
+    } else if s.power_active() {
+        (
+            tk::HOME_ORBIT_RUNNING_ALPHA,
+            Some(RUN_PERIOD.as_secs_f64()),
+            Some((BREATH_PERIOD.as_secs_f64(), 0.984, 1.016)),
+        )
+    } else if s.power_starting() {
+        (
+            tk::HOME_ORBIT_START_ALPHA,
+            Some(START_PERIOD.as_secs_f64()),
+            Some((2.1, 0.982, 1.028)),
+        )
     } else {
-        (tk::HOME_ORBIT_IDLE_ALPHA, None)
+        (tk::HOME_ORBIT_IDLE_ALPHA, None, None)
     };
     let mut petals = icon(&PETALS, size)
         .key("home-petals")
@@ -44,30 +54,33 @@ pub(super) fn orbit(s: &Client, p: Palette) -> El {
         .center()
         .inert()
         .transition(rune::Transition::none());
-    if let Some(period) = period.filter(|_| s.foreground && !s.reduce_motion()) {
-        // Drive at native display refresh rate so ProMotion panels stay smooth.
-        petals = petals.looping(LoopSpec::rotation(period));
-        layer = layer.looping(LoopSpec::scale(
-            BREATH_PERIOD.as_secs_f64(),
-            0.,
-            0.984,
-            1.016,
-        ));
+    let animate = s.visible && !s.reduce_motion();
+    if animate {
+        if let Some(period) = period {
+            // Drive at native display refresh rate so ProMotion panels stay smooth.
+            petals = petals.looping(LoopSpec::rotation(period));
+        }
+        if let Some((b_period, low, high)) = breath {
+            layer = layer.looping(LoopSpec::scale(b_period, 0., low, high));
+        }
     }
     layer.child(petals)
 }
 
 pub(super) fn mark(s: &Client, width: f32, p: Palette) -> El {
+    let connected = matches!(s.session.health, EndpointHealth::Connected);
+    let starting = s.power_starting();
+    let stopping = s.power_stopping();
     let region = s
         .exit_ip
         .as_ref()
-        .filter(|_| matches!(s.session.health, EndpointHealth::Connected))
+        .filter(|_| connected)
         .map(|info| info.country_code.as_str());
     let code = rclash_state::connection_mark::region_code(region);
     let unit = width / tk::HOME_MARK_W;
     let height = tk::HOME_HERO_H * unit;
     let goal = if code.is_some() { 1.0_f32 } else { 0.0 };
-    rune::memo(
+    let artwork = rune::memo(
         "home-mark",
         (
             code,
@@ -125,5 +138,48 @@ pub(super) fn mark(s: &Client, width: f32, p: Palette) -> El {
             }
             mark.clip_soft(0.).transition(rune::Transition::none())
         },
-    )
+    );
+    // Distinct breathing signatures per state layered outside the cached mark
+    // so vector morphing stays cheap while GPU transform/opacity runs smoothly.
+    let (scale_spec, opacity_spec, rest_opacity) = if stopping {
+        (
+            LoopSpec::scale(1.6, 0., 0.945, 0.995),
+            LoopSpec::opacity(1.6, 0., 0.56, 0.88),
+            0.80,
+        )
+    } else if starting {
+        (
+            LoopSpec::scale(1.25, 0., 0.955, 1.045),
+            LoopSpec::opacity(1.25, 0., 0.68, 1.0),
+            0.90,
+        )
+    } else if connected {
+        (
+            LoopSpec::scale(4.2, 0., 0.986, 1.022),
+            LoopSpec::opacity(4.2, 0., 0.90, 1.0),
+            1.0,
+        )
+    } else {
+        (
+            LoopSpec::scale(6.0, 0., 0.988, 1.006),
+            LoopSpec::opacity(6.0, 0., 0.58, 0.78),
+            0.68,
+        )
+    };
+    let mut breath = el()
+        .key("home-mark-breath")
+        .transition(rune::Transition::none())
+        .size(width, height)
+        .shrink();
+    let mut pulse = el()
+        .key("home-mark-pulse")
+        .transition(rune::Transition::none())
+        .size(width, height);
+    if s.visible && !s.reduce_motion() {
+        breath = breath.looping(scale_spec);
+        pulse = pulse.looping(opacity_spec);
+    } else {
+        pulse = pulse.opacity(rest_opacity);
+    }
+    breath.child(pulse.child(artwork))
 }

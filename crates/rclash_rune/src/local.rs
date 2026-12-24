@@ -55,9 +55,10 @@ impl Client {
             self.local.tasks.spawn_on(
                 async move {
                     while let Some(event) = events.next().await {
-                        app.update(move |s, _| {
+                        app.update(move |s, tx| {
                             s.session.chain_delays.invalidate();
                             if matches!(event, HostEvent::Exited | HostEvent::PermissionRevoked) {
+                                tx.animated();
                                 s.reconcile_backend(false);
                             }
                             if let Some(query) = s.local.session.event(event) {
@@ -94,7 +95,7 @@ impl Client {
         }
     }
 
-    fn reconcile_backend(&mut self, select: bool) {
+    fn reconcile_backend(&mut self, select: bool) -> bool {
         let current = self.local.host.as_ref().and_then(|host| host.backend());
         let old = self
             .endpoints
@@ -105,12 +106,14 @@ impl Client {
                 self.endpoints[i] = backend;
                 if self.active == i || select {
                     self.connect(i);
+                    return true;
                 }
             }
             (None, Some(backend)) => {
                 self.endpoints.push(backend);
                 if select || self.endpoints.len() == 1 {
                     self.connect(self.endpoints.len() - 1);
+                    return true;
                 }
             }
             (Some(i), None) => {
@@ -121,12 +124,14 @@ impl Client {
                     if !self.endpoints.is_empty() {
                         self.connect(0);
                     }
+                    return true;
                 } else if self.active > i {
                     self.active -= 1;
                 }
             }
             _ => {}
         }
+        false
     }
 
     pub(super) fn toggle_takeover(&mut self, tunnel: bool) {
@@ -161,14 +166,14 @@ impl Client {
                     }
                     let select =
                         matches!(command, HostCommand::Start(_)) && epoch == s.session.epoch;
-                    s.reconcile_backend(select);
+                    let reconnected = s.reconcile_backend(select);
                     if error.is_none() && command != HostCommand::Query {
                         match s.local.session.status() {
                             LocalStatus::Running(t) => {
                                 s.preferences.managed_mode_enabled = true;
                                 s.preferences.sysproxy_enabled = t.system_proxy;
                                 s.preferences.tun_enabled = t.tun;
-                                if s.session.capabilities.is_managed {
+                                if !reconnected && s.session.capabilities.is_managed {
                                     s.refresh_snapshot();
                                 }
                             }
