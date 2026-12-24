@@ -2,6 +2,13 @@ use super::*;
 use rclash_backend::profile_sync::schedule::{self, ScheduleChange};
 use rclash_backend::profile_sync::SubscriptionRequest;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RefreshIntent {
+    Scheduled,
+    Manual,
+    Reactivate,
+}
+
 impl AppStore {
     pub fn start_subscription_updates(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
@@ -34,7 +41,7 @@ impl AppStore {
                             id,
                             &store.preferences,
                         ) {
-                            store.fetch_subscription(request, true, cx);
+                            store.fetch_subscription(request, RefreshIntent::Scheduled, cx);
                         }
                     } else if store.window_open && store.nav_page == NavPage::Profiles {
                         cx.notify();
@@ -95,7 +102,7 @@ impl AppStore {
         self.fetch_subscription(
             SubscriptionRequest::add(name, url, &self.preferences)
                 .with_options(proxy_mode, &user_agent),
-            false,
+            RefreshIntent::Manual,
             cx,
         );
     }
@@ -104,14 +111,22 @@ impl AppStore {
         if let Some(request) =
             SubscriptionRequest::refresh(&self.profile_index, profile_id, &self.preferences)
         {
-            self.fetch_subscription(request, false, cx);
+            self.fetch_subscription(request, RefreshIntent::Manual, cx);
+        }
+    }
+
+    pub fn reactivate_subscription(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some(request) =
+            SubscriptionRequest::refresh(&self.profile_index, id, &self.preferences)
+        {
+            self.fetch_subscription(request, RefreshIntent::Reactivate, cx);
         }
     }
 
     fn fetch_subscription(
         &mut self,
         request: SubscriptionRequest,
-        background: bool,
+        intent: RefreshIntent,
         cx: &mut Context<Self>,
     ) {
         if self.importing_profiles || self.activating_profile || self.subscription_task.is_some() {
@@ -120,6 +135,7 @@ impl AppStore {
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
             return;
         };
+        let background = intent == RefreshIntent::Scheduled;
         if !background {
             self.last_error = None;
         }
@@ -170,9 +186,18 @@ impl AppStore {
                         return Ok(None);
                     }
                     let changed = candidate.changed;
-                    candidate
-                        .publish(&disk, &mut store.profile_index)
-                        .map(|id| changed.then_some(id))
+                    let id = candidate.publish(&disk, &mut store.profile_index)?;
+                    // Only the reactivation hotkey asks for a reload even when
+                    // the provider returned identical bytes. Keep editor drafts.
+                    if intent == RefreshIntent::Reactivate
+                        && active
+                        && !changed
+                        && store.managed_backend.is_some()
+                        && store.session.capabilities.can_manage_profiles
+                    {
+                        store.reload_managed_core_config(cx);
+                    }
+                    Ok(changed.then_some(id))
                 });
                 match saved {
                     Ok(None) => (),
