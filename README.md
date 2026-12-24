@@ -34,6 +34,7 @@
 | 平台 | 安装包 | 使用方法 |
 | --- | --- | --- |
 | macOS · Apple Silicon | `macos-arm64.dmg`、`macos-arm64.zip` | 打开 DMG 或解压 ZIP，将 `Rclash.app` 拖入「应用程序」。应用使用 ad-hoc 签名，尚未公证。 |
+| macOS · Intel x86_64 | v0.2.8-beta.4 · [DMG](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.4/Rclash-v0.2.8-beta.4-macos-x86_64.dmg) · [ZIP](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.4/Rclash-v0.2.8-beta.4-macos-x86_64.zip) · [SHA256SUMS](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.4/SHA256SUMS) | macOS 13 及以上，当前可下载测试版。请选 `macos-x86_64`，安装步骤同上。 |
 | Windows · x86_64 | `windows-x86_64-setup.exe`、`windows-x86_64.zip` | 运行安装器后从开始菜单启动，或完整解压 ZIP 后运行 `rclash_app.exe`。程序未签名；开启 TUN 时按提示通过 UAC 安装内置系统服务。 |
 | Linux · x86_64 | `linux-x86_64.deb`、`linux-x86_64.tar.gz` | Debian / Ubuntu 可用 `sudo apt install ./Rclash-*.deb` 安装。也可解压 tar.gz 后运行 `Rclash.AppDir/usr/bin/rclash_app`。 |
 

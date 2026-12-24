@@ -34,6 +34,7 @@ Get the package for your platform from [GitHub Releases](https://github.com/2716
 | Platform | File ending | Installation |
 | --- | --- | --- |
 | macOS · Apple Silicon | `macos-arm64.dmg`, `macos-arm64.zip` | Open the DMG or extract the ZIP and drag `Rclash.app` into Applications. The app has an ad-hoc signature and has not been notarized. |
+| macOS · Intel x86_64 | v0.2.8-beta.4 · [DMG](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.4/Rclash-v0.2.8-beta.4-macos-x86_64.dmg) · [ZIP](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.4/Rclash-v0.2.8-beta.4-macos-x86_64.zip) · [SHA256SUMS](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.4/SHA256SUMS) | macOS 13 or later. Choose the `macos-x86_64` beta package and install as above. |
 | Windows · x86_64 | `windows-x86_64-setup.exe`, `windows-x86_64.zip` | Run the installer and launch Rclash from Start, or extract the entire ZIP and run `rclash_app.exe`. The app is unsigned. Enabling TUN installs the bundled Windows service via UAC. |
 | Linux · x86_64 | `linux-x86_64.deb`, `linux-x86_64.tar.gz` | On Debian or Ubuntu, run `sudo apt install ./Rclash-*.deb`. Alternatively, extract the tar.gz and run `Rclash.AppDir/usr/bin/rclash_app`. |
 
