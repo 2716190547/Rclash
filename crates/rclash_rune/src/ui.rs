@@ -1047,7 +1047,7 @@ pub struct PowerButtonState {
 }
 
 /// Rclash 首页主开关：按 GPUI 解耦底盘形变（请求即启动）、播放/暂停字形（已连通才切换）
-/// 与外圈旋转加载弧（仅启动中且未连通时显示，并走 Rune GPU 图标旋转快路径）。
+/// 与外圈旋转加载弧（在等待内核启停确认时显示）。
 pub fn play_pause_button<S: 'static>(
     key: &'static str,
     action: &'static str,
@@ -1156,15 +1156,15 @@ pub fn play_pause_button<S: 'static>(
         },
     );
 
-    // GPUI uses roundness - pause. Driving their target difference with
-    // the same spring keeps short starts faint and avoids remounting the arc.
-    // Rune skips loop wakes at zero opacity.
+    // Keep feedback visible until the host confirms the operation, even
+    // when restoring the system proxy takes longer than the morph.
+    let pending = phase == Phase::Starting || stopping;
     let mut spinner = icon(&POWER_ARC, size)
         .key("power-loading")
         .transition(Transition::none())
         .absolute(0., 0.)
         .color(fg)
-        .opacity(round_goal - pause)
+        .opacity(f32::from(pending))
         .opacity_motion(motion::MORPH)
         .inert();
     if animate {
@@ -1182,7 +1182,7 @@ pub fn play_pause_button<S: 'static>(
                 palette.card_shadow(),
             )
             .motion(motion::MORPH)
-            .disabled(phase == Phase::Starting || stopping)
+            .disabled(pending)
             .child(plate)
             .child(glyph)
             .child(spinner),

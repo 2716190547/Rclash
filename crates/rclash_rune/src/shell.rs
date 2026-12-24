@@ -484,9 +484,7 @@ impl<'a> Page<'a> {
         // Replace each status in one frame. The IP and provider already have
         // their own value transitions when the lookup completes.
         let stack = col()
-            .key(if stopping {
-                "home-status-stopping"
-            } else if starting {
+            .key(if starting {
                 "home-status-starting"
             } else if connected {
                 "home-status-connected"
@@ -567,86 +565,15 @@ impl<'a> Page<'a> {
                 None,
             );
         }
-        if stopping {
-            let dot_ink = color(p.colors.health_reconnecting);
-            let badge = row()
-                .items_center()
-                .gap(tk::GAP_INLINE)
-                .px(tk::RADIUS)
-                .h(20.)
-                .radius(tk::RADIUS)
-                .fill(ui::alpha(p.colors.health_reconnecting, 0.14))
-                .child(ui::pulsing_dot(
-                    "home-health-dot",
-                    tk::TITLE_GAP,
-                    dot_ink,
-                    true,
-                    s.reduce_motion(),
-                ))
-                .child(label(t.home_action_stop, tk::TEXT_SMALL, 500., dot_ink));
-            let line = row()
-                .items_center()
-                .gap(tk::GAP_COMPACT)
-                .child(badge)
-                .child(
-                    label(core_note, tk::TEXT_BODY, 400., color(p.text_muted))
-                        .shrink()
-                        .truncate_fade(),
-                );
-            let title = s
-                .exit_ip
-                .as_ref()
-                .map(|info| info.ip.clone())
-                .or_else(|| {
-                    s.profiles
-                        .index
-                        .active_profile_or_first()
-                        .map(|prof| prof.name.clone())
-                })
-                .unwrap_or_else(|| self.active_endpoint_name());
-            return (
-                stack
-                    .child(line)
-                    .child(
-                        row()
-                            .items_center()
-                            .gap(tk::GAP_COMPACT)
-                            .child(
-                                label(
-                                    title,
-                                    if tight {
-                                        tk::TEXT_SECTION
-                                    } else {
-                                        tk::HOME_PROFILE_SIZE
-                                    },
-                                    600.,
-                                    color(p.text_muted),
-                                )
-                                .shrink()
-                                .truncate_fade(),
-                            )
-                            .child(ui::pulsing_bar(
-                                "home-stopping-skeleton",
-                                68.,
-                                12.,
-                                p.control_hover_bg(),
-                                s.reduce_motion(),
-                            )),
-                    )
-                    .child(
-                        label(
-                            self.local_status(),
-                            tk::TEXT_BODY,
-                            400.,
-                            color(p.text_muted),
-                        )
-                        .truncate_fade(),
-                    ),
-                None,
-            );
-        }
-        let ink = p.health_color(health);
+        // Keep the address, type size and compact layout stable until the
+        // host confirms the stop. Only the status line changes in flight.
+        let ink = if stopping {
+            color(p.colors.health_reconnecting)
+        } else {
+            p.health_color(health)
+        };
         let status = match health {
+            _ if stopping => t.home_action_stop,
             EndpointHealth::Connected => t.home_running,
             EndpointHealth::Disconnected => t.home_stopped,
             EndpointHealth::Reconnecting => t.status_reconnecting,
@@ -673,7 +600,7 @@ impl<'a> Page<'a> {
                     "home-health-dot",
                     tk::TITLE_GAP,
                     ink,
-                    false,
+                    stopping,
                     s.reduce_motion(),
                 ))
                 .child(label(
@@ -959,34 +886,23 @@ impl<'a> Page<'a> {
         } else {
             t.home_action_start
         };
-        let power_slot = rune::memo(
-            "home-power-slot",
-            (
-                power_state.phase as u8,
-                power_state.stopping,
-                power_state.animate,
+        // The orbit extends beyond the hit target. Keep it in the card's
+        // paint tree so a cached subtree cannot lose the ancestor clip.
+        let power_slot = el()
+            .key("home-power-slot")
+            .transition(rune::Transition::none())
+            .size(tk::HERO_ACTION_SIZE, tk::HERO_ACTION_SIZE)
+            .child(crate::connection::orbit(power_state, p))
+            .child(ui::play_pause_button::<Client>(
+                "home-power",
                 action,
-                p.accent.to_hex_u32(),
-                p.is_dark,
-            ),
-            || {
-                el().key("home-power-slot")
-                    .transition(rune::Transition::none())
-                    .size(tk::HERO_ACTION_SIZE, tk::HERO_ACTION_SIZE)
-                    .shrink()
-                    .child(crate::connection::orbit(power_state, p))
-                    .child(ui::play_pause_button::<Client>(
-                        "home-power",
-                        action,
-                        p,
-                        power_state,
-                        |s, tx| {
-                            tx.request_urgent_frame();
-                            s.toggle_power();
-                        },
-                    ))
-            },
-        );
+                p,
+                power_state,
+                |s, tx| {
+                    tx.request_urgent_frame();
+                    s.toggle_power();
+                },
+            ));
 
         let height = if compact && compact_exit.is_some() {
             tk::HERO_ACTION_SIZE
@@ -1010,11 +926,12 @@ impl<'a> Page<'a> {
             } else {
                 tk::HOME_MARK_W
             };
-            top = top.child(crate::connection::mark(s, mark_w, p));
+            top = top.child(crate::connection::mark(s, power_state.phase, mark_w, p));
         }
         top = top.child(status);
         let mut hero = card(p)
             .key("home-hero")
+            .clip_soft(0.)
             .clip_rounded(tk::RADIUS_CARD)
             .px(inset)
             .py(if inline {

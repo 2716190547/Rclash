@@ -51,36 +51,32 @@ pub(super) fn orbit(state: ui::PowerButtonState, p: Palette) -> El {
         Phase::Running => (tk::HOME_ORBIT_RUNNING_ALPHA, RUN_PERIOD),
         Phase::Idle => (tk::HOME_ORBIT_IDLE_ALPHA, RUN_PERIOD),
     };
-    // Rune retimes a persistent rotation without losing its angle. Freeze
-    // only the icon clock at rest so the parent can still fade to idle.
-    let rotating = state.animate && state.phase != Phase::Idle;
-    let petals = icon(&PETALS, size)
+    // Keep the tint on the rotated icon itself. A translucent parent creates
+    // a separate compositing layer outside the card's rounded clip.
+    let rotating = state.animate && (state.phase != Phase::Idle || state.stopping);
+    icon(&PETALS, size)
         .key("home-petals")
         .transition(rune::Transition::none())
-        .color(ui::color(p.accent))
-        .looping(LoopSpec::rotation(period.as_secs_f64()))
-        .time_scale(f32::from(rotating))
-        .inert();
-    el().key("home-orbit")
-        .opacity(alpha)
-        .opacity_motion(motion::MORPH)
         .absolute(
             offset + tk::HOME_ORBIT_OFFSET_X,
             offset - tk::HOME_ORBIT_OFFSET_Y,
         )
-        .size(size, size)
-        .center()
+        .color(ui::alpha(p.accent, alpha))
+        .motion(if rotating {
+            motion::MORPH
+        } else {
+            rune::Spring::NONE
+        })
+        .looping(LoopSpec::rotation(period.as_secs_f64()))
+        .time_scale(f32::from(rotating))
         .inert()
-        .transition(rune::Transition::none())
-        .child(petals)
 }
 
-pub(super) fn mark(s: &Client, width: f32, p: Palette) -> El {
-    let connected = matches!(s.session.health, EndpointHealth::Connected);
+pub(super) fn mark(s: &Client, phase: Phase, width: f32, p: Palette) -> El {
     let region = s
         .exit_ip
         .as_ref()
-        .filter(|_| connected)
+        .filter(|_| phase == Phase::Running)
         .map(|info| info.country_code.as_str());
     let code = rclash_state::connection_mark::region_code(region);
     let unit = width / tk::HOME_MARK_W;
