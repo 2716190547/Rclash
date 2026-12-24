@@ -12,7 +12,7 @@ use rclash_core::models::{
 use std::cell::Cell;
 
 use crate::platform;
-use crate::state::{AppStore, EditorTarget, ProfilesTab, SubscriptionTask};
+use crate::state::{AppStore, EditorTarget, ProfileSection, ProfilesTab, SubscriptionTask};
 use crate::theme::ThemeColors;
 use crate::tokens as tk;
 use crate::views::components::{
@@ -227,6 +227,9 @@ pub fn render_profiles(
 
     let store = store_entity.read(cx);
     let next_idx = store.profile_index.profiles.len() + 1;
+    let zh = store.preferences.effective_locale() == rclash_core::config::SupportedLocale::ZhCn;
+    let create = store_entity.clone();
+    let new = store_entity.clone();
     let actions = div()
         .flex()
         .flex_wrap()
@@ -236,20 +239,23 @@ pub fn render_profiles(
         .gap(ui_rem(tk::GAP_COMPACT))
         .child(tab_bar)
         .when(tab == ProfilesTab::Managed, |row| {
-            let store_new = store_entity.clone();
             let start = store_entity.clone();
             row.child(action_btn(
-                "new-local-profile",
-                i18n.profiles_new_local,
-                false,
+                "profile-create-menu",
+                if zh {
+                    "+ 新建 / 导入"
+                } else {
+                    "+ New / Import"
+                },
+                store.profile_create_open,
                 theme,
                 move |_, _, cx| {
-                    store_new.update(cx, |s, cx| {
-                        s.create_local_profile(format!("Profile {next_idx}"), cx)
+                    create.update(cx, |s, cx| {
+                        s.profile_create_open = !s.profile_create_open;
+                        cx.notify();
                     });
                 },
             ))
-            .child(render_import_actions(store_entity, true, theme, i18n, cx))
             .when(
                 !store.session.capabilities.is_managed && !store.profile_index.profiles.is_empty(),
                 |row| {
@@ -283,6 +289,32 @@ pub fn render_profiles(
             Some(actions.into_any_element()),
             theme,
         ))
+        .when(
+            tab == ProfilesTab::Managed && store.profile_create_open,
+            |page| {
+                page.child(
+                    layout
+                        .card(theme)
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(ui_rem(tk::GAP_COMPACT))
+                        .child(action_btn(
+                            "new-local-profile",
+                            i18n.profiles_new_local,
+                            false,
+                            theme,
+                            move |_, _, cx| {
+                                new.update(cx, |s, cx| {
+                                    s.profile_create_open = false;
+                                    s.create_local_profile(format!("Profile {next_idx}"), cx)
+                                });
+                            },
+                        ))
+                        .child(render_import_actions(store_entity, true, theme, i18n, cx)),
+                )
+            },
+        )
         .child(motion::animated(
             div().w_full().child(body).when(
                 store.importing_profiles && tab == ProfilesTab::Managed,
@@ -328,7 +360,8 @@ fn render_managed_tab(
     let adding = matches!(subscription_task, Some(SubscriptionTask::Add(_)));
     let zoom = store.preferences.clamped_zoom();
     let layout_w = layout.width;
-    let split_workspace = layout_w >= 780.0;
+    let split_workspace = layout_w >= tk::PROFILES_SPLIT_W;
+    let list_width = (layout_w * 0.34).clamp(tk::PROFILE_LIST_MIN_W, tk::PROFILE_LIST_MAX_W);
     let mode_index = |sub_proxy_mode| match sub_proxy_mode {
         SubscriptionProxyMode::AutoFallback => 0,
         SubscriptionProxyMode::Direct => 1,
@@ -919,72 +952,91 @@ fn render_managed_tab(
                         })
                 }));
 
-            let global_ov_card = render_override_group(
-                layout,
-                store_entity,
-                true,
-                i18n.profiles_global_overrides,
-                &store.profile_index.global_overrides,
-                &editing_target,
-                None,
-                reduce_motion,
-                theme,
-                i18n,
-            );
-            let profile_ov_card = selected_profile.map(|prof| {
-                render_override_group(
+            let left_panel = div()
+                .when(split_workspace, |panel| {
+                    panel.w(ui_rem(list_width)).flex_shrink_0()
+                })
+                .when(!split_workspace, |panel| panel.w_full())
+                .child(profiles_list_card);
+            let section = store.profile_section;
+            let tabs = div()
+                .flex()
+                .flex_wrap()
+                .gap(ui_rem(tk::GAP_INLINE))
+                .children(
+                    [
+                        (
+                            ProfileSection::File,
+                            if zh { "配置文件" } else { "Profile" },
+                        ),
+                        (
+                            ProfileSection::LocalOverrides,
+                            i18n.profiles_profile_overrides,
+                        ),
+                        (
+                            ProfileSection::GlobalOverrides,
+                            i18n.profiles_global_overrides,
+                        ),
+                    ]
+                    .into_iter()
+                    .map(|(target, title)| {
+                        let entity = store_entity.clone();
+                        action_btn(
+                            ("profile-workspace", target as usize),
+                            title,
+                            section == target,
+                            theme,
+                            move |_, _, cx| {
+                                entity.update(cx, |s, cx| {
+                                    s.profile_section = target;
+                                    cx.notify();
+                                });
+                            },
+                        )
+                    }),
+                );
+            let overrides = match section {
+                ProfileSection::File => None,
+                ProfileSection::GlobalOverrides => Some(render_override_group(
                     layout,
                     store_entity,
-                    false,
-                    i18n.profiles_profile_overrides,
-                    &prof.overrides,
+                    true,
+                    i18n.profiles_global_overrides,
+                    &store.profile_index.global_overrides,
                     &editing_target,
-                    Some(prof.id.clone()),
+                    None,
                     reduce_motion,
                     theme,
                     i18n,
-                )
-            });
-
-            let left_panel = if split_workspace {
-                div()
-                    .w(ui_rem(272.0))
-                    .flex_shrink_0()
-                    .flex()
-                    .flex_col()
-                    .gap(ui_rem(tk::GAP_CARD))
-                    .child(profiles_list_card)
-                    .child(global_ov_card)
-                    .when_some(profile_ov_card, |el, ov| el.child(ov))
-            } else if layout_w >= 540.0 && profile_ov_card.is_some() {
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(ui_rem(tk::GAP_CARD))
-                    .child(profiles_list_card)
-                    .child(
-                        div()
-                            .w_full()
-                            .grid()
-                            .grid_cols(2)
-                            .gap(ui_rem(tk::GAP_CARD))
-                            .child(global_ov_card)
-                            .when_some(profile_ov_card, |el, ov| el.child(ov)),
+                )),
+                ProfileSection::LocalOverrides => selected_profile.map(|prof| {
+                    render_override_group(
+                        layout,
+                        store_entity,
+                        false,
+                        i18n.profiles_profile_overrides,
+                        &prof.overrides,
+                        &editing_target,
+                        Some(prof.id.clone()),
+                        reduce_motion,
+                        theme,
+                        i18n,
                     )
-            } else {
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(ui_rem(tk::GAP_CARD))
-                    .child(profiles_list_card)
-                    .child(global_ov_card)
-                    .when_some(profile_ov_card, |el, ov| el.child(ov))
+                }),
             };
-
+            let editor_visible = editing_target.as_ref().is_some_and(|target| {
+                target.section() == section
+                    && match target {
+                        EditorTarget::Profile(id)
+                        | EditorTarget::ProfileOverride { profile_id: id, .. } => {
+                            Some(id.as_str()) == selected_profile_id
+                        }
+                        EditorTarget::GlobalOverride(_) => true,
+                    }
+            });
             let right_w = if split_workspace {
-                (layout.content_w - (2.0 * layout.pad + 272.0 + tk::GAP_CARD) * zoom).max(240.0)
+                (layout.content_w - (2.0 * layout.pad + list_width + tk::GAP_CARD) * zoom)
+                    .max(240.0)
             } else {
                 (layout.content_w - 2.0 * layout.pad * zoom).max(240.0)
             };
@@ -1166,11 +1218,61 @@ fn render_managed_tab(
                 .when(!split_workspace, |el| el.w_full())
                 .flex()
                 .flex_col()
-                .child(editor_card)
+                .child(tabs)
+                .when_some(overrides, |panel, group| {
+                    panel.child(group.mt(ui_rem(tk::GAP_COMPACT)))
+                })
+                .when(editor_visible, |panel| {
+                    panel.child(editor_card.mt(ui_rem(tk::GAP_COMPACT)))
+                })
+                .when(
+                    !editor_visible && section != ProfileSection::GlobalOverrides,
+                    |panel| {
+                        panel.child(
+                            layout
+                                .card(theme)
+                                .mt(ui_rem(tk::GAP_COMPACT))
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .gap(ui_rem(tk::GAP_COMPACT))
+                                .text_size(ui_rem(tk::TEXT_BODY))
+                                .text_color(theme.text_muted)
+                                .child(match (selected_profile, section) {
+                                    (Some(p), ProfileSection::File) => p.name.clone(),
+                                    (Some(_), _) => if zh {
+                                        "选择或添加一条覆写以开始编辑"
+                                    } else {
+                                        "Choose or add an override to edit"
+                                    }
+                                    .to_string(),
+                                    _ => i18n.profiles_no_profiles.to_string(),
+                                })
+                                .when(section == ProfileSection::File, |row| {
+                                    row.when_some(selected_profile, |row, p| {
+                                        let id = p.id.clone();
+                                        let entity = store_entity.clone();
+                                        row.child(action_btn(
+                                            "profile-open-file",
+                                            if zh { "打开编辑器" } else { "Open editor" },
+                                            false,
+                                            theme,
+                                            move |_, _, cx| {
+                                                entity.update(cx, |s, cx| {
+                                                    s.select_profile(id.clone(), cx)
+                                                });
+                                            },
+                                        ))
+                                    })
+                                }),
+                        )
+                    },
+                )
                 .child(
                     motion::collapsible(
                         "profiles-diff-collapse",
-                        diff_card.is_some(),
+                        editor_visible && diff_card.is_some(),
                         right_w,
                         0.0,
                         reduce_motion,
@@ -1181,7 +1283,7 @@ fn render_managed_tab(
                 .child(
                     motion::collapsible(
                         "profiles-outcome-collapse",
-                        outcome_card.is_some(),
+                        editor_visible && outcome_card.is_some(),
                         right_w,
                         0.0,
                         reduce_motion,

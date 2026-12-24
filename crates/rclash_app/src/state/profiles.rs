@@ -502,6 +502,7 @@ impl AppStore {
         };
 
         if let Some((lang, text)) = loaded {
+            self.profile_section = target.section();
             self.editing_target = Some(target);
             self.editing_language = lang;
             self.editing_content = text;
