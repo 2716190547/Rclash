@@ -86,6 +86,70 @@ pub(super) struct Page<'a> {
 }
 
 impl Page<'_> {
+    // Use the platform picker for small, finite settings. On platforms without
+    // popup menus, keep the same choices available via a cycle button.
+    pub(super) fn picker<T: Copy + Eq + 'static, const N: usize>(
+        &self,
+        key: &'static str,
+        title: &'static str,
+        selected: T,
+        choices: [(T, &'static str); N],
+        select: fn(&mut Client, T),
+    ) -> El {
+        let p = self.palette;
+        let index = choices
+            .iter()
+            .position(|&(v, _)| v == selected)
+            .unwrap_or(0);
+        let current = choices[index].1;
+        let native = rune::popup_menu_supported();
+        press_feel(
+            row()
+                .key(key)
+                .role("button")
+                .focusable(true)
+                .label(format!("{title} · {current}"))
+                .w(tk::SETTINGS_LANGUAGE_W)
+                .shrink()
+                .h(tk::CONTROL_H)
+                .px(tk::GAP_COMPACT)
+                .gap(tk::TITLE_GAP)
+                .items_center()
+                .justify_between()
+                .radius(tk::RADIUS)
+                .fill(p.control_bg())
+                .hover_fill(p.control_hover_bg())
+                .child(
+                    label(current, tk::TEXT_LABEL, 500., color(p.text_primary))
+                        .shrink()
+                        .truncate_fade(),
+                )
+                .child(icon_el(
+                    if native {
+                        &icons::CHEVRON_DOWN
+                    } else {
+                        &icons::CHEVRON_RIGHT
+                    },
+                    tk::TEXT_LABEL,
+                    color(p.text_muted),
+                )),
+        )
+        .on_press(move |s: &mut Client, tx: &mut rune::Tx| {
+            if !native {
+                select(s, choices[(index + 1) % N].0);
+                return;
+            }
+            let menu = rune::PopupMenu::picker(choices.map(|(_, name)| (name, name)), current);
+            tx.popup_menu(menu, key, move |s: &mut Client, picked, _| {
+                if let Some((value, _)) = choices.iter().find(|(_, name)| Some(*name) == picked) {
+                    if *value != selected {
+                        select(s, *value);
+                    }
+                }
+            });
+        })
+    }
+
     fn header_actions(&self) -> El {
         let p = self.palette;
         let refresh = if self.client.refreshing || self.client.exit_ip_loading {
@@ -2018,22 +2082,24 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     };
     let inner = (width - sidebar_w - 2.0 * pad).max(240.0);
     let content_height = (window_height - top_pad - 2.0 * pad - 78.0).max(260.0);
+    let nav_height = if narrow { BOTTOM_NAV_H } else { 0. };
+    let available =
+        window_height - bottom_inset - nav_height - top_pad - pad - tk::HEADER_H - tk::GAP_CARD;
+    let mut actions = None;
     let body = match client.page {
         NavPage::Home => {
-            let nav_height = if narrow { BOTTOM_NAV_H } else { 0. };
-            let available = window_height
-                - bottom_inset
-                - nav_height
-                - top_pad
-                - pad
-                - tk::HEADER_H
-                - tk::GAP_CARD;
+            actions = Some(page.header_actions());
             page.home(inner, available, width - sidebar_w < tk::NARROW_PAGE_W)
+        }
+        NavPage::Logs => {
+            let (body, controls) = page.logs(inner, available);
+            actions = Some(controls);
+            body
         }
         NavPage::Proxies => page.proxies(inner, content_height),
         NavPage::Profiles => page.profiles(),
         NavPage::Settings => page.settings(width - sidebar_w),
-        NavPage::Connections | NavPage::Rules | NavPage::Logs => {
+        NavPage::Connections | NavPage::Rules => {
             page.diagnostics(width - sidebar_w, content_height)
         }
     };
@@ -2049,11 +2115,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     let content = col()
         .w_full()
         .gap(tk::GAP_CARD)
-        .child(page_header(
-            title,
-            (client.page == NavPage::Home).then(|| page.header_actions()),
-            palette,
-        ))
+        .child(page_header(title, actions, palette))
         .child(body);
     // Each route owns its scroll state. Never composite two full pages during navigation.
     let main_scroll = col()

@@ -3,12 +3,12 @@ use super::{
     shell::{color, tk, Page},
     Client,
 };
-use crate::ui::{self, card, label, mono_label, motion, segmented, Palette};
+use crate::ui::{card, label, mono_label, motion, segmented, Palette};
 use rclash_core::{
     formatting::{format_bytes, format_speed},
     models::{
-        ConnectionKey, ConnectionRow, ConnectionSortColumn, ConnectionStatusFilter, LogEntry,
-        LogLevel, RuleEntry, SortDirection,
+        ConnectionKey, ConnectionRow, ConnectionSortColumn, ConnectionStatusFilter, RuleEntry,
+        SortDirection,
     },
     navigation::NavPage,
 };
@@ -16,7 +16,6 @@ use rclash_state::ProviderKind;
 use rune::{
     col, el, row, text, Color, Curve, Easing, El, GrowthSpec, ScrollSpec, TextStyle, Transition,
 };
-use std::sync::Arc;
 
 fn rule_row(p: Palette, width: f32, fields: [&str; 5], header: bool) -> El {
     let [index, kind, payload, proxy, size] = fields;
@@ -209,29 +208,6 @@ impl Page<'_> {
         panel
     }
 
-    fn log_detail(&self, entry: &Arc<LogEntry>) -> El {
-        let level = entry.level.as_mihomo_str().to_uppercase();
-        self.detail_panel()
-            .child(
-                self.detail_header(format!("log-{}", entry.timestamp_secs), level, |s| {
-                    s.data.selected_log = None
-                }),
-            )
-            .child(
-                text(entry.payload.clone())
-                    .w_full()
-                    .wrap()
-                    .font(TextStyle::new(tk::TEXT_BODY, 400.).mono())
-                    .color(color(self.palette.text_primary)),
-            )
-            .h(tk::TABLE_ROW_H * 4.)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-    }
-}
-
-impl Page<'_> {
     pub(super) fn diagnostics(&self, width: f32, height: f32) -> El {
         let t = self.strings;
         let s = self.client;
@@ -549,126 +525,6 @@ impl Page<'_> {
                 );
                 (list, count, t.rules_empty)
             }
-            NavPage::Logs => {
-                let paused = s.data.paused.is_some();
-                let level_label = match s.preferences.managed_log_level {
-                    LogLevel::Silent => t.logs_level_silent,
-                    LogLevel::Error => t.logs_level_error,
-                    LogLevel::Warning => t.logs_level_warning,
-                    LogLevel::Info => t.logs_level_info,
-                    LogLevel::Debug => t.logs_level_debug,
-                };
-                toolbar = toolbar
-                    .child(
-                        row()
-                            .w_full()
-                            .center_y()
-                            .gap(tk::GAP_COMPACT)
-                            .child(
-                                text(t.profiles_log_level)
-                                    .font(TextStyle::new(tk::TEXT_LABEL, 500.))
-                                    .color(color(p.text_muted)),
-                            )
-                            .child(self.action(
-                                "log-level".into(),
-                                level_label,
-                                s.preferences.managed_log_level != LogLevel::Info,
-                                |s| s.cycle_log_level(),
-                            )),
-                    )
-                    .child(
-                        row()
-                            .w_full()
-                            .gap(tk::GAP_COMPACT)
-                            .child(
-                                self.input(&s.logs_query, "log-filter", t.logs_search_placeholder)
-                                    .on_edit(|s: &mut Client| &mut s.logs_query),
-                            )
-                            .child(self.action(
-                                "logs-toggle-pause".into(),
-                                if paused { t.logs_resume } else { t.logs_pause },
-                                paused,
-                                |s| {
-                                    let level = s.preferences.managed_log_level;
-                                    s.data.toggle_log_pause(level);
-                                },
-                            ))
-                            .child(self.action("clear-logs".into(), t.logs_clear, false, |s| {
-                                s.data.clear_logs()
-                            })),
-                    );
-                let entries = s
-                    .data
-                    .paused
-                    .as_ref()
-                    .unwrap_or(&s.data.logs)
-                    .filtered(s.preferences.managed_log_level, &s.logs_query.text);
-                if let Some(entry) = &s.data.selected_log {
-                    detail = Some(self.log_detail(entry));
-                }
-                let count = entries.len();
-                let records = entries.clone();
-                let keys = entries;
-                let list = rows.virtual_rows(
-                    count,
-                    tk::TABLE_ROW_H,
-                    move |_: &Client, i| format!("log-{:p}", Arc::as_ptr(&keys[i])).into(),
-                    move |s: &Client, i| {
-                        let entry = records[i].clone();
-                        let selected = s
-                            .data
-                            .selected_log
-                            .as_ref()
-                            .is_some_and(|selected| Arc::ptr_eq(selected, &entry));
-                        let next = (!selected).then(|| entry.clone());
-                        let ink = if selected {
-                            p.selection_bg()
-                        } else {
-                            p.surface
-                        };
-                        let level_color = match entry.level {
-                            LogLevel::Error => p.destructive_text(),
-                            LogLevel::Warning => color(p.colors.delay_medium),
-                            LogLevel::Info => p.selection_text(),
-                            _ => color(p.text_muted),
-                        };
-                        row()
-                            .w_full()
-                            .center_y()
-                            .h(tk::TABLE_ROW_H)
-                            .px(tk::GAP_COMPACT)
-                            .fill(color(ink))
-                            .hover_fill(if selected { color(ink) } else { p.hover_bg() })
-                            .role("button")
-                            .focusable(true)
-                            .press_on_return()
-                            .label(entry.payload.to_string())
-                            .on_press(move |s: &mut Client| s.data.selected_log = next.clone())
-                            .child(
-                                mono_label(
-                                    entry.level.as_mihomo_str().to_uppercase(),
-                                    tk::TEXT_SMALL,
-                                    500.,
-                                    level_color,
-                                )
-                                .w(tk::LOG_LEVEL_W),
-                            )
-                            .child(
-                                mono_label(
-                                    entry.payload.clone(),
-                                    tk::TEXT_BODY,
-                                    400.,
-                                    color(p.text_primary),
-                                )
-                                .flex_basis(0.)
-                                .grow(1.)
-                                .min_w(0.)
-                                .truncate_fade(),
-                            )
-                    },
-                );
-                (list, count, t.logs_empty)
-            }
             _ => unreachable!(),
         };
         body = body.child(toolbar);
@@ -679,9 +535,6 @@ impl Page<'_> {
             .h(table_height)
             .clip_rounded(tk::RADIUS_CARD)
             .children(header);
-        if s.page == NavPage::Logs {
-            table = table.padding(tk::GAP_COMPACT);
-        }
         table = if count == 0 {
             table.child(el().grow(1.).center().child(label(
                 empty,
@@ -699,7 +552,7 @@ impl Page<'_> {
                     .min_h(0.)
                     .shrink()
                     .scroll(ScrollSpec {
-                        stick_bottom: s.page == NavPage::Logs && s.data.paused.is_none(),
+                        stick_bottom: false,
                     })
                     .child(content),
             )

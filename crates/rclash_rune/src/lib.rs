@@ -28,6 +28,7 @@ pub mod endpoints;
 mod icons;
 mod lists;
 mod local;
+mod logs;
 mod profiles;
 mod proxies;
 mod settings;
@@ -952,11 +953,36 @@ pub fn run(
     );
     spec.min_size = Some((rclash_core::layout::WINDOW_MIN_W, 380.));
     spec.on_key = Some(on_key);
+    spec.poll = Some(Client::poll_log_feedback);
     #[cfg(debug_assertions)]
     if host.is_none() {
         // Rune preview scenes only change the isolated fixture state.
         spec.scenes = &[
             ("settings", |s: &mut Client| s.navigate(NavPage::Settings)),
+            ("logs", |s: &mut Client| s.navigate(NavPage::Logs)),
+            ("logs-paused", |s: &mut Client| {
+                use rclash_core::models::{LogEntry, LogLevel};
+                s.navigate(NavPage::Logs);
+                s.preferences.managed_log_level = LogLevel::Info;
+                for (level, message) in [
+                    (LogLevel::Info, "[Config] Loaded 16 rules"),
+                    (LogLevel::Debug, "[DNS] Cached response"),
+                    (LogLevel::Warning, "[Provider] Local cache is out of date"),
+                    (
+                        LogLevel::Info,
+                        "[TCP] example.invalid:443 matched rule MATCH via 常用代理",
+                    ),
+                    (LogLevel::Error, "[DNS] example.invalid: request timed out"),
+                ] {
+                    s.data.push_log(LogEntry {
+                        level,
+                        payload: message.into(),
+                        ..Default::default()
+                    });
+                }
+                s.data.toggle_log_pause();
+                s.data.selected_log = s.data.logs.filtered(LogLevel::Info, "TCP").pop_front();
+            }),
             ("settings-zoom", |s: &mut Client| {
                 s.preferences.theme_mode = rclash_core::config::ThemeMode::Light;
                 s.preferences.palette = rclash_core::config::CUSTOM_PALETTE_ID.into();

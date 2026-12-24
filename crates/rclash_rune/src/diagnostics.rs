@@ -16,7 +16,7 @@ use rclash_core::{
 use rclash_state::{ProviderKind, RuleSnapshot};
 use std::{
     cell::RefCell,
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     sync::Arc,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -28,6 +28,7 @@ pub(super) struct Diagnostics {
     pub runtime_region: rune::RetainedRegion,
     pub connections: ConnectionsTracker,
     pub logs: LogBuffer,
+    log_view: RefCell<Option<LogView>>,
     pub rules: RuleSnapshot,
     pub rule_providers: Vec<RuleProvider>,
     pub rules_expanded: bool,
@@ -40,10 +41,19 @@ pub(super) struct Diagnostics {
     pub confirm_close_all: bool,
     pub paused: Option<LogBuffer>,
     pub selected_log: Option<Arc<LogEntry>>,
+    pub log_copy_feedback: Option<(bool, f64)>,
     pub selected_rule: Option<RuleEntry>,
     last_connection_update: Option<Instant>,
     cache: RefCell<Option<ConnectionView>>,
     pub error: Option<String>,
+}
+
+pub(super) type LogRows = Arc<VecDeque<Arc<LogEntry>>>;
+
+struct LogView {
+    level: LogLevel,
+    query: String,
+    rows: LogRows,
 }
 
 struct ConnectionView {
@@ -133,13 +143,49 @@ impl Diagnostics {
         });
     }
 
-    pub fn toggle_log_pause(&mut self, level: LogLevel) {
-        if self.paused.take().is_none() {
-            self.paused = Some(self.logs.snapshot_filtered(level, ""));
+    pub fn visible_logs(&self, level: LogLevel, query: &str) -> LogRows {
+        let query = query.trim();
+        let mut cache = self.log_view.borrow_mut();
+        if let Some(view) = cache.as_ref() {
+            if view.level == level && view.query == query {
+                return view.rows.clone();
+            }
         }
+        let buffer = self.paused.as_ref().unwrap_or(&self.logs);
+        let rows = Arc::new(buffer.filtered(level, query));
+        *cache = Some(LogView {
+            level,
+            query: query.to_owned(),
+            rows: rows.clone(),
+        });
+        rows
+    }
+
+    pub fn push_log(&mut self, mut entry: LogEntry) {
+        entry.payload = redact_secrets(&entry.payload);
+        if self.paused.is_none() {
+            if let Some(view) = self.log_view.get_mut() {
+                self.logs
+                    .push_filtered(entry, Some(&mut view.rows), view.level, &view.query);
+                return;
+            }
+        }
+        self.logs.push(entry);
+    }
+
+    pub fn toggle_log_pause(&mut self) {
+        // Freeze all buffered levels, sharing the entries with the live ring.
+        if self.paused.take().is_none() {
+            self.paused = Some(self.logs.clone());
+        } else {
+            self.log_view.get_mut().take();
+        }
+        self.log_copy_feedback = None;
     }
 
     pub fn clear_logs(&mut self) {
+        self.log_copy_feedback = None;
+        self.log_view.get_mut().take();
         self.logs.clear();
         if let Some(paused) = &mut self.paused {
             paused.clear();
@@ -149,21 +195,23 @@ impl Diagnostics {
 }
 
 impl Client {
-    pub(super) fn cycle_log_level(&mut self) {
-        let next = match self.preferences.managed_log_level {
-            LogLevel::Silent => LogLevel::Error,
-            LogLevel::Error => LogLevel::Warning,
-            LogLevel::Warning => LogLevel::Info,
-            LogLevel::Info => LogLevel::Debug,
-            LogLevel::Debug => LogLevel::Silent,
-        };
-        self.set_log_level(next);
+    pub(super) fn poll_log_feedback(&mut self, time: f64, _tx: &mut rune::Tx) -> bool {
+        if self
+            .data
+            .log_copy_feedback
+            .is_some_and(|(_, until)| time >= until)
+        {
+            self.data.log_copy_feedback = None;
+            return true;
+        }
+        false
     }
 
     pub(super) fn set_log_level(&mut self, level: LogLevel) {
         if self.preferences.managed_log_level == level {
             return;
         }
+        self.data.log_copy_feedback = None;
         self.preferences.managed_log_level = level;
         if self.page == NavPage::Logs {
             self.sync_page();
@@ -253,9 +301,8 @@ impl Client {
                 epoch,
                 batch_logs_stream(backend.subscribe_logs(self.preferences.managed_log_level)),
                 |data, entries: Vec<LogEntry>, _, _| {
-                    for mut entry in entries {
-                        entry.payload = redact_secrets(&entry.payload);
-                        data.logs.push(entry);
+                    for entry in entries {
+                        data.push_log(entry);
                     }
                 },
             );
