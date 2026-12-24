@@ -1427,6 +1427,13 @@ fn runtime_card(h: &HomeCtx, grow: bool) -> Div {
         card_inner_w,
         ..
     } = *h;
+    let memory_label = |bytes| {
+        if bytes == 0 {
+            String::from("—")
+        } else {
+            format_bytes_compact(bytes)
+        }
+    };
     let app_mem = store.app_memory_bytes;
     let core_mem = store.latest_memory.inuse;
     let uptime_opt = store
@@ -1510,16 +1517,8 @@ fn runtime_card(h: &HomeCtx, grow: bool) -> Div {
                 .grid()
                 .grid_cols(3)
                 .gap(ui_rem(tk::GAP_COMPACT))
-                .child(summary(
-                    i18n.home_memory_app,
-                    format_bytes_compact(app_mem),
-                    false,
-                ))
-                .child(summary(
-                    i18n.home_memory_core,
-                    format_bytes_compact(core_mem),
-                    true,
-                ))
+                .child(summary(i18n.home_memory_app, memory_label(app_mem), false))
+                .child(summary(i18n.home_memory_core, memory_label(core_mem), true))
                 .child(with_tooltip(
                     summary(
                         i18n.home_active_connections,

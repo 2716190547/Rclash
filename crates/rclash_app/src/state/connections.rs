@@ -20,6 +20,12 @@ impl AppStore {
         snap: ConnectionSnapshot,
         cx: &mut Context<Self>,
     ) {
+        let memory = self
+            .memory_clock
+            .observe(snap.memory, false, Instant::now());
+        if let Some(inuse) = memory {
+            self.latest_memory = MemorySample { inuse, oslimit: 0 };
+        }
         let previous = self.connections_tracker.totals();
         let rows_changed = self.ingest_connections_snapshot(snap);
         if self.nav_page == NavPage::Connections && rows_changed {
@@ -27,7 +33,7 @@ impl AppStore {
             if self.connection_query.is_none() {
                 self.recompute_connection_rows(cx);
             }
-        } else if previous != self.connections_tracker.totals() {
+        } else if memory.is_some() || previous != self.connections_tracker.totals() {
             // Home and the Closed tab still display live totals.
             cx.notify();
         }

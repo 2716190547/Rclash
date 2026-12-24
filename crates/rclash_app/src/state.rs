@@ -100,6 +100,7 @@ pub struct AppStore {
     pub traffic_history: TrafficHistory,
     pub latest_traffic: TrafficSample,
     pub latest_memory: MemorySample,
+    memory_clock: rclash_backend::telemetry::MemoryClock,
     pub proxies: ProxiesSnapshot,
     selection_error: Option<String>,
     quick_nodes: std::cell::RefCell<Option<(String, Arc<[usize]>)>>,
@@ -257,6 +258,7 @@ impl AppStore {
             traffic_history: TrafficHistory::default(),
             latest_traffic: TrafficSample::default(),
             latest_memory: MemorySample::default(),
+            memory_clock: Default::default(),
             proxies: ProxiesSnapshot::default(),
             selection_error: None,
             quick_nodes: Default::default(),
@@ -815,6 +817,7 @@ impl AppStore {
         self.traffic_history.clear();
         self.latest_traffic = TrafficSample::default();
         self.latest_memory = MemorySample::default();
+        self.memory_clock = Default::default();
         self.peak_up_bps = 0;
         self.peak_down_bps = 0;
         self.connected_since = None;

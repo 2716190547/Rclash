@@ -456,8 +456,12 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn rss_bytes_nonzero_on_unix() {
-        if cfg!(any(target_os = "macos", target_os = "linux")) {
+    fn rss_bytes_nonzero_on_desktop() {
+        if cfg!(any(
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "windows"
+        )) {
             assert!(current_process_rss_bytes() > 0);
         }
     }

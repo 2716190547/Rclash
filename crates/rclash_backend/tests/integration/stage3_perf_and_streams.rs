@@ -36,6 +36,7 @@ fn make_connections(count: usize) -> ConnectionSnapshot {
         })
         .collect();
     ConnectionSnapshot {
+        memory: None,
         download_total: 50_000_000,
         upload_total: 10_000_000,
         connections,
@@ -104,6 +105,7 @@ fn rules_100k_filter_completes_quickly() {
 async fn connections_stream_throttles_to_at_most_2hz() {
     let bursts = (0..12).map(|_| {
         Ok(ConnectionSnapshot {
+            memory: None,
             download_total: 100,
             upload_total: 50,
             connections: vec![],
