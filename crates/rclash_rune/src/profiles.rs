@@ -1150,6 +1150,76 @@ impl Client {
 }
 
 impl Page<'_> {
+    pub(super) fn subscription_usage(
+        &self,
+        info: &rclash_core::models::SubscriptionUserinfo,
+    ) -> Option<El> {
+        let p = self.palette;
+        let t = self.strings;
+        let used = info.used_bytes();
+        let expire = info
+            .expire
+            .filter(|&v| v > 0)
+            .and_then(|v| time::OffsetDateTime::from_unix_timestamp(v).ok());
+        if used == 0 && info.total == 0 && expire.is_none() {
+            return None;
+        }
+        let mut block = col().w_full().gap(tk::GAP_INLINE);
+        if used > 0 || info.total > 0 {
+            let mut quota = format!("{} {}", t.profiles_quota_used, format_bytes(used));
+            if info.total > 0 {
+                quota.push_str(&format!(" / {}", format_bytes(info.total)));
+            }
+            block = block.child(
+                label(quota, tk::TEXT_SMALL, 400., color(p.text_muted))
+                    .w_full()
+                    .wrap(),
+            );
+        }
+        if info.total > 0 {
+            let pct = (used as f64 / info.total as f64).min(1.) as f32;
+            block = block.child(
+                row()
+                    .w_full()
+                    .h(tk::GAP_INLINE)
+                    .radius(tk::GAP_INLINE / 2.)
+                    .clip_rounded(tk::GAP_INLINE / 2.)
+                    .fill(p.control_bg())
+                    .children(
+                        (pct > 0.)
+                            .then(|| el().flex_basis(0.).grow(pct).h_full().fill(color(p.accent))),
+                    )
+                    .children((pct < 1.).then(|| el().flex_basis(0.).grow(1. - pct).h_full())),
+            );
+        }
+        if let Some(expire) = expire {
+            let (dt, zone) = match time::UtcOffset::local_offset_at(expire)
+                .ok()
+                .and_then(|offset| expire.checked_to_offset(offset))
+            {
+                Some(local) => (local, ""),
+                None => (expire, " UTC"),
+            };
+            block = block.child(
+                label(
+                    format!(
+                        "{} {} {:02}:{:02}{zone}",
+                        t.profiles_expires,
+                        dt.date(),
+                        dt.hour(),
+                        dt.minute()
+                    ),
+                    tk::TEXT_SMALL,
+                    400.,
+                    color(p.text_muted),
+                )
+                .w_full()
+                .wrap(),
+            );
+        }
+        Some(block)
+    }
+
     pub(super) fn profiles_header_actions(&self, narrow: bool) -> El {
         let p = self.palette;
         let t = self.strings;
@@ -1524,8 +1594,7 @@ impl Page<'_> {
             );
         }
 
-        let profiles_list_card =
-            self.profiles_list_card(can_edit, can_activate, split, narrow, width);
+        let profiles_list_card = self.profiles_list_card(can_edit, can_activate, split, narrow);
         let selected_profile = lib.selected_profile();
         let selected_profile_id = selected_profile.map(|prof| prof.id.as_str());
         let section = s.profile_section;
@@ -1666,7 +1735,6 @@ impl Page<'_> {
         can_activate: bool,
         split: bool,
         narrow: bool,
-        width: f32,
     ) -> El {
         let p = self.palette;
         let t = self.strings;
@@ -1913,49 +1981,7 @@ impl Page<'_> {
                 userinfo: Some(u), ..
             } = &prof.kind
             {
-                if u.total > 0 {
-                    let used = u.used_bytes();
-                    let pct = (used as f64 / u.total as f64).clamp(0.0, 1.0) as f32;
-                    let quota = if !split && width >= 400.0 {
-                        format!(
-                            "{} {} / {}",
-                            t.profiles_quota_used,
-                            format_bytes(used),
-                            format_bytes(u.total)
-                        )
-                    } else {
-                        format!("{} / {}", format_bytes(used), format_bytes(u.total))
-                    };
-                    item = item.child(
-                        col()
-                            .w_full()
-                            .gap(4.0)
-                            .child(
-                                mono_label(quota, tk::TEXT_SMALL, 400.0, color(p.text_muted))
-                                    .w_full()
-                                    .truncate_fade(),
-                            )
-                            .child(
-                                row()
-                                    .w_full()
-                                    .h(4.0)
-                                    .radius(2.0)
-                                    .clip_rounded(2.0)
-                                    .fill(color(p.surface))
-                                    .children((pct > 0.0).then(|| {
-                                        el().flex_basis(0.0)
-                                            .grow(pct)
-                                            .h_full()
-                                            .radius(2.0)
-                                            .fill(color(p.accent))
-                                    }))
-                                    .children(
-                                        (pct < 1.0)
-                                            .then(|| el().flex_basis(0.0).grow(1.0 - pct).h_full()),
-                                    ),
-                            ),
-                    );
-                }
+                item = item.children(self.subscription_usage(u));
             }
 
             if matches!(&lib.confirm, Some(ConfirmDelete::Profile(target)) if target == &id) {

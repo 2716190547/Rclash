@@ -76,6 +76,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     profiles_rollback_notice: "Проверка не удалась — откатился на Last_good",
     profiles_diff_truncated: "Предварительный просмотр различий урезан до 500 кусков; откройте во внешнем редакторе для полного патча.",
     profiles_quota_used: "Использовал",
+    profiles_expires: "Истекает",
     profiles_import_report: "Отчёт об импорте",
     profiles_import_skipped: "Пропущенные неподдерживаемые элементы:",
     profiles_no_profiles: "Нет профилей. Добавьте подписку или выберите папку данных Clash Verge или FlClash.",

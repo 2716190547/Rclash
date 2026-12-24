@@ -1670,6 +1670,11 @@ impl<'a> Page<'a> {
                         )
                         .truncate_fade(),
                     );
+                let meta = meta.children(
+                    prov.subscription_info
+                        .as_ref()
+                        .and_then(|info| self.subscription_usage(info)),
+                );
                 let refresh = if busy {
                     ui::loading_button_base(
                         format!("prov-refresh-{}", prov.name),

@@ -76,6 +76,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     profiles_rollback_notice: "Falha na validação – revertida para last_good",
     profiles_diff_truncated: "Exibindo 500 alterações. Abra o editor externo para ver todas.",
     profiles_quota_used: "Usado",
+    profiles_expires: "Expira",
     profiles_import_report: "Relatório de importação",
     profiles_import_skipped: "Itens não suportados ignorados:",
     profiles_no_profiles: "Nenhum perfil. Adicione uma assinatura ou escolha a pasta de dados do Clash Verge ou FlClash.",

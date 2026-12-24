@@ -76,6 +76,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     profiles_rollback_notice: "検証に失敗し、last_good に戻しました",
     profiles_diff_truncated: "差分は500か所まで表示します。全体は外部エディタで確認できます。",
     profiles_quota_used: "使用済み",
+    profiles_expires: "有効期限",
     profiles_import_report: "読み込み結果",
     profiles_import_skipped: "未対応の項目をスキップしました",
     profiles_no_profiles: "プロファイルがありません。サブスクリプションを追加するか、Clash Verge または FlClash のデータフォルダを選択してください。",

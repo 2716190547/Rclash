@@ -76,6 +76,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     profiles_rollback_notice: "검증 실패로 last_good으로 복원했습니다",
     profiles_diff_truncated: "변경 사항은 500개까지만 표시됩니다. 전체 내용은 외부 편집기에서 확인하세요.",
     profiles_quota_used: "사용량",
+    profiles_expires: "만료일",
     profiles_import_report: "가져오기 결과",
     profiles_import_skipped: "지원하지 않아 건너뛴 항목",
     profiles_no_profiles: "프로필이 없습니다. 구독을 추가하거나 Clash Verge 또는 FlClash 데이터 폴더를 선택하세요.",

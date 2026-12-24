@@ -76,6 +76,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     profiles_rollback_notice: "Validasi gagal — dikembalikan ke last_good",
     profiles_diff_truncated: "Pratinjau diff terpotong menjadi 500 bongkahan; buka di editor eksternal untuk patch lengkap.",
     profiles_quota_used: "Digunakan",
+    profiles_expires: "Berakhir",
     profiles_import_report: "Laporan impor",
     profiles_import_skipped: "Melewati item yang tidak didukung:",
     profiles_no_profiles: "Belum ada profil. Tambahkan langganan atau pilih folder data Clash Verge atau FlClash.",

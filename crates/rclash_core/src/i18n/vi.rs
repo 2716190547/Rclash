@@ -76,6 +76,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     profiles_rollback_notice: "Xác thực không thành công — được khôi phục về Last_good",
     profiles_diff_truncated: "Bản xem trước khác biệt bị cắt bớt ở mức 500 khối; mở trong trình soạn thảo bên ngoài để có bản vá đầy đủ.",
     profiles_quota_used: "Đã sử dụng",
+    profiles_expires: "Hết hạn",
     profiles_import_report: "Báo cáo nhập",
     profiles_import_skipped: "Các mục không được hỗ trợ đã bỏ qua:",
     profiles_no_profiles: "Chưa có hồ sơ. Thêm đăng ký hoặc chọn thư mục dữ liệu của Clash Verge hoặc FlClash.",

@@ -343,6 +343,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parses_provider_quota_with_both_counter_spellings() {
+        let data: ProxyProvidersResponse = serde_json::from_str(
+            r#"{"providers":{
+            "a":{"subscriptionInfo":{"Upload":12,"Download":34,"Total":100,"Expire":1800000000}},
+            "b":{"subscriptionInfo":{"upload":12,"download":34,"total":100,"expire":1800000000}}
+        }}"#,
+        )
+        .unwrap();
+        let a = data.providers["a"].subscription_info.as_ref().unwrap();
+        assert_eq!(a.used_bytes(), 46);
+        assert_eq!(a.expire, Some(1800000000));
+        assert_eq!(Some(a), data.providers["b"].subscription_info.as_ref());
+    }
+
+    #[test]
     fn transient_retries_are_bounded_and_skip_auth_failures() {
         let lost = CoreError::Transport("closed".into());
         assert_eq!(retry_delay(&lost, 0), Some(Duration::from_millis(250)));

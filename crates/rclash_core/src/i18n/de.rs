@@ -76,6 +76,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     profiles_rollback_notice: "Prüfung fehlgeschlagen, last_good wiederhergestellt",
     profiles_diff_truncated: "Vorschau auf 500 Blöcke begrenzt. Alle Änderungen im externen Editor öffnen.",
     profiles_quota_used: "Verbraucht",
+    profiles_expires: "Ablauf",
     profiles_import_report: "Importbericht",
     profiles_import_skipped: "Nicht unterstützte Elemente übersprungen",
     profiles_no_profiles: "Keine Profile. Abo hinzufügen oder den Datenordner von Clash Verge oder FlClash wählen.",

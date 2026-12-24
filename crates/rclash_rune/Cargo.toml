@@ -13,6 +13,7 @@ rune = { workspace = true, features = ["icons", "virtual-list", "text-edit", "ub
 rune-kit-core.workspace = true
 tokio.workspace = true
 futures.workspace = true
+time = { version = "0.3", features = ["local-offset"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 serde_json.workspace = true
