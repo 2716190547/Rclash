@@ -38,6 +38,7 @@ pub(super) struct Diagnostics {
     rules_view_version: Cell<u64>,
     pub rule_providers: Vec<RuleProvider>,
     pub rules_expanded: bool,
+    pub rules_refreshing: bool,
     pub proxy_providers: Vec<ProxyProvider>,
     pub refreshing: HashSet<(ProviderKind, String)>,
     pub selected_connection: Option<ConnectionKey>,
@@ -289,6 +290,7 @@ impl Diagnostics {
         self.selected_log = None;
         self.log_copy_feedback = None;
         self.rules = RuleSnapshot::default();
+        self.rules_refreshing = false;
         self.rule_providers.clear();
         self.rule_providers.shrink_to_fit();
         self.selected_rule = None;
@@ -356,6 +358,7 @@ impl Client {
         self.page_revision = self.page_revision.wrapping_add(1);
         self.page_tasks.abort_all();
         while self.page_tasks.try_join_next().is_some() {}
+        self.data.rules_refreshing = false;
         self.data.error = None;
     }
 
@@ -475,6 +478,7 @@ impl Client {
             let app = self.app.clone();
             let revision = self.page_revision;
             let epoch = self.session.epoch;
+            self.data.rules_refreshing = true;
             self.page_tasks.spawn_on(
                 async move {
                     let (rules, providers) = rclash_state::fetch_rules(backend.as_ref()).await;
@@ -482,6 +486,7 @@ impl Client {
                         if s.page_revision != revision || s.session.epoch != epoch {
                             return false;
                         }
+                        s.data.rules_refreshing = false;
                         match rules {
                             Ok(rules) => {
                                 if s.data

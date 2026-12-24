@@ -105,11 +105,11 @@ impl Palette {
     }
 
     pub fn hover_bg(&self) -> Color {
-        alpha(self.text_primary, if self.is_dark { 0.055 } else { 0.04 })
+        alpha(self.text_primary, if self.is_dark { 0.08 } else { 0.06 })
     }
 
     pub fn sidebar_hover_bg(&self) -> Color {
-        alpha(self.text_primary, if self.is_dark { 0.04 } else { 0.028 })
+        alpha(self.text_primary, if self.is_dark { 0.075 } else { 0.055 })
     }
 
     pub fn control_bg(&self) -> Color {
@@ -119,8 +119,16 @@ impl Palette {
     pub fn control_hover_bg(&self) -> Color {
         color(
             self.text_primary
-                .over(self.surface, if self.is_dark { 0.13 } else { 0.095 }),
+                .over(self.surface, if self.is_dark { 0.145 } else { 0.105 }),
         )
+    }
+
+    pub fn control_border(&self) -> Color {
+        alpha(self.text_primary, if self.is_dark { 0.14 } else { 0.12 })
+    }
+
+    pub fn control_hover_border(&self) -> Color {
+        alpha(self.text_primary, if self.is_dark { 0.24 } else { 0.22 })
     }
 
     pub fn hairline(&self) -> Color {
@@ -202,7 +210,7 @@ pub mod motion {
 
 pub fn page_enter_transition(slide: bool) -> Transition {
     let insertion = if slide {
-        Transition::opacity().combined(Transition::offset(0., 6.))
+        Transition::opacity().combined(Transition::offset(0., 5.))
     } else {
         Transition::opacity()
     };
@@ -210,7 +218,10 @@ pub fn page_enter_transition(slide: bool) -> Transition {
 }
 
 pub fn content_fade_transition() -> Transition {
-    Transition::asymmetric(Transition::opacity(), Transition::none())
+    Transition::asymmetric(
+        Transition::opacity().combined(Transition::offset(0., 4.)),
+        Transition::none(),
+    )
 }
 
 pub fn selection_bar(height: f32, palette: Palette) -> El {
@@ -323,7 +334,7 @@ pub fn icon_button(
             .radius(tk::RADIUS)
             .continuous_corners()
             .center()
-            .hover_fill(palette.hover_bg())
+            .hover_fill(palette.control_hover_bg())
             .child(icon_el(ic, icon_size, ink)),
     )
 }
@@ -341,6 +352,8 @@ pub struct ButtonStyle {
     pub bg: Color,
     pub fg: Color,
     pub border: Option<Color>,
+    pub hover_bg: Option<Color>,
+    pub hover_border: Option<Color>,
 }
 
 pub fn button_style(palette: Palette, kind: ButtonKind) -> ButtonStyle {
@@ -349,21 +362,38 @@ pub fn button_style(palette: Palette, kind: ButtonKind) -> ButtonStyle {
             bg: color(palette.accent),
             fg: palette.on_accent_text(),
             border: None,
+            hover_bg: None,
+            hover_border: None,
         },
         ButtonKind::Secondary => ButtonStyle {
-            bg: color(palette.surface_alt()),
+            bg: palette.control_bg(),
             fg: color(palette.text_primary),
-            border: None,
+            border: Some(palette.control_border()),
+            hover_bg: Some(palette.control_hover_bg()),
+            hover_border: Some(palette.control_hover_border()),
         },
         ButtonKind::Tinted => ButtonStyle {
             bg: alpha(palette.accent, if palette.is_dark { 0.16 } else { 0.11 }),
             fg: palette.selection_text(),
-            border: None,
+            border: Some(alpha(
+                palette.accent,
+                if palette.is_dark { 0.34 } else { 0.28 },
+            )),
+            hover_bg: Some(alpha(
+                palette.accent,
+                if palette.is_dark { 0.24 } else { 0.17 },
+            )),
+            hover_border: Some(alpha(
+                palette.accent,
+                if palette.is_dark { 0.48 } else { 0.40 },
+            )),
         },
         ButtonKind::Ghost => ButtonStyle {
             bg: Color::TRANSPARENT,
             fg: color(palette.text_muted),
             border: None,
+            hover_bg: Some(palette.control_hover_bg()),
+            hover_border: None,
         },
         ButtonKind::Danger => ButtonStyle {
             bg: alpha(
@@ -371,7 +401,18 @@ pub fn button_style(palette: Palette, kind: ButtonKind) -> ButtonStyle {
                 if palette.is_dark { 0.16 } else { 0.10 },
             ),
             fg: palette.destructive_text(),
-            border: None,
+            border: Some(alpha(
+                palette.colors.health_error,
+                if palette.is_dark { 0.34 } else { 0.26 },
+            )),
+            hover_bg: Some(alpha(
+                palette.colors.health_error,
+                if palette.is_dark { 0.24 } else { 0.16 },
+            )),
+            hover_border: Some(alpha(
+                palette.colors.health_error,
+                if palette.is_dark { 0.48 } else { 0.38 },
+            )),
         },
     }
 }
@@ -386,6 +427,114 @@ pub fn button<S: 'static>(
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     press_feel(button_base(key, ic, title, height, kind, palette)).on_press(on_press)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn loading_button<S: 'static>(
+    key: impl Into<String>,
+    ic: &'static Icon,
+    spin_ic: &'static Icon,
+    title: impl Into<String>,
+    height: f32,
+    kind: ButtonKind,
+    busy: bool,
+    palette: Palette,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let key = key.into();
+    let title = title.into();
+    let style = button_style(palette, kind);
+    let icon_color = if busy && !matches!(kind, ButtonKind::Primary) {
+        color(palette.accent)
+    } else {
+        style.fg
+    };
+    let mut button = row()
+        .key(key.clone())
+        .transition(Transition::none())
+        .role("button")
+        .label(title.clone())
+        .help(title.clone())
+        .focusable(true)
+        .h(height)
+        .px(tk::CONTROL_PX)
+        .gap(6.0)
+        .radius(tk::RADIUS)
+        .continuous_corners()
+        .center()
+        .fill(style.bg);
+    button = apply_button_hover(button, &style, palette);
+    let glyph = if busy {
+        spinning_icon(format!("{key}-spin"), spin_ic, 14.0, icon_color)
+    } else {
+        icon_el(ic, 14.0, style.fg)
+            .key(format!("{key}-icon"))
+            .transition(Transition::none())
+    };
+    press_feel(
+        button
+            .child(glyph)
+            .child(label(title, tk::TEXT_BODY, 500.0, style.fg)),
+    )
+    .on_press(on_press)
+}
+
+pub fn loading_button_base(
+    key: impl Into<String>,
+    spin_ic: &'static Icon,
+    title: impl Into<String>,
+    height: f32,
+    kind: ButtonKind,
+    palette: Palette,
+) -> El {
+    let key = key.into();
+    let title = title.into();
+    let style = button_style(palette, kind);
+    let icon_color = if matches!(kind, ButtonKind::Primary) {
+        style.fg
+    } else {
+        color(palette.accent)
+    };
+    let mut button = row()
+        .key(key.clone())
+        .transition(Transition::none())
+        .role("button")
+        .label(title.clone())
+        .help(title.clone())
+        .h(height)
+        .px(tk::CONTROL_PX)
+        .gap(6.0)
+        .radius(tk::RADIUS)
+        .continuous_corners()
+        .center()
+        .fill(style.bg);
+    if let Some(border) = style.border {
+        button = button.border(1.0, border);
+    }
+    button
+        .child(spinning_icon(
+            format!("{key}-spin"),
+            spin_ic,
+            14.0,
+            icon_color,
+        ))
+        .child(label(title, tk::TEXT_BODY, 500.0, style.fg))
+        .disabled(true)
+}
+
+fn apply_button_hover(mut button: El, style: &ButtonStyle, palette: Palette) -> El {
+    if let Some(border) = style.border {
+        button = button.border(1.0, border);
+    }
+    if let Some(hover_bg) = style.hover_bg {
+        button = button.hover_fill(hover_bg);
+    } else {
+        button = button.hover_brightness(if palette.is_dark { 1.08 } else { 0.93 });
+    }
+    if let Some(hover_border) = style.hover_border {
+        button = button.hover_border(hover_border);
+    }
+    button
 }
 
 pub fn button_base(
@@ -411,11 +560,8 @@ pub fn button_base(
         .radius(tk::RADIUS)
         .continuous_corners()
         .center()
-        .fill(style.bg)
-        .hover_brightness(1.04);
-    if let Some(border) = style.border {
-        button = button.border(1.0, border);
-    }
+        .fill(style.bg);
+    button = apply_button_hover(button, &style, palette);
     if let Some(ic) = ic {
         button = button.child(icon_el(ic, 14.0, style.fg));
     }
@@ -435,7 +581,10 @@ pub fn text_action_base(key: impl Into<String>, title: impl Into<String>, palett
             .gap(tk::TITLE_GAP)
             .radius(tk::RADIUS)
             .center()
-            .hover_fill(palette.hover_bg()),
+            .hover_fill(alpha(
+                palette.accent,
+                if palette.is_dark { 0.14 } else { 0.08 },
+            )),
     )
 }
 
@@ -556,6 +705,7 @@ pub fn segmented<S: 'static, T: Copy + Eq + 'static>(
         if active {
             tab = tab.child(
                 el().key(format!("{group}-active-pill"))
+                    .transition(Transition::none())
                     .matched(group)
                     .matched_in_place()
                     .matched_motion(motion::slide())
@@ -579,19 +729,29 @@ pub fn segmented<S: 'static, T: Copy + Eq + 'static>(
                     )
                     .shadow(1.0, 3.0, palette.thumb_shadow()),
             );
+        } else {
+            tab = tab.hover_fill(alpha(
+                palette.text_primary,
+                if palette.is_dark { 0.08 } else { 0.055 },
+            ));
         }
+        let tab = tab
+            .press_scale(0.97)
+            .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::SNAP);
         tab.help(title)
             .child(
                 label(
                     title,
                     tk::TEXT_LABEL,
-                    if active { 600.0 } else { 400.0 },
+                    if active { 600.0 } else { 500.0 },
                     if active {
                         palette.selection_text()
                     } else {
-                        color(palette.text_muted)
+                        color(palette.text_primary.over(palette.surface_alt(), 0.72))
                     },
                 )
+                .key("seg-label")
+                .transition(Transition::none())
                 .truncate_fade(),
             )
             .on_press(move |state: &mut S| select(state, value))
@@ -809,12 +969,17 @@ pub fn modal_shell<S: 'static>(
         )
 }
 
-pub fn spinner(key: impl Into<String>, size: f32, ink: Color) -> El {
+pub fn spinning_icon(key: impl Into<String>, ic: &'static Icon, size: f32, ink: Color) -> El {
     el().key(key.into())
+        .transition(Transition::none())
         .size(size, size)
         .center()
         .looping(LoopSpec::rotation(0.85))
-        .child(icon_el(&icons::LOADER, size, ink))
+        .child(icon_el(ic, size, ink))
+}
+
+pub fn spinner(key: impl Into<String>, size: f32, ink: Color) -> El {
+    spinning_icon(key, &icons::LOADER, size, ink)
 }
 
 pub fn pulsing_dot(
@@ -890,23 +1055,22 @@ pub fn play_pause_button<S: 'static>(
     let half = size * 0.5;
     let round = active || busy;
     let radius = if round { half } else { tk::HERO_ACTION_RADIUS };
+    // Keep the outer shadow and hit bounds unrotated and moving in lockstep with
+    // the inner plate so corners and drop shadows never snap during state flips.
     let plate = el()
         .key("power-plate")
+        .transition(Transition::none())
         .absolute(0., 0.)
         .size(size, size)
         .fill(color(bg))
         .radius(radius)
         .continuous_corners()
         .motion(motion::SETTLE)
-        .rotate(if round {
-            std::f32::consts::FRAC_PI_2
-        } else {
-            0.
-        })
-        .rotate_motion(motion::SETTLE);
+        .shadow(shadow.0, shadow.1, shadow.2);
     let pause = if active { 1.0_f32 } else { 0.0 };
     let glyph = el()
         .key("power-symbol")
+        .transition(Transition::none())
         .size(size, size)
         .shape_between_morph(
             [],
@@ -957,17 +1121,19 @@ pub fn play_pause_button<S: 'static>(
         );
 
     let mut button = icon_button_base(key, action)
+        .transition(Transition::none())
         .size(size, size)
         .radius(radius)
         .continuous_corners()
+        .motion(motion::SETTLE)
         .center()
-        .hover_scale(1.015)
-        .press_scale(0.96)
+        .hover_scale(1.02)
+        .press_scale(0.95)
         .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
-        .shadow(shadow.0, shadow.1, shadow.2)
+        .disabled(busy)
         .child(plate)
         .child(glyph);
-    if busy && !active {
+    if busy {
         let arc = Path::arc(
             [half, half],
             size * (22. / 64.),
@@ -976,6 +1142,11 @@ pub fn play_pause_button<S: 'static>(
         );
         let mut spinner = el()
             .key("power-loading")
+            .transition(Transition::opacity())
+            .transition_motion(
+                Curve::tween(0.14, Easing::EASE_OUT),
+                Curve::tween(0.12, Easing::EASE_IN),
+            )
             .absolute(0., 0.)
             .size(size, size)
             .shape(Shape::new().stroke_path(

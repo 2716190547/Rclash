@@ -112,7 +112,9 @@ impl Page<'_> {
                 .justify_between()
                 .radius(tk::RADIUS)
                 .fill(p.control_bg())
+                .border(1.0, p.control_border())
                 .hover_fill(p.control_hover_bg())
+                .hover_border(p.control_hover_border())
                 .child(
                     label(current, tk::TEXT_LABEL, 500., color(p.text_primary))
                         .shrink()
@@ -146,11 +148,22 @@ impl Page<'_> {
 
     fn header_actions(&self) -> El {
         let p = self.palette;
-        let refresh = if self.client.refreshing || self.client.exit_ip_loading {
+        let busy = self.client.refreshing || self.client.exit_ip_loading;
+        let refresh = if busy {
             el().key("header-refresh")
+                .transition(rune::Transition::none())
                 .size(tk::CONTROL_H, tk::CONTROL_H)
+                .radius(tk::RADIUS)
+                .continuous_corners()
+                .fill(p.control_bg())
+                .border(1.0, p.control_border())
                 .center()
-                .child(ui::spinner("header-refresh-spin", 16., color(p.accent)))
+                .child(ui::spinning_icon(
+                    "header-refresh-spin",
+                    &icons::REFRESH,
+                    16.,
+                    color(p.accent),
+                ))
         } else {
             icon_button(
                 "header-refresh",
@@ -158,9 +171,12 @@ impl Page<'_> {
                 self.strings.home_refresh_tip,
                 tk::CONTROL_H,
                 16.0,
-                color(p.text_muted),
+                color(p.text_primary),
                 p,
             )
+            .fill(p.control_bg())
+            .border(1.0, p.control_border())
+            .hover_border(p.control_hover_border())
             .on_press(|s: &mut Client| {
                 s.sync_local();
                 s.refresh_exit_ip();
@@ -177,9 +193,12 @@ impl Page<'_> {
                     self.strings.home_lightweight_tip,
                     tk::CONTROL_H,
                     16.0,
-                    color(p.text_muted),
+                    color(p.text_primary),
                     p,
                 )
+                .fill(p.control_bg())
+                .border(1.0, p.control_border())
+                .hover_border(p.control_hover_border())
                 .on_press(|s: &mut Client| s.app.close()),
             );
         }
@@ -304,6 +323,7 @@ impl Page<'_> {
             if active {
                 item = item.child(
                     el().key(format!("{group}-active-pill"))
+                        .transition(rune::Transition::none())
                         .matched(group)
                         .matched_in_place()
                         .matched_motion(motion::slide())
@@ -487,6 +507,13 @@ impl Page<'_> {
                 )),
         );
         let stack = col()
+            .key(if connected {
+                "home-status-connected"
+            } else {
+                "home-status-idle"
+            })
+            .transition(ui::content_fade_transition())
+            .transition_motion(motion::content_enter(), Curve::Instant)
             .flex_basis(0.)
             .grow(1.)
             .min_w(0.)
@@ -604,10 +631,17 @@ impl Page<'_> {
             label(address, size, 600., color(p.text_primary))
         };
         let mut ip = row()
+            .hover_group()
             .items_center()
             .shrink()
             .min_w(0.)
+            .px(6.0)
+            .mx(-6.0)
+            .py(1.0)
             .gap(tk::GAP_COMPACT)
+            .radius(tk::RADIUS)
+            .continuous_corners()
+            .hover_fill(p.control_hover_bg())
             .role("button")
             .label(address.to_owned())
             .focusable(true)
@@ -616,11 +650,17 @@ impl Page<'_> {
             .on_press(|s: &mut Client| s.refresh_exit_ip())
             .child(address_label.shrink().truncate_fade());
         if s.exit_ip_loading {
-            ip = ip.child(ui::spinner(
+            ip = ip.child(ui::spinning_icon(
                 "home-exit-spin",
+                &icons::REFRESH,
                 tk::TEXT_LABEL,
                 color(p.accent),
             ));
+        } else {
+            ip = ip.child(
+                icon_el(&icons::REFRESH, tk::TEXT_LABEL, color(p.text_muted))
+                    .group_opacity(0.0, 0.8),
+            );
         }
         let ip = ui::fade_value(ip, format!("home-ip-{}-{address}", s.route_revision), 4.);
         let org = ui::fade_value(
@@ -767,6 +807,14 @@ impl Page<'_> {
             |s| s.toggle_power(),
         );
 
+        let power_slot = el()
+            .key("home-power-slot")
+            .transition(rune::Transition::none())
+            .size(tk::HERO_ACTION_SIZE, tk::HERO_ACTION_SIZE)
+            .shrink()
+            .child(crate::connection::orbit(s, p))
+            .child(power);
+
         let height = if compact && compact_exit.is_some() {
             tk::HERO_ACTION_SIZE
         } else {
@@ -782,8 +830,7 @@ impl Page<'_> {
                 tk::CONTENT_PAD
             })
             .pl(if inline { tk::CONTROL_PX } else { 0. })
-            .pr(tk::HOME_ACTION_INSET)
-            .child(crate::connection::orbit(s, p));
+            .pr(tk::HOME_ACTION_INSET);
         if width >= tk::HOME_MODE_W {
             let mark_w = if compact {
                 tk::HOME_MARK_W * tk::HERO_ACTION_SIZE / tk::HOME_HERO_H
@@ -804,9 +851,9 @@ impl Page<'_> {
             })
             .gap(inset);
         hero = if inline {
-            hero.child(top.child(controls).child(el().pl(inset).child(power)))
+            hero.child(top.child(controls).child(el().pl(inset).child(power_slot)))
         } else {
-            hero.child(top.child(power))
+            hero.child(top.child(power_slot))
                 .children(compact_exit)
                 .child(controls)
         };
@@ -969,10 +1016,23 @@ impl Page<'_> {
             .items_center()
             .radius(tk::RADIUS)
             .fill(color(if selected { p.selection_bg() } else { p.bg }))
+            .border(
+                1.0,
+                if selected {
+                    ui::alpha(p.accent, 0.35)
+                } else {
+                    p.control_border()
+                },
+            )
             .hover_fill(if selected {
                 color(p.selection_bg())
             } else {
                 p.control_hover_bg()
+            })
+            .hover_border(if selected {
+                ui::alpha(p.accent, 0.48)
+            } else {
+                p.control_hover_border()
             })
             .child(select);
         if testable {
@@ -986,7 +1046,7 @@ impl Page<'_> {
                     .h(tk::CONTROL_H)
                     .center()
                     .radius(tk::RADIUS_INNER)
-                    .hover_fill(p.control_bg())
+                    .hover_fill(p.control_hover_bg())
                     .child(indicator)
                     .on_press(move |s: &mut Client| s.measure(std::slice::from_ref(&target))),
             );
@@ -1024,17 +1084,19 @@ impl Page<'_> {
                 .label(group_name.clone())
                 .help(t.home_quick_proxies)
                 .h(tk::CONTROL_H)
+                .px(8.0)
+                .ml(-8.0)
                 .shrink()
                 .min_w(0.)
                 .items_center()
                 .gap(tk::TITLE_GAP)
                 .radius(tk::RADIUS)
-                .hover_fill(p.hover_bg())
+                .hover_fill(p.control_hover_bg())
                 .child(title)
                 .child(icon_el(
                     &icons::CHEVRON_DOWN,
                     tk::TEXT_BODY,
-                    color(p.text_muted),
+                    color(p.text_primary),
                 ))
                 .on_press(|s: &mut Client, tx: &mut rune::Tx| {
                     let (Some(snapshot), Some(current)) =
@@ -1293,33 +1355,38 @@ impl Page<'_> {
         } else {
             row()
         };
-        tile.key(format!("service-probe-{id}"))
-            .role("button")
-            .label(probe.name)
-            .help(format!(
-                "{} · {}",
-                probe.name, t.home_service_test_retest_tip
-            ))
-            .focusable(true)
-            .flex_basis(0.)
-            .grow(1.)
-            .min_w(0.)
-            .min_h(if stacked {
-                tk::HOME_SERVICE_ROW_H + tk::CONTROL_H
-            } else {
-                tk::HOME_SERVICE_ROW_H
-            })
-            .px(tk::TRACK_INSET)
-            .clip_soft(0.)
-            .gap(tk::TITLE_GAP)
-            .center()
-            .radius(tk::RADIUS)
-            .fill(color(p.surface))
-            .hover_fill(p.control_bg())
-            .child(mark)
-            .child(name)
-            .child(status)
-            .on_press(move |s: &mut Client| s.probe_services(Some(id)))
+        press_feel(
+            tile.key(format!("service-probe-{id}"))
+                .role("button")
+                .label(probe.name)
+                .help(format!(
+                    "{} · {}",
+                    probe.name, t.home_service_test_retest_tip
+                ))
+                .focusable(true)
+                .flex_basis(0.)
+                .grow(1.)
+                .min_w(0.)
+                .min_h(if stacked {
+                    tk::HOME_SERVICE_ROW_H + tk::CONTROL_H
+                } else {
+                    tk::HOME_SERVICE_ROW_H
+                })
+                .px(tk::GAP_COMPACT)
+                .clip_soft(0.)
+                .gap(tk::TITLE_GAP)
+                .center()
+                .radius(tk::RADIUS)
+                .continuous_corners()
+                .fill(color(p.surface))
+                .border(1.0, p.control_border())
+                .hover_fill(p.control_hover_bg())
+                .hover_border(p.control_hover_border())
+                .child(mark)
+                .child(name)
+                .child(status),
+        )
+        .on_press(move |s: &mut Client| s.probe_services(Some(id)))
     }
 
     fn home_service_probes(&self, stacked: bool) -> El {
@@ -1333,7 +1400,12 @@ impl Page<'_> {
         let action = ui::text_action_base("home-service-test", t.home_service_test_action, p)
             .help(t.home_service_test_all_tip)
             .child(if probing {
-                ui::spinner("service-test-spin", tk::TEXT_LABEL, p.selection_text())
+                ui::spinning_icon(
+                    "service-test-spin",
+                    &icons::REFRESH,
+                    tk::TEXT_LABEL,
+                    p.selection_text(),
+                )
             } else {
                 icon_el(&icons::REFRESH, tk::TEXT_LABEL, p.selection_text())
             })
@@ -1359,6 +1431,8 @@ impl Page<'_> {
         }
         card(p)
             .key("home-service-probes")
+            .transition(ui::content_fade_transition())
+            .transition_motion(motion::content_enter(), Curve::Instant)
             .padding(tk::CARD_PX)
             .gap(tk::GAP_COMPACT)
             .child(
@@ -1526,15 +1600,14 @@ impl Page<'_> {
                         .truncate_fade(),
                     );
                 let refresh = if busy {
-                    ui::button_base(
+                    ui::loading_button_base(
                         format!("prov-refresh-{}", prov.name),
-                        Some(&icons::LOADER),
+                        &icons::REFRESH,
                         t.proxies_refreshing,
                         tk::CONTROL_H,
                         ButtonKind::Secondary,
                         p,
                     )
-                    .disabled(true)
                 } else {
                     button(
                         format!("prov-refresh-{}", prov.name),
@@ -1602,9 +1675,13 @@ impl Page<'_> {
                     .child(el().grow(1.))
                     .child(if busy {
                         el().size(tk::CONTROL_H, tk::CONTROL_H)
+                            .radius(tk::RADIUS)
+                            .fill(p.control_bg())
+                            .border(1.0, p.control_border())
                             .center()
-                            .child(ui::spinner(
+                            .child(ui::spinning_icon(
                                 format!("provider-spin-{name}"),
+                                &icons::REFRESH,
                                 tk::TEXT_SECTION,
                                 color(p.accent),
                             ))
@@ -1615,9 +1692,12 @@ impl Page<'_> {
                             t.proxies_refresh,
                             tk::CONTROL_H,
                             tk::TEXT_SECTION,
-                            color(p.text_muted),
+                            color(p.text_primary),
                             p,
                         )
+                        .fill(p.control_bg())
+                        .border(1.0, p.control_border())
+                        .hover_border(p.control_hover_border())
                         .on_press(move |s: &mut Client| s.refresh_provider(kind, target.clone()))
                     }),
             );
@@ -1985,6 +2065,7 @@ impl Page<'_> {
 }
 
 pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
+    cx.press_cursor(rune::Cursor::Pointer);
     let prefs = &client.preferences;
     cx.zoom(prefs.clamped_zoom());
     let system_motion = cx.system_reduced_motion();
@@ -2129,7 +2210,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
             .pt(top_pad)
             .pb(pad)
             .gap(page_gap)
-            .transition(ui::page_enter_transition(false))
+            .transition(ui::page_enter_transition(true))
             .transition_motion(motion::page_enter(), Curve::Instant)
             .child(header)
             .child(body.flex_basis(0.).grow(1.).min_h(0.))

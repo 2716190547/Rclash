@@ -4,7 +4,10 @@ use super::{
 };
 use crate::{
     icons,
-    ui::{self, badge, button, card, label, mono_label, motion, press_feel, segmented, ButtonKind},
+    ui::{
+        self, badge, button, card, label, loading_button, mono_label, motion, press_feel,
+        segmented, ButtonKind,
+    },
 };
 use rclash_backend::proxy_chain;
 use rclash_core::{
@@ -68,7 +71,7 @@ impl Page<'_> {
                     .continuous_corners()
                     .items_center()
                     .justify_end()
-                    .hover_fill(p.control_bg())
+                    .hover_fill(p.control_hover_bg())
                     .child(delay_el),
             )
             .on_press(move |s: &mut Client| {
@@ -100,6 +103,7 @@ impl Page<'_> {
         if active {
             item = item.child(
                 el().key("proxy-group-active-pill")
+                    .transition(rune::Transition::none())
                     .matched("proxy-group-thumb")
                     .matched_in_place()
                     .matched_motion(motion::slide())
@@ -320,7 +324,7 @@ impl Page<'_> {
                     .continuous_corners()
                     .items_center()
                     .justify_end()
-                    .hover_fill(p.control_bg())
+                    .hover_fill(p.control_hover_bg())
                     .child(delay_val),
             )
             .on_press(move |s: &mut Client| s.measure(std::slice::from_ref(&measure_name)))
@@ -478,7 +482,20 @@ impl Page<'_> {
                 } else {
                     p.control_bg()
                 })
+                .border(
+                    1.0,
+                    if hide_active {
+                        ui::alpha(p.accent, 0.42)
+                    } else {
+                        p.control_border()
+                    },
+                )
                 .hover_fill(p.control_hover_bg())
+                .hover_border(if hide_active {
+                    ui::alpha(p.accent, 0.56)
+                } else {
+                    p.control_hover_border()
+                })
                 .child(label(
                     t.proxies_hide_unavailable,
                     tk::TEXT_BODY,
@@ -540,13 +557,10 @@ impl Page<'_> {
             .iter()
             .any(|name| self.client.session.delays.running.contains(name.as_str()));
         let names = group.all.clone();
-        let test = button::<Client>(
+        let test = loading_button::<Client>(
             "proxy-test-group",
-            Some(if testing {
-                &icons::LOADER
-            } else {
-                &icons::GAUGE
-            }),
+            &icons::GAUGE,
+            &icons::LOADER,
             if testing {
                 t.proxies_testing
             } else {
@@ -554,6 +568,7 @@ impl Page<'_> {
             },
             tk::CONTROL_H,
             ButtonKind::Primary,
+            testing,
             p,
             move |s| s.measure(&names),
         )
@@ -711,6 +726,9 @@ impl Page<'_> {
         if count == 0 {
             panel = panel.child(
                 card(p)
+                    .key(format!("proxies-empty-{}", group.name))
+                    .transition(ui::content_fade_transition())
+                    .transition_motion(motion::content_enter(), Curve::Instant)
                     .flex_basis(0.0)
                     .grow(1.0)
                     .center()
@@ -889,7 +907,12 @@ impl Page<'_> {
                     .w_full()
                     .wrap(),
             );
-            return card(p).padding(14.0).child(body);
+            return card(p)
+                .key("chain-manager-panel")
+                .transition(ui::content_fade_transition())
+                .transition_motion(motion::content_enter(), Curve::Instant)
+                .padding(14.0)
+                .child(body);
         }
         let help = if zh {
             "前置出口支持静态 SOCKS5 或静态 select 组。选择落地节点设置链路。"
@@ -963,7 +986,12 @@ impl Page<'_> {
             }
             body = body.child(choices);
         }
-        card(p).padding(14.0).child(body)
+        card(p)
+            .key("chain-manager-panel")
+            .transition(ui::content_fade_transition())
+            .transition_motion(motion::content_enter(), Curve::Instant)
+            .padding(14.0)
+            .child(body)
     }
 
     fn chain_editor(&self, draft: &super::profiles::ChainDraft) -> El {
@@ -1083,6 +1111,11 @@ impl Page<'_> {
                     }));
             }
         }
-        card(p).padding(14.0).child(editor.child(actions))
+        card(p)
+            .key(format!("chain-editor-{}", draft.landing))
+            .transition(ui::content_fade_transition())
+            .transition_motion(motion::content_enter(), Curve::Instant)
+            .padding(14.0)
+            .child(editor.child(actions))
     }
 }

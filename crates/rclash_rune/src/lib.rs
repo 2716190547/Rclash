@@ -435,7 +435,7 @@ impl Client {
     fn power_busy(&self) -> bool {
         matches!(
             self.local.session.pending_command(),
-            Some(HostCommand::Start(_))
+            Some(HostCommand::Start(_) | HostCommand::Stop)
         ) || matches!(
             &self.session.health,
             rclash_core::models::EndpointHealth::Reconnecting

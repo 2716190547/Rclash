@@ -7,7 +7,8 @@ use crate::{
     icons,
     ui::{
         alpha, badge, button, card, emit_connection_row_key, emit_prefixed_hex_key, icon_button,
-        icon_el, label, mono_label, motion, press_feel, segmented, ButtonKind, Palette,
+        icon_el, label, loading_button, mono_label, motion, press_feel, segmented, ButtonKind,
+        Palette,
     },
 };
 use rclash_core::{
@@ -290,11 +291,18 @@ impl Page<'_> {
                 .contains(&(ProviderKind::Rule, prov.name.clone()));
             let target = prov.name.clone();
             let refresh = if busy {
-                el().size(24.0, 24.0).center().child(crate::ui::spinner(
-                    format!("rule-prov-spin-{}", prov.name),
-                    12.5,
-                    color(p.accent),
-                ))
+                el().size(24.0, 24.0)
+                    .radius(tk::RADIUS)
+                    .continuous_corners()
+                    .fill(p.control_bg())
+                    .border(1.0, p.control_border())
+                    .center()
+                    .child(crate::ui::spinning_icon(
+                        format!("rule-prov-spin-{}", prov.name),
+                        &icons::REFRESH,
+                        12.5,
+                        color(p.accent),
+                    ))
             } else {
                 icon_button(
                     format!("refresh-rule-prov-{}", prov.name),
@@ -302,10 +310,12 @@ impl Page<'_> {
                     t.rules_provider_refresh_tip,
                     24.0,
                     12.5,
-                    color(p.text_muted),
+                    color(p.text_primary),
                     p,
                 )
                 .fill(p.control_bg())
+                .border(1.0, p.control_border())
+                .hover_border(p.control_hover_border())
                 .on_press(move |s: &mut Client| {
                     s.refresh_provider(ProviderKind::Rule, target.clone())
                 })
@@ -793,7 +803,20 @@ impl Page<'_> {
                                 } else {
                                     p.control_bg()
                                 })
+                                .border(
+                                    1.0,
+                                    if expanded {
+                                        alpha(p.accent, 0.42)
+                                    } else {
+                                        p.control_border()
+                                    },
+                                )
                                 .hover_fill(p.control_hover_bg())
+                                .hover_border(if expanded {
+                                    alpha(p.accent, 0.56)
+                                } else {
+                                    p.control_hover_border()
+                                })
                                 .child(label(
                                     format!("{} ({prov_count})", t.rules_providers_title),
                                     tk::TEXT_BODY,
@@ -814,7 +837,7 @@ impl Page<'_> {
                                     if expanded {
                                         color(p.accent)
                                     } else {
-                                        color(p.text_muted)
+                                        color(p.text_primary)
                                     },
                                 )),
                         )
@@ -823,13 +846,20 @@ impl Page<'_> {
                         }),
                     );
                 }
+                let refreshing_rules = s.data.rules_refreshing;
                 right_bar = right_bar.child(
-                    button::<Client>(
+                    loading_button::<Client>(
                         "reload-rules",
-                        Some(&icons::REFRESH),
-                        t.rules_refresh,
+                        &icons::REFRESH,
+                        &icons::REFRESH,
+                        if refreshing_rules {
+                            t.rules_refreshing
+                        } else {
+                            t.rules_refresh
+                        },
                         tk::CONTROL_H,
                         ButtonKind::Secondary,
+                        refreshing_rules,
                         p,
                         Client::sync_page,
                     )
@@ -937,16 +967,28 @@ impl Page<'_> {
             .clip_rounded(tk::RADIUS_CARD)
             .children(header);
         table = if count == 0 {
-            table.child(el().grow(1.).center().child(label(
-                empty,
-                tk::TEXT_LABEL,
-                400.,
-                color(p.text_muted),
-            )))
+            table.child(
+                el().key(if s.page == NavPage::Connections {
+                    format!("empty-Connections-{:?}", s.data.filter)
+                } else {
+                    format!("empty-{:?}", s.page)
+                })
+                .transition(crate::ui::content_fade_transition())
+                .transition_motion(motion::content_enter(), Curve::Instant)
+                .grow(1.)
+                .center()
+                .child(label(empty, tk::TEXT_LABEL, 400., color(p.text_muted))),
+            )
         } else {
             table.child(
                 col()
-                    .key(format!("scroll-{:?}", s.page))
+                    .key(if s.page == NavPage::Connections {
+                        format!("scroll-Connections-{:?}", s.data.filter)
+                    } else {
+                        format!("scroll-{:?}", s.page)
+                    })
+                    .transition(crate::ui::content_fade_transition())
+                    .transition_motion(motion::content_enter(), Curve::Instant)
                     .w_full()
                     .flex_basis(0.)
                     .grow(1.)

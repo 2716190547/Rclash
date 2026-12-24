@@ -19,9 +19,7 @@ static PETALS: Icon = Icon::svg(
 
 pub(super) fn orbit(s: &Client, p: Palette) -> El {
     let size = tk::HOME_ORBIT_SIZE;
-    let right =
-        tk::HOME_ACTION_INSET + (tk::HERO_ACTION_SIZE - size) / 2. - tk::HOME_ORBIT_OFFSET_X;
-    let rise = tk::HOME_ORBIT_OFFSET_Y;
+    let offset = (tk::HERO_ACTION_SIZE - size) / 2.;
     let (alpha, period) = if s.power_active() {
         (tk::HOME_ORBIT_RUNNING_ALPHA, Some(RUN_PERIOD.as_secs_f64()))
     } else if s.power_busy() {
@@ -31,13 +29,19 @@ pub(super) fn orbit(s: &Client, p: Palette) -> El {
     };
     let mut petals = icon(&PETALS, size)
         .key("home-petals")
-        .color(ui::alpha(p.accent, alpha));
-    // Follow the actual button row during sidebar reflow, including compact heights.
+        .transition(rune::Transition::none())
+        .color(ui::alpha(p.accent, alpha))
+        .motion(motion::SETTLE);
+    // Anchor directly inside the fixed-size power button slot so status/layout
+    // updates never shift or stall the petal ring.
     let mut layer = el()
         .key("home-orbit")
-        .pin(None, Some(-rise), Some(right), Some(rise))
-        .w(size)
-        .items_center()
+        .absolute(
+            offset + tk::HOME_ORBIT_OFFSET_X,
+            offset - tk::HOME_ORBIT_OFFSET_Y,
+        )
+        .size(size, size)
+        .center()
         .inert()
         .transition(rune::Transition::none());
     if let Some(period) = period.filter(|_| s.foreground && !s.reduce_motion()) {
@@ -72,38 +76,42 @@ pub(super) fn mark(s: &Client, width: f32, p: Palette) -> El {
             p.surface.to_hex_u32(),
         ),
         || {
-            let mut mark = el().size(width, height).shape_between_morph(
-                [],
-                goal,
-                motion::SETTLE,
-                ui::mix_progress,
-                move |_, pose, shape| {
-                    let t = pose.copied().unwrap_or(goal);
-                    let point = |[x, y]: [f32; 2]| [x * unit, y * unit];
-                    let mark = outline(t);
-                    let tips = ui::color(p.accent.over(p.surface, tk::HOME_MARK_TIPS_ALPHA));
-                    let body = ui::color(p.accent.over(p.surface, tk::HOME_MARK_BODY_ALPHA));
-                    let mut shape = shape;
-                    for (segments, ink) in [(&mark.shard[..], tips), (&mark.bridge[..], body)] {
-                        let mut path = Path::new();
-                        for segment in segments {
-                            path = match *segment {
-                                Segment::Move(end) => path.move_to(point(end)),
-                                Segment::Line(end) => path.line_to(point(end)),
-                                Segment::Quad(a, end) => path.quad_to(point(a), point(end)),
-                                Segment::Cubic(a, b, end) => {
-                                    path.cubic_to(point(a), point(b), point(end))
-                                }
-                            };
+            let mut mark = el()
+                .key("home-mark-shape")
+                .transition(rune::Transition::none())
+                .size(width, height)
+                .shape_between_morph(
+                    [],
+                    goal,
+                    motion::SETTLE,
+                    ui::mix_progress,
+                    move |_, pose, shape| {
+                        let t = pose.copied().unwrap_or(goal);
+                        let point = |[x, y]: [f32; 2]| [x * unit, y * unit];
+                        let mark = outline(t);
+                        let tips = ui::color(p.accent.over(p.surface, tk::HOME_MARK_TIPS_ALPHA));
+                        let body = ui::color(p.accent.over(p.surface, tk::HOME_MARK_BODY_ALPHA));
+                        let mut shape = shape;
+                        for (segments, ink) in [(&mark.shard[..], tips), (&mark.bridge[..], body)] {
+                            let mut path = Path::new();
+                            for segment in segments {
+                                path = match *segment {
+                                    Segment::Move(end) => path.move_to(point(end)),
+                                    Segment::Line(end) => path.line_to(point(end)),
+                                    Segment::Quad(a, end) => path.quad_to(point(a), point(end)),
+                                    Segment::Cubic(a, b, end) => {
+                                        path.cubic_to(point(a), point(b), point(end))
+                                    }
+                                };
+                            }
+                            shape = shape.fill_path(&path.close(), ink);
                         }
-                        shape = shape.fill_path(&path.close(), ink);
-                    }
-                    shape.fill_path(
-                        &Path::arc(point(mark.center), unit * mark.radius, 0., TAU).close(),
-                        tips,
-                    )
-                },
-            );
+                        shape.fill_path(
+                            &Path::arc(point(mark.center), unit * mark.radius, 0., TAU).close(),
+                            tips,
+                        )
+                    },
+                );
             if let Some(cc) = code {
                 let key = format!("region-{}{}", cc[0] as char, cc[1] as char);
                 let letters = OwnedIcon::svg(key.clone(), lettering(cc));

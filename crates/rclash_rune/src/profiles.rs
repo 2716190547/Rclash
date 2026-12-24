@@ -1232,17 +1232,14 @@ impl Page<'_> {
                 },
             ));
         if matches!(lib.task, Some(PendingTask::Import)) {
-            bar = bar.child(
-                button_base(
-                    "profiles-import-busy",
-                    Some(&icons::LOADER),
-                    t.profiles_importing,
-                    tk::CONTROL_H,
-                    ButtonKind::Secondary,
-                    p,
-                )
-                .disabled(true),
-            );
+            bar = bar.child(ui::loading_button_base(
+                "profiles-import-busy",
+                &icons::LOADER,
+                t.profiles_importing,
+                tk::CONTROL_H,
+                ButtonKind::Secondary,
+                p,
+            ));
         } else {
             for &(name, ref dir) in &s.import_sources {
                 let source = dir.clone();
@@ -1315,9 +1312,16 @@ impl Page<'_> {
         };
         let mut body = col().w_full().gap(tk::GAP_CARD);
 
-        if can_edit && !lib.locked && s.profile_create_open {
-            body = body.child(self.profiles_create_bar(card_px));
+        let show_create = can_edit && !lib.locked && s.profile_create_open;
+        let mut create_collapse = col()
+            .key("profiles-create-collapse")
+            .transition(rune::Transition::none())
+            .w_full()
+            .animated_height_auto(show_create, motion::REFLOW);
+        if show_create {
+            create_collapse = create_collapse.child(self.profiles_create_bar(card_px));
         }
+        body = body.child(create_collapse);
 
         if let Some(error) = &lib.error {
             body = body.child(
@@ -1382,15 +1386,14 @@ impl Page<'_> {
             },
         );
         let add_btn = if adding {
-            button_base(
+            ui::loading_button_base(
                 "add-subscription-btn",
-                Some(&icons::LOADER),
+                &icons::LOADER,
                 t.profiles_sub_add,
                 tk::CONTROL_H,
                 ButtonKind::Primary,
                 p,
             )
-            .disabled(true)
         } else {
             let btn = button::<Client>(
                 "add-subscription-btn",
@@ -1718,12 +1721,14 @@ impl Page<'_> {
                         .continuous_corners()
                         .center()
                         .fill(color(p.surface))
+                        .border(1.0, p.control_border())
                         .hover_fill(p.control_hover_bg())
+                        .hover_border(ui::alpha(p.accent, 0.45))
                         .child(label(
                             t.profiles_activate,
                             tk::TEXT_SMALL,
                             500.0,
-                            color(p.text_muted),
+                            p.selection_text(),
                         )),
                 )
                 .on_press(move |s: &mut Client| s.change_profiles(Change::Activate(target.clone())))
@@ -1754,10 +1759,16 @@ impl Page<'_> {
                 let target = id.clone();
                 let refresh_el = if refreshing {
                     el().key(format!("sub-ref-spin-{id}"))
+                        .transition(rune::Transition::none())
                         .size(tk::CONTROL_H, tk::CONTROL_H)
+                        .radius(tk::RADIUS)
+                        .continuous_corners()
+                        .fill(color(p.surface))
+                        .border(1.0, p.control_border())
                         .center()
-                        .child(ui::spinner(
+                        .child(ui::spinning_icon(
                             format!("sub-ref-spinner-{id}"),
+                            &icons::REFRESH,
                             tk::TEXT_LABEL,
                             color(p.accent),
                         ))
@@ -1773,7 +1784,8 @@ impl Page<'_> {
                                 p,
                             )
                             .fill(color(p.surface))
-                            .border(1.0, p.hairline())
+                            .border(1.0, p.control_border())
+                            .hover_border(p.control_hover_border())
                             .help(t.profiles_sub_refresh_tip),
                         )
                     } else {
@@ -1787,7 +1799,8 @@ impl Page<'_> {
                             p,
                         )
                         .fill(color(p.surface))
-                        .border(1.0, p.hairline())
+                        .border(1.0, p.control_border())
+                        .hover_border(p.control_hover_border())
                         .help(t.profiles_sub_refresh_tip)
                     };
                     if lib.busy {
@@ -1865,7 +1878,10 @@ impl Page<'_> {
                                 .px(tk::GAP_COMPACT)
                                 .radius(tk::RADIUS)
                                 .center()
+                                .fill(p.control_bg())
+                                .border(1.0, p.control_border())
                                 .hover_fill(p.control_hover_bg())
+                                .hover_border(p.control_hover_border())
                                 .child(label(text_val, tk::TEXT_SMALL, 500.0, p.selection_text())),
                         );
                         if lib.busy {
@@ -2088,6 +2104,29 @@ impl Page<'_> {
                 } else {
                     p.control_bg()
                 })
+                .border(
+                    1.0,
+                    if selected {
+                        ui::alpha(p.accent, 0.40)
+                    } else {
+                        p.control_border()
+                    },
+                )
+                .hover_fill(if selected {
+                    color(p.selection_bg())
+                } else {
+                    p.control_hover_bg()
+                })
+                .hover_border(if selected {
+                    ui::alpha(p.accent, 0.55)
+                } else {
+                    p.control_hover_border()
+                })
+                .press_scale(0.99)
+                .press_motion(
+                    rune::Curve::tween(0.07, rune::Easing::EASE_OUT),
+                    motion::SNAP,
+                )
                 .on_press(move |s: &mut Client| {
                     s.begin_override_edit(open_pid.clone(), open_id.clone())
                 })

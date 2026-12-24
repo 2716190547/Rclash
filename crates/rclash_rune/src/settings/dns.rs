@@ -198,7 +198,8 @@ impl Page<'_> {
                         TextStyle::new(tk::TEXT_SMALL, 400.).mono(),
                     )
                     .key("dns-editor")
-                    .transition(rune::Transition::none())
+                    .transition(crate::ui::content_fade_transition())
+                    .transition_motion(crate::ui::motion::content_enter(), rune::Curve::Instant)
                     .w_full()
                     .h(tk::DNS_EDITOR_H)
                     .label("DNS YAML")

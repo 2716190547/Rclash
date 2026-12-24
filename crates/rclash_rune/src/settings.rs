@@ -593,10 +593,15 @@ impl Page<'_> {
                             if recording {
                                 color(p.accent)
                             } else {
-                                rune::Color::TRANSPARENT
+                                p.control_border()
                             },
                         )
                         .hover_fill(p.control_hover_bg())
+                        .hover_border(if recording {
+                            color(p.accent)
+                        } else {
+                            p.control_hover_border()
+                        })
                         .child(mono_label(
                             key_label,
                             tk::TEXT_BODY,
@@ -754,19 +759,21 @@ impl Page<'_> {
         } else {
             t.settings_service_not_installed
         };
-        let install_btn = if !desktop || s.service_busy {
+        let install_btn = if s.service_busy {
+            ui::loading_button_base(
+                "settings-install-service",
+                &icons::LOADER,
+                t.settings_service_installing,
+                tk::CONTROL_H,
+                ButtonKind::Primary,
+                p,
+            )
+            .opacity(0.75)
+        } else if !desktop {
             button_base(
                 "settings-install-service",
-                Some(if s.service_busy {
-                    &icons::LOADER
-                } else {
-                    &icons::SHIELD
-                }),
-                if s.service_busy {
-                    t.settings_service_installing
-                } else {
-                    t.settings_service_install
-                },
+                Some(&icons::SHIELD),
+                t.settings_service_install,
                 tk::CONTROL_H,
                 ButtonKind::Primary,
                 p,

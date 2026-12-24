@@ -3,7 +3,7 @@ use crate::{
     icons,
     shell::{tk, Page},
     ui::{
-        self, badge, button_base, card, color, icon_button, label, mono_label, press_feel,
+        self, badge, button_base, card, color, icon_button, label, mono_label, motion, press_feel,
         segmented, ButtonKind, Palette,
     },
     Client,
@@ -92,13 +92,14 @@ impl Page<'_> {
             .grow(1.)
             .min_h(tk::TABLE_ROW_H * 3.);
         if entries.is_empty() {
-            table = table.child(el().grow(1.).center().child(ui::empty_state(
-                &icons::TERMINAL,
-                t.logs_empty,
-                "",
-                None,
-                p,
-            )));
+            table = table.child(
+                el().key(format!("logs-empty-{level:?}"))
+                    .transition(ui::content_fade_transition())
+                    .transition_motion(motion::content_enter(), rune::Curve::Instant)
+                    .grow(1.)
+                    .center()
+                    .child(ui::empty_state(&icons::TERMINAL, t.logs_empty, "", None, p)),
+            );
         } else {
             let keys = entries.clone();
             let list = col()
@@ -117,7 +118,9 @@ impl Page<'_> {
                 .virtual_overscan(0.5, 0.25);
             table = table.child(
                 col()
-                    .key("scroll-Logs")
+                    .key(format!("scroll-Logs-{level:?}"))
+                    .transition(ui::content_fade_transition())
+                    .transition_motion(motion::content_enter(), rune::Curve::Instant)
                     .w_full()
                     .flex_basis(0.)
                     .grow(1.)
@@ -234,6 +237,9 @@ impl Page<'_> {
     fn log_detail(&self, entry: &LogEntry) -> El {
         let p = self.palette;
         card(p)
+            .key("log-detail")
+            .transition(ui::content_fade_transition())
+            .transition_motion(motion::content_enter(), rune::Curve::Instant)
             .padding(tk::GAP_COMPACT)
             .gap(tk::GAP_INLINE)
             .child(
