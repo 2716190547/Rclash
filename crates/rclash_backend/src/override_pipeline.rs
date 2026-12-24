@@ -710,7 +710,7 @@ impl OverridePipeline {
     }
 }
 
-pub(crate) fn has_script_overrides(index: &ProfileIndex, profile: &Profile) -> bool {
+pub fn has_script_overrides(index: &ProfileIndex, profile: &Profile) -> bool {
     index
         .global_overrides
         .iter()
