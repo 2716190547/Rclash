@@ -21,6 +21,8 @@
 
 [v0.2.8-beta.5](https://github.com/2716190547/Rclash/releases/tag/v0.2.8-beta.5) uses Rune across all platforms. The Web, Android and iOS [previews](docs/plans/v0.2.8-beta.5.md) control an existing remote core. Local VPN support is limited to desktop.
 
+On the development branch, Android and iOS share the desktop Rune screens. In the Android arm64 test build, add a subscription or paste YAML into a new local profile in Profiles, then start the VPN from Overview and grant permission. iOS supports profile management and remote endpoints. Local VPN support on iOS is pending.
+
 Check your outbound IP, measure latency, and switch nodes from Home. To see why a request took a particular route, look up its domain in Connections and inspect the matched rule and proxy chain. Close the main window and Rclash keeps running in the system tray.
 
 | Light · Expanded sidebar | Dark · Collapsed sidebar |

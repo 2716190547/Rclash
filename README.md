@@ -21,6 +21,8 @@
 
 [v0.2.8-beta.5](https://github.com/2716190547/Rclash/releases/tag/v0.2.8-beta.5) 统一使用 Rune。Web、Android 和 iOS 可作为[远程控制器](docs/plans/v0.2.8-beta.5.md)连接已有内核，不提供本机 VPN。
 
+开发分支的 Android 和 iOS 已与桌面共用 Rune 页面。Android arm64 测试版可在「配置」里添加订阅或新建本地配置并粘贴 YAML，回到「概览」启动并授权 VPN。iOS 目前可管理配置和连接远程端点，尚未接入本机 VPN。
+
 在概览页看出口、测延迟、换节点。想知道某个请求为什么走了这条线路？在「连接」里搜索域名，就能查看命中的规则和实际代理链路。关闭主窗口后，Rclash 继续在托盘运行。
 
 | 浅色 · 展开侧栏 | 深色 · 折叠侧栏 |

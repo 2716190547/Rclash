@@ -31,6 +31,16 @@ echo
 
 从 v0.2.8-beta.5 开始，桌面脚本统一构建 `rclash_rune`，在包内保留 `rclash_app` 文件名。带 `-beta.N` 的发布还需同一提交的 Web、Android 和两份 iOS 包。收包前请参阅[六端计划与归档结构](plans/v0.2.8-beta.5.md)。预览包复用 Cargo.lock 锁定的 Rune CLI、Android Activity 和 iOS 模板。每版同步 AndroidManifest.xml 的 versionName 并递增 versionCode，iOS 沿用相同的构建号。
 
+### 移动端发布前验证
+
+Android 工作流并行构建 Rune 客户端和锁定版本的 Concord。内核缓存键包含源码锁定脚本、NDK 版本、工具链和编译脚本。合包任务加入 arm64 内核与许可文件，完成 16 KB 对齐并输出 unsigned.apk。本地签名阶段复核原生库、许可文件、版本和提交。单机从干净的 beta 提交运行 `bash scripts/build-android.sh` 可重现完整构建。
+
+- Android 首次进入概览，添加订阅或新建本地 YAML 后启动。测试拒绝授权、再次授权、节点切换、后台运行、从系统设置断开、重新启动和主动停止。分别检查实际出口、DNS、前台通知及控制器状态。当前支持 IPv4 隧道，应用自身绕过 VPN，订阅、节点和配置复用桌面逻辑。移动端不执行 JS 覆写。
+- iOS 真机和模拟器共用相同的页面及沙盒配置存储。锁定的内核提供 Android 描述符接口，iOS 仍需对接 packetFlow、Packet Tunnel 扩展和相应签名。当前请验证远程端点和配置管理，发布说明保留本机 VPN 限制。
+- 检查小屏竖屏、横屏、软键盘与安全区。桌面检查 Windows 标题栏按钮、macOS 红绿灯和 Linux 窗口按钮，确认拖动空白区域和点击工具栏互不干扰。
+
+### 构建和签名
+
 Beta 需要安装 wasm-bindgen-cli 0.2.130、JDK、Android Build Tools 的 apksigner，以及 wasm32-unknown-unknown、aarch64-apple-ios 和 aarch64-apple-ios-sim Rust 目标。可用 WASM_BINDGEN 指定可执行文件、APKSIGNER_JAR 指定签名工具。妥善离线备份 `~/.config/rclash-release/` 中的 `android-beta.p12` 和 `android-beta.pass`，私钥仅在本机使用。脚本固定了证书 SHA-256，换证会影响覆盖升级。
 
 向 main 推送后，在干净的发布提交执行以下步骤。先启动云端 Android 任务，随即在本机打包 Web 和 iOS。Web 归档期间，Cargo 在一次调用中调度 iOS 真机与模拟器编译，随后并行打包两份应用。

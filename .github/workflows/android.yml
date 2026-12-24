@@ -4,7 +4,7 @@ on:
 permissions:
   contents: read
 jobs:
-  apk:
+  client:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
@@ -21,7 +21,64 @@ jobs:
           echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
           echo "KOTLIN_HOME=$RUNNER_TEMP/kotlinc" >> "$GITHUB_ENV"
           test -d "$ANDROID_NDK_LATEST_HOME"
-      - run: bash scripts/build-android.sh
+      - run: bash scripts/build-android.sh --client-only
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rune-android-client
+          path: target/apk/rclash_android-arm64-v8a.apk
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  concord:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - id: core
+        uses: actions/cache@v4
+        with:
+          path: |
+            target/android-core/libconcord.so
+            target/android-core/LICENSE
+            target/android-core/THIRD_PARTY_NOTICES.md
+          key: concord-android-arm64-r28c-${{ hashFiles('scripts/release-core.py', 'scripts/build-android-core.sh', 'rust-toolchain.toml') }}
+      - if: steps.core.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - if: steps.core.outputs.cache-hit != 'true'
+        run: |
+          rustup target add aarch64-linux-android
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          test -d "$ANDROID_NDK_HOME" || sdkmanager 'ndk;28.2.13676358'
+          bash scripts/build-android-core.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: concord-android-core
+          path: |
+            target/android-core/libconcord.so
+            target/android-core/LICENSE
+            target/android-core/THIRD_PARTY_NOTICES.md
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  apk:
+    needs: [client, concord]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rune-android-client
+          path: target/apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: concord-android-core
+          path: target/android-core
+      - run: bash scripts/build-android.sh --assemble-only
       - uses: actions/upload-artifact@v4
         with:
           name: android-arm64

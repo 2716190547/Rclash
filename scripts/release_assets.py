@@ -46,7 +46,9 @@ def verify_preview(path, tag, sha):
             required = {"index.html", "rclash_rune.js", "rclash_rune_bg.wasm"}
         elif path.suffix == ".apk":
             metadata = "assets/rclash-build.json"
-            required = {"AndroidManifest.xml", "classes.dex", "lib/arm64-v8a/librclash_android.so"}
+            required = {"AndroidManifest.xml", "classes.dex", "lib/arm64-v8a/librclash_android.so",
+                        "lib/arm64-v8a/libconcord.so", "assets/Concord-LICENSE",
+                        "assets/Concord-THIRD_PARTY_NOTICES.md"}
         else:
             root = "Payload/Rclash.app/" if path.suffix == ".ipa" else "Rclash.app/"
             metadata = root + "rclash-build.json"

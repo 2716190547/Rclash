@@ -26,12 +26,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, target: aarch64-linux-android }
+          - { os: ubuntu-24.04, target: aarch64-linux-android, package: rclash_android }
           - { os: macos-latest, target: aarch64-apple-ios }
           - { os: macos-latest, target: aarch64-apple-ios-sim }
     runs-on: ${{ matrix.os }}
     env:
       TARGET: ${{ matrix.target }}
+      MOBILE_PACKAGE: ${{ matrix.package || 'rclash_rune' }}
     steps:
       - uses: actions/checkout@v4
       - run: rustup target add "$TARGET"
@@ -40,7 +41,7 @@ jobs:
           key: ${{ matrix.target }}
       - name: Keep desktop dependencies out of mobile libraries
         run: |
-          cargo tree --locked --target "$TARGET" -p rclash_rune --edges normal,build --prefix none --format '{p} {f}' > mobile-tree.txt
+          cargo tree --locked --target "$TARGET" -p "$MOBILE_PACKAGE" --edges normal,build --prefix none --format '{p} {f}' > mobile-tree.txt
           if grep -E '^(gpui([- ]|$)|mark-ui |rclash_(app|service|script_runner) |tray-icon |muda |boa_engine |rusqlite |tokio .*process(,|$)|rune .*desktop-shell)' mobile-tree.txt; then
             echo "::error::Unexpected desktop dependency for $TARGET"
             exit 1
@@ -53,7 +54,7 @@ jobs:
           echo "CXX_aarch64_linux_android=$bin/aarch64-linux-android28-clang++" >> "$GITHUB_ENV"
           echo "AR_aarch64_linux_android=$bin/llvm-ar" >> "$GITHUB_ENV"
       - name: Build shared client and backend
-        run: cargo build --locked --target "$TARGET" -p rclash_rune --lib
+        run: cargo build --locked --target "$TARGET" -p "$MOBILE_PACKAGE" --lib
       - if: always()
         run: |
           echo "### $TARGET" >> "$GITHUB_STEP_SUMMARY"
