@@ -1342,11 +1342,6 @@ fn on_active_trim(state: &mut Client, _tx: &mut Tx) -> bool {
 }
 
 fn reclaim_memory() {
-    #[cfg(not(target_arch = "wasm32"))]
-    // SAFETY: `mi_collect(true)` safely forces mimalloc to collect and purge unused segments.
-    unsafe {
-        libmimalloc_sys::mi_collect(true);
-    }
     #[cfg(target_os = "macos")]
     {
         extern "C" {
