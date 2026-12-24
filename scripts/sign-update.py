@@ -1,5 +1,5 @@
 """Sign the release metadata with the Ed25519 key matching the desktop builds."""
-from release_assets import DESKTOP, digest, previews
+from release_assets import DESKTOP, DISTRIBUTIONS, digest, previews
 import json
 import os
 from pathlib import Path
@@ -45,7 +45,7 @@ def main():
     }), encoding="utf-8")
     checksums = {name: asset["sha256"] for name, asset in assets.items()}
     checksums[manifest.name] = digest(manifest)
-    for suffix in previews(tag):
+    for suffix in DISTRIBUTIONS + previews(tag):
         path = Path(f"Rclash-{tag}-{suffix}")
         checksums[path.name] = digest(path)
     Path("SHA256SUMS").write_text(

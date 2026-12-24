@@ -33,7 +33,7 @@ echo
 
 Beta 需要安装 wasm-bindgen-cli 0.2.130、JDK、Android Build Tools 的 apksigner，以及 wasm32-unknown-unknown、aarch64-apple-ios 和 aarch64-apple-ios-sim Rust 目标。可用 WASM_BINDGEN 指定可执行文件、APKSIGNER_JAR 指定签名工具。妥善离线备份 `~/.config/rclash-release/` 中的 `android-beta.p12` 和 `android-beta.pass`，私钥仅在本机使用。脚本固定了证书 SHA-256，换证会影响覆盖升级。
 
-向 main 推送后，在干净的发布提交执行以下步骤。Android 构建期间可同时打包 Web 和 iOS。
+向 main 推送后，在干净的发布提交执行以下步骤。先启动云端 Android 任务，随即在本机打包 Web 和 iOS。Web 归档期间，Cargo 在一次调用中调度 iOS 真机与模拟器编译，随后并行打包两份应用。
 
 ```bash
 gh workflow run android.yml --ref main
@@ -52,8 +52,8 @@ gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
 ```
 
 1. 本机从仓库变量读取更新公钥，依次运行 Apple Silicon（`arm64`）与 Intel（`x86_64`）的完整 macOS release 构建，检查应用签名与对应架构。脚本不安装、不重启，不采用个人 GeoDB 目录或自定义内核路径。DMG 供手动安装，ZIP 供应用内更新。
-2. 脚本将四份 macOS 安装包和本次所需的预览包上传到以提交 SHA 为目标的 GitHub 草稿，草稿正文暂存公钥和所有本机文件的 SHA-256。随后触发 `main` 上的 Rune release。云端只构建 Windows、Linux 各两份安装包。日常 CI 仍包括 macOS 和 iOS 目标。
-3. 发布任务核对草稿状态、提交、公钥及下载摘要。[签名脚本](../scripts/sign-update.py)只在 GitHub 的签名步骤读取私钥，为八份安装包签署更新清单。发布前再次逐项比对附件（beta 十四份，正式版十份），含 `Rclash-update.json` 和 `SHA256SUMS`。发布时用对应版本的变更记录替换草稿正文。
+2. 脚本将四份 macOS 安装包和本次所需的预览包上传到以提交 SHA 为目标的 GitHub 草稿，草稿正文暂存公钥和所有本机文件的 SHA-256。随后触发 `main` 上的 Rune release。Windows 和 Linux 各用独立的 runner 并行编译客户端与 Concord，按平台汇合打包。Linux 一完成，[发行版工作流](../.github/workflows/linux-packages.yml)就用同一份 DEB 并行构建 Arch 和 Nix，无需等待 Windows。
+3. 发布任务核对草稿状态、提交、公钥及下载摘要。[签名脚本](../scripts/sign-update.py)只在 GitHub 的签名步骤读取私钥，为八份安装包签署更新清单。从下一版起，[三份发行版附件](../packaging/linux/README.md)计入 `SHA256SUMS`，客户端更新清单仍仅含原八份桌面包。发布前逐项比对附件（beta 十七份，正式版十三份），含 `Rclash-update.json` 和 `SHA256SUMS`。发布时用对应版本的变更记录替换草稿正文。
 4. 含预发布标识的版本仅发布为 Pre-release。正式版同步 Gitee，并从 `website` 分支部署官网。只有开启 Beta 通道的客户端接收测试版。
 
 ### 独立 `macos-x86_64`（Intel Mac）包
@@ -67,7 +67,7 @@ gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
 
 ### 分步操作与恢复
 
-- 仅打本机包用 `./packaging/build-macos.sh`。仅构建 Windows 和 Linux 时，在 Rune release 留空 `publish_tag`。
+- 仅打本机包用 `./packaging/build-macos.sh`。在 Rune release 留空 `publish_tag` 可以构建 Windows、Linux、Arch 和 Nix 产物，不会签名或发布。单独运行 Linux distribution packages 可重打仓库配方固定的公开版本。
 - `./scripts/release-macos.sh --stage-only` 只上传草稿。随后在同一提交上手动运行 Rune release 并填写 `publish_tag`，或推送对应的版本标签。两种方式选其一。单独推标签无法生成 macOS 包。
 - 草稿完整但触发失败时，可从 `main` 手动触发。云端任务中断时优先重跑原任务的失败步骤，保留已上传且摘要相同的附件。不要修改草稿正文或手动发布。若草稿不完整、版本或摘要不符，先检查对应提交和文件，仅在确认未发布后清理错误草稿，已发布标签不得重用。
 
@@ -75,10 +75,10 @@ gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
 
 | 场景 | 如何减少重复工作 |
 | --- | --- |
-| 本机 macOS 安装 | `./packaging/build-macos.sh --install --no-dmg` 使用开启增量编译的 `release-local`，跳过 DMG 和 ZIP。已有归档不会刷新。需要分发时运行不带参数的脚本。 |
-| 日常 CI | 仅改网站、文档或根目录 Markdown 时跳过 Rust CI。其余变更在三平台执行工作区测试，保留脚本集成测试需要的独立 runner，省去先跑一轮 `cargo check`。 |
-| 正式发布 | macOS 复用本机 Cargo 和 Concord 缓存，Windows 与 Linux 优先从 `main` 触发以复用 Actions 缓存。正式包保留 ThinLTO。 |
-| 打包与签名 | Windows、Linux 安装包上传为 Actions artifact，macOS 包从草稿读取。签名脚本复用八个包的 SHA-256，另算一次签名清单摘要生成 `SHA256SUMS`。 |
+| 本机 macOS 安装 | `./packaging/build-macos.sh --install --no-dmg` 使用开启增量编译的 `release-local`，跳过 DMG 和 ZIP。资源准备与编译并行。已有归档不会刷新。需要分发时运行不带参数的脚本，签名后同时生成 ZIP 与 DMG。 |
+| 日常 CI | 仅改网站、文档或根目录 Markdown 时跳过 Rust CI。其余变更在三平台执行工作区测试，一次 Cargo 调用构建桌面入口、GPUI 示例和集成测试使用的独立脚本运行器。 |
+| 正式发布 | macOS 保留原生和 Intel 交叉编译缓存。云端优先从 `main` 触发。客户端恢复 Rust 依赖缓存，Concord 命中预编译缓存时跳过 Go 与源码构建。正式包保留 ThinLTO。 |
+| 打包与签名 | 每个平台只下载本次工作流中对应的两个二进制归档。`--package-only` 和 `-PackageOnly` 跳过客户端编译，仅供已有匹配产物的打包任务使用。发布任务只收集 `desktop-*` 最终产物和本机草稿。 |
 
 macOS 的 `release-local` 安装包在签名前裁剪本地符号。排查崩溃时，可使用同一次构建保存在 `target/release-local/` 下的原始可执行文件。
 
@@ -90,7 +90,16 @@ RCLASH_GEODB_DIR="$PWD/.cache/core-assets/arm64/geodb" ./packaging/build-macos.s
 
 脚本只打包该目录中已有且非空的 `Country.mmdb`、`geoip.dat`、`geosite.dat` 和 `ASN.mmdb`。指定目录中没有符合条件的文件时，脚本会在编译前退出。
 
-比较构建时间时，按平台区分冷构建与缓存命中。先看 `concord-cache` 命中后是否跳过源码准备和 Go 安装，再看 Rust 缓存恢复、平台打包和上传各自耗时。镜像同步时间单独记录。
+#### 调度调整前的基线
+
+[beta.5 发布记录](https://github.com/2716190547/Rclash/actions/runs/51598048081)共用 31 分 14 秒。两平台均未命中 Concord 缓存。下表取 Cargo 输出，不含排队、环境准备、归档与上传。
+
+| 平台 | 客户端 | Concord | 原串行编译合计 |
+| --- | ---: | ---: | ---: |
+| Windows | 12 分 18 秒 | 14 分 27 秒 | 26 分 45 秒 |
+| Linux | 5 分 29 秒 | 6 分 47 秒 | 12 分 16 秒 |
+
+下次比较时分别记录冷构建和缓存命中。对照 Actions 中 `client` 与 `concord` 的起止时间，按较晚结束的任务计算等待时间。再计入 `package`、发行版打包和发布耗时。额外 runner 的排队、传输和启动也计入总时间。镜像同步单独记录。
 
 #### v0.2.2 编译耗时记录
 
@@ -106,7 +115,7 @@ RCLASH_GEODB_DIR="$PWD/.cache/core-assets/arm64/geodb" ./packaging/build-macos.s
 
 发布任务直接调用 [镜像工作流](../.github/workflows/mirror-gitee.yml)。手工在 GitHub 发布正式版时也会触发同步。镜像只存放发行附件和下载说明，源码保留在 GitHub。草稿和预发布版不参与同步。
 
-[镜像脚本](../scripts/mirror-gitee.py) 读取 GitHub 发行页，只下载缺失的附件，按 GitHub 提供的 SHA-256 校验后上传。确认三个平台共八个安装包都已就位，再依次同步 `SHA256SUMS` 和原始的 `Rclash-update.json`。客户端只使用镜像 API 提供的稳定版标签，在固定域名下载并按内置公钥验证。
+[镜像脚本](../scripts/mirror-gitee.py) 读取 GitHub 发行页，只下载缺失的附件，按 GitHub 提供的 SHA-256 校验后上传。确认八个桌面包和该版提供的三份发行版附件都已就位，再依次同步 `SHA256SUMS` 和原始的 `Rclash-update.json`。客户端只使用镜像 API 提供的稳定版标签，在固定域名下载并按内置公钥验证。
 
 若镜像失败，保留已发布的 GitHub 版本，在 **Mirror stable release to Gitee** 中指定原标签补传即可。也可待线上任务结束后，在已登录 `gh` 并配置了 `GITEE_TOKEN` 的发布机上执行 `python3 -u scripts/mirror-gitee.py v0.2.2`。省略标签时同步最新正式版。不要重建同名安装包或重签清单。
 

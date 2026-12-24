@@ -1,6 +1,14 @@
 # Arch Linux 与 Nix
 
-两份 x86_64 配方使用同一份 [v0.2.8-beta.5](https://github.com/2716190547/Rclash/releases/tag/v0.2.8-beta.5) DEB 和同一个 SHA-256，保留 Concord、GeoDB 目录、脚本运行器、桌面入口和 systemd 单元。两者都可用 `rclash` 启动。请使用包管理器升级，不要在 Nix store 中手动替换内核。
+仓库内两份 x86_64 配方使用同一份 [v0.2.8-beta.5](https://github.com/2716190547/Rclash/releases/tag/v0.2.8-beta.5) DEB 和同一个 SHA-256，保留 Concord、GeoDB 目录、脚本运行器、桌面入口和 systemd 单元。两者都可用 `rclash` 启动。请使用包管理器升级，不要在 Nix store 中手动替换内核。
+
+从下一次发布起，在 GitHub Release 下载与版本匹配的附件，用该版本的 `SHA256SUMS` 核对摘要。以下文件名省略了 `Rclash-<tag>-` 前缀。
+
+| 文件 | 用法 |
+| --- | --- |
+| `arch-x86_64.pkg.tar.zst` | 在 Arch 上运行 `sudo pacman -U ./Rclash-<tag>-arch-x86_64.pkg.tar.zst`，将 `<tag>` 替换为下载版本。 |
+| `aur.tar.gz` | 解压后进入 `rclash-bin/`，以普通用户运行 `makepkg -si`。包含匹配的 `PKGBUILD` 和 `.SRCINFO`。 |
+| `nixpkgs.tar.gz` | 解压到空目录，在含 `default.nix` 的目录运行 `nix-build && ./result/bin/rclash`。也可单独导入 `packaging/nix/package.nix`。 |
 
 ## Arch Linux
 
@@ -30,8 +38,11 @@ in {
 
 Nix 包通过 [autoPatchelfHook](https://github.com/NixOS/nixpkgs/blob/master/doc/hooks/autopatchelf.section.md) 配置 ELF 解释器和动态库路径，服务使用 Nix store 中的可执行文件。服务单元的发现与授权、启用是独立操作。NixOS 的特权服务、TUN 与桌面集成仍需在目标机确认。
 
-## 维护
+## 后续发布
 
-新版本公开后，使用发布附件 SHA256SUMS 中对应 DEB 的摘要更新 PKGBUILD 的 `_version`、`sha256sums` 和 Nix 的 `version`、`hash`。可用 `nix hash convert --hash-algo sha256 --to sri "$hex"` 转换同一个摘要。Arch 的 pkgver 去掉预发布版本中的连字符。升级版本重置 pkgrel，仅修改打包时递增 pkgrel。
+1. Rune release 在 Linux 客户端和 Concord 就绪后只构建一次 DEB。[配方生成脚本](prepare-recipes.sh)核对包名、架构和版本，把同一文件的十六进制 SHA-256 和 SRI 摘要写入临时配方。仓库内的固定版本不随发布自动改写。
+2. [Linux distribution packages](../../.github/workflows/linux-packages.yml) 并行运行两个任务。Arch 由普通用户使用本次 DEB 运行 `makepkg` 并生成 `.SRCINFO`。Nix 将该 DEB 按固定摘要导入 store，在 `nixos-unstable` 下构建并确认 `bin/rclash` 可执行。两个任务均无需访问未公开的草稿，也不重编译 Rust。
+3. 两个任务成功后，三份附件随桌面包一起核对和发布。若失败，保留草稿并重跑失败的任务。手动单独运行此工作流会使用仓库中已公开的固定版本，产物见 `desktop-Arch` 和 `desktop-Nix`。
+4. 需要更新仓库默认版本时，从已公开版本的两份配方归档同步 `PKGBUILD`、`.SRCINFO` 和 `package.nix`，核对该版 DEB 摘要，并更新文档。Arch 的 `pkgver` 去掉预发布版本中的连字符。升级版本重置 `pkgrel`，仅修改打包时递增 `pkgrel`。
 
-在 GitHub Actions 手动运行 Linux distribution packages 可生成 Arch 包及 .SRCINFO，并使用 nixos-unstable 构建 Nix 包。此流程不向 AUR 或 nixpkgs 提交变更。
+工作流仅发布项目自己的附件。维护者可将公开版本的 `PKGBUILD` 和 `.SRCINFO` 提交到 AUR 对应仓库，或将 `package.nix` 放入 nixpkgs 的 `pkgs/by-name/rc/rclash-bin/`，补充维护者信息并单独提 PR。两处上游的收录状态分别确认。

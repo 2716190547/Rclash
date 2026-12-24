@@ -5,6 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${ROOT_DIR}/dist/linux"
 APP_DIR="${DIST_DIR}/Rclash.AppDir"
 DRY_RUN=false
+PACKAGE_ONLY=false
 TAR_ONLY=false
 CARGO_PROFILE="release"
 REBUILD_CONCORD=false
@@ -12,6 +13,7 @@ REBUILD_CONCORD=false
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=true ;;
+    --package-only) PACKAGE_ONLY=true ;;
     --tar-only) TAR_ONLY=true ;;
     --fast) CARGO_PROFILE="release-local" ;;
     --rebuild-concord) REBUILD_CONCORD=true ;;
@@ -19,8 +21,8 @@ for arg in "$@"; do
 done
 
 echo "[Rclash Linux] Root: ${ROOT_DIR} (profile: ${CARGO_PROFILE})"
-if [[ "$DRY_RUN" == "false" ]]; then
-  cargo build --locked --profile "${CARGO_PROFILE}" --manifest-path "${ROOT_DIR}/Cargo.toml" \
+if [[ "$DRY_RUN" == "false" && "$PACKAGE_ONLY" == "false" ]]; then
+  cargo build --locked --bins --profile "${CARGO_PROFILE}" --manifest-path "${ROOT_DIR}/Cargo.toml" \
     -p rclash_rune -p rclash_script_runner -p rclash_service
 fi
 

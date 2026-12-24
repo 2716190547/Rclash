@@ -1,5 +1,5 @@
 """Collect a local macOS draft, then publish the same verified set after signing."""
-from release_assets import DESKTOP, MAC, digest, previews, verify_preview
+from release_assets import DESKTOP, DISTRIBUTIONS, MAC, digest, previews, verify_preview
 import json
 import os
 from pathlib import Path
@@ -35,7 +35,7 @@ def main(mode):
         raise SystemExit("Local public key or staged checksums do not match")
     if any(assets.get(name) != "sha256:" + value for name, value in sums.items()):
         raise SystemExit("Staged assets changed in the draft")
-    expected = {f"Rclash-{tag}-{suffix}" for suffix in DESKTOP + clients}
+    expected = {f"Rclash-{tag}-{suffix}" for suffix in DESKTOP + DISTRIBUTIONS + clients}
     if mode == "collect":
         if {p.name for p in out.iterdir()} != expected:
             raise SystemExit("Unexpected release package set")

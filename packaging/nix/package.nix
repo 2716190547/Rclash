@@ -19,6 +19,7 @@ stdenv.mkDerivation (finalAttrs: {
   version = "0.2.8-beta.5";
 
   src = fetchurl {
+    name = "Rclash-v${finalAttrs.version}-linux-x86_64.deb";
     url = "https://github.com/2716190547/Rclash/releases/download/v${finalAttrs.version}/Rclash-v${finalAttrs.version}-linux-x86_64.deb";
     hash = "sha256-txfbZZuS4GcLRZiT52dBK1L8QnxXQ8PCVfL4lxwmuqM=";
   };

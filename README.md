@@ -42,7 +42,7 @@
 | Arch Linux · x86_64 | [rclash-bin 的 PKGBUILD](packaging/aur/rclash-bin) | 在源码目录执行 `cd packaging/aur/rclash-bin && makepkg -si`。 |
 | Nix / NixOS · x86_64 | [nixpkgs 包定义](packaging/nix/package.nix) | 在源码根目录执行 `nix-build && ./result/bin/rclash`。 |
 
-Arch 和 Nix 配方固定使用 beta.5 的 DEB，目前从本仓库构建，详见[打包说明](packaging/linux/README.md)。
+仓库中的 Arch 和 Nix 配方固定使用 beta.5 的 DEB。后续发布会附上同版本的 Arch 安装包、AUR 和 nixpkgs 配方，详见[打包说明](packaging/linux/README.md)。
 
 可用格式以所选版本的附件为准。Windows 和 Linux 用户请使用 v0.2.2 或更新版本，避免 v0.2.0 的启动闪退问题。
 
@@ -112,7 +112,7 @@ Rust 和 Rune 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 
 ## 开发与发布
 
-[工具链](rust-toolchain.toml)固定为 Rust 1.100.0。界面复用 [Mark UI](vendor/mark-ui) 控件，配色与尺寸见[设计规范](docs/design/design-system.md)。首次打包会通过 [release-core.py](scripts/release-core.py) 下载并校验固定版本的 Concord 源码。各平台构建依赖见[发布工作流](.github/workflows/release.yml)。
+[工具链](rust-toolchain.toml)固定为 Rust 1.100.0。界面复用 [Mark UI](vendor/mark-ui) 控件，配色与尺寸见[设计规范](docs/design/design-system.md)。首次打包会通过 [release-core.py](scripts/release-core.py) 下载并校验固定版本的 Concord 源码。Windows 和 Linux 构建依赖见[桌面打包工作流](.github/workflows/desktop-package.yml)。
 
 | macOS | Windows (PowerShell) | Linux |
 | --- | --- | --- |

@@ -1,47 +1,90 @@
 name: Linux distribution packages
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
 permissions:
   contents: read
 
+# Manual runs use the published DEB pinned in the checkout. Release runs use
+# the same-run DEB locally, before the draft has been published.
 jobs:
   arch:
     runs-on: ubuntu-24.04
     container: archlinux:base-devel
     steps:
-      - uses: actions/checkout@v4
+      - if: inputs.version == ''
+        uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Repackage the pinned release as an unprivileged user
+      - if: inputs.version != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-recipes
+      - name: Build Arch package and AUR source files
         shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           useradd --create-home builder
           install -o builder -g builder -m 644 packaging/aur/rclash-bin/PKGBUILD /home/builder/
-          mkdir output
+          source /home/builder/PKGBUILD
+          if [[ -n "$VERSION" ]]; then
+            [[ "$_version" == "$VERSION" ]]
+            install -o builder -g builder -m 644 "$_deb" /home/builder/
+          fi
+          pacman -Syu --noconfirm --needed "${depends[@]%%>*}"
+          mkdir -p output rclash-bin
           (
             cd /home/builder
-            source PKGBUILD
-            pacman -Syu --noconfirm --needed "${depends[@]%%>*}"
             runuser -u builder -- makepkg --noconfirm
           )
-          cp /home/builder/*.pkg.tar.zst output/
-          cd /home/builder
-          runuser -u builder -- makepkg --printsrcinfo > "$GITHUB_WORKSPACE/output/.SRCINFO"
+          cp /home/builder/*.pkg.tar.zst "output/Rclash-v$_version-arch-x86_64.pkg.tar.zst"
+          cp /home/builder/PKGBUILD rclash-bin/
+          (cd /home/builder && runuser -u builder -- makepkg --printsrcinfo) > rclash-bin/.SRCINFO
+          tar -czf "output/Rclash-v$_version-aur.tar.gz" rclash-bin
       - uses: actions/upload-artifact@v4
         with:
-          name: rclash-bin-arch-x86_64
+          name: desktop-Arch
           path: output/
-          include-hidden-files: true
           compression-level: 0
+          overwrite: true
           if-no-files-found: error
 
   nix:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - if: inputs.version == ''
+        uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - if: inputs.version != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-recipes
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           nix_path: nixpkgs=channel:nixos-unstable
-      - run: nix-build --no-out-link
+      - name: Build with nixpkgs and bundle the tested expression
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          version="$(nix-instantiate --eval --strict --expr '(import ./default.nix {}).version' | tr -d '"')"
+          if [[ -n "$VERSION" ]]; then
+            [[ "$version" == "$VERSION" ]]
+            nix-store --add-fixed sha256 "Rclash-v$version-linux-x86_64.deb"
+          fi
+          result="$(nix-build --no-out-link)"
+          test -x "$result/bin/rclash"
+          mkdir output
+          tar -czf "output/Rclash-v$version-nixpkgs.tar.gz" default.nix packaging/nix/package.nix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-Nix
+          path: output/
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error

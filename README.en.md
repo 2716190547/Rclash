@@ -42,7 +42,7 @@ Get the package for your platform from [GitHub Releases](https://github.com/2716
 | Arch Linux · x86_64 | [rclash-bin PKGBUILD](packaging/aur/rclash-bin) | From the repository, run `cd packaging/aur/rclash-bin && makepkg -si`. |
 | Nix / NixOS · x86_64 | [nixpkgs expression](packaging/nix/package.nix) | From the repository root, run `nix-build && ./result/bin/rclash`. |
 
-The Arch and Nix recipes use the pinned beta.5 DEB and are distributed in this repository.
+The in-tree Arch and Nix recipes pin the beta.5 DEB. Future releases include a matching Arch package, AUR source files and a nixpkgs expression. See the [packaging guide](packaging/linux/README.md).
 
 Available formats vary by release. On Windows and Linux, use v0.2.2 or later to avoid the startup crash in v0.2.0.
 

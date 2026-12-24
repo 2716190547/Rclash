@@ -1,5 +1,6 @@
 """Copy an immutable GitHub stable release to Gitee, resuming missing assets."""
 from concurrent.futures import ThreadPoolExecutor
+from release_assets import DISTRIBUTIONS
 import hashlib
 import json
 import os
@@ -97,6 +98,10 @@ def load_github_release(requested=None):
         raise ValueError("Only published stable releases can be mirrored")
     assets = {asset["name"]: asset["digest"] for asset in source["assets"]}
     packages, metadata = expected_assets(tag)
+    # Older stable releases predate the Arch and Nix packages.
+    distributions = [f"Rclash-{tag}-{suffix}" for suffix in DISTRIBUTIONS]
+    if any(name in assets for name in distributions):
+        packages.extend(distributions)
     names = packages + metadata
     if not all(assets.get(name) for name in names):
         raise ValueError("Incomplete GitHub release or missing digests")

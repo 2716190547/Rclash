@@ -1,0 +1,158 @@
+name: Desktop package
+on:
+  workflow_call:
+    inputs:
+      os:
+        required: true
+        type: string
+      public_key:
+        required: true
+        type: string
+permissions:
+  contents: read
+
+# Separate runners keep the two independent Rust workspaces off each other's
+# critical path. A platform can package as soon as both of its binaries arrive.
+jobs:
+  client:
+    runs-on: ${{ inputs.os }}
+    env:
+      RCLASH_UPDATE_PUBLIC_KEY: ${{ inputs.public_key }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (Test-Path 'C:\Program Files\LLVM\bin\lld-link.exe') {
+            'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=C:\Program Files\LLVM\bin\lld-link.exe' >> $env:GITHUB_ENV
+          }
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lld libssl-dev libfontconfig1-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcursor-dev libxrandr-dev libxi-dev libgl-dev libegl-dev libvulkan-dev libdbus-1-dev
+          echo 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          shared-key: desktop-release
+      - run: cargo build --locked --release --bins -p rclash_rune -p rclash_script_runner -p rclash_service
+      - shell: bash
+        run: |
+          ext=''
+          if [[ "$RUNNER_OS" == Windows ]]; then ext=.exe; fi
+          tar -cf client.tar target/release/{rclash_rune,rclash_script_runner,rclash_service}"$ext"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ runner.os }}-client
+          path: client.tar
+          compression-level: 1
+          overwrite: true
+          if-no-files-found: error
+
+  concord:
+    runs-on: ${{ inputs.os }}
+    env:
+      RCLASH_CONCORD_FAST: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - id: concord-cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/concord-prebuilt
+          key: concord-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/release-core.py') }}
+      - if: steps.concord-cache.outputs.cache-hit != 'true'
+        run: |
+          rustup show active-toolchain
+          python3 scripts/release-core.py --prepare
+      - if: steps.concord-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.3'
+          # Only used on a prebuilt miss. Keep cache space for the final core.
+          cache: false
+      - if: runner.os == 'Windows' && steps.concord-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          choco install nasm --no-progress -y
+          'C:\Program Files\NASM' >> $env:GITHUB_PATH
+          'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> $env:GITHUB_ENV
+          if (Test-Path 'C:\Program Files\LLVM\bin\lld-link.exe') {
+            'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=C:\Program Files\LLVM\bin\lld-link.exe' >> $env:GITHUB_ENV
+          }
+      - if: runner.os == 'Linux' && steps.concord-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lld libssl-dev
+          echo 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
+      - if: steps.concord-cache.outputs.cache-hit != 'true'
+        run: python3 scripts/release-core.py dist/core/sidecar
+      - shell: bash
+        run: |
+          python3 scripts/release-core.py --check-prebuilt
+          tar -cf concord.tar .cache/concord-prebuilt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ runner.os }}-concord
+          path: concord.tar
+          compression-level: 1
+          overwrite: true
+          if-no-files-found: error
+
+  package:
+    needs: [client, concord]
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: binaries-${{ runner.os }}-*
+          merge-multiple: true
+      - shell: bash
+        run: |
+          tar -xf client.tar
+          tar -xf concord.tar
+          python3 scripts/release-core.py --check-prebuilt
+      - if: runner.os == 'Linux'
+        run: |
+          if ! command -v dpkg-shlibdeps; then
+            sudo apt-get update
+            sudo apt-get install -y dpkg-dev
+          fi
+          ./packaging/build-linux.sh --package-only
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install nsis --no-progress -y
+          ./packaging/build-windows.ps1 -PackageOnly
+      - shell: bash
+        run: |
+          mkdir output
+          version="$(scripts/version.sh)"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            platform=windows
+            formats=(.zip -setup.exe)
+          else
+            platform=linux
+            formats=(.tar.gz .deb)
+          fi
+          for format in "${formats[@]}"; do
+            mv "dist/$platform/Rclash-$platform-x86_64$format" "output/Rclash-v$version-$platform-x86_64$format"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ runner.os }}
+          path: output/*
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+      - if: runner.os == 'Linux'
+        run: ./packaging/linux/prepare-recipes.sh
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-recipes
+          path: dist/linux/recipes/
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error

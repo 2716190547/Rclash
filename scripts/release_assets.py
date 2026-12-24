@@ -16,6 +16,7 @@ PREVIEWS = (
     "web-wasm.zip", "android-arm64-v8a-test.apk",
     "ios-arm64-unsigned.ipa", "ios-simulator-arm64.zip",
 )
+DISTRIBUTIONS = ("arch-x86_64.pkg.tar.zst", "aur.tar.gz", "nixpkgs.tar.gz")
 
 
 def previews(tag):
