@@ -565,8 +565,6 @@ impl<'a> Page<'a> {
                 None,
             );
         }
-        // Keep the address, type size and compact layout stable until the
-        // host confirms the stop. Only the status line changes in flight.
         let ink = if stopping {
             color(p.colors.health_reconnecting)
         } else {
@@ -816,7 +814,7 @@ impl<'a> Page<'a> {
         });
         let caps = s.session.capabilities;
         let takeover = match s.local.session.status() {
-            LocalStatus::Running(takeover) => Some(takeover),
+            LocalStatus::Running(takeover) if caps.is_managed => Some(takeover),
             _ => None,
         };
         let connected = matches!(s.session.health, EndpointHealth::Connected);
@@ -986,7 +984,10 @@ impl<'a> Page<'a> {
             target.is_some(),
             enabled,
         );
-        if enabled && !local.busy() {
+        if !enabled {
+            // A disconnected track has no live thumb position to animate from.
+            control = control.instant_changes();
+        } else if !local.busy() {
             control = control.on_press(move |s: &mut Client| s.toggle_takeover(tunnel));
         }
         row()
@@ -1546,8 +1547,8 @@ impl<'a> Page<'a> {
         };
         let inner = width - 2. * inset - 2.;
         let hero = self.home_hero(inner, inset);
-        let traffic = self.home_traffic(inner, inset);
         let connected = matches!(self.client.session.health, EndpointHealth::Connected);
+        let traffic = self.home_traffic(inner, inset);
         let group = self
             .client
             .home_selector_group()
@@ -1601,6 +1602,14 @@ impl<'a> Page<'a> {
             }
         } else {
             status.w_full()
+        };
+        // A stop switches the dashboard in one commit. Do not leave exiting
+        // cards over the expanded chart or animate its axes from stale samples.
+        let lower = lower.key("home-lower").transition(rune::Transition::none());
+        let (traffic, lower) = if connected {
+            (traffic, lower)
+        } else {
+            (traffic.instant_changes(), lower.instant_changes())
         };
         // Give spare height to the plot. Short windows keep the cards' intrinsic
         // minimums and scroll the whole dashboard, including the page header.

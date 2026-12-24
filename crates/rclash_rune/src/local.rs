@@ -1,6 +1,6 @@
 use super::{
     shell::{color, tk, Page},
-    Client, NavPage,
+    Client,
 };
 use futures::StreamExt;
 use rclash_core::buffers::redact_secrets;
@@ -93,14 +93,6 @@ impl Client {
             return false;
         }
         if let Some(request) = self.local.session.begin(command) {
-            if request.command() == &HostCommand::Stop
-                && self.session.capabilities.is_managed
-                && self.page == NavPage::Home
-            {
-                // Invalidate queued samples before shutting down their sockets.
-                // Preserve the last chart until the host confirms the stop.
-                self.stop_page();
-            }
             self.session.chain_delays.invalidate();
             self.execute_local(request);
             true
@@ -116,7 +108,7 @@ impl Client {
             .iter()
             .position(|b| b.capabilities().is_managed);
         match (old, current) {
-            (Some(i), Some(backend)) if !Arc::ptr_eq(&backend, &self.endpoints[i]) => {
+            (Some(i), Some(backend)) if select || !Arc::ptr_eq(&backend, &self.endpoints[i]) => {
                 self.endpoints[i] = backend;
                 if self.active == i || select {
                     self.connect(i);
@@ -133,7 +125,9 @@ impl Client {
             (Some(i), None) => {
                 self.endpoints.remove(i);
                 if self.active == i {
-                    self.disconnect();
+                    if self.session.backend.is_some() {
+                        self.disconnect();
+                    }
                     self.active = 0;
                     // An explicit stop must not immediately start another
                     // connection animation for a discovered controller.
@@ -168,6 +162,12 @@ impl Client {
             return;
         };
         let command = request.command().clone();
+        // Retire the endpoint epoch and all dashboard data on the click.
+        // The host owns the core independently until stop() completes.
+        let detached = command == HostCommand::Stop && self.session.capabilities.is_managed;
+        if detached {
+            self.disconnect();
+        }
         let epoch = self.session.epoch;
         let app = self.app.clone();
         while self.local.tasks.try_join_next().is_some() {}
@@ -183,17 +183,11 @@ impl Client {
                     if matches!(&command, HostCommand::Start(_) | HostCommand::Stop) {
                         tx.animated();
                     }
-                    let select =
-                        matches!(command, HostCommand::Start(_)) && epoch == s.session.epoch;
+                    // A failed stop may leave the very same backend alive.
+                    // Reattach it only if the user hasn't switched endpoints.
+                    let select = (detached || matches!(command, HostCommand::Start(_)))
+                        && epoch == s.session.epoch;
                     let reconnected = s.reconcile_backend(select, command == HostCommand::Stop);
-                    if command == HostCommand::Stop
-                        && !reconnected
-                        && s.session.capabilities.is_managed
-                        && s.page == NavPage::Home
-                    {
-                        // Stop failed and the managed endpoint is still attached.
-                        s.sync_page();
-                    }
                     if error.is_none() && command != HostCommand::Query {
                         match s.local.session.status() {
                             LocalStatus::Running(t) => {

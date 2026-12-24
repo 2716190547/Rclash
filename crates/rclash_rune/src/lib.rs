@@ -171,7 +171,10 @@ impl Client {
         self.chain_manager_open = false;
         self.chain_manager_candidates.clear();
         self.dns_report = None;
-        self.config = CoreConfig::default();
+        self.config = CoreConfig {
+            mode: self.preferences.routing_mode,
+            ..Default::default()
+        };
         self.error = None;
         self.exit_ip = None;
         self.exit_ip_loading = false;
@@ -434,6 +437,12 @@ impl Client {
     }
 
     fn power_active(&self) -> bool {
+        if matches!(
+            self.local.session.pending_command(),
+            Some(HostCommand::Stop)
+        ) {
+            return false;
+        }
         matches!(
             &self.session.health,
             rclash_core::models::EndpointHealth::Connected
@@ -978,7 +987,7 @@ impl Client {
             LocalStatus::Running(takeover) if self.session.capabilities.is_managed => {
                 takeover.system_proxy
             }
-            _ => self.preferences.sysproxy_enabled,
+            _ => self.session.backend.is_some() && self.preferences.sysproxy_enabled,
         }
     }
 
