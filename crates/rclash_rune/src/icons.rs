@@ -332,7 +332,14 @@ pub fn panel_left_open_mark(size: f32, ink: Color) -> El {
             LineCap::Round,
             ink,
         )
-        .stroke_svg("M9 3 V21 M14 9 L17 12 L14 15", stroke, LineCap::Round, ink);
+        // Stop the divider at the inner edge of the frame stroke so non-isolated fades
+        // do not double-blend the top/bottom junctions.
+        .stroke_svg(
+            "M9 4.75 V19.25 M14 9 L17 12 L14 15",
+            stroke,
+            LineCap::Round,
+            ink,
+        );
     rune::el()
         .key("sidebar-expand-icon")
         .size(size, size)

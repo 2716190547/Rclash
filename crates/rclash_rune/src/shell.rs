@@ -21,7 +21,8 @@ use rclash_state::{
     ProviderKind,
 };
 use rune::{
-    col, el, row, text_input, Color, Curve, Cx, Easing, El, GrowthSpec, ScrollSpec, TextStyle,
+    col, el, row, text_input, AnimExt, Color, Curve, Cx, Easing, El, GrowthSpec, ScrollSpec,
+    TextStyle,
 };
 
 fn command_home(s: &mut Client) {
@@ -1776,8 +1777,10 @@ impl Page<'_> {
             .transition(rune::Transition::none());
         if collapsed {
             let logo = symbol("sidebar-symbol-collapsed", p);
-            // Keep both icons in identical absolute slots driven by the button's single
-            // non-bouncing hover track so the first hover never stutters or clips.
+            // Fade the outgoing mark out before fading the incoming mark in so the two
+            // icons never stack semi-transparently, and scale reversals proportionally.
+            let swap_out = Curve::tween_proportional(0.065, Easing::EASE_IN);
+            let swap_in = Curve::tween_proportional(0.09, Easing::EASE_OUT).delay(0.055);
             let expand = press_feel(
                 el().key("sidebar-brand-expand")
                     .role("button")
@@ -1799,6 +1802,7 @@ impl Page<'_> {
                             .h_full()
                             .center()
                             .group_opacity(1., 0.)
+                            .group_motion(swap_out, swap_in)
                             .transition(rune::Transition::none())
                             .child(logo),
                     )
@@ -1809,6 +1813,7 @@ impl Page<'_> {
                             .h_full()
                             .center()
                             .group_opacity(0., 1.)
+                            .group_motion(swap_in, swap_out)
                             .transition(rune::Transition::none())
                             .child(icons::panel_left_open_mark(
                                 tk::SIDEBAR_TOGGLE_ICON,
