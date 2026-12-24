@@ -83,6 +83,7 @@ pub struct SubscriptionRequest {
     source: String,
     user_agent: String,
     mode: SubscriptionProxyMode,
+    locale: rclash_core::config::SupportedLocale,
     proxy: Option<String>,
     original: Option<Profile>,
 }
@@ -100,6 +101,7 @@ impl SubscriptionRequest {
             source: url.trim().to_owned(),
             user_agent: prefs.subscription_user_agent.clone(),
             mode: prefs.subscription_proxy_mode,
+            locale: prefs.effective_locale(),
             proxy: None,
             original: None,
         }
@@ -108,7 +110,10 @@ impl SubscriptionRequest {
     pub fn refresh(index: &ProfileIndex, id: String, prefs: &Preferences) -> Option<Self> {
         let profile = index.profiles.iter().find(|p| p.id == id)?;
         let ProfileKind::Subscription {
-            url, user_agent, ..
+            url,
+            user_agent,
+            proxy_mode,
+            ..
         } = &profile.kind
         else {
             return None;
@@ -117,10 +122,19 @@ impl SubscriptionRequest {
         request.original = Some(profile.clone());
         request.task = SubscriptionTask::Refresh(id);
         request.source.clone_from(url);
-        if let Some(agent) = user_agent {
+        request.mode = proxy_mode.unwrap_or(request.mode);
+        if let Some(agent) = user_agent.as_ref().filter(|ua| !ua.trim().is_empty()) {
             request.user_agent.clone_from(agent);
         }
         Some(request)
+    }
+
+    pub fn with_options(mut self, mode: SubscriptionProxyMode, user_agent: &str) -> Self {
+        self.mode = mode;
+        if !user_agent.trim().is_empty() {
+            self.user_agent = user_agent.trim().to_owned();
+        }
+        self
     }
 
     pub fn with_proxy(mut self, proxy: Option<String>) -> Self {
@@ -149,7 +163,13 @@ impl SubscriptionRequest {
             SubscriptionTask::Refresh(_) | SubscriptionTask::Add(_) => self.source.clone(),
         };
         let fetched = SubscriptionFetcher::new()
-            .fetch(&url, &self.user_agent, self.mode, self.proxy.as_deref())
+            .fetch_localized(
+                &url,
+                &self.user_agent,
+                self.mode,
+                self.proxy.as_deref(),
+                self.locale,
+            )
             .await?;
         Ok(SubscriptionDownload {
             request: self,
@@ -230,6 +250,7 @@ impl SubscriptionDownload {
             task,
             source,
             user_agent,
+            mode,
             ..
         } = self.request;
         match task {
@@ -242,7 +263,7 @@ impl SubscriptionDownload {
                     // Preserve the legacy desktop index format for GPUI.
                     return Ok(self
                         .fetched
-                        .create_profile(store, index, &name, &source, user_agent)?
+                        .create_profile(store, index, &name, &source, user_agent, mode)?
                         .id);
                 };
                 let reference = store_secret_reference(secrets.as_ref(), &source)?;
@@ -254,7 +275,7 @@ impl SubscriptionDownload {
                 };
                 match self
                     .fetched
-                    .create_profile(store, index, name, &reference, user_agent)
+                    .create_profile(store, index, name, &reference, user_agent, mode)
                 {
                     Ok(profile) => Ok(profile.id),
                     Err(err) => {

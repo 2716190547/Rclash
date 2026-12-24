@@ -96,6 +96,8 @@ struct SourceExtra {
 struct SourceOptions {
     update_interval: Option<u64>,
     user_agent: Option<String>,
+    self_proxy: Option<bool>,
+    with_proxy: Option<bool>,
     merge: Option<String>,
     script: Option<String>,
     rules: Option<String>,
@@ -362,9 +364,24 @@ fn import_source(
         if let ProfileKind::Subscription {
             schedule,
             update_interval_mins,
+            proxy_mode,
             ..
         } = &mut prof.kind
         {
+            use rclash_core::config::SubscriptionProxyMode;
+            if let Some(opts) = &item.option {
+                if opts.self_proxy == Some(true) {
+                    *proxy_mode = Some(SubscriptionProxyMode::ViaProxy);
+                } else if opts.with_proxy == Some(true) {
+                    // Never silently send a previously proxy-only URL over a direct connection.
+                    *proxy_mode = Some(SubscriptionProxyMode::ViaProxy);
+                    report
+                        .warnings
+                        .push(format!("{name} · System proxy → Rclash local proxy"));
+                } else if opts.with_proxy == Some(false) || opts.self_proxy == Some(false) {
+                    *proxy_mode = Some(SubscriptionProxyMode::Direct);
+                }
+            }
             schedule.custom_minutes = *update_interval_mins;
         }
         prof.overrides = profile_overrides;
@@ -401,6 +418,12 @@ fn import_source(
 }
 
 fn read_verge_settings(source_dir: &Path, report: &mut ImportReport) -> Result<(), CoreError> {
+    if source_dir.join("dns_config.yaml").is_file() {
+        report.skipped_items.push(SkippedImportItem {
+            feature: "dns_config.yaml".into(),
+            reason: "Review DNS settings before enabling a separate DNS override".into(),
+        });
+    }
     let verge_yaml_path = source_dir.join("verge.yaml");
     if verge_yaml_path.is_file() {
         let raw = fs::read_to_string(&verge_yaml_path)?;

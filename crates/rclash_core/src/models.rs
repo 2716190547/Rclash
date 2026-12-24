@@ -850,6 +850,8 @@ pub enum ProfileKind {
         schedule: SubscriptionSchedule,
         #[serde(default)]
         user_agent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proxy_mode: Option<crate::config::SubscriptionProxyMode>,
         #[serde(default)]
         userinfo: Option<SubscriptionUserinfo>,
     },

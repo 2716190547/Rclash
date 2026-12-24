@@ -28,6 +28,8 @@ pub struct ProfilesInputs {
     pub unlock_secret: Entity<InputState>,
     pub sub_url: Entity<InputState>,
     pub sub_name: Entity<InputState>,
+    pub sub_agent: Entity<InputState>,
+    pub edit_agent: Entity<InputState>,
     pub yaml_editor: Entity<EditorState>,
     pub js_editor: Entity<EditorState>,
     pub diff_state: Entity<DiffState>,
@@ -59,6 +61,8 @@ impl ProfilesInputs {
             unlock_secret,
             sub_url,
             sub_name,
+            sub_agent: cx.new(|cx| InputState::new(window, cx).placeholder("User-Agent")),
+            edit_agent: cx.new(|cx| InputState::new(window, cx).placeholder("User-Agent")),
             yaml_editor,
             js_editor,
             diff_state,
@@ -325,12 +329,23 @@ fn render_managed_tab(
     let zoom = store.preferences.clamped_zoom();
     let layout_w = layout.width;
     let split_workspace = layout_w >= 780.0;
-    let sub_mode_idx = match sub_proxy_mode {
+    let mode_index = |sub_proxy_mode| match sub_proxy_mode {
         SubscriptionProxyMode::AutoFallback => 0,
         SubscriptionProxyMode::Direct => 1,
         SubscriptionProxyMode::ViaProxy => 2,
     };
 
+    let modes = [
+        (
+            SubscriptionProxyMode::AutoFallback,
+            i18n.profiles_sub_proxy_auto,
+        ),
+        (
+            SubscriptionProxyMode::Direct,
+            i18n.profiles_sub_proxy_direct,
+        ),
+        (SubscriptionProxyMode::ViaProxy, i18n.profiles_sub_proxy_via),
+    ];
     let store_sub_add = store_entity.clone();
     let store_run = store_entity.clone();
     let store_diff_btn = store_entity.clone();
@@ -338,6 +353,9 @@ fn render_managed_tab(
     let store_save = store_entity.clone();
     let sub_url_in = inputs.sub_url.clone();
     let sub_name_in = inputs.sub_name.clone();
+    let sub_agent_in = inputs.sub_agent.clone();
+    let zh = store.preferences.effective_locale() == rclash_core::config::SupportedLocale::ZhCn;
+    let advanced = store_entity.clone();
     let active_editor = if editing_lang == "javascript" {
         inputs.js_editor.clone()
     } else {
@@ -364,54 +382,18 @@ fn render_managed_tab(
                         .min_w(ui_rem(200.0))
                         .child(Input::new(&inputs.sub_url)),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(ui_rem(130.0))
-                        .max_w(ui_rem(220.0))
-                        .child(Input::new(&inputs.sub_name)),
-                )
-                .child(
-                    render_segmented(
-                        "seg-sub-proxy-mode",
-                        Some(sub_mode_idx),
-                        3,
-                        reduce_motion,
-                        theme,
-                    )
-                    .children(
-                        [
-                            (
-                                SubscriptionProxyMode::AutoFallback,
-                                i18n.profiles_sub_proxy_auto,
-                            ),
-                            (
-                                SubscriptionProxyMode::Direct,
-                                i18n.profiles_sub_proxy_direct,
-                            ),
-                            (SubscriptionProxyMode::ViaProxy, i18n.profiles_sub_proxy_via),
-                        ]
-                        .into_iter()
-                        .map(|(mode_opt, lbl)| {
-                            let active = sub_proxy_mode == mode_opt;
-                            let s_c = store_entity.clone();
-                            let segment = render_segment(
-                                format!("sub-proxy-mode-{}", mode_opt as usize),
-                                lbl,
-                                active,
-                                theme,
-                                move |_, _, cx| {
-                                    s_c.update(cx, |s, cx| {
-                                        s.preferences.subscription_proxy_mode = mode_opt;
-                                        s.save_preferences();
-                                        cx.notify();
-                                    });
-                                },
-                            );
-                            layout.fit_segment(segment, lbl, theme)
-                        }),
-                    ),
-                )
+                .child(action_btn(
+                    "subscription-advanced",
+                    if zh { "高级设置" } else { "Advanced" },
+                    store.subscription_advanced,
+                    theme,
+                    move |_, _, cx| {
+                        advanced.update(cx, |s, cx| {
+                            s.subscription_advanced = !s.subscription_advanced;
+                            cx.notify();
+                        });
+                    },
+                ))
                 .child(
                     render_loading_primary_button(
                         "add-subscription-btn",
@@ -423,15 +405,69 @@ fn render_managed_tab(
                         move |_, _, cx| {
                             let url = sub_url_in.read(cx).value().to_string();
                             let name = sub_name_in.read(cx).value().to_string();
+                            let ua = sub_agent_in.read(cx).value().to_string();
                             store_sub_add.update(cx, |s, cx| {
-                                s.add_subscription(name, url, sub_proxy_mode, cx);
+                                s.add_subscription(name, url, sub_proxy_mode, ua, cx);
                             });
                         },
                     )
                     .when(subscription_task.is_some() && !adding, |el| {
                         el.opacity(0.5).cursor_default()
                     }),
-                ),
+                )
+                .when(store.subscription_advanced, |row| {
+                    row.child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(ui_rem(tk::GAP_COMPACT))
+                            .child(
+                                div()
+                                    .min_w(ui_rem(tk::SIDEBAR_MIN_EXPANDED_W))
+                                    .flex_1()
+                                    .child(Input::new(&inputs.sub_agent)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(ui_rem(130.0))
+                                    .max_w(ui_rem(220.0))
+                                    .child(Input::new(&inputs.sub_name)),
+                            )
+                            .child(
+                                render_segmented(
+                                    "seg-sub-proxy-mode",
+                                    Some(mode_index(sub_proxy_mode)),
+                                    3,
+                                    reduce_motion,
+                                    theme,
+                                )
+                                .children(modes.into_iter().map(
+                                    |(mode_opt, lbl)| {
+                                        let active = sub_proxy_mode == mode_opt;
+                                        let s_c = store_entity.clone();
+                                        let segment = render_segment(
+                                            format!("sub-proxy-mode-{}", mode_opt as usize),
+                                            lbl,
+                                            active,
+                                            theme,
+                                            move |_, _, cx| {
+                                                s_c.update(cx, |s, cx| {
+                                                    s.preferences.subscription_proxy_mode =
+                                                        mode_opt;
+                                                    s.save_preferences();
+                                                    cx.notify();
+                                                });
+                                            },
+                                        );
+                                        layout.fit_segment(segment, lbl, theme)
+                                    },
+                                )),
+                            ),
+                    )
+                }),
         )
         // Import Report banner (collapsible)
         .child({
@@ -526,6 +562,24 @@ fn render_managed_tab(
                     let pid_act = prof.id.clone();
                     let pid_ref = prof.id.clone();
                     let is_sub = matches!(prof.kind, ProfileKind::Subscription { .. });
+                    let details = store
+                        .profile_details
+                        .as_ref()
+                        .filter(|(id, _)| id == &prof.id);
+                    let (mode, agent) = match &prof.kind {
+                        ProfileKind::Subscription {
+                            proxy_mode,
+                            user_agent,
+                            ..
+                        } => (
+                            proxy_mode.unwrap_or(sub_proxy_mode),
+                            user_agent.clone().unwrap_or_default(),
+                        ),
+                        _ => (sub_proxy_mode, String::new()),
+                    };
+                    let details_id = prof.id.clone();
+                    let toggle = store_entity.clone();
+                    let input = inputs.edit_agent.clone();
                     let refreshing = matches!(subscription_task,
                         Some(SubscriptionTask::Refresh(id)) if id == &prof.id);
                     let s_sel = store_entity.clone();
@@ -686,8 +740,104 @@ fn render_managed_tab(
                                         .into_any_element()
                                 })
                                 .when(is_sub, |el| el.child(refresh_button()))
-                                .child(delete_button),
+                                .child(
+                                    profile_action("profile-more", true)
+                                        .w(ui_rem(tk::CONTROL_H))
+                                        .text_color(theme.text_primary)
+                                        .child("⋯")
+                                        .on_click(move |_, window, cx| {
+                                            cx.stop_propagation();
+                                            let closing = toggle
+                                                .read(cx)
+                                                .profile_details
+                                                .as_ref()
+                                                .is_some_and(|(id, _)| id == &details_id);
+                                            if !closing {
+                                                input.update(cx, |u, cx| {
+                                                    u.set_value(agent.clone(), window, cx)
+                                                });
+                                            }
+                                            toggle.update(cx, |s, cx| {
+                                                s.profile_details =
+                                                    (!closing).then(|| (details_id.clone(), mode));
+                                                cx.notify();
+                                            });
+                                        }),
+                                ),
                         )
+                        .when_some(details, |card, (_, draft)| {
+                            let draft = *draft;
+                            let target = store_entity.clone();
+                            let id = prof.id.clone();
+                            let input = inputs.edit_agent.clone();
+                            card.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(ui_rem(tk::GAP_COMPACT))
+                                    .when(is_sub, |panel| {
+                                        panel
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .flex_wrap()
+                                                    .gap(ui_rem(tk::GAP_INLINE))
+                                                    .children(modes.into_iter().map(
+                                                        |(choice, label)| {
+                                                            let handle = store_entity.clone();
+                                                            let pid = prof.id.clone();
+                                                            action_btn(
+                                                                format!(
+                                                                    "profile-mode-{}-{}",
+                                                                    prof.id, choice as usize
+                                                                ),
+                                                                label,
+                                                                draft == choice,
+                                                                theme,
+                                                                move |_, _, cx| {
+                                                                    cx.stop_propagation();
+                                                                    handle.update(cx, |s, cx| {
+                                                                        s.profile_details = Some((
+                                                                            pid.clone(),
+                                                                            choice,
+                                                                        ));
+                                                                        cx.notify();
+                                                                    });
+                                                                },
+                                                            )
+                                                        },
+                                                    )),
+                                            )
+                                            .child(Input::new(&inputs.edit_agent))
+                                    })
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .when(is_sub, |row| {
+                                                row.child(action_btn(
+                                                    ("save-sub-options", gpui::hash(&prof.id)),
+                                                    i18n.profiles_save,
+                                                    false,
+                                                    theme,
+                                                    move |_, _, cx| {
+                                                        cx.stop_propagation();
+                                                        let ua = input.read(cx).value().to_string();
+                                                        target.update(cx, |s, cx| {
+                                                            s.save_subscription_options(
+                                                                &id, draft, &ua, cx,
+                                                            )
+                                                        });
+                                                    },
+                                                ))
+                                            })
+                                            .child(delete_button),
+                                    )
+                                    .id(("profile-details", gpui::hash(&prof.id)))
+                                    .on_click(|_, _, cx| cx.stop_propagation()),
+                            )
+                        })
                         .when_some(
                             rclash_backend::profile_sync::schedule::labels(
                                 prof,
@@ -719,12 +869,14 @@ fn render_managed_tab(
                                             }),
                                     );
                                 }
-                                element.child(controls).child(
-                                    div()
-                                        .text_size(ui_rem(tk::TEXT_SMALL))
-                                        .text_color(theme.text_muted)
-                                        .child(labels.details),
-                                )
+                                element
+                                    .when(details.is_some(), |el| el.child(controls))
+                                    .child(
+                                        div()
+                                            .text_size(ui_rem(tk::TEXT_SMALL))
+                                            .text_color(theme.text_muted)
+                                            .child(labels.details),
+                                    )
                             },
                         )
                         .when_some(quota_info, |el, (used, total, pct)| {

@@ -26,6 +26,7 @@ serde_yaml_ng.workspace = true
 similar.workspace = true
 thiserror.workspace = true
 percent-encoding.workspace = true
+url = "2.5"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 tokio = { workspace = true, features = ["process"] }
