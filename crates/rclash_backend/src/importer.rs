@@ -417,6 +417,23 @@ fn import_source(
     Ok((report, index))
 }
 
+/// Open only the DNS portion of a reported file, on explicit user request.
+pub fn read_verge_dns(report: &ImportReport) -> Result<String, CoreError> {
+    let path = resolve_safe_child(&report.source_dir, "dns_config.yaml")
+        .ok_or_else(|| CoreError::NotFound("dns_config.yaml".into()))?;
+    if path.metadata()?.len() > 1024 * 1024 {
+        return Err(CoreError::Import("DNS configuration exceeds 1 MiB".into()));
+    }
+    let doc = crate::override_pipeline::parse_profile(&fs::read_to_string(path)?)?;
+    let dns = doc.get("dns").unwrap_or(&doc);
+    if !dns.is_mapping() || dns.get("nameserver").is_none() {
+        return Err(CoreError::Import(
+            "dns_config.yaml: missing nameserver".into(),
+        ));
+    }
+    serde_yaml_ng::to_string(dns).map_err(|_| CoreError::Import("Invalid DNS settings".into()))
+}
+
 fn read_verge_settings(source_dir: &Path, report: &mut ImportReport) -> Result<(), CoreError> {
     if source_dir.join("dns_config.yaml").is_file() {
         report.skipped_items.push(SkippedImportItem {

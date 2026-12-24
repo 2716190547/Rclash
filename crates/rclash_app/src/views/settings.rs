@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::*;
 use gpui_component::button::Button;
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::{Editor, EditorState, Input, InputState};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::Sizable;
 use rclash_backend::{resolve_core_binary_for_engine, CoreBinarySource};
@@ -27,7 +27,10 @@ use crate::views::components::{
 };
 use crate::views::{motion, svg_icon, ui_px, ui_rem, with_tooltip};
 
+mod dns;
+
 pub struct SettingsInputs {
+    dns_editor: Entity<EditorState>,
     pub delay_url: Entity<InputState>,
     pub delay_timeout: Entity<InputState>,
     pub custom_core_path: Entity<InputState>,
@@ -57,7 +60,15 @@ impl SettingsInputs {
             })
         };
 
+        let dns_editor = cx.new(|cx| EditorState::new(window, cx).language("yaml"));
+        let source = if prefs.dns.custom_yaml.is_empty() {
+            rclash_backend::override_pipeline::dns::RULES_YAML.to_owned()
+        } else {
+            prefs.dns.custom_yaml.clone()
+        };
+        dns_editor.update(cx, |editor, cx| editor.set_value(source, window, cx));
         Self {
+            dns_editor,
             delay_url: make_input(prefs.delay_test_url.clone(), window, cx),
             delay_timeout: make_input(prefs.delay_test_timeout_ms.to_string(), window, cx),
             custom_core_path: make_input(
@@ -141,6 +152,7 @@ pub fn render_settings(
         .child(tray_section(&p))
         .child(hotkeys_section(&p, cx))
         .child(managed_core_section(&p))
+        .child(dns::section(&p))
         .child(geodb_section(&p))
         .child(service_section(&p))
         .child(about_settings(

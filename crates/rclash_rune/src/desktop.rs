@@ -41,17 +41,7 @@ pub struct DesktopHost {
 }
 
 fn injection(p: &Preferences, controller: Option<&CoreEndpoint>, tun: bool) -> RuntimeInjection {
-    RuntimeInjection {
-        engine: p.core_engine,
-        mixed_port: p.managed_mixed_port,
-        allow_lan: p.managed_allow_lan,
-        ipv6: p.managed_ipv6,
-        log_level: p.managed_log_level,
-        routing_mode: Some(p.routing_mode),
-        tun_enable: Some(tun),
-        ..Default::default()
-    }
-    .with_controller(if tun { None } else { controller })
+    RuntimeInjection::managed(p, tun).with_controller(if tun { None } else { controller })
 }
 
 impl DesktopHost {

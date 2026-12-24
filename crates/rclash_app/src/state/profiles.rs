@@ -594,25 +594,25 @@ impl AppStore {
         let index = self.profile_index.clone();
         let resolved_bin = self.resolved_core_binary().map(|r| r.path);
         let paths = self.paths.clone();
-        let injection = RuntimeInjection {
-            engine: self.preferences.core_engine,
-            mixed_port: self.proxy_port(),
-            allow_lan: self.core_config.allow_lan,
-            ipv6: self.core_config.ipv6,
-            log_level: self.core_config.log_level,
-            tun_enable: self
-                .session
-                .capabilities
-                .is_managed
-                .then_some(self.tun_enabled),
-            ..Default::default()
-        }
-        .with_controller(
-            self.managed_backend
-                .as_ref()
-                .filter(|m| !m.is_service_elevated())
-                .and_then(|m| m.endpoint()),
-        );
+        let injection =
+            if self.session.capabilities.is_managed || self.session.active_endpoint.is_none() {
+                RuntimeInjection::managed(&self.preferences, self.tun_enabled)
+            } else {
+                RuntimeInjection {
+                    engine: self.preferences.core_engine,
+                    mixed_port: self.proxy_port(),
+                    allow_lan: self.core_config.allow_lan,
+                    ipv6: self.core_config.ipv6,
+                    log_level: self.core_config.log_level,
+                    ..Default::default()
+                }
+            }
+            .with_controller(
+                self.managed_backend
+                    .as_ref()
+                    .filter(|m| !m.is_service_elevated())
+                    .and_then(|m| m.endpoint()),
+            );
 
         let epoch = (self.session.epoch, self.window_epoch);
         let config_lock = self.config_lock.clone();
