@@ -1,6 +1,6 @@
 //! Lucide 24px 线性图标，沿用 Rplayer 的 Rune 图标定义。
 
-use rune::{Color, El, Icon, Shape};
+use rune::{Color, El, Icon, LineCap, Shape};
 
 macro_rules! icon {
     ($name:ident, $id:literal, $body:literal) => {
@@ -288,6 +288,57 @@ icon!(
     "pin",
     r#"<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4a1 1 0 0 1 1 1z"/></g>"#
 );
+icon!(
+    SPARKLES,
+    "sparkles",
+    r#"<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4M22 5h-4M4 17v2M5 18H3"/></g>"#
+);
+icon!(
+    SHUFFLE,
+    "shuffle",
+    r#"<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="m18 14 4 4-4 4"/><path d="m18 2 4 4-4 4"/><path d="M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22"/><path d="M2 6h1.972a4 4 0 0 1 3.6 2.2"/><path d="M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45"/></g>"#
+);
+
+// Pure vector shapes from assets/brand/rclash-symbol-{ink,bridge}.svg so sidebar hover
+// transitions stay on the GPU quad pass without SVG rasterization or clip_soft layers.
+pub fn brand_symbol_mark(size: f32, ink: Color, accent: Color) -> El {
+    let shape = Shape::new()
+        .view_box(256.0, 256.0)
+        .fill_svg(
+            "M 36 83.4 A 26.4 26.4 0 0 1 62.4 57 L 91.81 57 A 9.4 9.4 0 0 1 101.08 67.96 A 66 66 0 0 1 46.96 122.08 A 9.4 9.4 0 0 1 36 112.81 Z",
+            ink,
+        )
+        .fill_svg("M 210 179 A 34 34 0 1 0 142 179 A 34 34 0 1 0 210 179 Z", ink)
+        .fill_svg(
+            "M 36 153.15 A 10.75 10.75 0 0 1 45.56 142.47 A 86 86 0 0 0 122 57 A 20 20 0 0 1 142 37 L 176 37 A 44 44 0 0 1 176 125 A 54 54 0 0 0 122 179 A 32 32 0 0 1 90 211 L 68 211 A 32 32 0 0 1 36 179 Z",
+            accent,
+        );
+    rune::el()
+        .key("sidebar-symbol")
+        .size(size, size)
+        .transition(rune::Transition::none())
+        .shape(shape)
+}
+
+// Pure vector panel-left-open mark matching icons::PANEL_LEFT_OPEN so the first collapsed
+// sidebar hover never stalls on on-demand SVG atlas rasterization.
+pub fn panel_left_open_mark(size: f32, ink: Color) -> El {
+    let stroke = 2.0 * (size / 24.0);
+    let shape = Shape::new()
+        .view_box(24.0, 24.0)
+        .stroke_svg(
+            "M5 3 H19 A2 2 0 0 1 21 5 V19 A2 2 0 0 1 19 21 H5 A2 2 0 0 1 3 19 V5 A2 2 0 0 1 5 3 Z",
+            stroke,
+            LineCap::Round,
+            ink,
+        )
+        .stroke_svg("M9 3 V21 M14 9 L17 12 L14 15", stroke, LineCap::Round, ink);
+    rune::el()
+        .key("sidebar-expand-icon")
+        .size(size, size)
+        .transition(rune::Transition::none())
+        .shape(shape)
+}
 
 // Paths from assets/services/google.svg. Paint the four colours as one local shape:
 // the rasterized SVG also appeared over unrelated controls on return to Home.

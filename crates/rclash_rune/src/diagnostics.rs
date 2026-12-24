@@ -245,7 +245,7 @@ impl Client {
     pub(super) fn sync_page(&mut self) {
         self.stop_page();
         if self.foreground && self.page == NavPage::Settings {
-            self.refresh_core_source();
+            self.refresh_core_source_async();
         }
         if !self.foreground || self.snapshot.is_none() {
             return;

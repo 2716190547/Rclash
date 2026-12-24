@@ -4,7 +4,7 @@ use crate::{
     icons,
     ui::{
         self, button, card, icon_button, icon_el, label, mono_label, motion, page_header,
-        press_feel, section_header, segmented, ButtonKind, Palette,
+        page_header_sized, press_feel, section_header, segmented, ButtonKind, Palette,
     },
 };
 use rclash_backend::{ServiceProbeEntry, ServiceProbeStatus};
@@ -59,23 +59,11 @@ pub(super) mod tk {
 const BOTTOM_NAV_H: f32 = 62.;
 
 fn symbol(p: Palette) -> El {
-    static INK: rune::Icon = rune::Icon::svg(
-        "rclash-symbol-ink",
-        include_str!("../../../assets/brand/rclash-symbol-ink.svg"),
-    );
-    static BRIDGE: rune::Icon = rune::Icon::svg(
-        "rclash-symbol-bridge",
-        include_str!("../../../assets/brand/rclash-symbol-bridge.svg"),
-    );
-    // Match GPUI's two tinted masks and keep both in one fixed sidebar slot.
-    let size = tk::SIDEBAR_BRAND_ICON;
-    el().key("sidebar-symbol")
-        .size(size, size)
-        .transition(rune::Transition::none())
-        .instant_changes()
-        .clip_soft(0.)
-        .child(icon_el(&INK, size, color(p.text_primary)))
-        .child(icon_el(&BRIDGE, size, color(p.accent)).absolute(0., 0.))
+    icons::brand_symbol_mark(
+        tk::SIDEBAR_BRAND_ICON,
+        color(p.text_primary),
+        color(p.accent),
+    )
 }
 
 pub(super) struct Page<'a> {
@@ -1163,8 +1151,8 @@ impl Page<'_> {
             .child(toolbar.child(group_title).child(actions))
             .child(grid)
             .key(format!("home-quick-{group_name}"))
-            .mount_whole()
-            .transition(rune::Transition::none())
+            .transition(ui::content_fade_transition())
+            .transition_motion(motion::content_enter(), Curve::Instant)
     }
 
     fn runtime_metric(&self, title: &'static str, value: String, divider: bool) -> El {
@@ -1457,167 +1445,139 @@ impl Page<'_> {
             .child(lower)
     }
 
-    fn diff_preview(&self) -> El {
-        let Some(diff) = self.client.diff_preview.as_ref() else {
-            return el();
-        };
-        let summary = format!(
-            "+{} / -{} · {} hunks",
-            diff.added_lines, diff.removed_lines, diff.total_hunks
-        );
-        let p = self.palette;
-        let mut panel = card(p)
-            .padding(14.0)
-            .gap(8.0)
-            .child(section_header(
-                self.strings.profiles_preview_diff,
-                None::<String>,
-                None,
-                p,
-            ))
-            .child(label(summary, 11.5, 500.0, color(p.text_muted)))
-            .child(
-                col()
-                    .w_full()
-                    .padding(10.0)
-                    .radius(8.0)
-                    .fill(color(p.code_bg))
-                    .child(
-                        text(diff.unified_patch.clone())
-                            .w_full()
-                            .wrap()
-                            .font(TextStyle::new(tk::TEXT_SMALL, 400.).mono())
-                            .color(color(p.text_primary)),
-                    ),
-            );
-        if diff.truncated {
-            panel = panel.child(
-                label(
-                    self.strings.profiles_diff_truncated,
-                    11.0,
-                    400.0,
-                    color(p.text_muted),
-                )
-                .w_full(),
-            );
-        }
-        panel
-    }
-
-    fn profiles(&self) -> El {
-        let p = self.palette;
-        let t = self.strings;
+    fn profiles(&self, width: f32, narrow: bool) -> El {
         let s = self.client;
-        let tabs = segmented::<Client, ProfilesTab>(
-            "profiles-tabs",
-            s.profiles_tab,
-            [
-                (
-                    "profiles-tab-managed",
-                    ProfilesTab::Managed,
-                    t.profiles_tab_managed,
-                ),
-                (
-                    "profiles-tab-endpoints",
-                    ProfilesTab::Endpoints,
-                    t.profiles_tab_endpoints,
-                ),
-            ],
-            false,
-            p,
-            |s, tab| s.profiles_tab = tab,
-        );
-        let mut body = col()
+        let body = match s.profiles_tab {
+            ProfilesTab::Managed => self.managed_profiles(width, narrow),
+            ProfilesTab::Endpoints => self.endpoints(width),
+        };
+        col()
+            .key(format!("profiles-tab-body-{:?}", s.profiles_tab))
             .w_full()
-            .gap(14.0)
-            .child(row().w_full().items_center().justify_between().child(tabs));
-        match s.profiles_tab {
-            ProfilesTab::Managed => {
-                body = body
-                    .child(self.managed_profiles())
-                    .child(self.diff_preview());
-                if let Some(version) = &s.session.version {
-                    let mut runtime = card(p)
-                        .padding(14.0)
-                        .gap(4.0)
-                        .child(section_header(
-                            t.profiles_runtime_config,
-                            None::<String>,
-                            None,
-                            p,
-                        ))
-                        .child(self.line(t.settings_core_version, version.version.clone()));
-                    if s.config.mixed_port > 0 {
-                        runtime = runtime.child(
-                            self.line(t.profiles_mixed_port, s.config.mixed_port.to_string()),
-                        );
-                    }
-                    body = body.child(runtime);
-                }
-                if !s.data.proxy_providers.is_empty() {
-                    body = body.child(self.providers(ProviderKind::Proxy));
-                }
-            }
-            ProfilesTab::Endpoints => {
-                body = body.child(self.endpoints());
-            }
-        }
-        body
+            .transition(ui::content_fade_transition())
+            .transition_motion(motion::content_enter(), Curve::Instant)
+            .child(body)
     }
 
     pub(super) fn providers(&self, kind: ProviderKind) -> El {
-        let (title, names): (_, Vec<_>) = match kind {
-            ProviderKind::Proxy => (
-                self.strings.proxies_providers,
-                self.client
+        let p = self.palette;
+        let t = self.strings;
+        if matches!(kind, ProviderKind::Proxy) {
+            let providers = &self.client.data.proxy_providers;
+            if providers.is_empty() {
+                return el();
+            }
+            let count = providers.len();
+            let mut panel = card(p)
+                .px(tk::CARD_PX)
+                .py(tk::ROW_PY)
+                .gap(tk::GAP_COMPACT)
+                .child(label(
+                    t.proxies_providers,
+                    tk::TEXT_BODY,
+                    500.0,
+                    color(p.text_muted),
+                ));
+            for (index, prov) in providers.iter().enumerate() {
+                let busy = self
+                    .client
                     .data
-                    .proxy_providers
-                    .iter()
-                    .map(|p| &p.name)
-                    .collect(),
-            ),
-            ProviderKind::Rule => (
-                self.strings.rules_providers_title,
-                self.client
-                    .data
-                    .rule_providers
-                    .iter()
-                    .map(|p| &p.name)
-                    .collect(),
-            ),
-        };
+                    .refreshing
+                    .contains(&(kind, prov.name.clone()));
+                let target = prov.name.clone();
+                let mut item = row()
+                    .w_full()
+                    .py(6.0)
+                    .items_center()
+                    .justify_between()
+                    .gap(tk::GAP_COMPACT);
+                if index + 1 < count {
+                    item = item.border_sides([0., 0., 1., 0.], p.hairline());
+                }
+                let meta = col()
+                    .flex_basis(0.)
+                    .grow(1.)
+                    .min_w(0.)
+                    .gap(tk::GAP_INLINE)
+                    .child(ui::node_label(
+                        &prov.name,
+                        tk::TEXT_LABEL,
+                        500.0,
+                        color(p.text_primary),
+                        color(p.text_muted),
+                    ))
+                    .child(
+                        label(
+                            format!(
+                                "{} {} · {}",
+                                prov.proxy_count, t.proxies_nodes, prov.vehicle_type
+                            ),
+                            tk::TEXT_SMALL,
+                            400.0,
+                            color(p.text_muted),
+                        )
+                        .truncate_fade(),
+                    );
+                let refresh = if busy {
+                    ui::button_base(
+                        format!("prov-refresh-{}", prov.name),
+                        Some(&icons::LOADER),
+                        t.proxies_refreshing,
+                        tk::CONTROL_H,
+                        ButtonKind::Secondary,
+                        p,
+                    )
+                    .disabled(true)
+                } else {
+                    button(
+                        format!("prov-refresh-{}", prov.name),
+                        Some(&icons::REFRESH),
+                        t.proxies_refresh,
+                        tk::CONTROL_H,
+                        ButtonKind::Secondary,
+                        p,
+                        move |s: &mut Client| s.refresh_provider(kind, target.clone()),
+                    )
+                    .help(t.proxies_provider_refresh_tip)
+                };
+                panel = panel.child(item.child(meta).child(refresh));
+            }
+            return panel;
+        }
+        let title = t.rules_providers_title;
+        let names: Vec<_> = self
+            .client
+            .data
+            .rule_providers
+            .iter()
+            .map(|p| &p.name)
+            .collect();
         if names.is_empty() {
             return el();
         }
-        let rules = matches!(kind, ProviderKind::Rule);
-        let expanded = !rules || self.client.data.rules_expanded;
-        let toggle = rules.then(|| {
-            icon_button(
-                "rule-providers-toggle",
-                &icons::CHEVRON_DOWN,
-                title,
-                tk::CONTROL_H,
-                tk::TEXT_SECTION,
-                color(self.palette.text_muted),
-                self.palette,
-            )
-            .rotate(if expanded {
-                0.
-            } else {
-                -std::f32::consts::FRAC_PI_2
-            })
-            .rotate_motion(motion::slide())
-            .on_press(|s: &mut Client| s.data.rules_expanded = !s.data.rules_expanded)
-        });
-        let panel = card(self.palette)
-            .px(tk::CARD_PX)
-            .py(tk::ROW_PY)
-            .child(section_header(
-                title,
-                Some(names.len().to_string()),
-                toggle,
-                self.palette,
-            ));
+        let expanded = self.client.data.rules_expanded;
+        let toggle = icon_button(
+            "rule-providers-toggle",
+            &icons::CHEVRON_DOWN,
+            title,
+            tk::CONTROL_H,
+            tk::TEXT_SECTION,
+            color(p.text_muted),
+            p,
+        )
+        .rotate(if expanded {
+            0.
+        } else {
+            -std::f32::consts::FRAC_PI_2
+        })
+        .rotate_motion(motion::slide())
+        .on_press(|s: &mut Client| s.data.rules_expanded = !s.data.rules_expanded);
+        let panel = card(p).px(tk::CARD_PX).py(tk::ROW_PY).child(section_header(
+            title,
+            Some(names.len().to_string()),
+            Some(toggle),
+            p,
+        ));
         let mut list = col().w_full().pt(tk::GAP_COMPACT).gap(tk::TITLE_GAP);
         for name in names {
             let busy = self.client.data.refreshing.contains(&(kind, name.clone()));
@@ -1628,7 +1588,7 @@ impl Page<'_> {
                     .items_center()
                     .gap(tk::GAP_COMPACT)
                     .child(
-                        label(name.clone(), 12.5, 500.0, color(self.palette.text_primary))
+                        label(name.clone(), 12.5, 500.0, color(p.text_primary))
                             .shrink()
                             .truncate_fade(),
                     )
@@ -1639,38 +1599,34 @@ impl Page<'_> {
                             .child(ui::spinner(
                                 format!("provider-spin-{name}"),
                                 tk::TEXT_SECTION,
-                                color(self.palette.accent),
+                                color(p.accent),
                             ))
                     } else {
                         icon_button(
                             format!("update-{name}"),
                             &icons::REFRESH,
-                            self.strings.proxies_refresh,
+                            t.proxies_refresh,
                             tk::CONTROL_H,
                             tk::TEXT_SECTION,
-                            color(self.palette.text_muted),
-                            self.palette,
+                            color(p.text_muted),
+                            p,
                         )
                         .on_press(move |s: &mut Client| s.refresh_provider(kind, target.clone()))
                     }),
             );
         }
-        if rules {
-            panel.child(
-                col()
-                    .key("rules-provider-list")
-                    .w_full()
-                    .animated_height_auto(expanded, motion::REFLOW)
-                    .child(
-                        list.max_h(4. * (tk::CONTROL_H + tk::TITLE_GAP))
-                            .scroll(ScrollSpec {
-                                stick_bottom: false,
-                            }),
-                    ),
-            )
-        } else {
-            panel.child(list)
-        }
+        panel.child(
+            col()
+                .key("rules-provider-list")
+                .w_full()
+                .animated_height_auto(expanded, motion::REFLOW)
+                .child(
+                    list.max_h(4. * (tk::CONTROL_H + tk::TITLE_GAP))
+                        .scroll(ScrollSpec {
+                            stick_bottom: false,
+                        }),
+                ),
+        )
     }
 
     fn command_palette(&self) -> El {
@@ -1783,8 +1739,8 @@ impl Page<'_> {
         label: &'static str,
     ) -> El {
         let p = self.palette;
-        let font = TextStyle::new(12.5, 400.);
-        let height = 32.;
+        let font = TextStyle::new(tk::TEXT_BODY, 400.);
+        let height = tk::CONTROL_H;
         text_input(edit, font.clone())
             .key(key)
             .single_line()
@@ -1795,84 +1751,95 @@ impl Page<'_> {
             .shrink()
             .min_w(0.)
             .h(height)
-            .py((height - font.line_px()) * 0.5)
+            .py(((height - font.line_px()) * 0.5).max(0.))
             .px(10.0)
             .radius(tk::RADIUS)
-            .fill(p.control_bg())
+            .continuous_corners()
+            .fill(color(p.surface))
             .border(1., color(p.border))
             .focus_border(color(p.accent))
     }
 
     fn sidebar_brand(&self, collapsed: bool) -> El {
         let p = self.palette;
-        let mut logo = symbol(p);
-        if collapsed {
-            logo = logo
-                .group_opacity(1., 0.)
-                .group_motion(motion::POP, motion::POP);
-        }
-        let mut button = press_feel(
-            row()
-                .key("sidebar-brand-home")
-                .role("button")
-                .focusable(true)
-                .h(tk::HEADER_H)
-                .items_center()
-                .hover_fill(p.sidebar_hover_bg())
-                .hover_motion(motion::SNAP, motion::SNAP)
-                .child(logo),
-        );
+        let logo = symbol(p);
         let brand = row()
             .key("sidebar-brand")
             .w_full()
             .h(tk::HEADER_H)
             .items_center();
         if collapsed {
-            button = button
-                .label(self.strings.sidebar_expand)
-                .help(self.strings.sidebar_expand)
-                .w(tk::NAV_COLLAPSED_W)
-                .radius(tk::NAV_COLLAPSED_RADIUS)
-                .justify_center()
-                .hover_group()
-                .child(
-                    el().key("sidebar-expand-mark")
-                        .absolute(0., 0.)
-                        .w_full()
-                        .h_full()
-                        .center()
-                        .transition(rune::Transition::none())
-                        .group_opacity(0., 1.)
-                        .group_motion(motion::POP, motion::POP)
-                        .child(icon_el(
-                            &icons::PANEL_LEFT_OPEN,
-                            tk::SIDEBAR_TOGGLE_ICON,
-                            color(p.text_primary),
-                        )),
-                )
-                .on_press(Client::toggle_sidebar);
-            brand.justify_center().child(button)
-        } else {
-            button = button
-                .label("Rclash")
-                .grow(1.)
-                .min_w(0.)
-                .shrink()
-                .radius(tk::RADIUS)
-                .pl(tk::GAP_COMPACT)
-                .gap(tk::GAP_COMPACT)
-                .child(
-                    label(
-                        "Rclash",
-                        tk::SIDEBAR_BRAND_TEXT,
-                        600.,
-                        color(p.text_primary),
+            // Keep both icons in identical absolute slots driven by the button's single
+            // non-bouncing hover track so the first hover never stutters or clips.
+            let expand = press_feel(
+                el().key("sidebar-brand-expand")
+                    .role("button")
+                    .focusable(true)
+                    .label(self.strings.sidebar_expand)
+                    .help(self.strings.sidebar_expand)
+                    .w(tk::NAV_COLLAPSED_W)
+                    .h(tk::NAV_ITEM_H)
+                    .radius(tk::NAV_COLLAPSED_RADIUS)
+                    .continuous_corners()
+                    .hover_fill(p.sidebar_hover_bg())
+                    .hover_motion(motion::hover_swap(), motion::hover_swap())
+                    .hover_group()
+                    .child(
+                        el().key("sidebar-logo-layer")
+                            .absolute(0., 0.)
+                            .w_full()
+                            .h_full()
+                            .center()
+                            .group_opacity(1., 0.)
+                            .child(logo),
                     )
+                    .child(
+                        el().key("sidebar-expand-mark")
+                            .absolute(0., 0.)
+                            .w_full()
+                            .h_full()
+                            .center()
+                            .group_opacity(0., 1.)
+                            .child(icons::panel_left_open_mark(
+                                tk::SIDEBAR_TOGGLE_ICON,
+                                color(p.text_primary),
+                            )),
+                    ),
+            )
+            .on_press(Client::toggle_sidebar);
+            brand.justify_center().child(expand)
+        } else {
+            let home = press_feel(
+                row()
+                    .key("sidebar-brand-home")
+                    .role("button")
+                    .focusable(true)
+                    .label("Rclash")
+                    .h(tk::HEADER_H)
+                    .items_center()
+                    .grow(1.)
                     .min_w(0.)
-                    .truncate_fade(),
-                )
-                .on_press(command_home);
-            brand.px(tk::GAP_COMPACT).child(button).child(
+                    .shrink()
+                    .radius(tk::RADIUS)
+                    .continuous_corners()
+                    .hover_fill(p.sidebar_hover_bg())
+                    .hover_motion(motion::hover_swap(), motion::hover_swap())
+                    .pl(tk::GAP_COMPACT)
+                    .gap(tk::GAP_COMPACT)
+                    .child(logo)
+                    .child(
+                        label(
+                            "Rclash",
+                            tk::SIDEBAR_BRAND_TEXT,
+                            600.,
+                            color(p.text_primary),
+                        )
+                        .min_w(0.)
+                        .truncate_fade(),
+                    ),
+            )
+            .on_press(command_home);
+            brand.px(tk::GAP_COMPACT).child(home).child(
                 icon_button(
                     "sidebar-collapse",
                     &icons::PANEL_LEFT_CLOSE,
@@ -2080,16 +2047,27 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     } else {
         sidebar_top
     };
-    let inner = (width - sidebar_w - 2.0 * pad).max(240.0);
+    let content_w = width - sidebar_w;
+    let content_narrow = content_w < tk::NARROW_PAGE_W;
+    let inner = (content_w - 2.0 * pad).max(240.0);
+    let section_gap = if content_narrow {
+        tk::NARROW_SECTION_GAP
+    } else {
+        tk::SECTION_GAP
+    };
     let content_height = (window_height - top_pad - 2.0 * pad - 78.0).max(260.0);
     let nav_height = if narrow { BOTTOM_NAV_H } else { 0. };
     let available =
         window_height - bottom_inset - nav_height - top_pad - pad - tk::HEADER_H - tk::GAP_CARD;
+    let full_height_virtualized = matches!(
+        client.page,
+        NavPage::Proxies | NavPage::Connections | NavPage::Rules | NavPage::Logs
+    );
     let mut actions = None;
     let body = match client.page {
         NavPage::Home => {
             actions = Some(page.header_actions());
-            page.home(inner, available, width - sidebar_w < tk::NARROW_PAGE_W)
+            page.home(inner, available, content_narrow)
         }
         NavPage::Logs => {
             let (body, controls) = page.logs(inner, available);
@@ -2097,11 +2075,12 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
             body
         }
         NavPage::Proxies => page.proxies(inner, content_height),
-        NavPage::Profiles => page.profiles(),
-        NavPage::Settings => page.settings(width - sidebar_w),
-        NavPage::Connections | NavPage::Rules => {
-            page.diagnostics(width - sidebar_w, content_height)
+        NavPage::Profiles => {
+            actions = Some(page.profiles_header_actions(content_narrow));
+            page.profiles(inner, content_narrow)
         }
+        NavPage::Settings => page.settings(content_w),
+        NavPage::Connections | NavPage::Rules => page.diagnostics(inner, content_height),
     };
     let title = match client.page {
         NavPage::Home => page.strings.home_dashboard_title,
@@ -2112,31 +2091,67 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         NavPage::Logs => page.strings.nav_logs,
         NavPage::Settings => page.strings.nav_settings,
     };
-    let content = col()
-        .w_full()
-        .gap(tk::GAP_CARD)
-        .child(page_header(title, actions, palette))
-        .child(body);
-    // Each route owns its scroll state. Never composite two full pages during navigation.
-    let main_scroll = col()
-        .key(format!("main-scroll-{:?}", client.page))
-        .mount_whole()
-        .transition(rune::Transition::none())
-        .w_full()
-        .grow(1.0)
-        .min_h(0.)
-        .shrink()
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .child(col().w_full().px(pad).pt(top_pad).pb(pad).child(content));
+    let header = if client.page == NavPage::Home {
+        page_header_sized(title, actions, palette, tk::HOME_TITLE_SIZE)
+    } else {
+        page_header(title, actions, palette)
+    };
+    let page_gap = match client.page {
+        NavPage::Home => tk::GAP_CARD,
+        NavPage::Profiles | NavPage::Settings => section_gap,
+        _ => tk::GAP_TOOLBAR,
+    };
+    // Each route owns its scroll state and unmounts immediately while the incoming
+    // page plays a subtle fade/rise reveal aligned with GPUI `shell.rs`.
+    let main_body = if full_height_virtualized {
+        col()
+            .key(format!("main-page-{:?}", client.page))
+            .w_full()
+            .flex_basis(0.)
+            .grow(1.)
+            .min_h(0.)
+            .shrink()
+            .px(pad)
+            .pt(top_pad)
+            .pb(pad)
+            .gap(page_gap)
+            .transition(ui::page_enter_transition(false))
+            .transition_motion(motion::page_enter(), Curve::Instant)
+            .child(header)
+            .child(body.flex_basis(0.).grow(1.).min_h(0.))
+    } else {
+        col()
+            .key(format!("main-scroll-{:?}", client.page))
+            .transition(rune::Transition::none())
+            .w_full()
+            .flex_basis(0.)
+            .grow(1.0)
+            .min_h(0.)
+            .shrink()
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(
+                col()
+                    .key(format!("page-enter-{:?}", client.page))
+                    .w_full()
+                    .px(pad)
+                    .pt(top_pad)
+                    .pb(pad)
+                    .gap(page_gap)
+                    .transition(ui::page_enter_transition(true))
+                    .transition_motion(motion::page_enter(), Curve::Instant)
+                    .child(header)
+                    .child(body),
+            )
+    };
     let mut main = col()
         .w_full()
         .h_full()
         .grow(1.0)
         .shrink()
         .fill(color(palette.bg))
-        .child(main_scroll);
+        .child(main_body);
     if narrow {
         main = main.child(page.navigation(false, true));
     }

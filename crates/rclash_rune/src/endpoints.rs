@@ -2,7 +2,7 @@ use super::{
     shell::{color, tk, Page},
     Client,
 };
-use crate::ui::{badge, card, section_header};
+use crate::ui::{badge, card, label, mono_label};
 use rclash_backend::{
     profile_sync::{
         remove_secret_reference, resolve_secret_reference, store_secret_reference,
@@ -16,7 +16,7 @@ use rclash_core::{
     traits::CoreBackend,
     CoreError,
 };
-use rune::{col, row, text, El, TextStyle};
+use rune::{col, el, row, El};
 use std::sync::Arc;
 
 pub fn restore_saved_endpoints(
@@ -217,11 +217,12 @@ impl Client {
 }
 
 impl Page<'_> {
-    pub(super) fn endpoints(&self) -> El {
+    pub(super) fn endpoints(&self, width: f32) -> El {
         let t = self.strings;
         let s = self.client;
         let p = self.palette;
-        let mut list = col().w_full().gap(8.0);
+        let ep_count = s.endpoints.len();
+        let mut list = card(p).px(tk::CARD_PX).py(tk::ROW_PY).gap(6.0);
         for (index, backend) in s.endpoints.iter().enumerate() {
             let Some(endpoint) = backend.endpoint() else {
                 continue;
@@ -237,16 +238,8 @@ impl Page<'_> {
                 EndpointTransport::UnixSocket { path } => path.display().to_string(),
                 EndpointTransport::NamedPipe { path } => path.clone(),
             };
-            let mut actions = row().gap(tk::GAP_INLINE);
-            if !current {
-                actions = actions.child(self.action(
-                    format!("connect-endpoint-{}", endpoint.id),
-                    t.profiles_connect,
-                    false,
-                    move |s| s.connect(index),
-                ));
-            } else {
-                let (status, ink) = match &s.session.health {
+            let (status, status_ink) = if current {
+                match &s.session.health {
                     EndpointHealth::Connected => (t.status_connected, self.colors.health_connected),
                     EndpointHealth::Reconnecting => {
                         (t.status_reconnecting, self.colors.health_reconnecting)
@@ -258,9 +251,11 @@ impl Page<'_> {
                     EndpointHealth::Disconnected => {
                         (t.status_disconnected, self.colors.health_error)
                     }
-                };
-                actions = actions.child(badge(status, p.control_bg(), color(ink)));
-            }
+                }
+            } else {
+                (t.status_disconnected, p.text_muted)
+            };
+            let mut actions = row().items_center().gap(6.0);
             if saved && s.active != index {
                 let id = endpoint.id.clone();
                 actions = actions.child(self.action(
@@ -270,98 +265,137 @@ impl Page<'_> {
                     move |s| s.remove_custom_endpoint(&id),
                 ));
             }
-            list = list.child(
-                row()
-                    .w_full()
-                    .items_center()
-                    .gap(10.0)
-                    .padding(10.0)
-                    .radius(8.0)
-                    .fill(color(if current {
-                        p.selection_bg()
-                    } else {
-                        p.surface_alt()
-                    }))
-                    .child(
-                        col()
-                            .grow(1.)
-                            .shrink()
-                            .gap(tk::GAP_INLINE)
-                            .child(
-                                text(endpoint.short_label())
-                                    .shrink()
-                                    .truncate_fade()
-                                    .font(TextStyle::new(tk::TEXT_LABEL, 500.))
-                                    .color(color(p.text_primary)),
-                            )
-                            .child(
-                                text(format!(
-                                    "{}  {address}",
-                                    endpoint.transport.transport_badge()
-                                ))
-                                .shrink()
-                                .truncate_fade()
-                                .font(TextStyle::new(tk::TEXT_SMALL, 400.))
-                                .color(color(p.text_muted)),
-                            ),
-                    )
-                    .child(actions),
-            );
+            actions = actions.child(self.action(
+                format!("connect-endpoint-{}", endpoint.id),
+                t.profiles_connect,
+                current,
+                move |s| s.connect(index),
+            ));
+            let mut item = row()
+                .w_full()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(8.0)
+                .py(8.0);
+            if index + 1 < ep_count {
+                item = item.border_sides([0.0, 0.0, 1.0, 0.0], p.hairline());
+            }
+            let info = col()
+                .flex_basis(0.0)
+                .grow(1.0)
+                .min_w(180.0)
+                .gap(2.0)
+                .child(
+                    row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(8.0)
+                        .child(label(
+                            endpoint.short_label(),
+                            tk::TEXT_LABEL,
+                            500.0,
+                            color(p.text_primary),
+                        ))
+                        .child(badge(
+                            endpoint.transport.transport_badge(),
+                            p.control_bg(),
+                            color(p.text_muted),
+                        ))
+                        .child(badge(
+                            status,
+                            if current {
+                                color(p.selection_bg())
+                            } else {
+                                p.control_bg()
+                            },
+                            color(status_ink),
+                        )),
+                )
+                .child(
+                    mono_label(address, tk::TEXT_SMALL, 400.0, color(p.text_muted)).truncate_fade(),
+                );
+            list = list.child(item.child(info).child(actions));
         }
-        card(p)
-            .padding(16.0)
-            .gap(10.0)
-            .child(section_header(
-                t.profiles_endpoints_title,
-                None::<String>,
-                None,
-                p,
-            ))
-            .child(list)
-            .child(section_header(
-                t.profiles_add_endpoint,
-                None::<String>,
-                None,
-                p,
-            ))
-            .child(
-                row().w_full().gap(tk::GAP_COMPACT).child(
+
+        let add_card = card(p).px(tk::CARD_PX).py(tk::ROW_PY).child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .items_center()
+                .gap(8.0)
+                .child(
                     self.input(&s.endpoint_name, "endpoint-name", t.profiles_endpoint_name)
+                        .min_w(140.0)
+                        .max_w(200.0)
                         .on_edit(|s: &mut Client| &mut s.endpoint_name),
-                ),
-            )
-            .child(
-                row().w_full().gap(tk::GAP_COMPACT).child(
+                )
+                .child(
                     self.input(&s.endpoint_url, "endpoint-url", t.profiles_endpoint_url)
+                        .min_w(200.0)
                         .on_edit(|s: &mut Client| &mut s.endpoint_url),
-                ),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .gap(tk::GAP_COMPACT)
-                    .child(
-                        self.input(
-                            &s.endpoint_secret,
-                            "endpoint-secret",
-                            t.profiles_endpoint_secret,
-                        )
-                        .on_edit(|s: &mut Client| &mut s.endpoint_secret),
+                )
+                .child(
+                    self.input(
+                        &s.endpoint_secret,
+                        "endpoint-secret",
+                        t.profiles_endpoint_secret,
                     )
-                    .child(self.action(
-                        "add-custom-endpoint".into(),
-                        t.profiles_add_endpoint,
-                        true,
-                        |s| s.add_custom_endpoint(),
-                    ))
-                    .child(
-                        self.action("clear-custom-endpoint".into(), t.cancel, false, |s| {
-                            s.endpoint_name = Default::default();
-                            s.endpoint_url = Default::default();
-                            s.endpoint_secret = rune::TextEdit::default().secure();
-                            s.error = None;
-                        }),
-                    ),
-            )
+                    .min_w(140.0)
+                    .max_w(200.0)
+                    .on_edit(|s: &mut Client| &mut s.endpoint_secret),
+                )
+                .child(self.action(
+                    "add-custom-endpoint".into(),
+                    t.profiles_connect,
+                    true,
+                    |s| s.add_custom_endpoint(),
+                ))
+                .child(
+                    self.action("clear-custom-endpoint".into(), t.cancel, false, |s| {
+                        s.endpoint_name = Default::default();
+                        s.endpoint_url = Default::default();
+                        s.endpoint_secret = rune::TextEdit::default().secure();
+                        s.error = None;
+                    }),
+                ),
+        );
+
+        let stat = |title: &'static str, value: String| {
+            col()
+                .min_w(0.0)
+                .gap(2.0)
+                .child(label(title, tk::TEXT_SMALL, 400.0, color(p.text_muted)))
+                .child(
+                    mono_label(value, tk::TEXT_LABEL, 500.0, color(p.text_primary)).truncate_fade(),
+                )
+        };
+        let runtime_card = card(p).px(tk::CARD_PX).py(tk::ROW_PY).child(
+            el().w_full()
+                .equal_columns(if width >= 640.0 { 4 } else { 2 })
+                .gap(10.0)
+                .child(stat(t.profiles_mixed_port, s.config.mixed_port.to_string()))
+                .child(stat(t.profiles_allow_lan, s.config.allow_lan.to_string()))
+                .child(stat(t.profiles_ipv6, s.config.ipv6.to_string()))
+                .child(stat(
+                    t.profiles_log_level,
+                    s.config.log_level.as_mihomo_str().to_owned(),
+                )),
+        );
+
+        let section = |title: &'static str, content: El| {
+            col()
+                .w_full()
+                .gap(tk::TITLE_GAP)
+                .child(label(title, tk::TEXT_BODY, 500.0, color(p.text_muted)))
+                .child(content)
+        };
+
+        col()
+            .w_full()
+            .gap(tk::SECTION_GAP)
+            .child(section(t.profiles_endpoints_title, list))
+            .child(section(t.profiles_add_endpoint, add_card))
+            .child(section(t.profiles_runtime_config, runtime_card))
     }
 }

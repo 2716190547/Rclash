@@ -7,8 +7,8 @@ use super::{
 use crate::{
     icons,
     ui::{
-        self, badge, button, card, empty_state, icon_el, label, section_header, setting_row,
-        ButtonKind,
+        self, badge, button, button_base, card, icon_button, icon_el, label, mono_label, motion,
+        press_feel, segmented, switch, ButtonKind,
     },
 };
 use rclash_backend::profile_sync::schedule::{self, ScheduleChange};
@@ -17,16 +17,17 @@ use rclash_backend::{
     profile_sync::{
         remove_subscription_secret, SubscriptionRequest, SubscriptionSecrets, SubscriptionTask,
     },
-    ClashVergeImporter, ImportReport, OverridePipeline, ProfileStore,
+    ImportReport, OverridePipeline, ProfileStore,
 };
 use rclash_core::{
     config::{AppPaths, ProfileIndex, SubscriptionProxyMode},
-    models::{OverrideKind, Profile, ProfileKind},
+    formatting::format_bytes,
+    models::{Override, OverrideKind, Profile, ProfileKind},
     CoreError,
 };
 use rclash_state::managed::{HostCommand, LocalStatus};
 use rune::{col, el, row, text, text_input, El, TextEdit, TextStyle};
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 use tokio::task::JoinSet;
 
 const SCRIPTS_SUPPORTED: bool = cfg!(any(
@@ -35,16 +36,26 @@ const SCRIPTS_SUPPORTED: bool = cfg!(any(
     target_os = "linux"
 ));
 
+const DEFAULT_LOCAL_YAML: &str = "mixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ProfilesTab {
     Managed,
     Endpoints,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Form {
-    Local,
-    Subscription,
+#[derive(Clone, PartialEq, Eq)]
+enum PendingTask {
+    Import,
+    AddSubscription,
+    RefreshSubscription(String),
+    Other,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum ConfirmDelete {
+    Profile(String),
+    Override(Option<String>, String),
 }
 
 pub(super) struct Library {
@@ -54,9 +65,12 @@ pub(super) struct Library {
     tasks: JoinSet<()>,
     locked: bool,
     busy: bool,
+    task: Option<PendingTask>,
     pub(super) error: Option<String>,
-    confirm: Option<String>,
-    form: Option<Form>,
+    pub(super) pipeline_notice: Option<(bool, String)>,
+    confirm: Option<ConfirmDelete>,
+    selected_profile_id: Option<String>,
+    show_diff: bool,
     name: TextEdit,
     url: TextEdit,
     yaml: TextEdit,
@@ -65,7 +79,7 @@ pub(super) struct Library {
     pub(super) editing: Option<EditTarget>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum EditTarget {
     Profile(String),
     Override(Option<String>, String),
@@ -84,25 +98,44 @@ impl Library {
     pub(super) fn is_busy(&self) -> bool {
         self.busy
     }
+
     pub(super) fn open(paths: AppPaths, secrets: Arc<dyn SubscriptionSecrets>) -> Self {
         let store = ProfileStore::new(paths);
         let result = rclash_backend::profile_sync::open_library(&store);
+        let locked = result.is_err();
+        let error = result.as_ref().err().map(ToString::to_string);
+        let index = result.unwrap_or_default();
+        let initial_profile = index.active_profile_or_first().cloned();
+        let (selected_profile_id, editing, yaml) = match initial_profile {
+            Some(profile) => {
+                let content = store.read_profile_yaml(&profile).unwrap_or_default();
+                (
+                    Some(profile.id.clone()),
+                    Some(EditTarget::Profile(profile.id)),
+                    TextEdit::new(&content),
+                )
+            }
+            None => (None, None, TextEdit::default()),
+        };
         Self {
-            locked: result.is_err(),
-            error: result.as_ref().err().map(ToString::to_string),
-            index: result.unwrap_or_default(),
+            locked,
+            error,
+            pipeline_notice: None,
+            index,
             store,
             secrets,
             tasks: JoinSet::new(),
             busy: false,
+            task: None,
             confirm: None,
-            form: None,
+            selected_profile_id,
+            show_diff: false,
             name: TextEdit::default(),
             url: TextEdit::default().secure(),
-            yaml: TextEdit::default(),
+            yaml,
             chain: None,
             import_report: None,
-            editing: None,
+            editing,
         }
     }
 
@@ -134,23 +167,66 @@ impl Library {
         Ok(())
     }
 
-    fn close_form(&mut self) {
-        self.form = None;
-        self.name = TextEdit::default();
-        self.url = TextEdit::default().secure();
-        self.yaml = TextEdit::default();
+    fn selected_profile(&self) -> Option<&Profile> {
+        self.selected_profile_id
+            .as_deref()
+            .and_then(|id| self.index.profiles.iter().find(|p| p.id == id))
+            .or_else(|| self.index.active_profile_or_first())
     }
 
-    fn close_editor(&mut self) {
-        self.editing = None;
-        self.yaml = TextEdit::default();
+    fn editing_is_js(&self) -> bool {
+        let Some(EditTarget::Override(profile_id, id)) = &self.editing else {
+            return false;
+        };
+        let item = match profile_id.as_deref() {
+            Some(pid) => self
+                .index
+                .profiles
+                .iter()
+                .find(|p| p.id == pid)
+                .and_then(|p| p.overrides.iter().find(|o| o.id == *id)),
+            None => self.index.global_overrides.iter().find(|o| o.id == *id),
+        };
+        item.is_some_and(|o| o.kind == OverrideKind::JsScript)
+    }
+
+    fn clear_sub_inputs(&mut self) {
+        self.name = TextEdit::default();
+        self.url = TextEdit::default().secure();
+    }
+
+    fn sync_editor_after_index_change(&mut self) {
+        let keep = match &self.editing {
+            Some(EditTarget::Profile(id)) => self.index.profiles.iter().any(|p| &p.id == id),
+            Some(EditTarget::Override(Some(pid), id)) => self
+                .index
+                .profiles
+                .iter()
+                .find(|p| &p.id == pid)
+                .is_some_and(|p| p.overrides.iter().any(|o| &o.id == id)),
+            Some(EditTarget::Override(None, id)) => {
+                self.index.global_overrides.iter().any(|o| &o.id == id)
+            }
+            None => false,
+        };
+        if !keep {
+            if let Some(profile) = self.index.active_profile_or_first().cloned() {
+                self.selected_profile_id = Some(profile.id.clone());
+                let content = self.store.read_profile_yaml(&profile).unwrap_or_default();
+                self.yaml = TextEdit::new(&content);
+                self.editing = Some(EditTarget::Profile(profile.id));
+            } else {
+                self.selected_profile_id = None;
+                self.editing = None;
+                self.yaml = TextEdit::default();
+            }
+        }
     }
 }
 
 enum Change {
     Chain(Box<PreparedChain>),
     Schedule(String, ScheduleChange),
-    Import(String, String),
     Download(SubscriptionRequest),
     Activate(String),
     Delete(String),
@@ -167,9 +243,6 @@ impl Change {
     ) -> Result<(), CoreError> {
         match self {
             Self::Schedule(id, change) => change.save(store, index, &id)?,
-            Self::Import(name, yaml) => {
-                store.import_yaml(index, &name, &yaml)?;
-            }
             Self::Download(request) => {
                 let download = request.download(Some(secrets)).await?;
                 if let Some(host) = host {
@@ -306,14 +379,24 @@ impl Change {
 
 impl Client {
     pub(super) fn import_clash_verge(&mut self) {
+        let Some(source) = self
+            .import_sources
+            .iter()
+            .find(|(name, _)| *name == "Clash Verge")
+            .map(|(_, path)| path.clone())
+        else {
+            self.profiles.error = Some("Clash Verge profiles.yaml was not found".into());
+            return;
+        };
+        self.import_profiles_from(source);
+    }
+
+    pub(super) fn import_profiles_from(&mut self, source: PathBuf) {
         if self.profiles.busy || self.profiles.locked || !self.local.can_edit() {
             return;
         }
-        let Some(source) = ClashVergeImporter::detect_source_dir() else {
-            self.error = Some("Clash Verge profiles.yaml was not found".into());
-            return;
-        };
         self.profiles.busy = true;
+        self.profiles.task = Some(PendingTask::Import);
         self.profiles.error = None;
         let store = self.profiles.store.clone();
         let app = self.app.clone();
@@ -321,18 +404,22 @@ impl Client {
             async move {
                 let target = store.paths().clone();
                 let result = tokio::task::spawn_blocking(move || {
-                    ClashVergeImporter::import_from_dir(&source, &target)
+                    rclash_backend::importer::import_profiles(&source, &target)
                 })
                 .await
                 .map_err(|error| CoreError::Transport(error.to_string()))
                 .and_then(|result| result);
                 app.update(move |s, _| {
                     s.profiles.busy = false;
+                    s.profiles.task = None;
                     match result {
-                        Ok(report) => {
+                        Ok((report, _)) => {
                             s.profiles.import_report = Some(report);
                             match rclash_backend::profile_sync::open_library(&s.profiles.store) {
-                                Ok(index) => s.profiles.index = index,
+                                Ok(index) => {
+                                    s.profiles.index = index;
+                                    s.profiles.sync_editor_after_index_change();
+                                }
                                 Err(error) => s.profiles.error = Some(error.to_string()),
                             }
                             s.sync_local();
@@ -345,21 +432,178 @@ impl Client {
         );
     }
 
+    pub(super) fn create_local_profile(&mut self) {
+        if self.profiles.busy || self.profiles.locked || !self.local.can_edit() {
+            return;
+        }
+        let next_idx = self.profiles.index.profiles.len() + 1;
+        let name = format!("Profile {next_idx}");
+        let mut index = self.profiles.index.clone();
+        match self
+            .profiles
+            .store
+            .create_local_profile(&mut index, name, DEFAULT_LOCAL_YAML)
+        {
+            Ok(profile) => {
+                self.profiles.index = index;
+                self.profiles.error = None;
+                self.profiles_tab = ProfilesTab::Managed;
+                self.begin_profile_edit(profile.id);
+            }
+            Err(error) => self.profiles.error = Some(error.to_string()),
+        }
+    }
+
+    pub(super) fn add_override(&mut self, profile_id: Option<String>, kind: OverrideKind) {
+        if self.profiles.busy || self.profiles.locked || !self.local.can_edit() {
+            return;
+        }
+        let template = match kind {
+            OverrideKind::YamlMerge => "prepend-rules:\n  - DOMAIN-SUFFIX,example.com,DIRECT\n",
+            OverrideKind::JsScript => {
+                "function main(config, profileName) {\n  console.log('override', profileName);\n  return config;\n}\n"
+            }
+        };
+        let mut index = self.profiles.index.clone();
+        let next_n = match profile_id.as_deref() {
+            Some(pid) => index
+                .profiles
+                .iter()
+                .find(|p| p.id == pid)
+                .map_or(1, |p| p.overrides.len() + 1),
+            None => index.global_overrides.len() + 1,
+        };
+        let name = match kind {
+            OverrideKind::YamlMerge => format!("Merge {next_n}"),
+            OverrideKind::JsScript => format!("Script {next_n}"),
+        };
+        let res = match profile_id.as_deref() {
+            Some(pid) => self
+                .profiles
+                .store
+                .add_profile_override(&mut index, pid, name, kind, template),
+            None => self
+                .profiles
+                .store
+                .add_global_override(&mut index, name, kind, template),
+        };
+        match res {
+            Ok(ov) => {
+                self.profiles.index = index;
+                self.profiles.error = None;
+                self.begin_override_edit(profile_id, ov.id);
+            }
+            Err(error) => self.profiles.error = Some(error.to_string()),
+        }
+    }
+
+    pub(super) fn toggle_override(&mut self, profile_id: Option<String>, id: String) {
+        if self.profiles.busy || self.profiles.locked || !self.local.can_edit() {
+            return;
+        }
+        let mut index = self.profiles.index.clone();
+        let overrides = match profile_id.as_deref() {
+            Some(pid) => {
+                let Some(profile) = index.profiles.iter_mut().find(|p| p.id == pid) else {
+                    return;
+                };
+                &mut profile.overrides
+            }
+            None => &mut index.global_overrides,
+        };
+        let Some(ov) = overrides.iter_mut().find(|o| o.id == id) else {
+            return;
+        };
+        ov.enabled = !ov.enabled;
+        match self.profiles.store.save_index(&index) {
+            Ok(()) => {
+                self.profiles.index = index;
+                self.profiles.error = None;
+                self.reload_if_active_changed(profile_id.as_deref());
+            }
+            Err(error) => self.profiles.error = Some(error.to_string()),
+        }
+    }
+
+    pub(super) fn delete_override(&mut self, profile_id: Option<String>, id: String) {
+        if self.profiles.busy || self.profiles.locked || !self.local.can_edit() {
+            return;
+        }
+        let mut index = self.profiles.index.clone();
+        let overrides = match profile_id.as_deref() {
+            Some(pid) => {
+                let Some(profile) = index.profiles.iter_mut().find(|p| p.id == pid) else {
+                    return;
+                };
+                &mut profile.overrides
+            }
+            None => &mut index.global_overrides,
+        };
+        let Some(pos) = overrides.iter().position(|o| o.id == id) else {
+            return;
+        };
+        let removed = overrides.remove(pos);
+        if let Err(error) = self.profiles.store.save_index(&index) {
+            self.profiles.error = Some(error.to_string());
+            return;
+        }
+        self.profiles.index = index;
+        self.profiles.confirm = None;
+        self.profiles.sync_editor_after_index_change();
+        if let Err(error) = self
+            .profiles
+            .store
+            .remove_override_file(&removed, &self.profiles.index)
+        {
+            self.profiles.error = Some(format!(
+                "{} {error}",
+                rclash_core::i18n::I18nStrings::for_locale(self.preferences.effective_locale())
+                    .profiles_delete_cleanup_failed
+            ));
+        } else {
+            self.profiles.error = None;
+        }
+        self.reload_if_active_changed(profile_id.as_deref());
+    }
+
+    fn reload_if_active_changed(&mut self, profile_id: Option<&str>) {
+        let affects_active = match profile_id {
+            None => true,
+            Some(pid) => self
+                .profiles
+                .index
+                .active_profile_or_first()
+                .is_some_and(|p| p.id == pid),
+        };
+        if affects_active
+            && self.local.host.is_some()
+            && matches!(self.local.session.status(), LocalStatus::Running(_))
+        {
+            if let Some(active_id) = self.profiles.active_for_host() {
+                self.try_local_command(HostCommand::Apply(active_id));
+            }
+        }
+    }
+
     pub(super) fn begin_profile_edit(&mut self, id: String) {
         let Some(profile) = self.profiles.index.profiles.iter().find(|p| p.id == id) else {
             return;
         };
+        self.profiles.selected_profile_id = Some(id.clone());
         match self.profiles.store.read_profile_yaml(profile) {
             Ok(content) => {
                 self.profiles.yaml = TextEdit::new(&content);
                 self.profiles.editing = Some(EditTarget::Profile(id));
-                self.profiles.form = None;
+                self.profiles.error = None;
             }
             Err(error) => self.profiles.error = Some(error.to_string()),
         }
     }
 
     pub(super) fn begin_override_edit(&mut self, profile_id: Option<String>, id: String) {
+        if let Some(pid) = &profile_id {
+            self.profiles.selected_profile_id = Some(pid.clone());
+        }
         let override_item = profile_id
             .as_deref()
             .and_then(|pid| self.profiles.index.profiles.iter().find(|p| p.id == pid))
@@ -378,7 +622,7 @@ impl Client {
             Ok(content) => {
                 self.profiles.yaml = TextEdit::new(&content);
                 self.profiles.editing = Some(EditTarget::Override(profile_id, id));
-                self.profiles.form = None;
+                self.profiles.error = None;
             }
             Err(error) => self.profiles.error = Some(error.to_string()),
         }
@@ -389,6 +633,10 @@ impl Client {
             return;
         };
         let content = self.profiles.yaml.text.clone();
+        let affected_profile = match &target {
+            EditTarget::Profile(id) => Some(id.clone()),
+            EditTarget::Override(pid, _) => pid.clone(),
+        };
         let result = match target {
             EditTarget::Profile(id) => self
                 .profiles
@@ -414,11 +662,121 @@ impl Client {
         };
         match result {
             Ok(()) => {
-                self.profiles.close_editor();
+                self.profiles.error = None;
+                self.profiles.pipeline_notice = Some((
+                    true,
+                    rclash_core::i18n::I18nStrings::for_locale(self.preferences.effective_locale())
+                        .profiles_save
+                        .to_owned(),
+                ));
+                self.reload_if_active_changed(affected_profile.as_deref());
                 self.sync_local();
             }
             Err(error) => self.profiles.error = Some(error.to_string()),
         }
+    }
+
+    pub(super) fn run_override_pipeline(&mut self) {
+        let Some(profile) = self.profiles.selected_profile().cloned() else {
+            return;
+        };
+        if self.local.host.is_some()
+            && matches!(self.local.session.status(), LocalStatus::Running(_))
+            && self
+                .profiles
+                .index
+                .active_profile_or_first()
+                .is_some_and(|p| p.id == profile.id)
+        {
+            if self.try_local_command(HostCommand::Apply(profile.id)) {
+                self.profiles.error = None;
+                self.profiles.pipeline_notice = Some((
+                    true,
+                    rclash_core::i18n::I18nStrings::for_locale(self.preferences.effective_locale())
+                        .profiles_run_pipeline
+                        .to_owned(),
+                ));
+            }
+            return;
+        }
+        let store = self.profiles.store.clone();
+        let index = self.profiles.index.clone();
+        let app = self.app.clone();
+        self.runtime.spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                OverridePipeline::new(store).validate_offline(&index, &profile, SCRIPTS_SUPPORTED)
+            })
+            .await
+            .map_err(|e| CoreError::Transport(e.to_string()))
+            .and_then(|r| r);
+            app.update_if(move |s, _| {
+                match result {
+                    Ok(()) => {
+                        s.profiles.error = None;
+                        s.profiles.pipeline_notice = Some((true, "YAML / JS 校验通过".into()));
+                    }
+                    Err(error) => {
+                        s.profiles.pipeline_notice = Some((false, error.to_string()));
+                    }
+                }
+                true
+            });
+        });
+    }
+
+    pub(super) fn toggle_diff_preview(&mut self) {
+        if self.profiles.show_diff {
+            self.profiles.show_diff = false;
+            return;
+        }
+        self.profiles.show_diff = true;
+        self.preview_diff();
+    }
+
+    pub(super) fn open_editing_in_external_editor(&self) {
+        let store = &self.profiles.store;
+        let path = match &self.profiles.editing {
+            Some(EditTarget::Profile(pid)) => self
+                .profiles
+                .index
+                .profiles
+                .iter()
+                .find(|p| &p.id == pid)
+                .map(|p| store.profile_file_path(p)),
+            Some(EditTarget::Override(Some(pid), oid)) => self
+                .profiles
+                .index
+                .profiles
+                .iter()
+                .find(|p| &p.id == pid)
+                .and_then(|p| p.overrides.iter().find(|o| &o.id == oid))
+                .map(|o| store.override_file_path(o)),
+            Some(EditTarget::Override(None, oid)) => self
+                .profiles
+                .index
+                .global_overrides
+                .iter()
+                .find(|o| &o.id == oid)
+                .map(|o| store.override_file_path(o)),
+            None => None,
+        };
+        let Some(path) = path else {
+            return;
+        };
+        #[cfg(target_os = "macos")]
+        let _ = std::process::Command::new("open").arg(&path).spawn();
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let _ = std::process::Command::new("cmd")
+                .args(["/C", "start", ""])
+                .arg(&path)
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
+        }
+        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+        let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
     }
 
     pub(super) fn chain_profile(&self) -> Option<&Profile> {
@@ -526,11 +884,7 @@ impl Client {
                     tokio::time::sleep(std::time::Duration::from_secs(30)).await;
                     app.update_if(|client, _| {
                         let library = &client.profiles;
-                        if library.locked
-                            || library.busy
-                            || library.form.is_some()
-                            || !client.local.can_activate()
-                        {
+                        if library.locked || library.busy || !client.local.can_activate() {
                             return false;
                         }
                         if let Some(id) = schedule::due(&library.index, schedule::now(), None) {
@@ -578,6 +932,10 @@ impl Client {
             },
             _ => None,
         };
+        let adding = matches!(
+            &change,
+            Change::Download(request) if matches!(request.task, SubscriptionTask::Add(_))
+        );
         let chaining = matches!(&change, Change::Chain(..));
         let allowed = self.local.can_edit()
             || ((activating.is_some()
@@ -596,9 +954,14 @@ impl Client {
         if chaining || activating.is_some() || (refreshing.is_some() && host.is_some()) {
             self.session.chain_delays.invalidate();
         }
-        let creating = matches!(&change, Change::Import(..))
-            || matches!(&change, Change::Download(request) if matches!(request.task, SubscriptionTask::Add(_)));
         library.busy = true;
+        library.task = if adding {
+            Some(PendingTask::AddSubscription)
+        } else if let Some(id) = &refreshing {
+            Some(PendingTask::RefreshSubscription(id.clone()))
+        } else {
+            Some(PendingTask::Other)
+        };
         library.confirm = None;
         library.error = None;
         let previous_index = library.index.clone();
@@ -616,13 +979,14 @@ impl Client {
                 app.update(move |s, _| {
                     let library = &mut s.profiles;
                     library.busy = false;
-                    // Deletion may commit the index and then fail to clean up files.
+                    library.task = None;
                     library.index = index;
                     match result {
                         Ok(()) => {
-                            if creating {
-                                library.close_form();
+                            if adding {
+                                library.clear_sub_inputs();
                             }
+                            library.sync_editor_after_index_change();
                             if chaining {
                                 library.chain = None;
                                 s.error = None;
@@ -670,790 +1034,694 @@ impl Client {
 }
 
 impl Page<'_> {
-    pub(super) fn local_profiles(&self) -> El {
-        let t = self.strings;
-        let lib = &self.client.profiles;
-        let mut body = col()
-            .w_full()
-            .gap(tk::GAP_COMPACT)
-            .child(self.section(t.profiles_tab_managed))
-            .child(
-                text(t.profiles_local_only)
-                    .w_full()
-                    .font(TextStyle::new(tk::TEXT_BODY, 400.))
-                    .color(color(self.palette.text_muted)),
-            );
-        if let Some(error) = &lib.error {
-            body = body.child(
-                text(error.clone())
-                    .w_full()
-                    .color(color(self.colors.health_error)),
-            );
-        }
-        if let Some(report) = &lib.import_report {
-            body = body.child(
-                text(format!(
-                    "{}: {} profiles, {} overrides, {} GeoDB",
-                    t.profiles_import_report,
-                    report.imported_profiles.len(),
-                    report.imported_overrides.len(),
-                    report.imported_geodb.len()
-                ))
-                .w_full()
-                .color(color(self.palette.text_muted)),
-            );
-        }
-        if lib.locked {
-            return body;
-        }
-        let can_edit = self.client.local.can_edit();
-        let can_activate = self.client.local.can_activate();
-        if !can_edit && !can_activate {
-            return body
-                .child(self.line(t.home_local_core, self.local_status()))
-                .child(self.link(rclash_core::navigation::NavPage::Home));
-        }
-        if !can_edit {
-            body = body.child(self.line(t.home_local_core, self.local_status()));
-        } else if lib.busy {
-            body = body.child(
-                text(if lib.form.is_some() {
-                    t.profiles_importing
-                } else {
-                    t.proxies_refreshing
-                })
-                .color(color(self.palette.text_muted)),
-            );
-        } else if lib.editing.is_some() {
-            body = body.child(self.editor_form());
-        } else if let Some(form) = lib.form {
-            body = body.child(self.import_form(form));
-        } else {
-            for (mode, label) in [
-                (Form::Local, t.profiles_new_local),
-                (Form::Subscription, t.profiles_sub_add),
-            ] {
-                body = body.child(self.action(format!("new-{label}"), label, false, move |s| {
-                    s.profiles.form = Some(mode);
-                    s.profiles.confirm = None;
-                    s.profiles.error = None;
-                }));
-            }
-            if ClashVergeImporter::detect_source_dir().is_some() {
-                let label = t.profiles_import_from.replace("{}", "Clash Verge");
-                body = body.child(self.action("import-clash-verge".into(), label, false, |s| {
-                    s.import_clash_verge()
-                }));
-            }
-        }
-        let index = &lib.index;
-        let editing = lib.busy || lib.form.is_some() || lib.editing.is_some();
-        if can_edit && !editing {
-            body = self.script_controls(body, None, &index.global_overrides);
-        }
-        for profile in &index.profiles {
-            let id = &profile.id;
-            let active = index.active_profile_or_first().is_some_and(|p| p.id == *id);
-            body = body.child(self.line(
-                if active { t.profiles_active_badge } else { "" },
-                profile.name.clone(),
-            ));
-            if !editing && can_edit {
-                let target = id.clone();
-                let diff_target = id.clone();
-                body = body.child(
-                    row()
-                        .gap(tk::GAP_INLINE)
-                        .child(
-                            self.action(format!("edit-yaml-{id}"), "YAML", false, move |s| {
-                                s.begin_profile_edit(target.clone())
-                            }),
-                        )
-                        .child(self.action(
-                            format!("diff-{id}"),
-                            t.profiles_preview_diff,
-                            false,
-                            move |s| {
-                                let _ = &diff_target;
-                                s.preview_diff();
-                            },
-                        )),
-                );
-            }
-            if !editing && can_activate {
-                if let Some(labels) =
-                    schedule::labels(profile, self.client.preferences.effective_locale())
-                {
-                    let toggle = id.clone();
-                    let cycle = id.clone();
-                    let target = id.clone();
-                    body = body.child(self.line(labels.toggle, labels.details)).child(
-                        row()
-                            .gap(tk::GAP_COMPACT)
-                            .child(self.action(
-                                format!("toggle-{id}"),
-                                labels.toggle,
-                                false,
-                                move |client| {
-                                    client.change_profiles(Change::Schedule(
-                                        toggle.clone(),
-                                        ScheduleChange::Toggle,
-                                    ))
-                                },
-                            ))
-                            .child(self.action(
-                                format!("cycle-{id}"),
-                                labels.cycle,
-                                false,
-                                move |client| {
-                                    client.change_profiles(Change::Schedule(
-                                        cycle.clone(),
-                                        ScheduleChange::Cycle,
-                                    ))
-                                },
-                            ))
-                            .child(self.action(
-                                format!("refresh-{id}"),
-                                t.profiles_sub_refresh,
-                                false,
-                                move |client| {
-                                    if let Some(request) = SubscriptionRequest::refresh(
-                                        &client.profiles.index,
-                                        target.clone(),
-                                        &client.preferences,
-                                    ) {
-                                        client.change_profiles(Change::Download(request));
-                                    }
-                                },
-                            )),
-                    );
-                }
-            }
-            if !can_edit {
-                if !active && can_activate && !lib.busy {
-                    let target = id.clone();
-                    body = body.child(self.action(
-                        format!("activate-{id}"),
-                        t.profiles_activate,
-                        false,
-                        move |s| s.change_profiles(Change::Activate(target.clone())),
-                    ));
-                }
-                continue;
-            }
-            if editing {
-                continue;
-            }
-            body = self.script_controls(body, Some(id), &profile.overrides);
-            if lib.confirm.as_ref() == Some(id) {
-                let target = id.clone();
-                body = body
-                    .child(
-                        text(t.profiles_delete_confirm.replace("{name}", &profile.name))
-                            .w_full()
-                            .color(color(self.palette.text_primary)),
-                    )
-                    .child(
-                        text(t.profiles_delete_detail)
-                            .w_full()
-                            .color(color(self.palette.text_muted)),
-                    )
-                    .child(
-                        row()
-                            .gap(tk::GAP_COMPACT)
-                            .child(self.action(format!("cancel-{id}"), t.cancel, false, |s| {
-                                s.profiles.confirm = None
-                            }))
-                            .child(self.action(
-                                format!("confirm-{id}"),
-                                t.profiles_delete,
-                                true,
-                                move |s| s.change_profiles(Change::Delete(target.clone())),
-                            )),
-                    );
-                continue;
-            }
-            let mut actions = row().gap(tk::GAP_INLINE);
-            if !active {
-                let target = id.clone();
-                actions = actions.child(self.action(
-                    format!("activate-{id}"),
-                    t.profiles_activate,
-                    false,
-                    move |s| s.change_profiles(Change::Activate(target.clone())),
-                ));
-            }
-            let target = id.clone();
-            body = body.child(actions.child(self.action(
-                format!("delete-{id}"),
-                t.profiles_delete,
-                false,
-                move |s| {
-                    s.profiles.confirm = Some(target.clone());
-                },
-            )));
-        }
-        body
-    }
-
-    fn script_controls(
-        &self,
-        mut body: El,
-        profile: Option<&String>,
-        overrides: &[rclash_core::models::Override],
-    ) -> El {
-        for ov in overrides
-            .iter()
-            .filter(|o| o.enabled && o.kind == OverrideKind::JsScript)
-        {
-            let scope = profile.cloned();
-            let id = ov.id.clone();
-            body = body
-                .child(self.line("JavaScript", ov.name.clone()))
-                .child(self.action(
-                    format!("disable-{scope:?}-{id}"),
-                    self.strings.profiles_disable_script,
-                    false,
-                    {
-                        let disable_scope = scope.clone();
-                        let disable_id = id.clone();
-                        move |s| {
-                            s.change_profiles(Change::DisableScript(
-                                disable_scope.clone(),
-                                disable_id.clone(),
-                            ))
-                        }
-                    },
-                ))
-                .child(
-                    self.action(format!("edit-js-{scope:?}-{id}"), "JS", false, move |s| {
-                        s.begin_override_edit(scope.clone(), id.clone())
-                    }),
-                );
-        }
-        body
-    }
-
-    fn editor_form(&self) -> El {
+    pub(super) fn profiles_header_actions(&self, narrow: bool) -> El {
         let p = self.palette;
-        col()
-            .w_full()
-            .gap(tk::GAP_COMPACT)
-            .child(
-                text_input(
-                    &self.client.profiles.yaml,
-                    TextStyle::new(tk::TEXT_BODY, 400.).mono(),
-                )
-                .key("profile-editor")
-                .w_full()
-                .h(tk::TABLE_ROW_H * 7.)
-                .label("YAML / JavaScript")
-                .placeholder("YAML / JavaScript", color(p.text_muted))
-                .return_inserts_newline(true)
-                .color(color(p.text_primary))
-                .fill(color(p.surface))
-                .radius(tk::RADIUS)
-                .padding(tk::GAP_COMPACT)
-                .border(1., color(p.border))
-                .focus_border(color(p.accent))
-                .on_edit(|s: &mut Client| &mut s.profiles.yaml),
-            )
-            .child(
-                row()
-                    .gap(tk::GAP_COMPACT)
-                    .child(self.action(
-                        "save-profile-editor".into(),
-                        self.strings.profiles_save,
-                        true,
-                        |s| s.save_profile_edit(),
-                    ))
-                    .child(self.action(
-                        "cancel-profile-editor".into(),
-                        self.strings.cancel,
-                        false,
-                        |s| s.profiles.close_editor(),
-                    )),
-            )
-    }
-
-    fn import_form(&self, mode: Form) -> El {
         let t = self.strings;
-        let lib = &self.client.profiles;
-        let p = self.palette;
-        let mut form = col().w_full().gap(tk::GAP_COMPACT).child(
-            row().w_full().child(
-                self.input(&lib.name, "profile-name", t.profiles_endpoint_name)
-                    .on_edit(|s: &mut Client| &mut s.profiles.name),
-            ),
+        let s = self.client;
+        let lib = &s.profiles;
+        let tabs = segmented::<Client, ProfilesTab>(
+            "profiles-tabs",
+            s.profiles_tab,
+            [
+                (
+                    "profiles-tab-managed",
+                    ProfilesTab::Managed,
+                    t.profiles_tab_managed,
+                ),
+                (
+                    "profiles-tab-endpoints",
+                    ProfilesTab::Endpoints,
+                    t.profiles_tab_endpoints,
+                ),
+            ],
+            narrow,
+            p,
+            |s, tab| s.profiles_tab = tab,
         );
-        let submit = match mode {
-            Form::Local => {
-                form = form.child(
-                    text_input(&lib.yaml, TextStyle::new(tk::TEXT_BODY, 400.).mono())
-                        .key("profile-yaml")
-                        .w_full()
-                        .h(tk::TABLE_ROW_H * 4.)
-                        .label("YAML")
-                        .placeholder("YAML", color(p.text_muted))
-                        .return_inserts_newline(true)
-                        .color(color(p.text_primary))
-                        .fill(color(p.surface))
-                        .radius(tk::RADIUS)
-                        .padding(tk::GAP_COMPACT)
-                        .border(1., color(p.border))
-                        .focus_border(color(p.accent))
-                        .on_edit(|s: &mut Client| &mut s.profiles.yaml),
-                );
-                self.action("import-yaml".into(), t.profiles_import, true, |s| {
-                    let name = s.profiles.name.text.trim();
-                    let name = if name.is_empty() { "YAML" } else { name };
-                    s.change_profiles(Change::Import(
-                        name.to_owned(),
-                        s.profiles.yaml.text.clone(),
-                    ))
-                })
-            }
-            Form::Subscription => {
-                form = form.child(
-                    row().w_full().child(
-                        self.input(&lib.url, "subscription-url", t.profiles_sub_url_placeholder)
-                            .on_edit(|s: &mut Client| &mut s.profiles.url),
-                    ),
-                );
-                let mut modes = row().gap(tk::GAP_INLINE);
-                for (mode, label) in [
-                    (
-                        SubscriptionProxyMode::AutoFallback,
-                        t.profiles_sub_proxy_auto,
-                    ),
-                    (SubscriptionProxyMode::Direct, t.profiles_sub_proxy_direct),
-                    (SubscriptionProxyMode::ViaProxy, t.profiles_sub_proxy_via),
-                ] {
-                    modes = modes.child(self.action(
-                        format!("subscription-{mode:?}"),
-                        label,
-                        mode == self.client.preferences.subscription_proxy_mode,
-                        move |s| {
-                            s.preferences.subscription_proxy_mode = mode;
-                            s.save_preferences();
-                        },
-                    ));
-                }
-                form = form.child(modes);
-                self.action("add-subscription".into(), t.profiles_sub_add, true, |s| {
-                    let request = SubscriptionRequest::add(
-                        s.profiles.name.text.clone(),
-                        &s.profiles.url.text,
-                        &s.preferences,
-                    );
-                    s.change_profiles(Change::Download(request));
-                })
-            }
-        };
-        form.child(row().gap(tk::GAP_COMPACT).child(submit).child(self.action(
-            "cancel-profile".into(),
-            t.cancel,
-            false,
-            |s| {
-                s.profiles.close_form();
-                s.profiles.error = None;
-            },
-        )))
+        let mut actions = row()
+            .flex_wrap()
+            .items_center()
+            .gap(tk::GAP_COMPACT)
+            .child(tabs);
+        if narrow {
+            actions = actions.w_full();
+        }
+        if s.profiles_tab != ProfilesTab::Managed {
+            return actions;
+        }
+        let can_edit = s.local.can_edit() && !lib.locked;
+        if !can_edit {
+            return actions;
+        }
+        actions = actions.child(button::<Client>(
+            "new-local-profile",
+            None,
+            t.profiles_new_local,
+            tk::CONTROL_H,
+            ButtonKind::Secondary,
+            p,
+            Client::create_local_profile,
+        ));
+        if matches!(lib.task, Some(PendingTask::Import)) {
+            return actions.child(
+                button_base(
+                    "profiles-import-busy",
+                    Some(&icons::LOADER),
+                    t.profiles_importing,
+                    tk::CONTROL_H,
+                    ButtonKind::Secondary,
+                    p,
+                )
+                .disabled(true),
+            );
+        }
+        for &(name, ref dir) in &s.import_sources {
+            let source = dir.clone();
+            let title = t.profiles_import_from.replace("{}", name);
+            let kind = if lib.index.profiles.is_empty() {
+                ButtonKind::Primary
+            } else {
+                ButtonKind::Secondary
+            };
+            actions = actions.child(
+                button::<Client>(
+                    format!("import-{name}"),
+                    Some(&icons::DOWNLOAD),
+                    title,
+                    tk::CONTROL_H,
+                    kind,
+                    p,
+                    move |s| s.import_profiles_from(source.clone()),
+                )
+                .help(dir.display().to_string()),
+            );
+        }
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            let title = t.profiles_import_dir;
+            actions = actions.child(
+                press_feel(button_base(
+                    "profiles-import-folder",
+                    None,
+                    title,
+                    tk::CONTROL_H,
+                    ButtonKind::Secondary,
+                    p,
+                ))
+                .on_press(move |_: &mut Client, tx: &mut rune::Tx| {
+                    let options = rune::FileDialogOptions {
+                        title: title.into(),
+                        ..Default::default()
+                    };
+                    tx.open_folder(options, |s: &mut Client, result, _| match result {
+                        Ok(Some(folder)) => s.import_profiles_from(folder),
+                        Err(error) => s.profiles.error = Some(error.to_string()),
+                        _ => {}
+                    });
+                }),
+            );
+        }
+        actions
     }
 
-    pub(super) fn managed_profiles(&self) -> El {
+    pub(super) fn managed_profiles(&self, width: f32, narrow: bool) -> El {
         let t = self.strings;
         let p = self.palette;
         let s = self.client;
         let lib = &s.profiles;
         let can_edit = s.local.can_edit();
         let can_activate = s.local.can_activate();
-        let editing = lib.busy || lib.form.is_some() || lib.editing.is_some();
-        let mut body = col().w_full().gap(14.0);
-
-        let mut actions = row().w_full().flex_wrap().items_center().gap(8.0);
-        if !lib.locked && lib.editing.is_none() && lib.form.is_none() {
-            actions = actions
-                .child(button::<Client>(
-                    "new-local-profile",
-                    Some(&icons::PLUS),
-                    t.profiles_new_local,
-                    tk::CONTROL_H,
-                    ButtonKind::Secondary,
-                    p,
-                    |s| {
-                        s.profiles.form = Some(Form::Local);
-                        s.profiles.confirm = None;
-                        s.profiles.error = None;
-                    },
-                ))
-                .child(button::<Client>(
-                    "add-subscription-profile",
-                    Some(&icons::DOWNLOAD),
-                    t.profiles_sub_add,
-                    tk::CONTROL_H,
-                    ButtonKind::Secondary,
-                    p,
-                    |s| {
-                        s.profiles.form = Some(Form::Subscription);
-                        s.profiles.confirm = None;
-                        s.profiles.error = None;
-                    },
-                ));
-            if ClashVergeImporter::detect_source_dir().is_some() {
-                actions = actions.child(button::<Client>(
-                    "import-clash-verge",
-                    Some(&icons::FOLDER),
-                    t.profiles_import_from.replace("{}", "Clash Verge"),
-                    tk::CONTROL_H,
-                    ButtonKind::Tinted,
-                    p,
-                    |s| s.import_clash_verge(),
-                ));
-            }
-        }
-        body = body.child(
-            card(p)
-                .padding(14.0)
-                .gap(8.0)
-                .child(section_header(
-                    t.profiles_tab_managed,
-                    None::<String>,
-                    None,
-                    p,
-                ))
-                .child(
-                    label(t.profiles_local_only, 12.0, 400.0, color(p.text_muted))
-                        .w_full()
-                        .wrap(),
-                )
-                .child(actions),
-        );
+        let split = width >= 780.0;
+        let card_px = if narrow {
+            tk::NARROW_CARD_PX
+        } else {
+            tk::CARD_PX
+        };
+        let mut body = col().w_full().gap(tk::GAP_CARD);
 
         if let Some(error) = &lib.error {
             body = body.child(
-                card(p).padding(14.0).child(
+                card(p).px(card_px).py(tk::ROW_PY).child(
                     row()
                         .w_full()
                         .items_center()
-                        .gap(8.0)
-                        .child(icon_el(&icons::ALERT_TRIANGLE, 16.0, p.destructive_text()))
+                        .gap(tk::GAP_COMPACT)
+                        .child(icon_el(&icons::ALERT_TRIANGLE, 15.0, p.destructive_text()))
                         .child(
-                            label(error.clone(), 12.0, 400.0, p.destructive_text())
+                            label(error.clone(), tk::TEXT_BODY, 400.0, p.destructive_text())
                                 .grow(1.0)
                                 .wrap(),
                         ),
                 ),
             );
         }
-        if let Some(report) = &lib.import_report {
-            body = body.child(
-                card(p).padding(14.0).child(
-                    label(
-                        format!(
-                            "{}: {} profiles, {} overrides, {} GeoDB",
-                            t.profiles_import_report,
-                            report.imported_profiles.len(),
-                            report.imported_overrides.len(),
-                            report.imported_geodb.len()
-                        ),
-                        12.0,
-                        400.0,
-                        color(p.text_muted),
-                    )
-                    .w_full()
-                    .wrap(),
-                ),
-            );
-        }
         if lib.locked {
             return body;
         }
-        if !can_edit && !can_activate {
-            return body.child(card(p).padding(14.0).gap(10.0).child(setting_row(
-                t.home_local_core,
-                self.local_status(),
-                button::<Client>(
-                    "profiles-open-overview",
-                    Some(&icons::HOUSE),
-                    t.nav_home,
-                    tk::CONTROL_H,
-                    ButtonKind::Secondary,
-                    p,
-                    |s| s.navigate(rclash_core::navigation::NavPage::Home),
+
+        // Top Subscription Fetch Bar (matches GPUI `render_managed_tab`)
+        let adding = matches!(lib.task, Some(PendingTask::AddSubscription));
+        let sub_url = self
+            .input(&lib.url, "subscription-url", t.profiles_sub_url_placeholder)
+            .min_w(200.0)
+            .on_edit(|s: &mut Client| &mut s.profiles.url);
+        let sub_name = self
+            .input(
+                &lib.name,
+                "subscription-name",
+                t.profiles_sub_name_placeholder,
+            )
+            .min_w(130.0)
+            .max_w(220.0)
+            .on_edit(|s: &mut Client| &mut s.profiles.name);
+        let sub_modes = segmented::<Client, SubscriptionProxyMode>(
+            "seg-sub-proxy-mode",
+            s.preferences.subscription_proxy_mode,
+            [
+                (
+                    "sub-mode-auto",
+                    SubscriptionProxyMode::AutoFallback,
+                    t.profiles_sub_proxy_auto,
                 ),
+                (
+                    "sub-mode-direct",
+                    SubscriptionProxyMode::Direct,
+                    t.profiles_sub_proxy_direct,
+                ),
+                (
+                    "sub-mode-via",
+                    SubscriptionProxyMode::ViaProxy,
+                    t.profiles_sub_proxy_via,
+                ),
+            ],
+            false,
+            p,
+            |s, mode| {
+                s.preferences.subscription_proxy_mode = mode;
+                s.save_preferences();
+            },
+        );
+        let add_btn = if adding {
+            button_base(
+                "add-subscription-btn",
+                Some(&icons::LOADER),
+                t.profiles_sub_add,
+                tk::CONTROL_H,
+                ButtonKind::Primary,
                 p,
-            )));
-        }
-        if !can_edit {
-            body = body.child(
-                card(p)
-                    .padding(14.0)
-                    .child(self.line(t.home_local_core, self.local_status())),
+            )
+            .disabled(true)
+        } else {
+            let btn = button::<Client>(
+                "add-subscription-btn",
+                Some(&icons::PLUS),
+                t.profiles_sub_add,
+                tk::CONTROL_H,
+                ButtonKind::Primary,
+                p,
+                |s| {
+                    let request = SubscriptionRequest::add(
+                        s.profiles.name.text.clone(),
+                        &s.profiles.url.text,
+                        &s.preferences,
+                    );
+                    s.change_profiles(Change::Download(request));
+                },
             );
-        } else if lib.busy {
-            body = body.child(
-                card(p).padding(16.0).child(
+            if lib.busy || !can_edit {
+                btn.opacity(0.5)
+            } else {
+                btn
+            }
+        };
+        body = body.child(
+            card(p).px(card_px).py(tk::ROW_PY).child(
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(tk::GAP_COMPACT)
+                    .child(sub_url)
+                    .child(sub_name)
+                    .child(sub_modes)
+                    .child(add_btn),
+            ),
+        );
+
+        // Collapsible import report banner
+        let has_report = lib.import_report.is_some();
+        let mut report_container = col()
+            .key("profiles-import-report-collapse")
+            .w_full()
+            .animated_height_auto(has_report, motion::REFLOW);
+        if let Some(report) = &lib.import_report {
+            let mut banner = card(p).px(card_px).py(tk::ROW_PY).gap(6.0).child(
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(tk::GAP_COMPACT)
+                    .child(label(
+                        t.profiles_import_report,
+                        tk::TEXT_LABEL,
+                        600.0,
+                        color(p.text_primary),
+                    ))
+                    .child(badge(
+                        format!(
+                            "{} {} · {} {} · {} GeoDB",
+                            report.imported_profiles.len(),
+                            t.profiles_count_label,
+                            report.imported_overrides.len(),
+                            t.profiles_overrides_label,
+                            report.imported_geodb.len()
+                        ),
+                        color(p.selection_bg()),
+                        p.selection_text(),
+                    )),
+            );
+            for warning in &report.warnings {
+                banner = banner.child(
+                    label(
+                        rclash_core::buffers::redact_secrets(warning),
+                        tk::TEXT_SMALL,
+                        400.0,
+                        color(p.colors.health_reconnecting),
+                    )
+                    .w_full()
+                    .wrap(),
+                );
+            }
+            if !report.skipped_items.is_empty() {
+                let skipped = report
+                    .skipped_items
+                    .iter()
+                    .map(|item| item.feature.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                banner = banner.child(
+                    label(
+                        format!("{} {skipped}", t.profiles_import_skipped),
+                        tk::TEXT_SMALL,
+                        400.0,
+                        color(p.colors.health_reconnecting),
+                    )
+                    .w_full()
+                    .wrap(),
+                );
+            }
+            report_container = report_container.child(banner);
+        }
+        body = body.child(report_container);
+
+        if !can_edit && !can_activate {
+            return body.child(
+                card(p).px(card_px).py(tk::ROW_PY).child(
                     row()
                         .w_full()
                         .items_center()
-                        .gap(8.0)
-                        .child(ui::spinner("profiles-busy-spin", 16.0, color(p.accent)))
+                        .justify_between()
+                        .gap(tk::GAP_TOOLBAR)
                         .child(label(
-                            if lib.form.is_some() {
-                                t.profiles_importing
-                            } else {
-                                t.proxies_refreshing
-                            },
-                            12.5,
+                            format!("{} · {}", t.home_local_core, self.local_status()),
+                            tk::TEXT_BODY,
+                            400.0,
+                            color(p.text_muted),
+                        ))
+                        .child(self.link(rclash_core::navigation::NavPage::Home)),
+                ),
+            );
+        }
+
+        let profiles_list_card = self.profiles_list_card(can_edit, can_activate, split, narrow);
+        let global_ov_card = self.override_group_card(
+            None,
+            t.profiles_global_overrides,
+            &lib.index.global_overrides,
+            can_edit,
+            card_px,
+        );
+        let selected_profile = lib.selected_profile();
+        let profile_ov_card = selected_profile.map(|prof| {
+            self.override_group_card(
+                Some(prof.id.clone()),
+                t.profiles_profile_overrides,
+                &prof.overrides,
+                can_edit,
+                card_px,
+            )
+        });
+
+        let left_panel = if split {
+            col()
+                .w(272.0)
+                .shrink()
+                .gap(tk::GAP_CARD)
+                .child(profiles_list_card)
+                .child(global_ov_card)
+                .children(profile_ov_card)
+        } else if width >= 540.0 && profile_ov_card.is_some() {
+            col()
+                .w_full()
+                .gap(tk::GAP_CARD)
+                .child(profiles_list_card)
+                .child(
+                    el().w_full()
+                        .equal_columns(2)
+                        .gap(tk::GAP_CARD)
+                        .child(global_ov_card)
+                        .children(profile_ov_card),
+                )
+        } else {
+            col()
+                .w_full()
+                .gap(tk::GAP_CARD)
+                .child(profiles_list_card)
+                .child(global_ov_card)
+                .children(profile_ov_card)
+        };
+
+        let right_panel = self.editor_panel(can_edit, split, card_px);
+
+        let workspace = if split {
+            row()
+                .w_full()
+                .items_start()
+                .gap(tk::GAP_CARD)
+                .child(left_panel)
+                .child(right_panel.flex_basis(0.0).grow(1.0).min_w(0.0))
+        } else {
+            col()
+                .w_full()
+                .gap(tk::GAP_CARD)
+                .child(left_panel)
+                .child(right_panel.w_full())
+        };
+        body.child(workspace)
+    }
+
+    fn profiles_list_card(
+        &self,
+        can_edit: bool,
+        can_activate: bool,
+        split: bool,
+        narrow: bool,
+    ) -> El {
+        let p = self.palette;
+        let t = self.strings;
+        let s = self.client;
+        let lib = &s.profiles;
+        let locale = s.preferences.effective_locale();
+        let active_id = lib
+            .index
+            .active_profile_or_first()
+            .map(|prof| prof.id.as_str());
+        let selected_id = lib.selected_profile().map(|prof| prof.id.as_str());
+        let mut list = card(p).padding(tk::GAP_COMPACT).gap(tk::GAP_COMPACT);
+        if lib.index.profiles.is_empty() {
+            return list.child(
+                label(
+                    t.profiles_no_profiles,
+                    tk::TEXT_BODY,
+                    400.0,
+                    color(p.text_muted),
+                )
+                .w_full()
+                .wrap(),
+            );
+        }
+        for prof in &lib.index.profiles {
+            let id = prof.id.clone();
+            let is_active = active_id == Some(prof.id.as_str());
+            let is_selected = selected_id == Some(prof.id.as_str());
+            let is_sub = matches!(prof.kind, ProfileKind::Subscription { .. });
+            let refreshing = matches!(
+                &lib.task,
+                Some(PendingTask::RefreshSubscription(target)) if target == &prof.id
+            );
+
+            let status_btn = if is_active {
+                badge(
+                    t.profiles_active_badge,
+                    color(p.accent.over(p.surface, 0.18)),
+                    color(p.accent),
+                )
+            } else if can_activate && !lib.busy {
+                let target = id.clone();
+                press_feel(
+                    row()
+                        .key(format!("activate-prof-{id}"))
+                        .role("button")
+                        .label(t.profiles_activate)
+                        .focusable(true)
+                        .px(6.0)
+                        .py(2.0)
+                        .radius(tk::RADIUS_INNER)
+                        .continuous_corners()
+                        .center()
+                        .fill(color(p.surface))
+                        .hover_fill(p.control_hover_bg())
+                        .child(label(
+                            t.profiles_activate,
+                            tk::TEXT_SMALL,
                             500.0,
                             color(p.text_muted),
                         )),
-                ),
-            );
-        } else if lib.editing.is_some() {
-            body = body.child(card(p).padding(14.0).child(self.editor_form()));
-        } else if let Some(form) = lib.form {
-            body = body.child(card(p).padding(14.0).child(self.import_form(form)));
-        }
-
-        if !editing && can_edit {
-            let has_global_scripts = lib
-                .index
-                .global_overrides
-                .iter()
-                .any(|over| over.enabled && over.kind == OverrideKind::JsScript);
-            if has_global_scripts {
-                let scripts = self.script_controls(
-                    col().w_full().gap(6.0),
-                    None,
-                    &lib.index.global_overrides,
-                );
-                body = body.child(
-                    card(p)
-                        .padding(14.0)
-                        .gap(8.0)
-                        .child(section_header("JavaScript", None::<String>, None, p))
-                        .child(scripts),
-                );
-            }
-        }
-
-        if lib.index.profiles.is_empty() && !lib.busy && lib.form.is_none() && lib.editing.is_none()
-        {
-            body = body.child(card(p).child(empty_state(
-                &icons::FOLDER,
-                t.profiles_no_profiles,
-                t.profiles_local_only,
-                None,
-                p,
-            )));
-        }
-
-        let locale = s.preferences.effective_locale();
-        for profile in &lib.index.profiles {
-            if lib.editing.is_some() || lib.form.is_some() {
-                break;
-            }
-            let id = profile.id.clone();
-            let active = lib
-                .index
-                .active_profile_or_first()
-                .is_some_and(|current| current.id == profile.id);
-            let (kind_label, detail) = match &profile.kind {
-                ProfileKind::Local { file_name } => ("LOCAL", file_name.clone()),
-                ProfileKind::Subscription { .. } => (
-                    "SUB",
-                    profile
-                        .updated_at
-                        .clone()
-                        .unwrap_or_else(|| t.profiles_sub_refresh.to_owned()),
-                ),
+                )
+                .on_press(move |s: &mut Client| s.change_profiles(Change::Activate(target.clone())))
+            } else {
+                el()
             };
-            let mut actions = row().flex_wrap().items_center().gap(6.0);
+
+            let mut top_row = row()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap(6.0)
+                .child(
+                    label(
+                        prof.name.clone(),
+                        tk::TEXT_LABEL,
+                        500.0,
+                        color(p.text_primary),
+                    )
+                    .flex_basis(0.0)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate_fade(),
+                )
+                .child(status_btn);
+
+            if is_sub && can_activate {
+                let target = id.clone();
+                let refresh_el = if refreshing {
+                    el().key(format!("sub-ref-spin-{id}"))
+                        .size(tk::CONTROL_H, tk::CONTROL_H)
+                        .center()
+                        .child(ui::spinner(
+                            format!("sub-ref-spinner-{id}"),
+                            tk::TEXT_LABEL,
+                            color(p.accent),
+                        ))
+                } else {
+                    let btn = if !split && !narrow {
+                        press_feel(
+                            button_base(
+                                format!("refresh-{id}"),
+                                Some(&icons::REFRESH),
+                                t.profiles_sub_refresh,
+                                tk::CONTROL_H,
+                                ButtonKind::Secondary,
+                                p,
+                            )
+                            .fill(color(p.surface))
+                            .border(1.0, p.hairline())
+                            .help(t.profiles_sub_refresh_tip),
+                        )
+                    } else {
+                        icon_button(
+                            format!("refresh-{id}"),
+                            &icons::REFRESH,
+                            t.profiles_sub_refresh,
+                            tk::CONTROL_H,
+                            tk::TEXT_LABEL,
+                            color(p.accent),
+                            p,
+                        )
+                        .fill(color(p.surface))
+                        .border(1.0, p.hairline())
+                        .help(t.profiles_sub_refresh_tip)
+                    };
+                    if lib.busy {
+                        btn.opacity(0.5)
+                    } else {
+                        btn.on_press(move |s: &mut Client| {
+                            if let Some(request) = SubscriptionRequest::refresh(
+                                &s.profiles.index,
+                                target.clone(),
+                                &s.preferences,
+                            ) {
+                                s.change_profiles(Change::Download(request));
+                            }
+                        })
+                    }
+                };
+                top_row = top_row.child(refresh_el);
+            }
+
             if can_edit {
                 let target = id.clone();
-                actions = actions.child(button::<Client>(
-                    format!("edit-yaml-{id}"),
-                    Some(&icons::EDIT),
-                    "YAML",
-                    26.0,
-                    ButtonKind::Ghost,
-                    p,
-                    move |s| s.begin_profile_edit(target.clone()),
-                ));
-                actions = actions.child(button::<Client>(
-                    format!("diff-{id}"),
-                    Some(&icons::FILE_TEXT),
-                    t.profiles_preview_diff,
-                    26.0,
-                    ButtonKind::Ghost,
-                    p,
-                    |s| s.preview_diff(),
-                ));
-            }
-            if can_activate && !active && !lib.busy {
-                let target = id.clone();
-                actions = actions.child(button::<Client>(
-                    format!("activate-{id}"),
-                    Some(&icons::CHECK),
-                    t.profiles_activate,
-                    26.0,
-                    ButtonKind::Tinted,
-                    p,
-                    move |s| s.change_profiles(Change::Activate(target.clone())),
-                ));
-            }
-            if can_activate
-                && matches!(&profile.kind, ProfileKind::Subscription { .. })
-                && !lib.busy
-            {
-                let target = id.clone();
-                actions = actions.child(button::<Client>(
-                    format!("refresh-{id}"),
-                    Some(&icons::REFRESH),
-                    t.profiles_sub_refresh,
-                    26.0,
-                    ButtonKind::Ghost,
-                    p,
-                    move |s| {
-                        if let Some(request) = SubscriptionRequest::refresh(
-                            &s.profiles.index,
-                            target.clone(),
-                            &s.preferences,
-                        ) {
-                            s.change_profiles(Change::Download(request));
-                        }
-                    },
-                ));
-            }
-            if can_edit && lib.confirm.as_ref() != Some(&id) {
-                let target = id.clone();
-                actions = actions.child(button::<Client>(
-                    format!("delete-{id}"),
-                    Some(&icons::TRASH),
-                    t.profiles_delete,
-                    26.0,
-                    ButtonKind::Danger,
-                    p,
-                    move |s| s.profiles.confirm = Some(target.clone()),
-                ));
+                top_row = top_row.child(
+                    icon_button(
+                        format!("delete-prof-{id}"),
+                        &icons::TRASH,
+                        t.profiles_delete,
+                        tk::CONTROL_H,
+                        tk::TEXT_LABEL,
+                        p.destructive_text(),
+                        p,
+                    )
+                    .on_press(move |s: &mut Client| {
+                        s.profiles.confirm = Some(ConfirmDelete::Profile(target.clone()));
+                    }),
+                );
             }
 
-            let mut profile_card = card(p)
-                .padding(14.0)
-                .gap(9.0)
-                .border(
-                    1.0,
-                    color(if active {
-                        p.accent.over(p.surface, 0.35)
-                    } else {
-                        p.border
-                    }),
-                )
-                .child(
-                    row()
-                        .w_full()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap(10.0)
-                        .child(
-                            row()
-                                .flex_wrap()
-                                .items_center()
-                                .gap(8.0)
-                                .child(label(
-                                    profile.name.clone(),
-                                    14.5,
-                                    650.0,
-                                    color(p.text_primary),
-                                ))
-                                .children(active.then(|| {
-                                    badge(
-                                        t.profiles_active_badge,
-                                        color(p.selection_bg()),
-                                        p.selection_text(),
-                                    )
-                                }))
-                                .child(badge(kind_label, p.control_bg(), color(p.text_muted))),
-                        )
-                        .child(actions),
-                );
-            if !detail.is_empty() {
-                profile_card = profile_card.child(
-                    label(detail, 11.5, 400.0, color(p.text_muted))
-                        .w_full()
-                        .truncate_fade(),
-                );
-            }
-            if let Some(labels) = schedule::labels(profile, locale).filter(|_| can_activate) {
+            let select_id = id.clone();
+            let mut item = col()
+                .key(format!("profile-card-{id}"))
+                .role("button")
+                .focusable(true)
+                .label(prof.name.clone())
+                .w_full()
+                .padding(tk::GAP_COMPACT)
+                .gap(6.0)
+                .radius(tk::RADIUS)
+                .continuous_corners()
+                .fill(if is_selected {
+                    color(p.selection_bg())
+                } else {
+                    rune::Color::TRANSPARENT
+                })
+                .hover_fill(if is_selected {
+                    color(p.selection_bg())
+                } else {
+                    p.hover_bg()
+                })
+                .on_press(move |s: &mut Client| s.begin_profile_edit(select_id.clone()))
+                .child(top_row);
+
+            if let Some(labels) = schedule::labels(prof, locale).filter(|_| can_activate) {
                 let toggle_id = id.clone();
                 let cycle_id = id.clone();
-                profile_card = profile_card
-                    .child(el().w_full().h(1.0).fill(p.hairline()))
+                let ctrl =
+                    |key: String, text_val: &'static str, change: ScheduleChange, pid: String| {
+                        let node = press_feel(
+                            row()
+                                .key(key)
+                                .role("button")
+                                .label(text_val)
+                                .focusable(true)
+                                .h(24.0)
+                                .px(tk::GAP_COMPACT)
+                                .radius(tk::RADIUS)
+                                .center()
+                                .hover_fill(p.control_hover_bg())
+                                .child(label(text_val, tk::TEXT_SMALL, 500.0, p.selection_text())),
+                        );
+                        if lib.busy {
+                            node.opacity(0.5)
+                        } else {
+                            node.on_press(move |s: &mut Client| {
+                                s.change_profiles(Change::Schedule(pid.clone(), change));
+                            })
+                        }
+                    };
+                item = item
                     .child(
                         row()
                             .w_full()
                             .flex_wrap()
                             .items_center()
-                            .gap(8.0)
-                            .child(
-                                label(labels.details, 11.5, 400.0, color(p.text_muted))
-                                    .grow(1.0)
-                                    .truncate_fade(),
-                            )
-                            .child(button::<Client>(
-                                format!("toggle-{id}"),
-                                None,
+                            .gap(tk::GAP_COMPACT)
+                            .child(ctrl(
+                                format!("toggle-sched-{id}"),
                                 labels.toggle,
-                                26.0,
-                                ButtonKind::Secondary,
-                                p,
-                                move |s| {
-                                    s.change_profiles(Change::Schedule(
-                                        toggle_id.clone(),
-                                        ScheduleChange::Toggle,
-                                    ))
-                                },
+                                ScheduleChange::Toggle,
+                                toggle_id,
                             ))
-                            .child(button::<Client>(
-                                format!("cycle-{id}"),
-                                None,
+                            .child(ctrl(
+                                format!("cycle-sched-{id}"),
                                 labels.cycle,
-                                26.0,
-                                ButtonKind::Secondary,
-                                p,
-                                move |s| {
-                                    s.change_profiles(Change::Schedule(
-                                        cycle_id.clone(),
-                                        ScheduleChange::Cycle,
-                                    ))
-                                },
+                                ScheduleChange::Cycle,
+                                cycle_id,
                             )),
+                    )
+                    .child(
+                        label(labels.details, tk::TEXT_SMALL, 400.0, color(p.text_muted))
+                            .w_full()
+                            .truncate_fade(),
                     );
             }
-            let has_scripts = profile
-                .overrides
-                .iter()
-                .any(|over| over.enabled && over.kind == OverrideKind::JsScript);
-            if can_edit && has_scripts {
-                profile_card = profile_card
-                    .child(el().w_full().h(1.0).fill(p.hairline()))
-                    .child(self.script_controls(
-                        col().w_full().gap(6.0),
-                        Some(&id),
-                        &profile.overrides,
-                    ));
+
+            if let ProfileKind::Subscription {
+                userinfo: Some(u), ..
+            } = &prof.kind
+            {
+                if u.total > 0 {
+                    let used = u.used_bytes();
+                    let pct = (used as f64 / u.total as f64).clamp(0.0, 1.0) as f32;
+                    let quota = if !split && width >= 400.0 {
+                        format!(
+                            "{} {} / {}",
+                            t.profiles_quota_used,
+                            format_bytes(used),
+                            format_bytes(u.total)
+                        )
+                    } else {
+                        format!("{} / {}", format_bytes(used), format_bytes(u.total))
+                    };
+                    item = item.child(
+                        col()
+                            .w_full()
+                            .gap(4.0)
+                            .child(
+                                mono_label(quota, tk::TEXT_SMALL, 400.0, color(p.text_muted))
+                                    .w_full()
+                                    .truncate_fade(),
+                            )
+                            .child(
+                                row()
+                                    .w_full()
+                                    .h(4.0)
+                                    .radius(2.0)
+                                    .clip_rounded(2.0)
+                                    .fill(color(p.surface))
+                                    .children((pct > 0.0).then(|| {
+                                        el().flex_basis(0.0)
+                                            .grow(pct)
+                                            .h_full()
+                                            .radius(2.0)
+                                            .fill(color(p.accent))
+                                    }))
+                                    .children(
+                                        (pct < 1.0)
+                                            .then(|| el().flex_basis(0.0).grow(1.0 - pct).h_full()),
+                                    ),
+                            ),
+                    );
+                }
             }
-            if lib.confirm.as_ref() == Some(&id) {
+
+            if matches!(&lib.confirm, Some(ConfirmDelete::Profile(target)) if target == &id) {
                 let target = id.clone();
-                profile_card = profile_card
+                item = item
                     .child(el().w_full().h(1.0).fill(p.hairline()))
                     .child(
                         label(
-                            t.profiles_delete_confirm.replace("{name}", &profile.name),
-                            12.5,
+                            t.profiles_delete_confirm.replace("{name}", &prof.name),
+                            tk::TEXT_BODY,
                             500.0,
                             color(p.text_primary),
                         )
@@ -1461,15 +1729,20 @@ impl Page<'_> {
                         .wrap(),
                     )
                     .child(
-                        label(t.profiles_delete_detail, 11.5, 400.0, color(p.text_muted))
-                            .w_full()
-                            .wrap(),
+                        label(
+                            t.profiles_delete_detail,
+                            tk::TEXT_SMALL,
+                            400.0,
+                            color(p.text_muted),
+                        )
+                        .w_full()
+                        .wrap(),
                     )
                     .child(
                         row()
-                            .gap(8.0)
+                            .gap(tk::GAP_COMPACT)
                             .child(button::<Client>(
-                                format!("cancel-delete-{id}"),
+                                format!("cancel-del-prof-{id}"),
                                 None,
                                 t.cancel,
                                 26.0,
@@ -1478,7 +1751,7 @@ impl Page<'_> {
                                 |s| s.profiles.confirm = None,
                             ))
                             .child(button::<Client>(
-                                format!("confirm-delete-{id}"),
+                                format!("confirm-del-prof-{id}"),
                                 Some(&icons::TRASH),
                                 t.profiles_delete,
                                 26.0,
@@ -1488,8 +1761,376 @@ impl Page<'_> {
                             )),
                     );
             }
-            body = body.child(profile_card);
+
+            list = list.child(item);
         }
-        body
+        list
+    }
+
+    fn override_group_card(
+        &self,
+        profile_id: Option<String>,
+        title: &'static str,
+        overrides: &[Override],
+        can_edit: bool,
+        card_px: f32,
+    ) -> El {
+        let p = self.palette;
+        let t = self.strings;
+        let lib = &self.client.profiles;
+        let prefix = if profile_id.is_some() {
+            "prof"
+        } else {
+            "global"
+        };
+        let pid_yaml = profile_id.clone();
+        let pid_js = profile_id.clone();
+        let mut panel = card(p).px(card_px).py(tk::ROW_PY).gap(8.0).child(label(
+            title,
+            tk::TEXT_BODY,
+            500.0,
+            color(p.text_muted),
+        ));
+        if can_edit {
+            panel = panel.child(
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(6.0)
+                    .child(button::<Client>(
+                        format!("add-yaml-{prefix}"),
+                        None,
+                        t.profiles_add_yaml_merge,
+                        tk::CONTROL_H,
+                        ButtonKind::Secondary,
+                        p,
+                        move |s| s.add_override(pid_yaml.clone(), OverrideKind::YamlMerge),
+                    ))
+                    .child(button::<Client>(
+                        format!("add-js-{prefix}"),
+                        None,
+                        t.profiles_add_js_script,
+                        tk::CONTROL_H,
+                        ButtonKind::Secondary,
+                        p,
+                        move |s| s.add_override(pid_js.clone(), OverrideKind::JsScript),
+                    )),
+            );
+        }
+        for ov in overrides {
+            let oid = ov.id.clone();
+            let target = EditTarget::Override(profile_id.clone(), oid.clone());
+            let selected = lib.editing.as_ref() == Some(&target);
+            let kind_badge = match ov.kind {
+                OverrideKind::YamlMerge => "YAML",
+                OverrideKind::JsScript => "JS",
+            };
+            let open_pid = profile_id.clone();
+            let open_id = oid.clone();
+            let tog_pid = profile_id.clone();
+            let tog_id = oid.clone();
+            let del_pid = profile_id.clone();
+            let del_id = oid.clone();
+            let mut item = row()
+                .key(format!("ov-row-{prefix}-{}", ov.file_name))
+                .role("button")
+                .focusable(true)
+                .label(ov.name.clone())
+                .help(ov.name.clone())
+                .w_full()
+                .padding(tk::TITLE_GAP)
+                .gap(tk::TITLE_GAP)
+                .items_center()
+                .radius(tk::RADIUS_INNER)
+                .continuous_corners()
+                .fill(if selected {
+                    color(p.selection_bg())
+                } else {
+                    p.control_bg()
+                })
+                .on_press(move |s: &mut Client| {
+                    s.begin_override_edit(open_pid.clone(), open_id.clone())
+                })
+                .child(badge(kind_badge, color(p.surface), color(p.text_muted)))
+                .child(
+                    label(ov.name.clone(), tk::TEXT_BODY, 400.0, color(p.text_primary))
+                        .flex_basis(0.0)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate_fade(),
+                );
+            if can_edit {
+                item = item
+                    .child(switch::<Client>(
+                        format!("tog-ov-{prefix}-{}", ov.file_name),
+                        ov.enabled,
+                        &ov.name,
+                        p,
+                        move |s| s.toggle_override(tog_pid.clone(), tog_id.clone()),
+                    ))
+                    .child(button::<Client>(
+                        format!("del-ov-{prefix}-{}", ov.file_name),
+                        None,
+                        t.profiles_delete,
+                        tk::CONTROL_H,
+                        ButtonKind::Secondary,
+                        p,
+                        move |s| {
+                            s.profiles.confirm =
+                                Some(ConfirmDelete::Override(del_pid.clone(), del_id.clone()));
+                        },
+                    ));
+            }
+            panel = panel.child(item);
+
+            if !SCRIPTS_SUPPORTED && ov.enabled && ov.kind == OverrideKind::JsScript && can_edit {
+                let dis_pid = profile_id.clone();
+                let dis_id = oid.clone();
+                panel = panel.child(button::<Client>(
+                    format!("disable-script-{prefix}-{oid}"),
+                    None,
+                    t.profiles_disable_script,
+                    26.0,
+                    ButtonKind::Danger,
+                    p,
+                    move |s| {
+                        s.change_profiles(Change::DisableScript(dis_pid.clone(), dis_id.clone()))
+                    },
+                ));
+            }
+
+            if matches!(
+                &lib.confirm,
+                Some(ConfirmDelete::Override(pid, target_id))
+                    if pid == &profile_id && target_id == &oid
+            ) {
+                let c_pid = profile_id.clone();
+                let c_id = oid.clone();
+                panel = panel.child(
+                    row()
+                        .w_full()
+                        .justify_end()
+                        .gap(tk::GAP_COMPACT)
+                        .child(button::<Client>(
+                            format!("cancel-del-ov-{prefix}-{oid}"),
+                            None,
+                            t.cancel,
+                            26.0,
+                            ButtonKind::Secondary,
+                            p,
+                            |s| s.profiles.confirm = None,
+                        ))
+                        .child(button::<Client>(
+                            format!("confirm-del-ov-{prefix}-{oid}"),
+                            Some(&icons::TRASH),
+                            t.profiles_delete,
+                            26.0,
+                            ButtonKind::Danger,
+                            p,
+                            move |s| s.delete_override(c_pid.clone(), c_id.clone()),
+                        )),
+                );
+            }
+        }
+        panel
+    }
+
+    fn editor_panel(&self, can_edit: bool, split: bool, card_px: f32) -> El {
+        let p = self.palette;
+        let t = self.strings;
+        let lib = &self.client.profiles;
+        let lang_badge = if lib.editing_is_js() { "JS" } else { "YAML" };
+        let toolbar_actions = row()
+            .flex_wrap()
+            .items_center()
+            .gap(6.0)
+            .child(if can_edit && lib.editing.is_some() {
+                button::<Client>(
+                    "save-editor-btn",
+                    None,
+                    t.profiles_save,
+                    tk::CONTROL_H,
+                    ButtonKind::Secondary,
+                    p,
+                    Client::save_profile_edit,
+                )
+            } else {
+                button_base(
+                    "save-editor-btn",
+                    None,
+                    t.profiles_save,
+                    tk::CONTROL_H,
+                    ButtonKind::Secondary,
+                    p,
+                )
+                .disabled(true)
+                .opacity(0.5)
+            })
+            .child(
+                button::<Client>(
+                    "run-pipeline-btn",
+                    None,
+                    t.profiles_run_pipeline,
+                    tk::CONTROL_H,
+                    ButtonKind::Primary,
+                    p,
+                    Client::run_override_pipeline,
+                )
+                .help(t.profiles_run_pipeline_tip),
+            )
+            .child(
+                button::<Client>(
+                    "toggle-diff-btn",
+                    None,
+                    if lib.show_diff {
+                        t.profiles_hide_diff
+                    } else {
+                        t.profiles_preview_diff
+                    },
+                    tk::CONTROL_H,
+                    ButtonKind::Secondary,
+                    p,
+                    Client::toggle_diff_preview,
+                )
+                .help(t.profiles_preview_diff_tip),
+            )
+            .child(
+                button::<Client>(
+                    "open-external-editor-btn",
+                    None,
+                    t.profiles_open_external,
+                    tk::CONTROL_H,
+                    ButtonKind::Secondary,
+                    p,
+                    Client::open_editing_in_external_editor,
+                )
+                .help(t.profiles_open_external_tip),
+            );
+        let editor_card = card(p)
+            .w_full()
+            .min_h(340.0)
+            .h(if split { 560.0 } else { 360.0 })
+            .clip_rounded(tk::RADIUS_CARD)
+            .child(
+                row()
+                    .w_full()
+                    .px(12.0)
+                    .py(8.0)
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(8.0)
+                    .border_sides([0.0, 0.0, 1.0, 0.0], p.hairline())
+                    .child(badge(lang_badge, p.control_bg(), color(p.text_muted)))
+                    .child(toolbar_actions),
+            )
+            .child(
+                text_input(&lib.yaml, TextStyle::new(tk::TEXT_BODY, 400.0).mono())
+                    .key("profile-editor")
+                    .w_full()
+                    .flex_basis(0.0)
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .label(lang_badge)
+                    .placeholder(lang_badge, color(p.text_muted))
+                    .return_inserts_newline(true)
+                    .color(color(p.text_primary))
+                    .fill(color(p.surface))
+                    .padding(tk::GAP_TOOLBAR)
+                    .focus_border(color(p.accent))
+                    .on_edit(|s: &mut Client| &mut s.profiles.yaml),
+            );
+
+        let mut panel = col().w_full().gap(tk::GAP_CARD).child(editor_card);
+        if let Some((ok, message)) = &lib.pipeline_notice {
+            panel = panel.child(
+                card(p).px(card_px).py(tk::ROW_PY).child(
+                    label(
+                        message.clone(),
+                        tk::TEXT_SMALL,
+                        500.0,
+                        if *ok {
+                            p.selection_text()
+                        } else {
+                            p.destructive_text()
+                        },
+                    )
+                    .w_full()
+                    .wrap(),
+                ),
+            );
+        }
+        let show_diff = lib.show_diff && self.client.diff_preview.is_some();
+        let mut diff_container = col()
+            .key("profiles-diff-collapse")
+            .w_full()
+            .animated_height_auto(show_diff, motion::REFLOW);
+        if show_diff {
+            diff_container = diff_container.child(self.diff_preview());
+        }
+        panel.child(diff_container)
+    }
+
+    fn diff_preview(&self) -> El {
+        let Some(diff) = self.client.diff_preview.as_ref() else {
+            return el();
+        };
+        let summary = format!(
+            "+{} / -{} · {} hunks",
+            diff.added_lines, diff.removed_lines, diff.total_hunks
+        );
+        let p = self.palette;
+        let mut panel = card(p)
+            .padding(tk::CARD_PX)
+            .gap(8.0)
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .child(label(
+                        self.strings.profiles_preview_diff,
+                        tk::TEXT_LABEL,
+                        600.0,
+                        color(p.text_primary),
+                    ))
+                    .child(mono_label(
+                        summary,
+                        tk::TEXT_SMALL,
+                        500.0,
+                        color(p.text_muted),
+                    )),
+            )
+            .child(
+                col()
+                    .w_full()
+                    .max_h(260.0)
+                    .padding(10.0)
+                    .radius(tk::RADIUS)
+                    .fill(color(p.code_bg))
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(
+                        text(diff.unified_patch.clone())
+                            .w_full()
+                            .wrap()
+                            .font(TextStyle::new(tk::TEXT_SMALL, 400.0).mono())
+                            .color(color(p.text_primary)),
+                    ),
+            );
+        if diff.truncated {
+            panel = panel.child(
+                label(
+                    self.strings.profiles_diff_truncated,
+                    tk::TEXT_SMALL,
+                    400.0,
+                    color(p.colors.health_reconnecting),
+                )
+                .w_full(),
+            );
+        }
+        panel
     }
 }

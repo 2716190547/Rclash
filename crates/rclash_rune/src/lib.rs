@@ -107,6 +107,7 @@ struct Client {
     command_query: rune::TextEdit,
     system_reduce_motion: std::cell::Cell<bool>,
     profiles_tab: profiles::ProfilesTab,
+    import_sources: Vec<(&'static str, PathBuf)>,
 }
 
 impl Client {
@@ -1028,6 +1029,13 @@ pub fn run(
     let handle = app.handle();
     let init = handle.clone();
     let geodb_statuses = rclash_backend::GeoDbManager::new(paths.clone()).statuses();
+    let mut import_sources = Vec::new();
+    if let Some(dir) = rclash_backend::ClashVergeImporter::detect_source_dir() {
+        import_sources.push(("Clash Verge", dir));
+    }
+    if let Some(dir) = rclash_backend::importer::detect_flclash_dir() {
+        import_sources.push(("FlClash", dir));
+    }
     let strings = rclash_core::i18n::I18nStrings::for_locale(preferences.effective_locale());
     let menu_app = app
         .menu_item(
@@ -1139,6 +1147,7 @@ pub fn run(
         command_query: Default::default(),
         system_reduce_motion: Default::default(),
         profiles_tab: profiles::ProfilesTab::Managed,
+        import_sources,
     })
     .on_ready(move |_| {
         let startup_error = startup_error.clone();

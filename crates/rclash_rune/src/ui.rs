@@ -181,10 +181,78 @@ pub mod motion {
         Curve::tween(0.20, Easing::cubic(0.22, 1.0, 0.36, 1.0))
     }
 
+    // Match MarkUI / GPUI FOLDER_EASING for smooth zero-bounce hover swaps.
+    pub fn hover_swap() -> Curve {
+        Curve::tween(0.16, Easing::cubic(0.32, 0.72, 0.0, 1.0))
+    }
+
+    pub fn page_enter() -> Curve {
+        Curve::tween(0.18, Easing::cubic(0.22, 1.0, 0.36, 1.0))
+    }
+
+    pub fn content_enter() -> Curve {
+        Curve::tween(0.15, Easing::cubic(0.22, 1.0, 0.36, 1.0))
+    }
+
     pub const SNAP: Spring = Spring::new(0.22, 0.0);
     pub const SETTLE: Spring = Spring::new(0.28, 0.0);
     pub const REFLOW: Spring = Spring::new(0.34, 0.0);
     pub const POP: Spring = Spring::new(0.24, 0.14);
+}
+
+pub fn page_enter_transition(slide: bool) -> Transition {
+    let insertion = if slide {
+        Transition::opacity().combined(Transition::offset(0., 6.))
+    } else {
+        Transition::opacity()
+    };
+    Transition::asymmetric(insertion, Transition::none())
+}
+
+pub fn content_fade_transition() -> Transition {
+    Transition::asymmetric(Transition::opacity(), Transition::none())
+}
+
+pub fn selection_bar(height: f32, palette: Palette) -> El {
+    el().w(2.5)
+        .h(height)
+        .ml(5.0)
+        .radius(1.25)
+        .shrink()
+        .fill(color(palette.accent))
+}
+
+/// Replaces leading auto-select / shuffle emojis with monochrome icons while
+/// leaving country flags and normal names untouched (mirrors GPUI `components.rs`).
+pub fn split_node_emoji_icon(name: &str) -> (Option<&'static Icon>, &str) {
+    let trimmed = name.trim_start();
+    if let Some(rest) = trimmed
+        .strip_prefix("♻️")
+        .or_else(|| trimmed.strip_prefix('♻'))
+    {
+        return (Some(&icons::SPARKLES), rest.trim_start());
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix('🔄')
+        .or_else(|| trimmed.strip_prefix('🔀'))
+    {
+        return (Some(&icons::SHUFFLE), rest.trim_start());
+    }
+    (None, name)
+}
+
+pub fn node_label(name: &str, size: f32, weight: f32, text_ink: Color, icon_ink: Color) -> El {
+    let (ic, display) = split_node_emoji_icon(name);
+    let mut r = row().min_w(0.).shrink().items_center().gap(5.0);
+    if let Some(ic) = ic {
+        r = r.child(icon_el(ic, 13.0, icon_ink));
+    }
+    r.child(
+        label(display.to_owned(), size, weight, text_ink)
+            .min_w(0.)
+            .shrink()
+            .truncate_fade(),
+    )
 }
 
 pub fn press_feel(el_node: El) -> El {
@@ -252,7 +320,8 @@ pub fn icon_button(
     press_feel(
         icon_button_base(key, action)
             .size(size, size)
-            .radius(7.0)
+            .radius(tk::RADIUS)
+            .continuous_corners()
             .center()
             .hover_fill(palette.hover_bg())
             .child(icon_el(ic, icon_size, ink)),
@@ -336,9 +405,10 @@ pub fn button_base(
         .help(title.clone())
         .focusable(true)
         .h(height)
-        .px(10.0)
+        .px(tk::CONTROL_PX)
         .gap(6.0)
-        .radius(7.0)
+        .radius(tk::RADIUS)
+        .continuous_corners()
         .center()
         .fill(style.bg)
         .hover_brightness(1.04);
@@ -382,29 +452,33 @@ pub fn text_action<S: 'static>(
 pub fn badge(value: impl Into<String>, bg: Color, fg: Color) -> El {
     row()
         .h(20.0)
-        .px(7.0)
-        .radius(6.0)
+        .px(6.0)
+        .radius(tk::RADIUS_INNER)
+        .continuous_corners()
         .center()
         .fill(bg)
-        .child(label(value, 10.5, 600.0, fg))
+        .child(label(value, tk::TEXT_SMALL, 500.0, fg))
 }
 
 pub fn page_header(title: impl Into<String>, trailing: Option<El>, palette: Palette) -> El {
+    page_header_sized(title, trailing, palette, tk::TEXT_TITLE)
+}
+
+pub fn page_header_sized(
+    title: impl Into<String>,
+    trailing: Option<El>,
+    palette: Palette,
+    title_size: f32,
+) -> El {
     let mut header = row()
         .w_full()
-        .h(tk::HEADER_H)
+        .min_h(tk::HEADER_H)
+        .pb(tk::GAP_INLINE)
+        .flex_wrap()
         .items_center()
         .justify_between()
-        .child(label(
-            title,
-            if trailing.is_some() {
-                tk::HOME_TITLE_SIZE
-            } else {
-                tk::TEXT_TITLE
-            },
-            600.0,
-            color(palette.text_primary),
-        ));
+        .gap(tk::GAP_TOOLBAR)
+        .child(label(title, title_size, 600.0, color(palette.text_primary)));
     if let Some(trailing) = trailing {
         header = header.child(trailing);
     }
@@ -567,7 +641,7 @@ pub fn setting_row(
 }
 
 pub fn switch<S: 'static>(
-    key: &'static str,
+    key: impl Into<String>,
     on: bool,
     aria: &str,
     palette: Palette,
@@ -577,13 +651,14 @@ pub fn switch<S: 'static>(
 }
 
 pub fn toggle_track(
-    key: &'static str,
+    key: impl Into<String>,
     on: bool,
     aria: &str,
     palette: Palette,
     busy: bool,
     enabled: bool,
 ) -> El {
+    let key = key.into();
     let mut thumb = el()
         .key(format!("{key}-thumb"))
         .absolute(tk::TRACK_INSET, tk::TRACK_INSET)

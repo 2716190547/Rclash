@@ -73,6 +73,36 @@ impl Client {
         );
     }
 
+    pub(crate) fn refresh_core_source_async(&self) {
+        let paths = self.profiles.paths();
+        let engine = self.preferences.core_engine;
+        let channel = self.preferences.core_channel;
+        let custom_path = self.preferences.custom_core_path.clone();
+        let app = self.app.clone();
+        self.runtime.spawn(async move {
+            let resolved_custom = custom_path.clone();
+            let resolved = tokio::task::spawn_blocking(move || {
+                resolve_core_binary_for_engine(&paths, engine, channel, resolved_custom.as_deref())
+            })
+            .await
+            .ok()
+            .flatten();
+            app.update_if(move |state, _| {
+                if state.preferences.core_engine != engine
+                    || state.preferences.core_channel != channel
+                    || state.preferences.custom_core_path != custom_path
+                {
+                    return false;
+                }
+                if state.core_settings.resolved == resolved {
+                    return false;
+                }
+                state.core_settings.resolved = resolved;
+                true
+            });
+        });
+    }
+
     fn can_edit_core(&self) -> bool {
         self.local.can_edit() && !self.core_download_busy && !self.profiles.is_busy()
     }

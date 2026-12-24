@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 impl Page<'_> {
     pub(super) fn logs(&self, width: f32, available: f32) -> (El, El) {
+        let _ = available;
         let s = self.client;
         let p = self.palette;
         let t = self.strings;
@@ -36,7 +37,9 @@ impl Page<'_> {
         let mut filters = row().w_full().items_center().gap(tk::GAP_COMPACT);
         let mut body = col()
             .w_full()
-            .h(available.max(tk::TABLE_ROW_H * 6.))
+            .flex_basis(0.)
+            .grow(1.)
+            .min_h(0.)
             .gap(tk::GAP_TOOLBAR);
         let levels = [
             ("logs-silent", LogLevel::Silent, t.logs_level_silent),

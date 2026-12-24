@@ -3,7 +3,13 @@ use super::{
     shell::{color, tk, Page},
     Client,
 };
-use crate::ui::{card, label, mono_label, motion, segmented, Palette};
+use crate::{
+    icons,
+    ui::{
+        alpha, badge, button, card, icon_button, icon_el, label, mono_label, motion, press_feel,
+        segmented, ButtonKind, Palette,
+    },
+};
 use rclash_core::{
     formatting::{format_bytes, format_speed},
     models::{
@@ -35,12 +41,29 @@ fn rule_row(p: Palette, width: f32, fields: [&str; 5], header: bool) -> El {
         )
         .truncate_fade()
     };
-    let mut row = row()
-        .items_center()
-        .gap(tk::GAP_COMPACT)
-        .w_full()
-        .child(mono_label(index, tk::TEXT_SMALL, 400., muted).w(if compact { 36. } else { 42. }))
-        .child(field(kind).w(if compact { 104. } else { 120. }));
+    let kind_cell = if header {
+        field(kind)
+    } else {
+        badge(kind, p.control_bg(), color(p.text_primary))
+    };
+    let proxy_cell = if header {
+        field(proxy)
+    } else {
+        let (bg, fg) = if proxy.eq_ignore_ascii_case("DIRECT") {
+            (
+                alpha(p.colors.route_direct, 0.14),
+                color(p.colors.route_direct),
+            )
+        } else if proxy.eq_ignore_ascii_case("REJECT") {
+            (
+                alpha(p.colors.route_reject, 0.14),
+                color(p.colors.route_reject),
+            )
+        } else {
+            (color(p.selection_bg()), color(p.colors.route_proxy))
+        };
+        badge(proxy, bg, fg)
+    };
     let contents = if header {
         field(payload)
     } else {
@@ -53,18 +76,51 @@ fn rule_row(p: Palette, width: f32, fields: [&str; 5], header: bool) -> El {
             .px(tk::GAP_TOOLBAR)
             .justify_center()
             .gap(tk::GAP_INLINE)
-            .child(row.child(field(proxy).grow(1.).min_w(0.).shrink()))
+            .border_sides([0., 0., 1., 0.], p.hairline())
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .gap(tk::GAP_COMPACT)
+                    .child(mono_label(index, tk::TEXT_SMALL, 400., muted))
+                    .child(kind_cell)
+                    .child(el().flex_basis(0.).grow(1.))
+                    .child(proxy_cell),
+            )
             .child(contents.w_full());
     }
-    row = row
+    let mut line = row()
+        .items_center()
+        .gap(tk::GAP_COMPACT)
+        .w_full()
         .h(tk::TABLE_ROW_H)
         .px(tk::GAP_CARD)
+        .border_sides([0., 0., 1., 0.], p.hairline())
+        .child(mono_label(index, tk::TEXT_SMALL, 400., muted).w(if compact { 36. } else { 42. }))
+        .child(
+            row()
+                .w(if compact { 104. } else { 120. })
+                .clip_x()
+                .items_center()
+                .child(kind_cell),
+        )
         .child(contents.flex_basis(0.).grow(1.).min_w(0.))
-        .child(field(proxy).w(if compact { 108. } else { 136. }));
+        .child(
+            row()
+                .w(if compact { 108. } else { 136. })
+                .clip_x()
+                .items_center()
+                .child(proxy_cell),
+        );
     if width >= 620. {
-        row = row.child(field(size).w(56.));
+        line = line.child(
+            row()
+                .w(56.)
+                .justify_end()
+                .child(mono_label(size, tk::TEXT_SMALL, 400., muted).truncate_fade()),
+        );
     }
-    row
+    line
 }
 
 impl Page<'_> {
@@ -208,13 +264,117 @@ impl Page<'_> {
         panel
     }
 
-    pub(super) fn diagnostics(&self, width: f32, height: f32) -> El {
+    fn rule_providers_strip(&self, width: f32) -> El {
+        let p = self.palette;
+        let t = self.strings;
+        let s = self.client;
+        let providers = &s.data.rule_providers;
+        if providers.is_empty() {
+            return el();
+        }
+        let cols = if width >= 960.0 {
+            4
+        } else if width >= 720.0 {
+            3
+        } else if width >= 460.0 {
+            2
+        } else {
+            1
+        };
+        let expanded = s.data.rules_expanded;
+        let mut grid = el().w_full().equal_columns(cols).gap(8.0);
+        for prov in providers {
+            let busy = s
+                .data
+                .refreshing
+                .contains(&(ProviderKind::Rule, prov.name.clone()));
+            let target = prov.name.clone();
+            let refresh = if busy {
+                el().size(24.0, 24.0).center().child(crate::ui::spinner(
+                    format!("rule-prov-spin-{}", prov.name),
+                    12.5,
+                    color(p.accent),
+                ))
+            } else {
+                icon_button(
+                    format!("refresh-rule-prov-{}", prov.name),
+                    &icons::REFRESH,
+                    t.rules_provider_refresh_tip,
+                    24.0,
+                    12.5,
+                    color(p.text_muted),
+                    p,
+                )
+                .fill(p.control_bg())
+                .on_press(move |s: &mut Client| {
+                    s.refresh_provider(ProviderKind::Rule, target.clone())
+                })
+            };
+            grid = grid.child(
+                row()
+                    .min_w(0.0)
+                    .px(10.0)
+                    .py(7.0)
+                    .items_center()
+                    .justify_between()
+                    .gap(8.0)
+                    .radius(tk::RADIUS)
+                    .continuous_corners()
+                    .fill(color(p.bg))
+                    .border(1.0, p.hairline())
+                    .child(
+                        col()
+                            .flex_basis(0.0)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(2.0)
+                            .child(
+                                label(
+                                    prov.name.clone(),
+                                    tk::TEXT_BODY,
+                                    500.0,
+                                    color(p.text_primary),
+                                )
+                                .truncate_fade(),
+                            )
+                            .child(
+                                mono_label(
+                                    format!(
+                                        "{} · {} · {}",
+                                        prov.behavior, prov.vehicle_type, prov.rule_count
+                                    ),
+                                    tk::TEXT_SMALL,
+                                    400.0,
+                                    color(p.text_muted),
+                                )
+                                .truncate_fade(),
+                            ),
+                    )
+                    .child(refresh),
+            );
+        }
+        let mut container = col()
+            .key("rules-providers-strip-collapse")
+            .w_full()
+            .animated_height_auto(expanded, motion::REFLOW);
+        if expanded {
+            container = container.child(card(p).padding(10.0).child(grid));
+        }
+        container
+    }
+
+    pub(super) fn diagnostics(&self, width: f32, _height: f32) -> El {
         let t = self.strings;
         let s = self.client;
         let p = self.palette;
-        let mut body = col().w_full().gap(tk::GAP_TOOLBAR);
+        let mut body = col()
+            .w_full()
+            .flex_basis(0.0)
+            .grow(1.0)
+            .min_h(0.0)
+            .gap(tk::GAP_TOOLBAR);
         let narrow = width < tk::NARROW_PAGE_W;
-        let table_height = (height - if narrow { 156. } else { 112. }).max(6. * tk::TABLE_ROW_H);
+        let wide_conn = width >= 720.0;
         let mut header = None;
         let mut toolbar = col().w_full().gap(tk::GAP_COMPACT);
         let mut extra = None;
@@ -274,20 +434,40 @@ impl Page<'_> {
                         "connection-filter",
                         t.connections_search_placeholder,
                     )
-                    .min_w(0.)
+                    .min_w(140.0)
                     .on_edit(|s: &mut Client| &mut s.connection_query);
-                let fields = if narrow {
-                    col().w_full()
+                let search = if narrow { search } else { search.max_w(280.0) };
+                let left_bar = if narrow {
+                    col().w_full().gap(tk::GAP_COMPACT)
                 } else {
-                    row().w_full().items_center()
-                };
-                toolbar =
-                    toolbar.child(fields.gap(tk::GAP_COMPACT).child(filter_tabs).child(search));
-                let mut controls = row()
-                    .w_full()
+                    row()
+                        .flex_basis(0.0)
+                        .grow(1.0)
+                        .min_w(220.0)
+                        .flex_wrap()
+                        .items_center()
+                        .gap(tk::GAP_COMPACT)
+                }
+                .child(filter_tabs)
+                .child(search);
+                let mut right_bar = row()
                     .flex_wrap()
-                    .center_y()
+                    .items_center()
                     .gap(tk::GAP_COMPACT)
+                    .child(
+                        mono_label(
+                            format!(
+                                "↑ {}   ↓ {}   {} {active_count}",
+                                format_bytes(s.data.connections.upload_total),
+                                format_bytes(s.data.connections.download_total),
+                                t.connections_active,
+                            ),
+                            tk::TEXT_BODY,
+                            400.,
+                            color(p.text_muted),
+                        )
+                        .truncate_fade(),
+                    )
                     .child(self.action(
                         "connections-sort-column".into(),
                         sort_label,
@@ -301,63 +481,134 @@ impl Page<'_> {
                         |s| s.data.toggle_sort_direction(),
                     ));
                 if closed_count > 0 {
-                    controls = controls.child(
-                        text(format!("{} {closed_count}", t.connections_closed))
-                            .font(TextStyle::new(tk::TEXT_SMALL, 400.))
-                            .color(color(p.text_muted)),
-                    );
-                }
-                toolbar = toolbar.child(controls);
-                let mut summary = row()
-                    .w_full()
-                    .center_y()
-                    .gap(tk::GAP_COMPACT)
-                    .child(
-                        text(format!(
-                            "↑ {}   ↓ {}   {} {active_count}",
-                            format_bytes(s.data.connections.upload_total),
-                            format_bytes(s.data.connections.download_total),
-                            t.connections_active,
-                        ))
-                        .shrink()
-                        .truncate_fade()
-                        .font(TextStyle::new(tk::TEXT_BODY, 400.).mono())
-                        .color(color(p.text_muted)),
-                    )
-                    .child(el().grow(1.));
-                if active_count > 0 && !s.data.closing && !s.data.confirm_close_all {
-                    summary = summary.child(self.action(
-                        "close-all-connections".into(),
-                        t.connections_close_all,
-                        false,
-                        |s| s.data.confirm_close_all = true,
+                    right_bar = right_bar.child(label(
+                        format!("{} {closed_count}", t.connections_closed),
+                        tk::TEXT_SMALL,
+                        400.,
+                        color(p.text_muted),
                     ));
                 }
-                toolbar = toolbar.child(summary);
-                if s.data.confirm_close_all {
-                    toolbar = toolbar
-                        .child(
-                            text(t.connections_close_all_tip)
-                                .w_full()
-                                .color(color(p.text_muted)),
+                if active_count > 0 && !s.data.closing && !s.data.confirm_close_all {
+                    right_bar = right_bar.child(
+                        button::<Client>(
+                            "close-all-connections",
+                            None,
+                            t.connections_close_all,
+                            tk::CONTROL_H,
+                            ButtonKind::Danger,
+                            p,
+                            |s| s.data.confirm_close_all = true,
                         )
-                        .child(
-                            row()
-                                .w_full()
-                                .gap(tk::GAP_COMPACT)
-                                .child(self.action(
-                                    "confirm-close-all".into(),
-                                    t.connections_close_all,
-                                    true,
-                                    |s| s.close_connections(None),
-                                ))
-                                .child(self.action(
-                                    "cancel-close-all".into(),
-                                    t.cancel,
-                                    false,
-                                    |s| s.data.confirm_close_all = false,
-                                )),
-                        );
+                        .help(t.connections_close_all_tip),
+                    );
+                }
+                toolbar = toolbar.child(
+                    row()
+                        .w_full()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(tk::GAP_COMPACT)
+                        .child(left_bar)
+                        .child(right_bar),
+                );
+                if s.data.confirm_close_all {
+                    toolbar = toolbar.child(
+                        row()
+                            .w_full()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(tk::GAP_COMPACT)
+                            .child(
+                                label(
+                                    t.connections_close_all_tip,
+                                    tk::TEXT_BODY,
+                                    400.,
+                                    color(p.text_muted),
+                                )
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .wrap(),
+                            )
+                            .child(self.action(
+                                "confirm-close-all".into(),
+                                t.connections_close_all,
+                                true,
+                                |s| s.close_connections(None),
+                            ))
+                            .child(
+                                self.action("cancel-close-all".into(), t.cancel, false, |s| {
+                                    s.data.confirm_close_all = false
+                                }),
+                            ),
+                    );
+                }
+                if wide_conn {
+                    header = Some(
+                        row()
+                            .w_full()
+                            .h(tk::TABLE_ROW_H)
+                            .px(tk::GAP_CARD)
+                            .items_center()
+                            .gap(tk::GAP_COMPACT)
+                            .border_sides([0., 0., 1., 0.], p.hairline())
+                            .child(
+                                label(
+                                    t.connections_col_host,
+                                    tk::TEXT_SMALL,
+                                    500.,
+                                    color(p.text_muted),
+                                )
+                                .flex_basis(0.)
+                                .grow(1.)
+                                .min_w(0.),
+                            )
+                            .child(
+                                label(
+                                    t.connections_col_network,
+                                    tk::TEXT_SMALL,
+                                    500.,
+                                    color(p.text_muted),
+                                )
+                                .w(56.),
+                            )
+                            .child(
+                                label(
+                                    t.connections_col_chain,
+                                    tk::TEXT_SMALL,
+                                    500.,
+                                    color(p.text_muted),
+                                )
+                                .w(136.),
+                            )
+                            .child(
+                                label(
+                                    t.connections_col_upload,
+                                    tk::TEXT_SMALL,
+                                    500.,
+                                    color(p.text_muted),
+                                )
+                                .w(76.),
+                            )
+                            .child(
+                                label(
+                                    t.connections_col_download,
+                                    tk::TEXT_SMALL,
+                                    500.,
+                                    color(p.text_muted),
+                                )
+                                .w(76.),
+                            )
+                            .child(
+                                label(
+                                    t.connections_col_speed,
+                                    tk::TEXT_SMALL,
+                                    500.,
+                                    color(p.text_muted),
+                                )
+                                .w(88.),
+                            ),
+                    );
                 }
                 if let Some(selected) = &s.data.selected_connection {
                     detail = Some(
@@ -392,88 +643,238 @@ impl Page<'_> {
                         } else {
                             p.surface
                         };
-                        let label = if record.active {
+                        let host = if record.active {
                             record.display_host().to_owned()
                         } else {
                             format!("{}  [{}]", record.display_host(), t.connections_closed)
                         };
-                        row()
+                        let mut line = row()
                             .w_full()
                             .center_y()
                             .h(tk::TABLE_ROW_H)
-                            .px(tk::GAP_COMPACT)
+                            .px(if wide_conn {
+                                tk::GAP_CARD
+                            } else {
+                                tk::GAP_COMPACT
+                            })
                             .gap(tk::GAP_COMPACT)
                             .fill(color(ink))
                             .hover_fill(if selected { color(ink) } else { p.hover_bg() })
+                            .border_sides([0., 0., 1., 0.], p.hairline())
                             .role("button")
                             .focusable(true)
                             .press_on_return()
-                            .label(label.clone())
+                            .label(host.clone())
                             .on_press(move |s: &mut Client| {
                                 s.data.selected_connection = next.clone()
-                            })
-                            .child(
-                                text(label)
-                                    .shrink()
-                                    .grow(1.)
-                                    .truncate_fade()
-                                    .font(TextStyle::new(tk::TEXT_BODY, 500.))
-                                    .color(color(p.text_primary)),
-                            )
-                            .child(
-                                text(format!(
-                                    "↑ {}   ↓ {}",
-                                    format_bytes(record.record.upload),
-                                    format_bytes(record.record.download)
-                                ))
-                                .font(TextStyle::new(tk::TEXT_BODY, 400.).mono())
-                                .color(color(p.text_muted)),
-                            )
+                            });
+                        if wide_conn {
+                            let proc_name = record.record.metadata.process.as_str();
+                            let mut host_cell = row()
+                                .flex_basis(0.)
+                                .grow(1.)
+                                .min_w(0.)
+                                .clip_x()
+                                .items_center()
+                                .gap(tk::TITLE_GAP)
+                                .child(
+                                    label(host, tk::TEXT_BODY, 400., color(p.text_primary))
+                                        .shrink()
+                                        .truncate_fade(),
+                                );
+                            if !proc_name.is_empty() {
+                                host_cell = host_cell.child(badge(
+                                    proc_name,
+                                    p.control_bg(),
+                                    color(p.text_muted),
+                                ));
+                            }
+                            let chain = record
+                                .record
+                                .chains
+                                .iter()
+                                .rev()
+                                .map(|name| name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(" → ");
+                            let total_speed = record.total_speed();
+                            line = line
+                                .child(host_cell)
+                                .child(row().w(56.).items_center().child(badge(
+                                    record.record.metadata.network.to_ascii_uppercase(),
+                                    p.control_bg(),
+                                    color(p.text_muted),
+                                )))
+                                .child(
+                                    label(chain, tk::TEXT_BODY, 400., color(p.text_primary))
+                                        .w(136.)
+                                        .truncate_fade(),
+                                )
+                                .child(
+                                    mono_label(
+                                        format_bytes(record.record.upload),
+                                        tk::TEXT_BODY,
+                                        400.,
+                                        color(p.text_primary),
+                                    )
+                                    .w(76.),
+                                )
+                                .child(
+                                    mono_label(
+                                        format_bytes(record.record.download),
+                                        tk::TEXT_BODY,
+                                        400.,
+                                        color(p.text_primary),
+                                    )
+                                    .w(76.),
+                                )
+                                .child(
+                                    mono_label(
+                                        format_speed(total_speed),
+                                        tk::TEXT_BODY,
+                                        400.,
+                                        if total_speed > 0 {
+                                            color(p.accent)
+                                        } else {
+                                            color(p.text_muted)
+                                        },
+                                    )
+                                    .w(88.),
+                                );
+                        } else {
+                            line = line
+                                .child(
+                                    label(host, tk::TEXT_BODY, 500., color(p.text_primary))
+                                        .shrink()
+                                        .grow(1.)
+                                        .truncate_fade(),
+                                )
+                                .child(mono_label(
+                                    format!(
+                                        "↑ {}   ↓ {}",
+                                        format_bytes(record.record.upload),
+                                        format_bytes(record.record.download)
+                                    ),
+                                    tk::TEXT_BODY,
+                                    400.,
+                                    color(p.text_muted),
+                                ));
+                        }
+                        line
                     },
                 );
                 (list, count, t.connections_empty)
             }
             NavPage::Rules => {
+                let indices =
+                    rclash_backend::filter_rules_indices(&s.data.rules, &s.rules_query.text);
+                let count = indices.len();
+                let total_count = s.data.rules.len();
+                let prov_count = s.data.rule_providers.len();
+                let mut right_bar = row().flex_wrap().items_center().gap(8.0).child(mono_label(
+                    format!("{count} / {total_count}"),
+                    tk::TEXT_BODY,
+                    400.,
+                    color(p.text_muted),
+                ));
+                if prov_count > 0 {
+                    let expanded = s.data.rules_expanded;
+                    right_bar = right_bar.child(
+                        press_feel(
+                            row()
+                                .key("toggle-rule-providers-btn")
+                                .role("button")
+                                .focusable(true)
+                                .label(format!("{} ({prov_count})", t.rules_providers_title))
+                                .help(t.rules_toggle_providers_tip)
+                                .h(tk::CONTROL_H)
+                                .px(10.0)
+                                .gap(5.0)
+                                .items_center()
+                                .radius(tk::RADIUS)
+                                .continuous_corners()
+                                .fill(if expanded {
+                                    color(p.selection_bg())
+                                } else {
+                                    p.control_bg()
+                                })
+                                .hover_fill(p.control_hover_bg())
+                                .child(label(
+                                    format!("{} ({prov_count})", t.rules_providers_title),
+                                    tk::TEXT_BODY,
+                                    500.,
+                                    if expanded {
+                                        p.selection_text()
+                                    } else {
+                                        color(p.text_primary)
+                                    },
+                                ))
+                                .child(icon_el(
+                                    if expanded {
+                                        &icons::CHEVRON_UP
+                                    } else {
+                                        &icons::CHEVRON_DOWN
+                                    },
+                                    13.0,
+                                    if expanded {
+                                        color(p.accent)
+                                    } else {
+                                        color(p.text_muted)
+                                    },
+                                )),
+                        )
+                        .on_press(|s: &mut Client| {
+                            s.data.rules_expanded = !s.data.rules_expanded;
+                        }),
+                    );
+                }
+                right_bar = right_bar.child(
+                    button::<Client>(
+                        "reload-rules",
+                        Some(&icons::REFRESH),
+                        t.rules_refresh,
+                        tk::CONTROL_H,
+                        ButtonKind::Secondary,
+                        p,
+                        Client::sync_page,
+                    )
+                    .help(t.rules_refresh_tip),
+                );
                 toolbar = toolbar.child(
                     row()
                         .w_full()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
                         .gap(tk::GAP_COMPACT)
                         .child(
                             self.input(&s.rules_query, "rule-filter", t.rules_search_placeholder)
+                                .min_w(160.0)
+                                .max_w(380.0)
                                 .on_edit(|s: &mut Client| &mut s.rules_query),
                         )
-                        .child(
-                            self.action("reload-rules".into(), t.rules_refresh, false, |s| {
-                                s.sync_page()
-                            }),
-                        ),
+                        .child(right_bar),
                 );
-                if !s.data.rule_providers.is_empty() {
-                    extra = Some(self.providers(ProviderKind::Rule));
+                if prov_count > 0 {
+                    extra = Some(self.rule_providers_strip(width));
                 }
                 if !narrow {
-                    header = Some(
-                        rule_row(
-                            p,
-                            width,
-                            [
-                                "#",
-                                t.rules_col_type,
-                                t.rules_col_payload,
-                                t.rules_col_proxy,
-                                t.rules_col_size,
-                            ],
-                            true,
-                        )
-                        .border_sides([0., 0., 1., 0.], p.hairline()),
-                    );
+                    header = Some(rule_row(
+                        p,
+                        width,
+                        [
+                            "#",
+                            t.rules_col_type,
+                            t.rules_col_payload,
+                            t.rules_col_proxy,
+                            t.rules_col_size,
+                        ],
+                        true,
+                    ));
                 }
                 if let Some(rule) = &s.data.selected_rule {
                     detail = Some(self.rule_detail(rule));
                 }
-                let indices =
-                    rclash_backend::filter_rules_indices(&s.data.rules, &s.rules_query.text);
-                let count = indices.len();
                 let keys = indices.clone();
                 let list = rows.virtual_rows(
                     count,
@@ -532,7 +933,9 @@ impl Page<'_> {
             body = body.child(extra);
         }
         let mut table = card(p)
-            .h(table_height)
+            .flex_basis(0.0)
+            .grow(1.0)
+            .min_h(0.0)
             .clip_rounded(tk::RADIUS_CARD)
             .children(header);
         table = if count == 0 {
@@ -569,8 +972,10 @@ impl Page<'_> {
         }
         let mut area = row()
             .w_full()
-            .h(table_height)
-            .child(table.flex_basis(0.).grow(1.).min_w(0.));
+            .flex_basis(0.0)
+            .grow(1.0)
+            .min_h(0.0)
+            .child(table.flex_basis(0.).grow(1.).min_w(0.).h_full());
         if width >= tk::CONNECTION_DRAWER_INLINE_W {
             let open = detail.is_some();
             let size = tk::connection_drawer_width(width);
