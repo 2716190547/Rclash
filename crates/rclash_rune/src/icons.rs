@@ -301,7 +301,7 @@ icon!(
 
 // Pure vector shapes from assets/brand/rclash-symbol-{ink,bridge}.svg so sidebar hover
 // transitions stay on the GPU quad pass without SVG rasterization or clip_soft layers.
-pub fn brand_symbol_mark(size: f32, ink: Color, accent: Color) -> El {
+pub fn brand_symbol_mark(key: &'static str, size: f32, ink: Color, accent: Color) -> El {
     let shape = Shape::new()
         .view_box(256.0, 256.0)
         .fill_svg(
@@ -314,7 +314,7 @@ pub fn brand_symbol_mark(size: f32, ink: Color, accent: Color) -> El {
             accent,
         );
     rune::el()
-        .key("sidebar-symbol")
+        .key(key)
         .size(size, size)
         .transition(rune::Transition::none())
         .shape(shape)

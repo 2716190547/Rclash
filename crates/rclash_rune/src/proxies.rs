@@ -289,10 +289,11 @@ impl Page<'_> {
         let target_group = group.name.clone();
         let target_node = name.to_owned();
         let landing = name.to_owned();
-        let chainable = self.client.chain_profile().is_some_and(|profile| {
-            node.is_some_and(|node| node.node_type.eq_ignore_ascii_case("socks5"))
-                || profile.proxy_chains.contains_key(name)
-        });
+        let upstream = self
+            .client
+            .chain_profile()
+            .and_then(|profile| profile.proxy_chains.get(name));
+        let chainable = self.client.chain_profile().is_some();
 
         let measure_name = name.to_owned();
         let delay_val = self.node_delay(
@@ -338,7 +339,15 @@ impl Page<'_> {
             ink,
             icon_ink,
         );
-        let kind_badge = badge(kind, p.control_bg(), color(p.text_muted));
+        let kind_badge = if upstream.is_some() {
+            badge(
+                format!("↗ {kind}"),
+                color(p.selection_bg()),
+                p.selection_text(),
+            )
+        } else {
+            badge(kind, p.control_bg(), color(p.text_muted))
+        };
 
         let body = if grid {
             col()
@@ -383,9 +392,9 @@ impl Page<'_> {
             .key(format!("proxy-node-{}-{name}", group.name))
             .role("radio")
             .label(format!("{} {name}", group.name))
-            .help(format!(
-                "{kind}{udp} · {}",
-                self.strings.proxies_click_select_tip
+            .help(upstream.map_or_else(
+                || format!("{kind}{udp} · {}", self.strings.proxies_click_select_tip),
+                |via| format!("{via} → {name}"),
             ))
             .checked(selected)
             .focusable(true)
@@ -687,6 +696,9 @@ impl Page<'_> {
         if let Some(draft) = &self.client.profiles.chain {
             panel = panel.child(self.chain_editor(draft));
         }
+        if self.client.chain_manager_open {
+            panel = panel.child(self.chain_manager_panel());
+        }
         if count == 0 {
             panel = panel.child(
                 card(p)
@@ -823,6 +835,127 @@ impl Page<'_> {
         }
     }
 
+    pub(super) fn chain_header_action(&self) -> El {
+        let zh = self.client.preferences.effective_locale()
+            == rclash_core::config::SupportedLocale::ZhCn;
+        let title = if zh { "链式代理" } else { "Proxy chains" };
+        button::<Client>(
+            "proxy-chains",
+            None,
+            title,
+            tk::CONTROL_H,
+            if self.client.chain_manager_open {
+                ButtonKind::Primary
+            } else {
+                ButtonKind::Secondary
+            },
+            self.palette,
+            Client::toggle_chain_manager,
+        )
+    }
+
+    fn chain_manager_panel(&self) -> El {
+        let p = self.palette;
+        let s = self.client;
+        let zh = s.preferences.effective_locale() == rclash_core::config::SupportedLocale::ZhCn;
+        let labels = proxy_chain::labels(s.preferences.effective_locale());
+        let title = if zh { "链式代理" } else { "Proxy chains" };
+        let mut body = col().w_full().gap(8.0).child(
+            row()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap(8.0)
+                .child(label(title, tk::TEXT_LABEL, 600.0, color(p.text_primary)))
+                .child(self.action(
+                    "chain-manager-close".into(),
+                    self.strings.cancel,
+                    false,
+                    |s| s.chain_manager_open = false,
+                )),
+        );
+        if let Some(reason) = s.chain_block_reason(true) {
+            body = body.child(
+                label(reason, tk::TEXT_SMALL, 400.0, color(p.text_muted))
+                    .w_full()
+                    .wrap(),
+            );
+            return card(p).padding(14.0).child(body);
+        }
+        let help = if zh {
+            "前置出口支持静态 SOCKS5 或静态 select 组。选择落地节点设置链路。"
+        } else {
+            "Choose a destination. Use a static SOCKS5 node or static select group upstream."
+        };
+        body = body.child(
+            label(help, tk::TEXT_SMALL, 400.0, color(p.text_muted))
+                .w_full()
+                .wrap(),
+        );
+        if let Some(profile) = s.chain_profile() {
+            for (landing, upstream) in &profile.proxy_chains {
+                let target = landing.clone();
+                body = body.child(
+                    row()
+                        .key(format!("saved-chain-{landing}"))
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap(8.0)
+                        .child(
+                            label(
+                                format!("{upstream} → {landing}"),
+                                tk::TEXT_BODY,
+                                500.0,
+                                color(p.text_primary),
+                            )
+                            .flex_basis(0.0)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate_fade(),
+                        )
+                        .child(self.action(
+                            format!("saved-chain-edit-{landing}"),
+                            labels.edit,
+                            false,
+                            move |s| {
+                                s.chain_manager_open = false;
+                                s.open_chain(target.clone());
+                            },
+                        )),
+                );
+            }
+        }
+        if s.chain_manager_candidates.is_empty() {
+            let empty = if zh {
+                "没有可编辑的静态 SOCKS5 节点。订阅自带的前置出口请在源配置中修改。"
+            } else {
+                "No editable static SOCKS5 nodes. Edit source dialers in the original profile."
+            };
+            body = body.child(
+                label(empty, tk::TEXT_SMALL, 400.0, color(p.text_muted))
+                    .w_full()
+                    .wrap(),
+            );
+        } else {
+            let mut choices = row().w_full().flex_wrap().gap(6.0);
+            for name in &s.chain_manager_candidates {
+                let target = name.clone();
+                choices = choices.child(self.action(
+                    format!("chain-landing-{name}"),
+                    name,
+                    false,
+                    move |s| {
+                        s.chain_manager_open = false;
+                        s.open_chain(target.clone());
+                    },
+                ));
+            }
+            body = body.child(choices);
+        }
+        card(p).padding(14.0).child(body)
+    }
+
     fn chain_editor(&self, draft: &super::profiles::ChainDraft) -> El {
         let p = self.palette;
         let labels = proxy_chain::labels(self.client.preferences.effective_locale());
@@ -830,14 +963,19 @@ impl Page<'_> {
             .client
             .chain_profile()
             .is_some_and(|profile| profile.proxy_chains.contains_key(&draft.landing));
-        let supported = proxy_chain::validate_engine(self.client.preferences.core_engine);
+        let is_socks = self
+            .client
+            .snapshot
+            .as_ref()
+            .and_then(|snap| snap.nodes.get(&draft.landing))
+            .is_some_and(|node| node.node_type.eq_ignore_ascii_case("socks5"));
+        let blocked = self.client.chain_block_reason(is_socks);
         let mut editor = col()
             .w_full()
             .gap(8.0)
             .child(self.line(labels.edit, draft.landing.clone()));
-        if let Err(error) = supported {
-            editor = editor
-                .child(label(error.to_string(), 11.5, 400.0, color(p.colors.health_error)).wrap());
+        if let Some(reason) = blocked {
+            editor = editor.child(label(reason, 11.5, 400.0, color(p.colors.health_error)).wrap());
         } else {
             let input = self
                 .input(&draft.input, "chain-upstream", labels.choose)

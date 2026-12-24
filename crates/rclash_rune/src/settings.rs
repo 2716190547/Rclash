@@ -9,13 +9,14 @@ use crate::{
     Client,
 };
 use rclash_core::{
-    config::Preferences, formatting::format_bytes, hotkeys::HotkeyAction, i18n::I18nStrings,
-    models::CoreConfigPatch, navigation::NavPage,
+    config::Preferences, formatting::format_bytes, hotkeys::HotkeyAction, models::CoreConfigPatch,
+    navigation::NavPage,
 };
 use rune::{col, el, row, El, TextEdit};
 
 mod appearance;
 mod core;
+mod dns;
 pub(super) use appearance::ThemeDrafts;
 pub(super) use core::CoreSettings;
 
@@ -30,17 +31,6 @@ fn format_hotkey_display(spec: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(if cfg!(target_os = "macos") { "" } else { "+" })
-}
-
-fn localize_hotkey_action(action: HotkeyAction, t: &'static I18nStrings) -> &'static str {
-    match action {
-        HotkeyAction::TogglePanel => t.hotkey_toggle_panel,
-        HotkeyAction::ToggleProxyPower => t.hotkey_toggle_proxy,
-        HotkeyAction::ToggleSystemProxy => t.hotkey_toggle_sysproxy,
-        HotkeyAction::ToggleTun => t.hotkey_toggle_tun,
-        HotkeyAction::EnterLightweight => t.hotkey_enter_lightweight,
-        HotkeyAction::ReactivateSubscription => t.hotkey_reactivate_subscription,
-    }
 }
 
 impl Client {
@@ -302,6 +292,7 @@ impl Page<'_> {
             .child(self.tray_settings())
             .child(self.hotkeys_settings())
             .child(self.core_settings(width))
+            .child(self.dns_settings(width))
             .child(self.geodb_settings(width))
             .child(self.service_settings())
             .child(self.about_settings(width))
@@ -583,7 +574,7 @@ impl Page<'_> {
                         .key(format!("hotkey-btn-{}", action.id()))
                         .role("button")
                         .focusable(true)
-                        .label(localize_hotkey_action(action, t))
+                        .label(action.label(t))
                         .help(t.settings_hotkeys_edit_hint)
                         .h(tk::CONTROL_H)
                         .min_w(116.0)
@@ -633,10 +624,9 @@ impl Page<'_> {
                     move |s| s.set_hotkey_binding(action, None),
                 ));
             }
-            let mut item =
-                col()
-                    .w_full()
-                    .child(setting_row(localize_hotkey_action(action, t), "", ctrl, p));
+            let mut item = col()
+                .w_full()
+                .child(setting_row(action.label(t), "", ctrl, p));
             if let Some((target, new_spec, conflicting)) = s
                 .hotkey_conflict
                 .as_ref()
@@ -646,7 +636,7 @@ impl Page<'_> {
                 let msg = format!(
                     "{} ({})",
                     t.settings_hotkeys_conflict
-                        .replace("{action}", localize_hotkey_action(conflicting, t)),
+                        .replace("{action}", conflicting.label(t)),
                     format_hotkey_display(&new_spec)
                 );
                 item = item.child(

@@ -120,6 +120,13 @@ struct Client {
     command_query: rune::TextEdit,
     system_reduce_motion: std::cell::Cell<bool>,
     profiles_tab: profiles::ProfilesTab,
+    profile_create_open: bool,
+    profile_section: profiles::ProfileSection,
+    chain_manager_open: bool,
+    chain_manager_candidates: Vec<String>,
+    dns_draft: rclash_core::config::DnsPreferences,
+    dns_custom_yaml: rune::TextEdit,
+    dns_report: Option<String>,
     import_sources: Vec<(&'static str, PathBuf)>,
 }
 
@@ -134,6 +141,9 @@ impl Client {
         self.followup = false;
         self.snapshot = None;
         self.profiles.chain = None;
+        self.chain_manager_open = false;
+        self.chain_manager_candidates.clear();
+        self.dns_report = None;
         self.config = CoreConfig::default();
         self.error = None;
         self.exit_ip = None;
@@ -1038,6 +1048,9 @@ pub fn run(
     let app = App::new(spec)
         .keep_running()
         .on_close_request(on_close_request)
+        .on_rest(on_rest)
+        .on_memory_warning(on_memory_warning)
+        .on_active_trim(on_active_trim)
         .on_quit_cleanup(std::time::Duration::from_secs(10), on_quit_cleanup);
     let handle = app.handle();
     let init = handle.clone();
@@ -1137,6 +1150,9 @@ pub fn run(
         endpoint_secret: rune::TextEdit::default().secure(),
         secrets: secrets.clone(),
         profile_rollback: None,
+        dns_custom_yaml: rune::TextEdit::new(&preferences.dns.custom_yaml),
+        dns_draft: preferences.dns.clone(),
+        dns_report: None,
         preferences,
         page,
         page_revision: 0,
@@ -1195,6 +1211,10 @@ pub fn run(
         command_query: Default::default(),
         system_reduce_motion: Default::default(),
         profiles_tab: profiles::ProfilesTab::Managed,
+        profile_create_open: false,
+        profile_section: profiles::ProfileSection::File,
+        chain_manager_open: false,
+        chain_manager_candidates: Vec::new(),
         import_sources,
     })
     .on_ready(move |_| {
@@ -1254,14 +1274,36 @@ fn register_hotkeys(mut app: App<Client>, prefs: &Preferences) -> App<Client> {
 
 fn show_window(state: &mut Client, _tx: &mut Tx) {
     state.app.open();
+    if !state.foreground {
+        state.foreground = true;
+        state.sync_page();
+    }
 }
 
 fn on_close_request(state: &mut Client, _tx: &mut Tx) -> CloseResponse {
     if state.tray_available {
+        state.foreground = false;
+        state.stop_page();
+        state.data.trim_caches();
         CloseResponse::Close
     } else {
         CloseResponse::Defer
     }
+}
+
+fn on_rest(state: &mut Client, _tx: &mut Tx) -> bool {
+    state.data.trim_caches();
+    false
+}
+
+fn on_memory_warning(state: &mut Client, _tx: &mut Tx) -> bool {
+    state.data.trim_caches();
+    false
+}
+
+fn on_active_trim(state: &mut Client, _tx: &mut Tx) -> bool {
+    state.data.trim_caches();
+    false
 }
 
 fn on_quit_cleanup(state: &mut Client, cleanup: QuitCleanup, _tx: &mut Tx) {

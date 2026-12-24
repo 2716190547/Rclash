@@ -199,6 +199,11 @@ impl Diagnostics {
         }
         self.selected_log = None;
     }
+
+    pub(super) fn trim_caches(&mut self) {
+        self.cache.get_mut().take();
+        self.log_view.get_mut().take();
+    }
 }
 
 impl Client {
@@ -240,6 +245,12 @@ impl Client {
 
     pub(super) fn navigate(&mut self, page: NavPage) {
         if self.page != page {
+            if self.page == NavPage::Connections && page != NavPage::Connections {
+                self.data.cache.get_mut().take();
+            }
+            if self.page == NavPage::Logs && page != NavPage::Logs {
+                self.data.log_view.get_mut().take();
+            }
             self.data.confirm_close_all = false;
             self.chart_hover.age = None;
             self.page = page;

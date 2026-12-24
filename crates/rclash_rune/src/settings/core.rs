@@ -113,6 +113,21 @@ impl Client {
         if !self.can_edit_core() || engine == self.core_settings.engine {
             return;
         }
+        if self.preferences.dns.strategy != rclash_core::config::DnsStrategy::Follow
+            && !rclash_backend::override_pipeline::dns::supported(engine)
+        {
+            let zh =
+                self.preferences.effective_locale() == rclash_core::config::SupportedLocale::ZhCn;
+            self.core_settings.error = Some(
+                if zh {
+                    "请先将 DNS 策略切换为跟随配置"
+                } else {
+                    "Set DNS to Follow profile before switching cores"
+                }
+                .into(),
+            );
+            return;
+        }
         let draft = &mut self.core_settings;
         draft.error = None;
         draft.engine = engine;

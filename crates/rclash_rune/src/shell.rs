@@ -54,12 +54,17 @@ fn command_verge(s: &mut Client) {
 pub(super) mod tk {
     include!("../../../vendor/mark-ui/src/tokens.rs");
     pub use rclash_core::layout::*;
+    pub const PROFILES_SPLIT_W: f32 = 780.0;
+    pub const PROFILE_LIST_MIN_W: f32 = 272.0;
+    pub const PROFILE_LIST_MAX_W: f32 = 360.0;
+    pub const DNS_EDITOR_H: f32 = 240.0;
 }
 
 const BOTTOM_NAV_H: f32 = 62.;
 
-fn symbol(p: Palette) -> El {
+fn symbol(key: &'static str, p: Palette) -> El {
     icons::brand_symbol_mark(
+        key,
         tk::SIDEBAR_BRAND_ICON,
         color(p.text_primary),
         color(p.accent),
@@ -1762,13 +1767,15 @@ impl Page<'_> {
 
     fn sidebar_brand(&self, collapsed: bool) -> El {
         let p = self.palette;
-        let logo = symbol(p);
         let brand = row()
             .key("sidebar-brand")
             .w_full()
             .h(tk::HEADER_H)
-            .items_center();
+            .clip_x()
+            .items_center()
+            .transition(rune::Transition::none());
         if collapsed {
+            let logo = symbol("sidebar-symbol-collapsed", p);
             // Keep both icons in identical absolute slots driven by the button's single
             // non-bouncing hover track so the first hover never stutters or clips.
             let expand = press_feel(
@@ -1784,6 +1791,7 @@ impl Page<'_> {
                     .hover_fill(p.sidebar_hover_bg())
                     .hover_motion(motion::hover_swap(), motion::hover_swap())
                     .hover_group()
+                    .transition(rune::Transition::none())
                     .child(
                         el().key("sidebar-logo-layer")
                             .absolute(0., 0.)
@@ -1791,6 +1799,7 @@ impl Page<'_> {
                             .h_full()
                             .center()
                             .group_opacity(1., 0.)
+                            .transition(rune::Transition::none())
                             .child(logo),
                     )
                     .child(
@@ -1800,6 +1809,7 @@ impl Page<'_> {
                             .h_full()
                             .center()
                             .group_opacity(0., 1.)
+                            .transition(rune::Transition::none())
                             .child(icons::panel_left_open_mark(
                                 tk::SIDEBAR_TOGGLE_ICON,
                                 color(p.text_primary),
@@ -1809,37 +1819,31 @@ impl Page<'_> {
             .on_press(Client::toggle_sidebar);
             brand.justify_center().child(expand)
         } else {
-            let home = press_feel(
-                row()
-                    .key("sidebar-brand-home")
-                    .role("button")
-                    .focusable(true)
-                    .label("Rclash")
-                    .h(tk::HEADER_H)
-                    .items_center()
-                    .grow(1.)
+            let logo = symbol("sidebar-symbol-expanded", p);
+            // Expanded sidebar brand is a static header matching GPUI `sidebar-brand-drag`
+            // (not clickable, no hover state, distinct key so no collapsed icon lingers).
+            let wordmark = row()
+                .key("sidebar-brand-static")
+                .h(tk::HEADER_H)
+                .items_center()
+                .grow(1.)
+                .min_w(0.)
+                .shrink()
+                .pl(tk::GAP_COMPACT)
+                .gap(tk::GAP_COMPACT)
+                .transition(rune::Transition::none())
+                .child(logo)
+                .child(
+                    label(
+                        "Rclash",
+                        tk::SIDEBAR_BRAND_TEXT,
+                        600.,
+                        color(p.text_primary),
+                    )
                     .min_w(0.)
-                    .shrink()
-                    .radius(tk::RADIUS)
-                    .continuous_corners()
-                    .hover_fill(p.sidebar_hover_bg())
-                    .hover_motion(motion::hover_swap(), motion::hover_swap())
-                    .pl(tk::GAP_COMPACT)
-                    .gap(tk::GAP_COMPACT)
-                    .child(logo)
-                    .child(
-                        label(
-                            "Rclash",
-                            tk::SIDEBAR_BRAND_TEXT,
-                            600.,
-                            color(p.text_primary),
-                        )
-                        .min_w(0.)
-                        .truncate_fade(),
-                    ),
-            )
-            .on_press(command_home);
-            brand.px(tk::GAP_COMPACT).child(home).child(
+                    .truncate_fade(),
+                );
+            brand.px(tk::GAP_COMPACT).child(wordmark).child(
                 icon_button(
                     "sidebar-collapse",
                     &icons::PANEL_LEFT_CLOSE,
@@ -2074,7 +2078,10 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
             actions = Some(controls);
             body
         }
-        NavPage::Proxies => page.proxies(inner, content_height),
+        NavPage::Proxies => {
+            actions = Some(page.chain_header_action());
+            page.proxies(inner, content_height)
+        }
         NavPage::Profiles => {
             actions = Some(page.profiles_header_actions(content_narrow));
             page.profiles(inner, content_narrow)
@@ -2193,6 +2200,9 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                 }
                 if focused && s.session.backend.is_some() {
                     s.refresh_snapshot();
+                }
+                if !focused {
+                    s.data.trim_caches();
                 }
                 s.sync_page();
             }

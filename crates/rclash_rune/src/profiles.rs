@@ -44,6 +44,24 @@ pub(super) enum ProfilesTab {
     Endpoints,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum ProfileSection {
+    #[default]
+    File,
+    LocalOverrides,
+    GlobalOverrides,
+}
+
+impl EditTarget {
+    pub(super) fn section(&self) -> ProfileSection {
+        match self {
+            Self::Profile(_) => ProfileSection::File,
+            Self::Override(Some(_), _) => ProfileSection::LocalOverrides,
+            Self::Override(None, _) => ProfileSection::GlobalOverrides,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 enum PendingTask {
     Import,
@@ -596,6 +614,7 @@ impl Client {
             return;
         };
         self.profiles.selected_profile_id = Some(id.clone());
+        self.profile_section = ProfileSection::File;
         match self.profiles.store.read_profile_yaml(profile) {
             Ok(content) => {
                 self.profiles.yaml = TextEdit::new(&content);
@@ -607,6 +626,11 @@ impl Client {
     }
 
     pub(super) fn begin_override_edit(&mut self, profile_id: Option<String>, id: String) {
+        self.profile_section = if profile_id.is_some() {
+            ProfileSection::LocalOverrides
+        } else {
+            ProfileSection::GlobalOverrides
+        };
         if let Some(pid) = &profile_id {
             self.profiles.selected_profile_id = Some(pid.clone());
         }
@@ -795,30 +819,95 @@ impl Client {
         self.profiles.index.active_profile_or_first()
     }
 
-    pub(super) fn open_chain(&mut self, landing: String) {
+    pub(super) fn chain_block_reason(&self, socks: bool) -> Option<&'static str> {
+        let zh = self.preferences.effective_locale() == rclash_core::config::SupportedLocale::ZhCn;
         let Some(profile) = self.chain_profile() else {
+            return Some(if zh {
+                "请先启用托管 Concord 和本地配置"
+            } else {
+                "Start a managed Concord profile first"
+            });
+        };
+        if proxy_chain::validate_engine(self.preferences.core_engine).is_err() {
+            return Some(if zh {
+                "链式代理仅支持托管 Concord"
+            } else {
+                "Chains require managed Concord"
+            });
+        }
+        if rclash_backend::override_pipeline::has_script_overrides(&self.profiles.index, profile) {
+            return Some(if zh {
+                "无法静态预览链路，请先停用全局和当前配置中的 JS 覆写"
+            } else {
+                "Disable global and current profile JS overrides before previewing chains"
+            });
+        }
+        if !socks {
+            return Some(if zh {
+                "落地节点仅支持静态 SOCKS5"
+            } else {
+                "Only static SOCKS5 destinations are supported"
+            });
+        }
+        None
+    }
+
+    pub(super) fn toggle_chain_manager(&mut self) {
+        if self.chain_manager_open {
+            self.chain_manager_open = false;
+            return;
+        }
+        self.chain_manager_open = true;
+        if self.chain_block_reason(true).is_none() {
+            let pipeline = OverridePipeline::new(self.profiles.store.clone());
+            match proxy_chain::landing_candidates(&pipeline, &self.profiles.index) {
+                Ok(names) => {
+                    self.chain_manager_candidates = names;
+                    self.error = None;
+                }
+                Err(err) => {
+                    self.chain_manager_candidates.clear();
+                    self.error = Some(err.to_string());
+                }
+            }
+        } else {
+            self.chain_manager_candidates.clear();
+        }
+    }
+
+    pub(super) fn open_chain(&mut self, landing: String) {
+        let Some((profile_id, existing_upstream)) = self.chain_profile().map(|profile| {
+            (
+                profile.id.clone(),
+                profile.proxy_chains.get(&landing).cloned(),
+            )
+        }) else {
             return;
         };
-        let candidates = match proxy_chain::upstream_candidates(
-            &OverridePipeline::new(self.profiles.store.clone()),
-            &self.profiles.index,
-            &landing,
-        ) {
-            Ok(names) => names,
-            Err(err) => {
-                self.error = Some(err.to_string());
-                return;
+        let is_socks = self
+            .snapshot
+            .as_ref()
+            .and_then(|snap| snap.nodes.get(&landing))
+            .is_some_and(|node| node.node_type.eq_ignore_ascii_case("socks5"));
+        let candidates = if self.chain_block_reason(is_socks).is_none() {
+            match proxy_chain::upstream_candidates(
+                &OverridePipeline::new(self.profiles.store.clone()),
+                &self.profiles.index,
+                &landing,
+            ) {
+                Ok(names) => names,
+                Err(err) => {
+                    self.error = Some(err.to_string());
+                    Vec::new()
+                }
             }
+        } else {
+            Vec::new()
         };
         self.profiles.chain = Some(ChainDraft {
             candidates,
-            input: TextEdit::new(
-                profile
-                    .proxy_chains
-                    .get(&landing)
-                    .map_or("", String::as_str),
-            ),
-            profile_id: profile.id.clone(),
+            input: TextEdit::new(existing_upstream.as_deref().unwrap_or("")),
+            profile_id,
             landing,
             epoch: self.session.epoch,
             preview: None,
@@ -1058,6 +1147,7 @@ impl Page<'_> {
         let t = self.strings;
         let s = self.client;
         let lib = &s.profiles;
+        let zh = s.preferences.effective_locale() == rclash_core::config::SupportedLocale::ZhCn;
         let tabs = segmented::<Client, ProfilesTab>(
             "profiles-tabs",
             s.profiles_tab,
@@ -1092,17 +1182,49 @@ impl Page<'_> {
         if !can_edit {
             return actions;
         }
-        actions = actions.child(button::<Client>(
-            "new-local-profile",
+        actions.child(button::<Client>(
+            "profile-create-menu",
             None,
-            t.profiles_new_local,
+            if zh {
+                "+ 新建 / 导入"
+            } else {
+                "+ New / Import"
+            },
             tk::CONTROL_H,
-            ButtonKind::Secondary,
+            if s.profile_create_open {
+                ButtonKind::Primary
+            } else {
+                ButtonKind::Secondary
+            },
             p,
-            Client::create_local_profile,
-        ));
+            |s| s.profile_create_open = !s.profile_create_open,
+        ))
+    }
+
+    fn profiles_create_bar(&self, card_px: f32) -> El {
+        let p = self.palette;
+        let t = self.strings;
+        let s = self.client;
+        let lib = &s.profiles;
+        let mut bar = row()
+            .w_full()
+            .flex_wrap()
+            .items_center()
+            .gap(tk::GAP_COMPACT)
+            .child(button::<Client>(
+                "new-local-profile",
+                None,
+                t.profiles_new_local,
+                tk::CONTROL_H,
+                ButtonKind::Secondary,
+                p,
+                |s| {
+                    s.profile_create_open = false;
+                    s.create_local_profile();
+                },
+            ));
         if matches!(lib.task, Some(PendingTask::Import)) {
-            return actions.child(
+            bar = bar.child(
                 button_base(
                     "profiles-import-busy",
                     Some(&icons::LOADER),
@@ -1113,54 +1235,59 @@ impl Page<'_> {
                 )
                 .disabled(true),
             );
+        } else {
+            for &(name, ref dir) in &s.import_sources {
+                let source = dir.clone();
+                let title = t.profiles_import_from.replace("{}", name);
+                let kind = if lib.index.profiles.is_empty() {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Secondary
+                };
+                bar = bar.child(
+                    button::<Client>(
+                        format!("import-{name}"),
+                        Some(&icons::DOWNLOAD),
+                        title,
+                        tk::CONTROL_H,
+                        kind,
+                        p,
+                        move |s| {
+                            s.profile_create_open = false;
+                            s.import_profiles_from(source.clone());
+                        },
+                    )
+                    .help(dir.display().to_string()),
+                );
+            }
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            {
+                let title = t.profiles_import_dir;
+                bar = bar.child(
+                    press_feel(button_base(
+                        "profiles-import-folder",
+                        None,
+                        title,
+                        tk::CONTROL_H,
+                        ButtonKind::Secondary,
+                        p,
+                    ))
+                    .on_press(move |s: &mut Client, tx: &mut rune::Tx| {
+                        s.profile_create_open = false;
+                        let options = rune::FileDialogOptions {
+                            title: title.into(),
+                            ..Default::default()
+                        };
+                        tx.open_folder(options, |s: &mut Client, result, _| match result {
+                            Ok(Some(folder)) => s.import_profiles_from(folder),
+                            Err(error) => s.profiles.error = Some(error.to_string()),
+                            _ => {}
+                        });
+                    }),
+                );
+            }
         }
-        for &(name, ref dir) in &s.import_sources {
-            let source = dir.clone();
-            let title = t.profiles_import_from.replace("{}", name);
-            let kind = if lib.index.profiles.is_empty() {
-                ButtonKind::Primary
-            } else {
-                ButtonKind::Secondary
-            };
-            actions = actions.child(
-                button::<Client>(
-                    format!("import-{name}"),
-                    Some(&icons::DOWNLOAD),
-                    title,
-                    tk::CONTROL_H,
-                    kind,
-                    p,
-                    move |s| s.import_profiles_from(source.clone()),
-                )
-                .help(dir.display().to_string()),
-            );
-        }
-        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-        {
-            let title = t.profiles_import_dir;
-            actions = actions.child(
-                press_feel(button_base(
-                    "profiles-import-folder",
-                    None,
-                    title,
-                    tk::CONTROL_H,
-                    ButtonKind::Secondary,
-                    p,
-                ))
-                .on_press(move |_: &mut Client, tx: &mut rune::Tx| {
-                    let options = rune::FileDialogOptions {
-                        title: title.into(),
-                        ..Default::default()
-                    };
-                    tx.open_folder(options, |s: &mut Client, result, _| match result {
-                        Ok(Some(folder)) => s.import_profiles_from(folder),
-                        Err(error) => s.profiles.error = Some(error.to_string()),
-                        _ => {}
-                    });
-                }),
-            );
-        }
-        actions
+        card(p).px(card_px).py(tk::ROW_PY).child(bar)
     }
 
     pub(super) fn managed_profiles(&self, width: f32, narrow: bool) -> El {
@@ -1168,15 +1295,21 @@ impl Page<'_> {
         let p = self.palette;
         let s = self.client;
         let lib = &s.profiles;
+        let zh = s.preferences.effective_locale() == rclash_core::config::SupportedLocale::ZhCn;
         let can_edit = s.local.can_edit();
         let can_activate = s.local.can_activate();
-        let split = width >= 780.0;
+        let split = width >= tk::PROFILES_SPLIT_W;
+        let list_width = (width * 0.34).clamp(tk::PROFILE_LIST_MIN_W, tk::PROFILE_LIST_MAX_W);
         let card_px = if narrow {
             tk::NARROW_CARD_PX
         } else {
             tk::CARD_PX
         };
         let mut body = col().w_full().gap(tk::GAP_CARD);
+
+        if can_edit && !lib.locked && s.profile_create_open {
+            body = body.child(self.profiles_create_bar(card_px));
+        }
 
         if let Some(error) = &lib.error {
             body = body.child(
@@ -1381,54 +1514,132 @@ impl Page<'_> {
 
         let profiles_list_card =
             self.profiles_list_card(can_edit, can_activate, split, narrow, width);
-        let global_ov_card = self.override_group_card(
-            None,
-            t.profiles_global_overrides,
-            &lib.index.global_overrides,
-            can_edit,
-            card_px,
-        );
         let selected_profile = lib.selected_profile();
-        let profile_ov_card = selected_profile.map(|prof| {
-            self.override_group_card(
-                Some(prof.id.clone()),
+        let selected_profile_id = selected_profile.map(|prof| prof.id.as_str());
+        let section = s.profile_section;
+        let left_panel = if split {
+            col().w(list_width).shrink().child(profiles_list_card)
+        } else {
+            col().w_full().child(profiles_list_card)
+        };
+        let section_tabs = row()
+            .w_full()
+            .flex_wrap()
+            .items_center()
+            .gap(tk::GAP_INLINE)
+            .child(button::<Client>(
+                "profile-workspace-file",
+                None,
+                if zh { "配置文件" } else { "Profile" },
+                tk::CONTROL_H,
+                if section == ProfileSection::File {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Secondary
+                },
+                p,
+                |s| s.profile_section = ProfileSection::File,
+            ))
+            .child(button::<Client>(
+                "profile-workspace-local",
+                None,
                 t.profiles_profile_overrides,
-                &prof.overrides,
+                tk::CONTROL_H,
+                if section == ProfileSection::LocalOverrides {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Secondary
+                },
+                p,
+                |s| s.profile_section = ProfileSection::LocalOverrides,
+            ))
+            .child(button::<Client>(
+                "profile-workspace-global",
+                None,
+                t.profiles_global_overrides,
+                tk::CONTROL_H,
+                if section == ProfileSection::GlobalOverrides {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Secondary
+                },
+                p,
+                |s| s.profile_section = ProfileSection::GlobalOverrides,
+            ));
+        let overrides = match section {
+            ProfileSection::File => None,
+            ProfileSection::GlobalOverrides => Some(self.override_group_card(
+                None,
+                t.profiles_global_overrides,
+                &lib.index.global_overrides,
                 can_edit,
                 card_px,
-            )
-        });
-
-        let left_panel = if split {
-            col()
-                .w(272.0)
-                .shrink()
-                .gap(tk::GAP_CARD)
-                .child(profiles_list_card)
-                .child(global_ov_card)
-                .children(profile_ov_card)
-        } else if width >= 540.0 && profile_ov_card.is_some() {
-            col()
-                .w_full()
-                .gap(tk::GAP_CARD)
-                .child(profiles_list_card)
-                .child(
-                    el().w_full()
-                        .equal_columns(2)
-                        .gap(tk::GAP_CARD)
-                        .child(global_ov_card)
-                        .children(profile_ov_card),
+            )),
+            ProfileSection::LocalOverrides => selected_profile.map(|prof| {
+                self.override_group_card(
+                    Some(prof.id.clone()),
+                    t.profiles_profile_overrides,
+                    &prof.overrides,
+                    can_edit,
+                    card_px,
                 )
-        } else {
-            col()
-                .w_full()
-                .gap(tk::GAP_CARD)
-                .child(profiles_list_card)
-                .child(global_ov_card)
-                .children(profile_ov_card)
+            }),
         };
-
-        let right_panel = self.editor_panel(can_edit, split, card_px);
+        let editor_visible = lib.editing.as_ref().is_some_and(|target| {
+            target.section() == section
+                && match target {
+                    EditTarget::Profile(id) | EditTarget::Override(Some(id), _) => {
+                        selected_profile_id == Some(id.as_str())
+                    }
+                    EditTarget::Override(None, _) => true,
+                }
+        });
+        let mut right_panel = col().w_full().gap(tk::GAP_COMPACT).child(section_tabs);
+        if let Some(group) = overrides {
+            right_panel = right_panel.child(group);
+        }
+        if editor_visible {
+            right_panel = right_panel.child(self.editor_panel(can_edit, split, card_px, true));
+        } else if section != ProfileSection::GlobalOverrides {
+            let prompt_text = match (selected_profile, section) {
+                (Some(prof), ProfileSection::File) => prof.name.clone(),
+                (Some(_), _) => if zh {
+                    "选择或添加一条覆写以开始编辑"
+                } else {
+                    "Choose or add an override to edit"
+                }
+                .to_owned(),
+                _ => t.profiles_no_profiles.to_owned(),
+            };
+            let mut open_row = row()
+                .w_full()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(tk::GAP_COMPACT)
+                .child(
+                    label(prompt_text, tk::TEXT_BODY, 400.0, color(p.text_muted))
+                        .flex_basis(0.0)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate_fade(),
+                );
+            if section == ProfileSection::File {
+                if let Some(prof) = selected_profile {
+                    let id = prof.id.clone();
+                    open_row = open_row.child(button::<Client>(
+                        "profile-open-file",
+                        None,
+                        if zh { "打开编辑器" } else { "Open editor" },
+                        tk::CONTROL_H,
+                        ButtonKind::Secondary,
+                        p,
+                        move |s| s.begin_profile_edit(id.clone()),
+                    ));
+                }
+            }
+            right_panel = right_panel.child(card(p).px(card_px).py(tk::ROW_PY).child(open_row));
+        }
 
         let workspace = if split {
             row()
@@ -1963,7 +2174,7 @@ impl Page<'_> {
         panel
     }
 
-    fn editor_panel(&self, can_edit: bool, split: bool, card_px: f32) -> El {
+    fn editor_panel(&self, can_edit: bool, split: bool, card_px: f32, editor_visible: bool) -> El {
         let p = self.palette;
         let t = self.strings;
         let lib = &self.client.profiles;
@@ -2070,25 +2281,27 @@ impl Page<'_> {
             );
 
         let mut panel = col().w_full().gap(tk::GAP_CARD).child(editor_card);
-        if let Some((ok, message)) = &lib.pipeline_notice {
-            panel = panel.child(
-                card(p).px(card_px).py(tk::ROW_PY).child(
-                    label(
-                        message.clone(),
-                        tk::TEXT_SMALL,
-                        500.0,
-                        if *ok {
-                            p.selection_text()
-                        } else {
-                            p.destructive_text()
-                        },
-                    )
-                    .w_full()
-                    .wrap(),
-                ),
-            );
+        if editor_visible {
+            if let Some((ok, message)) = &lib.pipeline_notice {
+                panel = panel.child(
+                    card(p).px(card_px).py(tk::ROW_PY).child(
+                        label(
+                            message.clone(),
+                            tk::TEXT_SMALL,
+                            500.0,
+                            if *ok {
+                                p.selection_text()
+                            } else {
+                                p.destructive_text()
+                            },
+                        )
+                        .w_full()
+                        .wrap(),
+                    ),
+                );
+            }
         }
-        let show_diff = lib.show_diff && self.client.diff_preview.is_some();
+        let show_diff = editor_visible && lib.show_diff && self.client.diff_preview.is_some();
         let mut diff_container = col()
             .key("profiles-diff-collapse")
             .w_full()
