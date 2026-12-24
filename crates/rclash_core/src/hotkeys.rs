@@ -26,6 +26,17 @@ impl HotkeyAction {
         Self::ReactivateSubscription,
     ];
 
+    pub fn label(self, i18n: &'static crate::i18n::I18nStrings) -> &'static str {
+        match self {
+            HotkeyAction::TogglePanel => i18n.hotkey_toggle_panel,
+            HotkeyAction::ToggleProxyPower => i18n.hotkey_toggle_proxy,
+            HotkeyAction::ToggleSystemProxy => i18n.hotkey_toggle_sysproxy,
+            HotkeyAction::ToggleTun => i18n.hotkey_toggle_tun,
+            HotkeyAction::EnterLightweight => i18n.hotkey_enter_lightweight,
+            HotkeyAction::ReactivateSubscription => i18n.hotkey_reactivate_subscription,
+        }
+    }
+
     pub const fn id(self) -> &'static str {
         match self {
             Self::TogglePanel => "toggle_panel",

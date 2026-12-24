@@ -244,11 +244,12 @@ impl Change {
         match self {
             Self::Schedule(id, change) => change.save(store, index, &id)?,
             Self::Download(request) => {
+                let reapply_unchanged = request.reapply_unchanged;
                 let download = request.download(Some(secrets)).await?;
                 if let Some(host) = host {
                     let candidate = download.candidate(store, index)?;
                     let id = candidate.id.clone();
-                    if candidate.changed
+                    if (candidate.changed || reapply_unchanged)
                         && index
                             .active_profile_or_first()
                             .is_some_and(|profile| profile.id == id)
@@ -262,7 +263,9 @@ impl Change {
                             ));
                         }
                         let profile = candidate.index.active_profile_or_first().unwrap();
-                        if profile.proxy_chains.is_empty() {
+                        if !candidate.changed {
+                            host.apply(id.clone()).await?;
+                        } else if profile.proxy_chains.is_empty() {
                             host.apply_candidate(id.clone(), candidate.yaml.clone())
                                 .await?;
                         } else {
@@ -904,6 +907,19 @@ impl Client {
             },
             &self.runtime,
         );
+    }
+
+    pub(super) fn reactivate_current(&mut self) {
+        let Some(id) = self.profiles.active_for_host() else {
+            return;
+        };
+        if let Some(request) =
+            SubscriptionRequest::reactivation(&self.profiles.index, id.clone(), &self.preferences)
+        {
+            self.change_profiles(Change::Download(request));
+        } else {
+            self.reload_if_active_changed(Some(&id));
+        }
     }
 
     fn change_profiles(&mut self, change: Change) {

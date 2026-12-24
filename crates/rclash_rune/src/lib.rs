@@ -1083,6 +1083,12 @@ pub fn run(
     .ok();
     let tray_available = tray.is_some();
     let app = menu_app;
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    let app = if host.is_some() && preferences.hotkeys.enabled {
+        register_hotkeys(app, &preferences)
+    } else {
+        app
+    };
     let launch_at_login = host.is_some() && is_launch_at_login_enabled();
     app.init(move || Client {
         app: init,
@@ -1157,6 +1163,10 @@ pub fn run(
             if !s.endpoints.is_empty() {
                 s.connect(s.active);
             }
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            if let Some(error) = s.app.take_shortcut_errors().first() {
+                s.settings_error = Some(error.to_string());
+            }
             if let Some(error) = startup_error {
                 s.error = Some(error);
             }
@@ -1164,6 +1174,38 @@ pub fn run(
     })
     .run();
     drop(tray);
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn register_hotkeys(mut app: App<Client>, prefs: &Preferences) -> App<Client> {
+    use rclash_core::hotkeys::HotkeyAction;
+    let strings = rclash_core::i18n::I18nStrings::for_locale(prefs.effective_locale());
+    for action in HotkeyAction::ALL {
+        let chord = prefs.hotkeys.binding(action);
+        if chord.trim().is_empty() {
+            continue;
+        }
+        let handler: fn(&mut Client, &mut Tx) = match action {
+            HotkeyAction::TogglePanel => |s, _| {
+                if !s.app.is_visible() || s.app.is_minimized() == Some(true) {
+                    s.app.open();
+                } else if s.tray_available {
+                    s.app.close();
+                }
+            },
+            HotkeyAction::ToggleProxyPower => |s, _| s.toggle_power(),
+            HotkeyAction::ToggleSystemProxy => |s, _| s.toggle_takeover(false),
+            HotkeyAction::ToggleTun => |s, _| s.toggle_takeover(true),
+            HotkeyAction::EnterLightweight => |s, _| {
+                if s.tray_available {
+                    s.app.close();
+                }
+            },
+            HotkeyAction::ReactivateSubscription => |s, _| s.reactivate_current(),
+        };
+        app = app.global_shortcut_named(chord, action.id(), action.label(strings), handler);
+    }
+    app
 }
 
 fn show_window(state: &mut Client, _tx: &mut Tx) {
