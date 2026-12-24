@@ -1399,7 +1399,7 @@ impl Page<'_> {
             .home_selector_group()
             .filter(|g| connected && !g.all.is_empty());
         let pair_width = 2. * tk::QUICK_NODE_MIN_W + tk::GAP_TOOLBAR;
-        let split = inner >= tk::HOME_STATUS_W + tk::GAP_CARD + pair_width;
+        let split = inner >= tk::HOME_STATUS_W + tk::GAP_CARD + pair_width + 2.;
         let two_columns = !narrow && inner >= pair_width;
         let mut status = col().gap(tk::GAP_CARD).justify_between();
         if connected {
@@ -1809,7 +1809,7 @@ impl Page<'_> {
         if collapsed {
             logo = logo
                 .group_opacity(1., 0.)
-                .group_motion(motion::SNAP, motion::SNAP);
+                .group_motion(motion::POP, motion::POP);
         }
         let mut button = press_feel(
             row()
@@ -1843,7 +1843,7 @@ impl Page<'_> {
                         .center()
                         .transition(rune::Transition::none())
                         .group_opacity(0., 1.)
-                        .group_motion(motion::SNAP, motion::SNAP)
+                        .group_motion(motion::POP, motion::POP)
                         .child(icon_el(
                             &icons::PANEL_LEFT_OPEN,
                             tk::SIDEBAR_TOGGLE_ICON,
