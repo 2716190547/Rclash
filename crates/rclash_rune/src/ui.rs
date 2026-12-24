@@ -6,8 +6,7 @@ use rclash_core::{
     theme::{readable, NetworkSemanticColors, PaletteSpec, RgbColor},
 };
 use rune::{
-    col, el, icon, row, text, Color, Curve, Easing, El, Icon, LineCap, LoopSpec, Path, Shape,
-    TextStyle, Transition,
+    col, el, icon, row, text, Color, Curve, Easing, El, Icon, LoopSpec, Path, TextStyle, Transition,
 };
 
 pub fn color(rgb: RgbColor) -> Color {
@@ -970,12 +969,13 @@ pub fn modal_shell<S: 'static>(
 }
 
 pub fn spinning_icon(key: impl Into<String>, ic: &'static Icon, size: f32, ink: Color) -> El {
-    el().key(key.into())
+    // Attach the rotation loop directly on the icon leaf so Rune takes its
+    // zero-cost GPU RotationSlot fast path instead of rebuilding the tree.
+    icon_el(ic, size, ink)
+        .key(key.into())
         .transition(Transition::none())
-        .size(size, size)
-        .center()
+        .inert()
         .looping(LoopSpec::rotation(0.85))
-        .child(icon_el(ic, size, ink))
 }
 
 pub fn spinner(key: impl Into<String>, size: f32, ink: Color) -> El {
@@ -1027,6 +1027,16 @@ pub fn mix_progress(from: &f32, to: &f32, t: f32) -> f32 {
     from + (to - from) * t.clamp(0., 1.)
 }
 
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+static POWER_ARC: Icon = Icon::svg(
+    "power-arc",
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M54 32 A22 22 0 1 1 32 10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>"#,
+);
+
 pub struct PlayButtonStyle {
     pub size: f32,
     pub icon_size: f32,
@@ -1035,14 +1045,20 @@ pub struct PlayButtonStyle {
     pub shadow: (f32, f32, Color),
 }
 
-/// Rclash 首页主开关：方圆角形变、播放三角到暂停双杠以及缓冲外弧。
+pub struct PowerButtonState {
+    pub connected: bool,
+    pub starting: bool,
+    pub stopping: bool,
+    pub animate: bool,
+}
+
+/// Rclash 首页主开关：按 GPUI 解耦底盘形变（请求即启动）、播放/暂停字形（已连通才切换）
+/// 与外圈旋转加载弧（仅启动中且未连通时显示，并走 Rune GPU 图标旋转快路径）。
 pub fn play_pause_button<S: 'static>(
     key: &'static str,
     action: &'static str,
     style: PlayButtonStyle,
-    active: bool,
-    busy: bool,
-    animate: bool,
+    state: PowerButtonState,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     let PlayButtonStyle {
@@ -1052,38 +1068,101 @@ pub fn play_pause_button<S: 'static>(
         fg,
         shadow,
     } = style;
+    let PowerButtonState {
+        connected,
+        starting,
+        stopping,
+        animate,
+    } = state;
     let half = size * 0.5;
-    let round = active || busy;
+    let round = connected || starting;
     let radius = if round { half } else { tk::HERO_ACTION_RADIUS };
-    // Keep the outer shadow unrotated and locked to the same corner spring as the
-    // turning inner plate so the morph matches GPUI without sideways shadows.
+    let round_goal = if round { 1.0_f32 } else { 0.0 };
+    let disabled = starting || stopping;
+    let plate_opacity = if stopping { 0.86 } else { 1.0 };
+
+    // Keep drop shadow on its own unrotated backing node locked to the same
+    // corner spring so corners never snap and the shadow never turns sideways.
+    let backing = el()
+        .key("power-shadow")
+        .transition(Transition::none())
+        .absolute(0., 0.)
+        .size(size, size)
+        .radius(radius)
+        .continuous_corners()
+        .motion(motion::SETTLE)
+        .shadow(shadow.0, shadow.1, shadow.2)
+        .inert();
+
+    // Mirror GPUI's `turning_plate`: soften corners before turning and subtly
+    // compensate the wider diagonal partway through the 90-degree rotation.
     let plate = el()
         .key("power-plate")
         .transition(Transition::none())
         .absolute(0., 0.)
         .size(size, size)
-        .fill(color(bg))
-        .radius(radius)
-        .continuous_corners()
-        .motion(motion::SETTLE)
-        .rotate(if round {
-            std::f32::consts::FRAC_PI_2
-        } else {
-            0.
-        })
-        .rotate_motion(motion::SETTLE);
-    let pause = if active { 1.0_f32 } else { 0.0 };
+        .opacity(plate_opacity)
+        .motion(motion::SNAP)
+        .inert()
+        .shape_between_morph(
+            [],
+            round_goal,
+            motion::SETTLE,
+            mix_progress,
+            move |_, pose, shape| {
+                let progress = pose.copied().unwrap_or(round_goal).clamp(0.0, 1.0);
+                let ref_half = tk::HERO_ACTION_SIZE * 0.5;
+                let r = tk::HERO_ACTION_RADIUS + (ref_half - tk::HERO_ACTION_RADIUS) * progress;
+                let edge = ref_half - r;
+                let tangent = edge + 0.552_284_8 * r;
+                let turn = progress * progress * (2.0 - progress);
+                let (sin, cos) = (turn * std::f32::consts::FRAC_PI_2).sin_cos();
+                let angle = progress * std::f32::consts::PI;
+                let pulse = 1.0 - 0.095 * angle.sin() - 0.022 * (2.0 * angle).sin();
+                let scale = (size / tk::HERO_ACTION_SIZE) * pulse;
+                let mut path = Path::new();
+                let mut first = true;
+                for (rx, ry) in [(1.0_f32, 0.0_f32), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
+                    let pt = |a: f32, b: f32| {
+                        let lx = a * rx - b * ry;
+                        let ly = a * ry + b * rx;
+                        [
+                            half + (lx * cos - ly * sin) * scale,
+                            half + (lx * sin + ly * cos) * scale,
+                        ]
+                    };
+                    if first {
+                        path = path.move_to(pt(-edge, -ref_half));
+                        first = false;
+                    }
+                    path = path.line_to(pt(edge, -ref_half)).cubic_to(
+                        pt(tangent, -ref_half),
+                        pt(ref_half, -tangent),
+                        pt(ref_half, -edge),
+                    );
+                }
+                shape.fill_path(&path.close(), color(bg))
+            },
+        );
+
+    // Match GPUI's `play_pause_glyph`: smoothstep delay lets the plate lead
+    // and settle last in either direction.
+    let pause = if connected { 1.0_f32 } else { 0.0 };
     let glyph = el()
         .key("power-symbol")
         .transition(Transition::none())
         .size(size, size)
+        .opacity(plate_opacity)
+        .motion(motion::SNAP)
+        .inert()
         .shape_between_morph(
             [],
             pause,
             motion::SETTLE,
             mix_progress,
             move |_, pose, shape| {
-                let glyph_t = pose.copied().unwrap_or(pause);
+                let raw = pose.copied().unwrap_or(pause);
+                let glyph_t = smoothstep(0.10, 0.90, raw);
                 let cx = half;
                 let cy = half;
                 let unit = icon_size / 28.0;
@@ -1131,39 +1210,19 @@ pub fn play_pause_button<S: 'static>(
         .radius(radius)
         .continuous_corners()
         .motion(motion::SETTLE)
-        .shadow(shadow.0, shadow.1, shadow.2)
         .center()
         .hover_scale(1.02)
         .press_scale(0.95)
         .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
-        .disabled(busy)
+        .disabled(disabled)
+        .child(backing)
         .child(plate)
         .child(glyph);
-    if busy {
-        if animate {
-            let halo_size = size + 10.;
-            button = button.child(
-                el().key("power-halo")
-                    .transition(Transition::opacity())
-                    .transition_motion(
-                        Curve::tween(0.14, Easing::EASE_OUT),
-                        Curve::tween(0.14, Easing::EASE_IN),
-                    )
-                    .absolute(-5., -5.)
-                    .size(halo_size, halo_size)
-                    .radius(halo_size * 0.5)
-                    .border(1.5, alpha(bg, 0.34))
-                    .inert()
-                    .looping(LoopSpec::scale(1.25, 0., 0.94, 1.09)),
-            );
-        }
-        let arc = Path::arc(
-            [half, half],
-            size * (22. / 64.),
-            0.,
-            std::f32::consts::PI * 1.5,
-        );
-        let mut spinner = el()
+
+    // Show the spinning arc strictly during the pending interval before
+    // connection settles, using an SVG icon leaf for Rune's GPU RotationSlot.
+    if starting && !connected {
+        let mut spinner = icon(&POWER_ARC, size)
             .key("power-loading")
             .transition(Transition::opacity())
             .transition_motion(
@@ -1171,13 +1230,8 @@ pub fn play_pause_button<S: 'static>(
                 Curve::tween(0.12, Easing::EASE_IN),
             )
             .absolute(0., 0.)
-            .size(size, size)
-            .shape(Shape::new().stroke_path(
-                &arc,
-                (size / 26.).max(1.8),
-                LineCap::Round,
-                color(fg),
-            ));
+            .color(color(fg))
+            .inert();
         if animate {
             spinner = spinner.looping(LoopSpec::rotation(1.05));
         }

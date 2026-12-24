@@ -454,10 +454,6 @@ impl Client {
         )
     }
 
-    fn power_busy(&self) -> bool {
-        self.power_starting() || self.power_stopping()
-    }
-
     pub(crate) fn toggle_power(&mut self) {
         if self.local.session.busy() {
             return;

@@ -935,6 +935,9 @@ impl Page<'_> {
             }
         };
 
+        let power_connected = matches!(s.session.health, EndpointHealth::Connected);
+        let power_starting = s.power_starting() && !power_connected;
+        let power_stopping = s.power_stopping();
         let power = ui::play_pause_button::<Client>(
             "home-power",
             if s.power_active() {
@@ -953,9 +956,12 @@ impl Page<'_> {
                 },
                 shadow: (1., if p.is_dark { 3. } else { 2.5 }, p.card_shadow()),
             },
-            s.power_active(),
-            s.power_busy(),
-            s.visible && !s.reduce_motion(),
+            ui::PowerButtonState {
+                connected: power_connected,
+                starting: power_starting,
+                stopping: power_stopping,
+                animate: s.visible && !s.reduce_motion(),
+            },
             |s| s.toggle_power(),
         );
 
