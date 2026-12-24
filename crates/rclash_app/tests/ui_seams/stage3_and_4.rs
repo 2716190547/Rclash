@@ -10,10 +10,10 @@ use rclash_backend::{
 };
 use rclash_core::config::{AppPaths, Preferences, CUSTOM_PALETTE_ID};
 use rclash_core::models::{
-    ConnectionMetadata, ConnectionRecord, ConnectionSnapshot, CoreConfig, CoreConfigPatch,
-    CoreEndpoint, CoreVersion, EndpointTransport, LogEntry, LogLevel, MemorySample, OverrideKind,
-    ProxiesSnapshot, ProxyProvider, RoutingMode, RuleEntry, RuleProvider, SubscriptionUserinfo,
-    TrafficSample,
+    ConnectionDetail, ConnectionMetadata, ConnectionRecord, ConnectionSnapshot, CoreConfig,
+    CoreConfigPatch, CoreEndpoint, CoreVersion, EndpointTransport, LogEntry, LogLevel,
+    MemorySample, OverrideKind, ProxiesSnapshot, ProxyProvider, RoutingMode, RuleEntry,
+    RuleProvider, SubscriptionUserinfo, TrafficSample,
 };
 use rclash_core::traits::CoreBackend;
 use rclash_core::{BackendCapabilities, CoreError};
@@ -247,23 +247,25 @@ fn stage3_high_load_connections_rules_logs_and_custom_theme(cx: &mut TestAppCont
         upload_total: 1024 * 1024 * 5,
         connections: (0..1_000)
             .map(|i| ConnectionRecord {
-                id: format!("c-{i}"),
+                id: format!("c-{i}").into(),
                 metadata: ConnectionMetadata {
                     network: "tcp".into(),
-                    conn_type: "HTTPS".into(),
-                    source_ip: "127.0.0.1".into(),
-                    destination_ip: "93.184.216.34".into(),
-                    source_port: format!("{}", 30000 + i).into(),
-                    destination_port: "443".into(),
                     host: format!("svc-{i}.example.org").into(),
                     process: "curl".into(),
-                    process_path: "/usr/bin/curl".into(),
-                    remote_destination: Default::default(),
+                    detail: Some(Box::new(ConnectionDetail {
+                        conn_type: "HTTPS".into(),
+                        source_ip: "127.0.0.1".into(),
+                        destination_ip: "93.184.216.34".into(),
+                        source_port: format!("{}", 30000 + i).into(),
+                        destination_port: "443".into(),
+                        process_path: "/usr/bin/curl".into(),
+                        remote_destination: Default::default(),
+                    })),
                 },
                 upload: 1024,
                 download: 4096,
                 start: "2026-12-10T10:15:00Z".into(),
-                chains: vec!["Tokyo-01".into(), "Proxy".into()],
+                chains: ["Tokyo-01".into(), "Proxy".into()].into(),
                 rule: "DOMAIN-SUFFIX".into(),
                 rule_payload: "example.org".into(),
             })

@@ -39,7 +39,7 @@ pub fn connection_samples(
 pub const CONNECTIONS_THROTTLE_MS: u64 = 500;
 pub const LOGS_THROTTLE_MS: u64 = 250;
 pub const SEARCH_DEBOUNCE_MS: u64 = 120;
-pub const MAX_CLOSED_CONNECTIONS: usize = 2_000;
+pub const MAX_CLOSED_CONNECTIONS: usize = 500;
 pub const MAX_LOG_BATCH_ITEMS: usize = 256;
 
 #[derive(Debug)]
@@ -70,7 +70,7 @@ impl ConnectionChanges {
 #[derive(Debug, Default)]
 pub struct ConnectionsTracker {
     last_sample: Option<Instant>,
-    active: HashMap<Box<str>, ActiveConnection>,
+    active: HashMap<Arc<str>, ActiveConnection>,
     generation: bool,
     closed: VecDeque<Arc<ConnectionRow>>,
     closed_sequence: u64,
@@ -161,8 +161,8 @@ impl ConnectionsTracker {
         self.active
             .reserve(snap.connections.len().saturating_sub(missing));
         for record in snap.connections {
-            let Some(entry) = self.active.get_mut(record.id.as_str()) else {
-                let id = Box::from(record.id.as_str());
+            let Some(entry) = self.active.get_mut(record.id.as_ref()) else {
+                let id = Arc::clone(&record.id);
                 self.active.insert(
                     id,
                     ActiveConnection {
@@ -273,9 +273,9 @@ pub fn filter_and_sort_rows(
             let record = &row.record;
             matches(row.display_host())
                 || matches(&record.metadata.process)
-                || matches(&record.metadata.process_path)
-                || matches(&record.metadata.source_ip)
-                || matches(&record.metadata.destination_ip)
+                || matches(record.metadata.process_path())
+                || matches(record.metadata.source_ip())
+                || matches(record.metadata.destination_ip())
                 || matches(&record.rule)
                 || matches(&record.rule_payload)
                 || record.chains.iter().any(|c| matches(c))
@@ -559,9 +559,9 @@ mod tests {
         assert_eq!(tracker.active_count(), 2);
         assert_eq!(tracker.active["a"].row.record.upload, 4);
         assert_eq!(tracker.active["a"].row.upload_speed, 0);
-        assert_eq!(tracker.closed[0].record.id, "b");
+        assert_eq!(tracker.closed[0].record.id.as_ref(), "b");
         tracker.ingest(sample(&[("c", 5)]), 3);
-        assert_eq!(tracker.closed[1].record.id, "a");
+        assert_eq!(tracker.closed[1].record.id.as_ref(), "a");
     }
 
     #[test]
@@ -600,9 +600,12 @@ mod tests {
         let row = Arc::new(ConnectionRow {
             record: ConnectionRecord {
                 metadata: rclash_core::models::ConnectionMetadata {
-                    process_path: "/Applications/Example.app".into(),
-                    source_ip: "192.0.2.8".into(),
-                    destination_ip: "2001:db8::8".into(),
+                    detail: Some(Box::new(rclash_core::models::ConnectionDetail {
+                        process_path: "/Applications/Example.app".into(),
+                        source_ip: "192.0.2.8".into(),
+                        destination_ip: "2001:db8::8".into(),
+                        ..Default::default()
+                    })),
                     ..Default::default()
                 },
                 ..Default::default()
@@ -622,7 +625,7 @@ mod tests {
             ConnectionSnapshot {
                 connections: (0..MAX_CLOSED_CONNECTIONS + 100)
                     .map(|id| ConnectionRecord {
-                        id: id.to_string(),
+                        id: id.to_string().into(),
                         ..Default::default()
                     })
                     .collect(),

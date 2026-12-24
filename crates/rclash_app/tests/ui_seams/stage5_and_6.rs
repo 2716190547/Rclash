@@ -10,10 +10,10 @@ use rclash_core::config::{
     AppPaths, CoreChannel, CoreEngine, Preferences, SupportedLocale, TunPrivilegeTrack,
 };
 use rclash_core::models::{
-    ConnectionMetadata, ConnectionRecord, ConnectionSnapshot, CoreConfig, CoreConfigPatch,
-    CoreEndpoint, CoreVersion, EndpointHealth, EndpointTransport, LogEntry, LogLevel, MemorySample,
-    ProxiesSnapshot, ProxyGroup, ProxyNode, ProxyProvider, RoutingMode, RuleEntry, RuleProvider,
-    TrafficSample,
+    ConnectionDetail, ConnectionMetadata, ConnectionRecord, ConnectionSnapshot, CoreConfig,
+    CoreConfigPatch, CoreEndpoint, CoreVersion, EndpointHealth, EndpointTransport, LogEntry,
+    LogLevel, MemorySample, ProxiesSnapshot, ProxyGroup, ProxyNode, ProxyProvider, RoutingMode,
+    RuleEntry, RuleProvider, TrafficSample,
 };
 use rclash_core::traits::CoreBackend;
 use rclash_core::{BackendCapabilities, CoreError};
@@ -340,16 +340,18 @@ fn home_dashboard_bento_tabs_responsive_and_motion_seams(cx: &mut TestAppContext
                         id: "c1".into(),
                         metadata: ConnectionMetadata {
                             network: "tcp".into(),
-                            conn_type: "HTTPS".into(),
-                            destination_port: "443".into(),
                             host: "github.com".into(),
                             process: "git".into(),
-                            ..Default::default()
+                            detail: Some(Box::new(ConnectionDetail {
+                                conn_type: "HTTPS".into(),
+                                destination_port: "443".into(),
+                                ..Default::default()
+                            })),
                         },
                         upload: 512,
                         download: 2048,
                         start: "2026-12-10T15:00:00Z".into(),
-                        chains: vec!["Proxy".into()],
+                        chains: ["Proxy".into()].into(),
                         rule: "DOMAIN-SUFFIX".into(),
                         rule_payload: "github.com".into(),
                     },
@@ -357,16 +359,18 @@ fn home_dashboard_bento_tabs_responsive_and_motion_seams(cx: &mut TestAppContext
                         id: "dns1".into(),
                         metadata: ConnectionMetadata {
                             network: "udp".into(),
-                            conn_type: "DNS".into(),
-                            destination_port: "53".into(),
                             host: "dns.google".into(),
                             process: "mihomo".into(),
-                            ..Default::default()
+                            detail: Some(Box::new(ConnectionDetail {
+                                conn_type: "DNS".into(),
+                                destination_port: "53".into(),
+                                ..Default::default()
+                            })),
                         },
                         upload: 64,
                         download: 128,
                         start: "2026-12-10T15:00:01Z".into(),
-                        chains: vec!["DIRECT".into()],
+                        chains: ["DIRECT".into()].into(),
                         rule: "DNS".into(),
                         rule_payload: "".into(),
                     },
@@ -495,15 +499,18 @@ fn disconnect_and_stop_reset_all_runtime_telemetry_and_render_home(cx: &mut Test
                 id: "c1".into(),
                 metadata: ConnectionMetadata {
                     network: "tcp".into(),
-                    conn_type: "HTTPS".into(),
-                    destination_port: "443".into(),
                     host: "example.com".into(),
+                    detail: Some(Box::new(ConnectionDetail {
+                        conn_type: "HTTPS".into(),
+                        destination_port: "443".into(),
+                        ..Default::default()
+                    })),
                     ..Default::default()
                 },
                 upload: 100,
                 download: 200,
                 start: "2026-12-11T00:00:00Z".into(),
-                chains: vec!["Proxy".into()],
+                chains: ["Proxy".into()].into(),
                 rule: "MATCH".into(),
                 rule_payload: Default::default(),
             }],

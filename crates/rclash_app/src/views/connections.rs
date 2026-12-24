@@ -546,7 +546,7 @@ fn render_detail_drawer(
 ) -> Div {
     let store_close_drawer = store_entity.clone();
     let store_close_conn = store_entity.clone();
-    let conn_id = row.record.id.clone();
+    let conn_id = row.record.id.to_string();
 
     let source = row.source_label();
     let dest = row.destination_label();

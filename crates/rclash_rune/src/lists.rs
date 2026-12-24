@@ -217,7 +217,7 @@ impl Page<'_> {
             ),
         ));
         if row.active && !self.client.data.closing {
-            let id = row.record.id.clone();
+            let id = row.record.id.to_string();
             panel = panel.child(self.action(
                 format!("close-connection-{}", row.record.id),
                 t.connections_close_one,

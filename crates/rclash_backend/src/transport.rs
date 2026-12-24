@@ -224,7 +224,7 @@ fn load_pem_certs(path: &Path, roots: &mut RootCertStore) -> Result<(), CoreErro
     Ok(())
 }
 
-const MAX_HTTP_POOL_SIZE: usize = 24;
+const MAX_HTTP_POOL_SIZE: usize = 6;
 
 /// Unified HTTP/HTTPS + WebSocket + UDS + Named Pipe Mihomo transport.
 pub struct MihomoTransport {
@@ -272,6 +272,14 @@ impl MihomoTransport {
 
     pub fn endpoint(&self) -> &CoreEndpoint {
         &self.endpoint
+    }
+
+    /// Drops idle keep-alive HTTP connections without blocking when a request holds the lock.
+    pub fn clear_idle_pool(&self) {
+        if let Ok(mut pool) = self.pool.try_lock() {
+            pool.clear();
+            pool.shrink_to_fit();
+        }
     }
 
     pub async fn connect_stream(&self) -> Result<MihomoStream, CoreError> {

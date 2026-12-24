@@ -372,9 +372,9 @@ mod tests {
         )
         .unwrap();
         let first = &snapshot.connections[0];
-        assert_eq!(first.metadata.conn_type, "HTTPS");
-        assert_eq!(first.metadata.destination_ip, "::1");
-        assert_eq!(first.metadata.source_port, "443");
+        assert_eq!(first.metadata.conn_type(), "HTTPS");
+        assert_eq!(first.metadata.destination_ip(), "::1");
+        assert_eq!(first.metadata.source_port(), "443");
         assert!(!first.metadata.network.is_heap_allocated());
         assert!(!first.rule_payload.is_heap_allocated());
         assert_eq!(first.chains.join(" → "), "节点 → Proxy");

@@ -2,6 +2,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use smol_str::SmolStr;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Deserializes JSON `null` as `T::default()` for resilient Mihomo API parsing.
 fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
@@ -10,6 +11,20 @@ where
     D: Deserializer<'de>,
 {
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+mod arc_str_serde {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use std::sync::Arc;
+
+    pub fn serialize<S: Serializer>(value: &Arc<str>, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(value)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Arc<str>, D::Error> {
+        let value = Option::<String>::deserialize(deserializer)?;
+        Ok(value.map_or_else(|| Arc::from(""), Arc::from))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -624,34 +639,146 @@ pub struct RuleProvider {
     pub rule_count: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ConnectionMetadata {
-    pub network: SmolStr,
-    #[serde(rename = "type")]
+/// Rarely displayed connection metadata boxed out of `ConnectionRecord` to keep
+/// snapshot arrays and active tables compact.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ConnectionDetail {
     pub conn_type: SmolStr,
-    #[serde(rename = "sourceIP")]
     pub source_ip: SmolStr,
-    #[serde(rename = "destinationIP")]
     pub destination_ip: SmolStr,
     pub source_port: SmolStr,
     pub destination_port: SmolStr,
+    pub process_path: Box<str>,
+    pub remote_destination: SmolStr,
+}
+
+impl ConnectionDetail {
+    pub fn is_empty(&self) -> bool {
+        self.conn_type.is_empty()
+            && self.source_ip.is_empty()
+            && self.destination_ip.is_empty()
+            && self.source_port.is_empty()
+            && self.destination_port.is_empty()
+            && self.process_path.is_empty()
+            && self.remote_destination.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ConnectionMetadata {
+    pub network: SmolStr,
     pub host: SmolStr,
     pub process: SmolStr,
-    pub process_path: String,
-    pub remote_destination: SmolStr,
+    pub detail: Option<Box<ConnectionDetail>>,
+}
+
+impl ConnectionMetadata {
+    pub fn conn_type(&self) -> &str {
+        self.detail.as_deref().map_or("", |d| d.conn_type.as_str())
+    }
+
+    pub fn source_ip(&self) -> &str {
+        self.detail.as_deref().map_or("", |d| d.source_ip.as_str())
+    }
+
+    pub fn destination_ip(&self) -> &str {
+        self.detail
+            .as_deref()
+            .map_or("", |d| d.destination_ip.as_str())
+    }
+
+    pub fn source_port(&self) -> &str {
+        self.detail
+            .as_deref()
+            .map_or("", |d| d.source_port.as_str())
+    }
+
+    pub fn destination_port(&self) -> &str {
+        self.detail
+            .as_deref()
+            .map_or("", |d| d.destination_port.as_str())
+    }
+
+    pub fn process_path(&self) -> &str {
+        self.detail.as_deref().map_or("", |d| &d.process_path)
+    }
+
+    pub fn remote_destination(&self) -> &str {
+        self.detail
+            .as_deref()
+            .map_or("", |d| d.remote_destination.as_str())
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct WireConnectionMetadata<'a> {
+    network: SmolStr,
+    #[serde(rename = "type")]
+    conn_type: SmolStr,
+    #[serde(rename = "sourceIP")]
+    source_ip: SmolStr,
+    #[serde(rename = "destinationIP")]
+    destination_ip: SmolStr,
+    source_port: SmolStr,
+    destination_port: SmolStr,
+    host: SmolStr,
+    process: SmolStr,
+    process_path: std::borrow::Cow<'a, str>,
+    remote_destination: SmolStr,
+}
+
+impl Serialize for ConnectionMetadata {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let d = self.detail.as_deref();
+        let wire = WireConnectionMetadata {
+            network: self.network.clone(),
+            conn_type: d.map_or_else(SmolStr::default, |d| d.conn_type.clone()),
+            source_ip: d.map_or_else(SmolStr::default, |d| d.source_ip.clone()),
+            destination_ip: d.map_or_else(SmolStr::default, |d| d.destination_ip.clone()),
+            source_port: d.map_or_else(SmolStr::default, |d| d.source_port.clone()),
+            destination_port: d.map_or_else(SmolStr::default, |d| d.destination_port.clone()),
+            host: self.host.clone(),
+            process: self.process.clone(),
+            process_path: std::borrow::Cow::Borrowed(d.map_or("", |d| &d.process_path)),
+            remote_destination: d.map_or_else(SmolStr::default, |d| d.remote_destination.clone()),
+        };
+        wire.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ConnectionMetadata {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = WireConnectionMetadata::<'de>::deserialize(deserializer)?;
+        let detail = ConnectionDetail {
+            conn_type: wire.conn_type,
+            source_ip: wire.source_ip,
+            destination_ip: wire.destination_ip,
+            source_port: wire.source_port,
+            destination_port: wire.destination_port,
+            process_path: wire.process_path.into_owned().into_boxed_str(),
+            remote_destination: wire.remote_destination,
+        };
+        Ok(Self {
+            network: wire.network,
+            host: wire.host,
+            process: wire.process,
+            detail: (!detail.is_empty()).then(|| Box::new(detail)),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ConnectionRecord {
-    pub id: String,
+    #[serde(with = "arc_str_serde")]
+    pub id: Arc<str>,
     pub metadata: ConnectionMetadata,
     pub upload: u64,
     pub download: u64,
-    pub start: String,
+    pub start: Box<str>,
     #[serde(deserialize_with = "null_as_default")]
-    pub chains: Vec<SmolStr>,
+    pub chains: Box<[SmolStr]>,
     pub rule: SmolStr,
     #[serde(rename = "rulePayload")]
     pub rule_payload: SmolStr,
@@ -687,14 +814,14 @@ pub enum SortDirection {
 /// exact occurrence even if the controller reuses that ID in the same second.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectionKey {
-    pub id: String,
+    pub id: Arc<str>,
     pub closed_sequence: Option<u64>,
 }
 
 impl From<&str> for ConnectionKey {
     fn from(id: &str) -> Self {
         Self {
-            id: id.to_owned(),
+            id: Arc::from(id),
             closed_sequence: None,
         }
     }
@@ -731,36 +858,39 @@ impl ConnectionRow {
 
     pub fn process_label(&self) -> String {
         let meta = &self.record.metadata;
-        if meta.process_path.is_empty() {
+        let path = meta.process_path();
+        if path.is_empty() {
             meta.process.to_string()
         } else if meta.process.is_empty() {
-            meta.process_path.clone()
+            path.to_owned()
         } else {
-            format!("{} ({})", meta.process, meta.process_path)
+            format!("{} ({path})", meta.process)
         }
     }
 
     pub fn source_label(&self) -> String {
         let meta = &self.record.metadata;
-        address_label(&meta.source_ip, &meta.source_port)
+        address_label(meta.source_ip(), meta.source_port())
     }
 
     pub fn destination_label(&self) -> String {
         let meta = &self.record.metadata;
-        if meta.destination_ip.is_empty() {
-            meta.remote_destination.to_string()
+        let dst_ip = meta.destination_ip();
+        if dst_ip.is_empty() {
+            meta.remote_destination().to_owned()
         } else {
-            address_label(&meta.destination_ip, &meta.destination_port)
+            address_label(dst_ip, meta.destination_port())
         }
     }
 
     pub fn display_host(&self) -> &str {
-        if !self.record.metadata.host.is_empty() {
-            &self.record.metadata.host
-        } else if !self.record.metadata.destination_ip.is_empty() {
-            &self.record.metadata.destination_ip
+        let meta = &self.record.metadata;
+        if !meta.host.is_empty() {
+            &meta.host
+        } else if !meta.destination_ip().is_empty() {
+            meta.destination_ip()
         } else {
-            &self.record.metadata.remote_destination
+            meta.remote_destination()
         }
     }
 
@@ -944,11 +1074,14 @@ mod tests {
             record: ConnectionRecord {
                 metadata: ConnectionMetadata {
                     process: "Safari".into(),
-                    process_path: "/Applications/Safari.app".into(),
-                    source_ip: "192.0.2.8".into(),
-                    source_port: "49152".into(),
-                    destination_ip: "2001:db8::8".into(),
-                    destination_port: "443".into(),
+                    detail: Some(Box::new(ConnectionDetail {
+                        process_path: "/Applications/Safari.app".into(),
+                        source_ip: "192.0.2.8".into(),
+                        source_port: "49152".into(),
+                        destination_ip: "2001:db8::8".into(),
+                        destination_port: "443".into(),
+                        ..Default::default()
+                    })),
                     ..Default::default()
                 },
                 ..Default::default()

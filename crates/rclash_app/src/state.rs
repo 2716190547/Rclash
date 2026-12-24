@@ -598,6 +598,9 @@ impl AppStore {
             self.editing_content.clear();
             self.editing_content.shrink_to_fit();
         }
+        if let Some(backend) = &self.session.backend {
+            backend.clear_idle_connections();
+        }
     }
 
     pub fn set_window_open(&mut self, open: bool, cx: &mut Context<Self>) {

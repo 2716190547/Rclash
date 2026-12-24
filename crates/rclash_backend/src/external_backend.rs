@@ -161,6 +161,10 @@ macro_rules! forward_core_backend {
                 ) -> BoxStream<'static, Result<LogEntry, CoreError>> {
                     self.client.subscribe_logs(level)
                 }
+
+                fn clear_idle_connections(&self) {
+                    self.client.transport().clear_idle_pool();
+                }
             }
         };
     };

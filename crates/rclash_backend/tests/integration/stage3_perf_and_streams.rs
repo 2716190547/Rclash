@@ -6,31 +6,33 @@ use rclash_backend::{
 };
 use rclash_core::buffers::{LogBuffer, LOG_BUFFER_CAP};
 use rclash_core::models::{
-    ConnectionMetadata, ConnectionRecord, ConnectionSnapshot, ConnectionSortColumn,
-    ConnectionStatusFilter, LogEntry, LogLevel, RuleEntry, SortDirection,
+    ConnectionDetail, ConnectionMetadata, ConnectionRecord, ConnectionSnapshot,
+    ConnectionSortColumn, ConnectionStatusFilter, LogEntry, LogLevel, RuleEntry, SortDirection,
 };
 use std::time::{Duration, Instant};
 
 fn make_connections(count: usize) -> ConnectionSnapshot {
     let connections = (0..count)
         .map(|i| ConnectionRecord {
-            id: format!("conn-{i:04}"),
+            id: format!("conn-{i:04}").into(),
             metadata: ConnectionMetadata {
                 network: if i % 2 == 0 { "tcp" } else { "udp" }.into(),
-                conn_type: "HTTPS".into(),
-                source_ip: "127.0.0.1".into(),
-                destination_ip: format!("10.0.{}.{}", (i / 256) % 256, i % 256).into(),
-                source_port: format!("{}", 40000 + (i % 10000)).into(),
-                destination_port: "443".into(),
                 host: format!("host-{i:04}.example.com").into(),
                 process: if i % 3 == 0 { "curl" } else { "firefox" }.into(),
-                process_path: String::new(),
-                remote_destination: Default::default(),
+                detail: Some(Box::new(ConnectionDetail {
+                    conn_type: "HTTPS".into(),
+                    source_ip: "127.0.0.1".into(),
+                    destination_ip: format!("10.0.{}.{}", (i / 256) % 256, i % 256).into(),
+                    source_port: format!("{}", 40000 + (i % 10000)).into(),
+                    destination_port: "443".into(),
+                    process_path: Default::default(),
+                    remote_destination: Default::default(),
+                })),
             },
             upload: (i as u64 + 1) * 128,
             download: (count - i) as u64 * 256,
-            start: format!("2026-12-10T10:00:{:02}Z", i % 60),
-            chains: vec!["Tokyo-01".into(), "Proxy".into()],
+            start: format!("2026-12-10T10:00:{:02}Z", i % 60).into(),
+            chains: ["Tokyo-01".into(), "Proxy".into()].into(),
             rule: "DOMAIN-SUFFIX".into(),
             rule_payload: "example.com".into(),
         })

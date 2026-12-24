@@ -47,6 +47,7 @@ pub trait CoreBackend: Send + Sync {
     fn subscribe_memory(&self) -> BoxStream<'static, Result<MemorySample, CoreError>>;
     fn subscribe_connections(&self) -> BoxStream<'static, Result<ConnectionSnapshot, CoreError>>;
     fn subscribe_logs(&self, level: LogLevel) -> BoxStream<'static, Result<LogEntry, CoreError>>;
+    fn clear_idle_connections(&self) {}
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
