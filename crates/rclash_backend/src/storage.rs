@@ -85,31 +85,42 @@ impl ProfileStore {
                 ));
             }
         }
-        let mut override_files = std::collections::HashSet::new();
-        for ov in index
-            .global_overrides
-            .iter()
-            .chain(index.profiles.iter().flat_map(|p| &p.overrides))
+        // Verge can attach the same override to several profiles. Allow that
+        // reference across scopes, but reject aliases and duplicate applications.
+        let mut override_files = std::collections::HashMap::new();
+        for (scope, overrides) in std::iter::once(&index.global_overrides)
+            .chain(index.profiles.iter().map(|p| &p.overrides))
+            .enumerate()
         {
-            let path = self.override_file_path(ov);
-            if ov.file_name.is_empty()
-                || !override_files.insert(ov.file_name.to_ascii_lowercase())
-                || path.parent() != Some(self.paths.overrides_dir().as_path())
-            {
-                return Err(CoreError::Validation("Invalid override file".into()));
-            }
-            let metadata = fs::symlink_metadata(&path).map_err(|error| {
-                if error.kind() == std::io::ErrorKind::NotFound {
-                    CoreError::Validation(format!("Missing override file for {}", ov.id))
-                } else {
-                    error.into()
+            for ov in overrides {
+                let path = self.override_file_path(ov);
+                if ov.file_name.is_empty()
+                    || path.parent() != Some(self.paths.overrides_dir().as_path())
+                {
+                    return Err(CoreError::Validation("Invalid override file".into()));
                 }
-            })?;
-            if !metadata.is_file() {
-                return Err(CoreError::Validation(format!(
-                    "Invalid override file for {}",
-                    ov.id
-                )));
+                let identity = (&ov.file_name, &ov.id, ov.kind);
+                if let Some((previous, source)) =
+                    override_files.insert(ov.file_name.to_ascii_lowercase(), (scope, identity))
+                {
+                    if previous == scope || source != identity {
+                        return Err(CoreError::Validation("Conflicting override file".into()));
+                    }
+                    continue;
+                }
+                let metadata = fs::symlink_metadata(&path).map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::NotFound {
+                        CoreError::Validation(format!("Missing override file for {}", ov.id))
+                    } else {
+                        error.into()
+                    }
+                })?;
+                if !metadata.is_file() {
+                    return Err(CoreError::Validation(format!(
+                        "Invalid override file for {}",
+                        ov.id
+                    )));
+                }
             }
         }
         self.remove_orphan_profile_files(&index)?;

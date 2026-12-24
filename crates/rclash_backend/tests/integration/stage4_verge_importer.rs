@@ -31,6 +31,42 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+#[test]
+fn shared_overrides_reopen_but_conflicting_references_are_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ProfileStore::new(AppPaths {
+        config_dir: dir.path().join("cfg"),
+        data_dir: dir.path().join("data"),
+    });
+    let mut index = store.load_index();
+    let first = store
+        .create_local_profile(&mut index, "A", "mode: rule")
+        .unwrap();
+    store
+        .create_local_profile(&mut index, "B", "mode: rule")
+        .unwrap();
+    let mut shared = store
+        .add_profile_override(
+            &mut index,
+            &first.id,
+            "Merge",
+            OverrideKind::YamlMerge,
+            "{}",
+        )
+        .unwrap();
+    shared.enabled = false;
+    index.profiles[1].overrides.push(shared.clone());
+    store.save_index(&index).unwrap();
+    assert_eq!(store.try_load_index().unwrap(), index);
+    index.profiles[1].overrides.push(shared);
+    store.save_index(&index).unwrap();
+    assert!(store.try_load_index().is_err());
+    index.profiles[1].overrides.pop();
+    index.profiles[1].overrides[0].kind = OverrideKind::JsScript;
+    store.save_index(&index).unwrap();
+    assert!(store.try_load_index().is_err());
+}
+
 fn snapshot_tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut out = BTreeMap::new();
     fn walk(base: &Path, cur: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
