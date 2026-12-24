@@ -318,18 +318,43 @@ impl ProfileStore {
         update_interval_mins: Option<u64>,
         user_agent: Option<String>,
     ) -> Result<Profile, CoreError> {
+        self.create_subscription_with_mode(
+            index,
+            name.into(),
+            url.into(),
+            yaml_content,
+            userinfo,
+            update_interval_mins,
+            user_agent,
+            None,
+        )
+    }
+
+    pub(crate) fn create_subscription_with_mode(
+        &self,
+        index: &mut ProfileIndex,
+        name: String,
+        url: String,
+        yaml_content: &str,
+        userinfo: Option<SubscriptionUserinfo>,
+        update_interval_mins: Option<u64>,
+        user_agent: Option<String>,
+        mode: Option<rclash_core::config::SubscriptionProxyMode>,
+    ) -> Result<Profile, CoreError> {
         let mut staged = index.clone();
-        let profile = self
-            .stage_subscription_profile(
-                &mut staged,
-                name.into(),
-                url.into(),
-                yaml_content,
-                userinfo,
-                update_interval_mins,
-                user_agent,
-            )?
-            .clone();
+        let profile = self.stage_subscription_profile(
+            &mut staged,
+            name,
+            url,
+            yaml_content,
+            userinfo,
+            update_interval_mins,
+            user_agent,
+        )?;
+        if let ProfileKind::Subscription { proxy_mode, .. } = &mut profile.kind {
+            *proxy_mode = mode;
+        }
+        let profile = profile.clone();
         self.save_index_or_restore_yaml(&staged, &self.profile_file_path(&profile), None)?;
         *index = staged;
         Ok(profile)
@@ -354,6 +379,7 @@ impl ProfileStore {
             name,
             kind: ProfileKind::Subscription {
                 schedule: Default::default(),
+                proxy_mode: None,
                 url,
                 update_interval_mins,
                 user_agent,

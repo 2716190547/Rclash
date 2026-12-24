@@ -60,6 +60,7 @@ fn clash_verge_importer_zero_write_and_full_migration_report() {
     let verge_profiles_dir = verge_dir.join("profiles");
     fs::create_dir_all(&verge_profiles_dir).unwrap();
 
+    fs::write(verge_dir.join("dns_config.yaml"), "enable: true").unwrap();
     fs::write(
         verge_dir.join("profiles.yaml"),
         r#"
@@ -82,6 +83,7 @@ items:
     option:
       update_interval: 720
       user_agent: clash-verge/v2.0
+      self_proxy: true
   - uid: local_1
     type: local
     name: Office Local
@@ -210,6 +212,7 @@ theme_setting:
         .iter()
         .map(|s| s.feature.as_str())
         .collect();
+    assert!(skipped_features.contains(&"dns_config.yaml"));
     assert!(skipped_features.contains(&"WebDAV Sync"));
     assert!(skipped_features.contains(&"Global OS Hotkeys"));
     assert!(skipped_features.contains(&"Verge CSS Injection"));
@@ -226,7 +229,17 @@ theme_setting:
         .find(|p| p.name == "Airport Sub")
         .unwrap();
     match &sub.kind {
-        ProfileKind::Subscription { userinfo, .. } => {
+        ProfileKind::Subscription {
+            userinfo,
+            proxy_mode,
+            user_agent,
+            ..
+        } => {
+            assert_eq!(user_agent.as_deref(), Some("clash-verge/v2.0"));
+            assert_eq!(
+                *proxy_mode,
+                Some(rclash_core::config::SubscriptionProxyMode::ViaProxy)
+            );
             let ui = userinfo.as_ref().unwrap();
             assert_eq!(ui.total, 10_737_418_240);
             assert_eq!(ui.used_bytes(), 3_221_225_472);

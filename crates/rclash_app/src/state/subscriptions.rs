@@ -83,6 +83,7 @@ impl AppStore {
         name: String,
         url: String,
         proxy_mode: SubscriptionProxyMode,
+        user_agent: String,
         cx: &mut Context<Self>,
     ) {
         let url = url.trim();
@@ -92,7 +93,8 @@ impl AppStore {
         self.preferences.subscription_proxy_mode = proxy_mode;
         self.save_preferences();
         self.fetch_subscription(
-            SubscriptionRequest::add(name, url, &self.preferences),
+            SubscriptionRequest::add(name, url, &self.preferences)
+                .with_options(proxy_mode, &user_agent),
             false,
             cx,
         );
@@ -118,6 +120,9 @@ impl AppStore {
         let Some(bridge) = cx.try_global::<TokioBridge>().cloned() else {
             return;
         };
+        if !background {
+            self.last_error = None;
+        }
         self.subscription_task = Some(request.task.clone());
         cx.notify();
         let revision = self.editing_revision;
@@ -186,7 +191,10 @@ impl AppStore {
                             store.subscription_failed(id);
                         }
                         if !background {
-                            store.last_error = Some(err.to_string());
+                            store.last_error = Some(match err {
+                                CoreError::Transport(detail) => detail,
+                                other => other.to_string(),
+                            });
                         }
                     }
                 }

@@ -1863,6 +1863,7 @@ fn subscription_actions_stay_aligned_across_layouts(cx: &mut TestAppContext) {
                         url: "https://example.invalid".into(),
                         update_interval_mins: None,
                         user_agent: None,
+                        proxy_mode: None,
                         userinfo: Some(SubscriptionUserinfo {
                             total: 500 << 30,
                             download: 25 << 30,

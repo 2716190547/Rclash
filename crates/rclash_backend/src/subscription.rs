@@ -6,7 +6,7 @@ use hyper::client::conn::http1;
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
 
-use rclash_core::config::{ProfileIndex, SubscriptionProxyMode};
+use rclash_core::config::{ProfileIndex, SubscriptionProxyMode, SupportedLocale};
 use rclash_core::models::{Profile, ProfileKind, SubscriptionUserinfo};
 use rclash_core::CoreError;
 use rustls::pki_types::ServerName;
@@ -284,6 +284,21 @@ async fn send_once(
     Ok((status, headers, bytes))
 }
 
+fn redirect_url(current: &str, location: &str) -> Result<String, CoreError> {
+    let invalid = || CoreError::Validation("Invalid HTTP redirect".into());
+    let base = url::Url::parse(current).map_err(|_| invalid())?;
+    let mut next = base.join(location).map_err(|_| invalid())?;
+    if !matches!(next.scheme(), "https" | "http")
+        || (base.scheme() == "https" && next.scheme() != "https")
+        || !next.username().is_empty()
+        || next.password().is_some()
+    {
+        return Err(CoreError::Validation("Insecure redirect".into()));
+    }
+    next.set_fragment(None);
+    Ok(next.to_string())
+}
+
 async fn fetch_following_redirects(
     url: &str,
     user_agent: &str,
@@ -302,13 +317,8 @@ async fn fetch_following_redirects(
                 | StatusCode::PERMANENT_REDIRECT
         ) {
             if let Some(location) = headers.get("location") {
-                if location.starts_with("http://") || location.starts_with("https://") {
-                    if current.starts_with("https://") && location.starts_with("http://") {
-                        return Err(CoreError::Validation("Insecure redirect".into()));
-                    }
-                    current = location.clone();
-                    continue;
-                }
+                current = redirect_url(&current, location)?;
+                continue;
             }
         }
 
@@ -336,6 +346,17 @@ pub async fn fetch_url(
     proxy_mode: SubscriptionProxyMode,
     proxy_addr: Option<&str>,
 ) -> Result<HttpFetchResponse, CoreError> {
+    fetch_download(url, user_agent, proxy_mode, proxy_addr, None).await
+}
+
+async fn fetch_download(
+    url: &str,
+    user_agent: &str,
+    proxy_mode: SubscriptionProxyMode,
+    proxy_addr: Option<&str>,
+    subscription: Option<SupportedLocale>,
+) -> Result<HttpFetchResponse, CoreError> {
+    let zh = subscription == Some(SupportedLocale::ZhCn);
     let ua = if user_agent.trim().is_empty() {
         "clash.meta/Rclash"
     } else {
@@ -353,7 +374,14 @@ pub async fn fetch_url(
             (FetchRoute::Direct, _) => None,
             (FetchRoute::ViaProxy, _) if proxy.is_some() => proxy,
             _ => {
-                failures.push("ViaProxy: no local HTTP proxy port".to_owned());
+                failures.push(
+                    if zh {
+                        "本地代理端口不可用"
+                    } else {
+                        "ViaProxy: no local HTTP proxy port"
+                    }
+                    .to_owned(),
+                );
                 break;
             }
         };
@@ -366,7 +394,34 @@ pub async fn fetch_url(
             match result {
                 Ok(response) => return Ok(response),
                 Err(error) => {
-                    failures.push(format!("{route:?}: {error}"));
+                    let label = match (zh, route) {
+                        (true, FetchRoute::Direct) => "直连",
+                        (true, FetchRoute::ViaProxy) => "本地代理",
+                        (false, FetchRoute::Direct) => "Direct",
+                        (false, FetchRoute::ViaProxy) => "ViaProxy",
+                    };
+                    failures.push(match &error {
+                        CoreError::HttpStatus { status, body } if zh => format!(
+                            "{label} HTTP {status}{}",
+                            if body == "CONNECT rejected" {
+                                " (CONNECT)"
+                            } else {
+                                ""
+                            }
+                        ),
+                        CoreError::Transport(reason) => format!("{label}: {reason}"),
+                        _ => format!("{label}: {error}"),
+                    });
+                    // Only subscription downloads in automatic mode may try a different
+                    // exit after an HTTP refusal. Never replay an auth challenge.
+                    if subscription.is_some()
+                        && proxy_mode == SubscriptionProxyMode::AutoFallback
+                        && route == FetchRoute::Direct
+                        && proxy.is_some()
+                        && matches!(error, CoreError::HttpStatus { status: 403, .. })
+                    {
+                        break;
+                    }
                     if !retried && matches!(error, CoreError::InterruptedDownload(_)) {
                         retried = true;
                         continue;
@@ -386,8 +441,13 @@ pub async fn fetch_url(
             }
         }
     }
+    let hint = match subscription {
+        Some(SupportedLocale::ZhCn) => "请检查订阅权限、抓取方式和 User-Agent。",
+        Some(_) => "Check subscription access, proxy mode and User-Agent.",
+        None => "Check network, access and local proxy settings.",
+    };
     Err(CoreError::Transport(format!(
-        "{}. Check network, access and local proxy settings.",
+        "{} · {hint}",
         failures.join(" / ")
     )))
 }
@@ -408,9 +468,19 @@ impl SubscriptionFetcher {
         proxy_mode: SubscriptionProxyMode,
         proxy_addr: Option<&str>,
     ) -> Result<SubscriptionFetchResult, CoreError> {
-        let resp = fetch_url(url, user_agent, proxy_mode, proxy_addr)
+        self.fetch_localized(url, user_agent, proxy_mode, proxy_addr, SupportedLocale::En)
             .await
-            .map_err(|err| CoreError::Transport(format!("Subscription: {err}")))?;
+    }
+
+    pub(crate) async fn fetch_localized(
+        &self,
+        url: &str,
+        user_agent: &str,
+        proxy_mode: SubscriptionProxyMode,
+        proxy_addr: Option<&str>,
+        locale: SupportedLocale,
+    ) -> Result<SubscriptionFetchResult, CoreError> {
+        let resp = fetch_download(url, user_agent, proxy_mode, proxy_addr, Some(locale)).await?;
         let yaml = String::from_utf8(resp.body)
             .map_err(|_| CoreError::Validation("Subscription body is not UTF-8".into()))?;
         let parsed = crate::override_pipeline::parse_profile(&yaml)
@@ -469,19 +539,21 @@ impl SubscriptionFetchResult {
         name: &str,
         url: &str,
         user_agent: String,
+        mode: SubscriptionProxyMode,
     ) -> Result<Profile, CoreError> {
         let name = match name.trim() {
             "" => self.suggested_name.as_deref().unwrap_or("Subscription"),
             name => name,
         };
-        store.create_subscription_profile(
+        store.create_subscription_with_mode(
             index,
-            name,
-            url,
+            name.to_owned(),
+            url.to_owned(),
             &self.yaml,
             self.userinfo,
             self.update_interval_mins,
             Some(user_agent),
+            Some(mode),
         )
     }
 
@@ -582,6 +654,66 @@ mod tests {
     use crate::storage::ProfileStore;
     use rclash_core::config::{AppPaths, ProfileIndex};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn follows_relative_redirects_without_downgrading_tls() {
+        let base = "https://example.test/v1/sub?secret";
+        assert_eq!(
+            redirect_url(base, "../v2?token=test#x").unwrap(),
+            "https://example.test/v2?token=test"
+        );
+        assert!(redirect_url(base, "http://example.test/").is_err());
+        assert!(redirect_url(base, "//user:pw@example.test/").is_err());
+        assert!(redirect_url(base, "file:///tmp").is_err());
+    }
+
+    #[tokio::test]
+    async fn only_auto_subscription_changes_route_on_403() {
+        for (code, mode, subscription, success) in [
+            (403, SubscriptionProxyMode::AutoFallback, true, true),
+            (403, SubscriptionProxyMode::AutoFallback, false, false),
+            (403, SubscriptionProxyMode::Direct, true, false),
+            (401, SubscriptionProxyMode::AutoFallback, true, false),
+            (407, SubscriptionProxyMode::AutoFallback, true, false),
+        ] {
+            let direct = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/private-token", direct.local_addr().unwrap());
+            let addr = proxy.local_addr().unwrap().to_string();
+            let serve = |listener: TcpListener, code: u16| {
+                tokio::spawn(async move {
+                    let (mut conn, _) = listener.accept().await.unwrap();
+                    let mut input = [0; 2048];
+                    conn.read(&mut input).await.unwrap();
+                    conn.write_all(
+                        format!("HTTP/1.1 {code} Result\r\nContent-Length: 0\r\n\r\n").as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+                })
+            };
+            let server = serve(direct, code);
+            let fallback = serve(proxy, 200);
+            let result = fetch_download(
+                &url,
+                "",
+                mode,
+                Some(&addr),
+                subscription.then_some(SupportedLocale::ZhCn),
+            )
+            .await;
+            server.await.unwrap();
+            if success {
+                assert_eq!(result.unwrap().route, FetchRoute::ViaProxy);
+                fallback.await.unwrap();
+            } else {
+                let text = result.unwrap_err().to_string();
+                assert!(text.contains(&code.to_string()) && !text.contains("private-token"));
+                assert!(!fallback.is_finished());
+                fallback.abort();
+            }
+        }
+    }
 
     #[test]
     fn failed_index_write_rolls_back_created_and_refreshed_yaml() {

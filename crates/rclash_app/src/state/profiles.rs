@@ -69,6 +69,43 @@ impl AppStore {
         true
     }
 
+    pub fn save_subscription_options(
+        &mut self,
+        id: &str,
+        mode: SubscriptionProxyMode,
+        ua: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.subscription_task.is_some() || self.reload_running {
+            return;
+        }
+        let mut index = self.profile_index.clone();
+        let Some(rclash_core::models::ProfileKind::Subscription {
+            user_agent,
+            proxy_mode,
+            ..
+        }) = index
+            .profiles
+            .iter_mut()
+            .find(|p| p.id == id)
+            .map(|p| &mut p.kind)
+        else {
+            return;
+        };
+        let ua = ua.trim();
+        if ua.chars().any(|c| c.is_control()) {
+            self.last_error = Some("Invalid User-Agent".into());
+            cx.notify();
+            return;
+        }
+        *user_agent = (!ua.is_empty()).then(|| ua.to_owned());
+        *proxy_mode = Some(mode);
+        if self.save_profile_index(index, cx) {
+            self.profile_details = None;
+            cx.notify();
+        }
+    }
+
     pub fn set_active_profile(&mut self, id: String, cx: &mut Context<Self>) {
         let mut index = self.profile_index.clone();
         if let Err(err) = index.activate(&id) {
