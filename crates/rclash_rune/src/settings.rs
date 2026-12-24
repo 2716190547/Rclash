@@ -588,20 +588,7 @@ impl Page<'_> {
                         } else {
                             p.control_bg()
                         })
-                        .border(
-                            1.0,
-                            if recording {
-                                color(p.accent)
-                            } else {
-                                p.control_border()
-                            },
-                        )
                         .hover_fill(p.control_hover_bg())
-                        .hover_border(if recording {
-                            color(p.accent)
-                        } else {
-                            p.control_hover_border()
-                        })
                         .child(mono_label(
                             key_label,
                             tk::TEXT_BODY,

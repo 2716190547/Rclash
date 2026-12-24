@@ -295,7 +295,6 @@ impl Page<'_> {
                     .radius(tk::RADIUS)
                     .continuous_corners()
                     .fill(p.control_bg())
-                    .border(1.0, p.control_border())
                     .center()
                     .child(crate::ui::spinning_icon(
                         format!("rule-prov-spin-{}", prov.name),
@@ -314,8 +313,6 @@ impl Page<'_> {
                     p,
                 )
                 .fill(p.control_bg())
-                .border(1.0, p.control_border())
-                .hover_border(p.control_hover_border())
                 .on_press(move |s: &mut Client| {
                     s.refresh_provider(ProviderKind::Rule, target.clone())
                 })
@@ -803,20 +800,7 @@ impl Page<'_> {
                                 } else {
                                     p.control_bg()
                                 })
-                                .border(
-                                    1.0,
-                                    if expanded {
-                                        alpha(p.accent, 0.42)
-                                    } else {
-                                        p.control_border()
-                                    },
-                                )
                                 .hover_fill(p.control_hover_bg())
-                                .hover_border(if expanded {
-                                    alpha(p.accent, 0.56)
-                                } else {
-                                    p.control_hover_border()
-                                })
                                 .child(label(
                                     format!("{} ({prov_count})", t.rules_providers_title),
                                     tk::TEXT_BODY,
@@ -837,7 +821,7 @@ impl Page<'_> {
                                     if expanded {
                                         color(p.accent)
                                     } else {
-                                        color(p.text_primary)
+                                        color(p.text_muted)
                                     },
                                 )),
                         )

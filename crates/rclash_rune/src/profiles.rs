@@ -1720,10 +1720,8 @@ impl Page<'_> {
                         .radius(tk::RADIUS_INNER)
                         .continuous_corners()
                         .center()
-                        .fill(color(p.surface))
-                        .border(1.0, p.control_border())
+                        .fill(p.control_bg())
                         .hover_fill(p.control_hover_bg())
-                        .hover_border(ui::alpha(p.accent, 0.45))
                         .child(label(
                             t.profiles_activate,
                             tk::TEXT_SMALL,
@@ -1763,8 +1761,7 @@ impl Page<'_> {
                         .size(tk::CONTROL_H, tk::CONTROL_H)
                         .radius(tk::RADIUS)
                         .continuous_corners()
-                        .fill(color(p.surface))
-                        .border(1.0, p.control_border())
+                        .fill(p.control_bg())
                         .center()
                         .child(ui::spinning_icon(
                             format!("sub-ref-spinner-{id}"),
@@ -1783,9 +1780,6 @@ impl Page<'_> {
                                 ButtonKind::Secondary,
                                 p,
                             )
-                            .fill(color(p.surface))
-                            .border(1.0, p.control_border())
-                            .hover_border(p.control_hover_border())
                             .help(t.profiles_sub_refresh_tip),
                         )
                     } else {
@@ -1798,9 +1792,7 @@ impl Page<'_> {
                             color(p.accent),
                             p,
                         )
-                        .fill(color(p.surface))
-                        .border(1.0, p.control_border())
-                        .hover_border(p.control_hover_border())
+                        .fill(p.control_bg())
                         .help(t.profiles_sub_refresh_tip)
                     };
                     if lib.busy {
@@ -1879,9 +1871,7 @@ impl Page<'_> {
                                 .radius(tk::RADIUS)
                                 .center()
                                 .fill(p.control_bg())
-                                .border(1.0, p.control_border())
                                 .hover_fill(p.control_hover_bg())
-                                .hover_border(p.control_hover_border())
                                 .child(label(text_val, tk::TEXT_SMALL, 500.0, p.selection_text())),
                         );
                         if lib.busy {
@@ -2104,23 +2094,10 @@ impl Page<'_> {
                 } else {
                     p.control_bg()
                 })
-                .border(
-                    1.0,
-                    if selected {
-                        ui::alpha(p.accent, 0.40)
-                    } else {
-                        p.control_border()
-                    },
-                )
                 .hover_fill(if selected {
                     color(p.selection_bg())
                 } else {
                     p.control_hover_bg()
-                })
-                .hover_border(if selected {
-                    ui::alpha(p.accent, 0.55)
-                } else {
-                    p.control_hover_border()
                 })
                 .press_scale(0.99)
                 .press_motion(

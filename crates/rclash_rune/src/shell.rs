@@ -122,9 +122,7 @@ impl<'a> Page<'a> {
                 .justify_between()
                 .radius(tk::RADIUS)
                 .fill(p.control_bg())
-                .border(1.0, p.control_border())
                 .hover_fill(p.control_hover_bg())
-                .hover_border(p.control_hover_border())
                 .child(
                     label(current, tk::TEXT_LABEL, 500., color(p.text_primary))
                         .shrink()
@@ -166,7 +164,6 @@ impl<'a> Page<'a> {
                 .radius(tk::RADIUS)
                 .continuous_corners()
                 .fill(p.control_bg())
-                .border(1.0, p.control_border())
                 .center()
                 .child(ui::spinning_icon(
                     "header-refresh-spin",
@@ -185,8 +182,6 @@ impl<'a> Page<'a> {
                 p,
             )
             .fill(p.control_bg())
-            .border(1.0, p.control_border())
-            .hover_border(p.control_hover_border())
             .on_press(|s: &mut Client| {
                 s.sync_local();
                 s.refresh_exit_ip();
@@ -207,8 +202,6 @@ impl<'a> Page<'a> {
                     p,
                 )
                 .fill(p.control_bg())
-                .border(1.0, p.control_border())
-                .hover_border(p.control_hover_border())
                 .on_press(|s: &mut Client| s.app.close()),
             );
         }
@@ -1107,23 +1100,10 @@ impl<'a> Page<'a> {
             .items_center()
             .radius(tk::RADIUS)
             .fill(color(if selected { p.selection_bg() } else { p.bg }))
-            .border(
-                1.0,
-                if selected {
-                    ui::alpha(p.accent, 0.35)
-                } else {
-                    p.control_border()
-                },
-            )
             .hover_fill(if selected {
                 color(p.selection_bg())
             } else {
                 p.control_hover_bg()
-            })
-            .hover_border(if selected {
-                ui::alpha(p.accent, 0.48)
-            } else {
-                p.control_hover_border()
             })
             .child(select);
         if testable {
@@ -1465,9 +1445,7 @@ impl<'a> Page<'a> {
                 .radius(tk::RADIUS)
                 .continuous_corners()
                 .fill(color(p.surface))
-                .border(1.0, p.control_border())
                 .hover_fill(p.control_hover_bg())
-                .hover_border(p.control_hover_border())
                 .child(mark)
                 .child(name)
                 .child(status),
@@ -1773,7 +1751,6 @@ impl<'a> Page<'a> {
                         el().size(tk::CONTROL_H, tk::CONTROL_H)
                             .radius(tk::RADIUS)
                             .fill(p.control_bg())
-                            .border(1.0, p.control_border())
                             .center()
                             .child(ui::spinning_icon(
                                 format!("provider-spin-{name}"),
@@ -1792,8 +1769,6 @@ impl<'a> Page<'a> {
                             p,
                         )
                         .fill(p.control_bg())
-                        .border(1.0, p.control_border())
-                        .hover_border(p.control_hover_border())
                         .on_press(move |s: &mut Client| s.refresh_provider(kind, target.clone()))
                     }),
             );

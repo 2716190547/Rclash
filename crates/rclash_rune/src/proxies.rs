@@ -482,20 +482,7 @@ impl Page<'_> {
                 } else {
                     p.control_bg()
                 })
-                .border(
-                    1.0,
-                    if hide_active {
-                        ui::alpha(p.accent, 0.42)
-                    } else {
-                        p.control_border()
-                    },
-                )
                 .hover_fill(p.control_hover_bg())
-                .hover_border(if hide_active {
-                    ui::alpha(p.accent, 0.56)
-                } else {
-                    p.control_hover_border()
-                })
                 .child(label(
                     t.proxies_hide_unavailable,
                     tk::TEXT_BODY,

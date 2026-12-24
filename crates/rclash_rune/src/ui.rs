@@ -113,22 +113,11 @@ impl Palette {
     }
 
     pub fn control_bg(&self) -> Color {
-        color(self.surface_alt())
+        alpha(self.text_primary, if self.is_dark { 0.075 } else { 0.055 })
     }
 
     pub fn control_hover_bg(&self) -> Color {
-        color(
-            self.text_primary
-                .over(self.surface, if self.is_dark { 0.145 } else { 0.105 }),
-        )
-    }
-
-    pub fn control_border(&self) -> Color {
-        alpha(self.text_primary, if self.is_dark { 0.14 } else { 0.12 })
-    }
-
-    pub fn control_hover_border(&self) -> Color {
-        alpha(self.text_primary, if self.is_dark { 0.24 } else { 0.22 })
+        alpha(self.text_primary, if self.is_dark { 0.13 } else { 0.095 })
     }
 
     pub fn hairline(&self) -> Color {
@@ -369,25 +358,19 @@ pub fn button_style(palette: Palette, kind: ButtonKind) -> ButtonStyle {
         ButtonKind::Secondary => ButtonStyle {
             bg: palette.control_bg(),
             fg: color(palette.text_primary),
-            border: Some(palette.control_border()),
+            border: None,
             hover_bg: Some(palette.control_hover_bg()),
-            hover_border: Some(palette.control_hover_border()),
+            hover_border: None,
         },
         ButtonKind::Tinted => ButtonStyle {
             bg: alpha(palette.accent, if palette.is_dark { 0.16 } else { 0.11 }),
             fg: palette.selection_text(),
-            border: Some(alpha(
-                palette.accent,
-                if palette.is_dark { 0.34 } else { 0.28 },
-            )),
+            border: None,
             hover_bg: Some(alpha(
                 palette.accent,
                 if palette.is_dark { 0.24 } else { 0.17 },
             )),
-            hover_border: Some(alpha(
-                palette.accent,
-                if palette.is_dark { 0.48 } else { 0.40 },
-            )),
+            hover_border: None,
         },
         ButtonKind::Ghost => ButtonStyle {
             bg: Color::TRANSPARENT,
@@ -399,21 +382,15 @@ pub fn button_style(palette: Palette, kind: ButtonKind) -> ButtonStyle {
         ButtonKind::Danger => ButtonStyle {
             bg: alpha(
                 palette.colors.health_error,
-                if palette.is_dark { 0.16 } else { 0.10 },
+                if palette.is_dark { 0.22 } else { 0.14 },
             ),
             fg: palette.destructive_text(),
-            border: Some(alpha(
-                palette.colors.health_error,
-                if palette.is_dark { 0.34 } else { 0.26 },
-            )),
+            border: None,
             hover_bg: Some(alpha(
                 palette.colors.health_error,
-                if palette.is_dark { 0.24 } else { 0.16 },
+                if palette.is_dark { 0.30 } else { 0.22 },
             )),
-            hover_border: Some(alpha(
-                palette.colors.health_error,
-                if palette.is_dark { 0.48 } else { 0.38 },
-            )),
+            hover_border: None,
         },
     }
 }
@@ -682,7 +659,7 @@ pub fn segmented<S: 'static, T: Copy + Eq + 'static>(
         .radius(tk::RADIUS)
         .continuous_corners()
         .items_center()
-        .fill(color(palette.surface_alt()));
+        .fill(palette.control_bg());
     if fill {
         strip = strip.w_full();
     }
