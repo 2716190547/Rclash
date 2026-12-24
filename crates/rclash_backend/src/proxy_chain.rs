@@ -32,6 +32,34 @@ impl PreparedChain {
     }
 }
 
+/// Only explicit SOCKS5 entries in the merged document can be edited.
+/// A dialer provided by the source file must remain owned by that file.
+pub fn landing_candidates(
+    pipeline: &OverridePipeline,
+    index: &ProfileIndex,
+) -> Result<Vec<String>, CoreError> {
+    let profile = index
+        .active_profile_or_first()
+        .ok_or_else(|| CoreError::NotFound("Active profile".into()))?;
+    let doc = pipeline.static_chain_doc(index, profile, None)?;
+    let choices = BTreeMap::new();
+    let graph = Graph::new(&doc, &choices)?;
+    let mut names = graph
+        .entries
+        .iter()
+        .filter_map(|(&name, entry)| {
+            let Entry::Node(_, node) = entry else {
+                return None;
+            };
+            (graph.edges(name, &[]).is_ok()
+                && (node.get("dialer-proxy").is_none() || profile.proxy_chains.contains_key(name)))
+            .then(|| name.to_owned())
+        })
+        .collect::<Vec<_>>();
+    names.sort_unstable();
+    Ok(names)
+}
+
 pub fn upstream_candidates(
     pipeline: &OverridePipeline,
     index: &ProfileIndex,
@@ -42,7 +70,20 @@ pub fn upstream_candidates(
         .ok_or_else(|| CoreError::NotFound("Active profile".into()))?;
     let doc = pipeline.static_chain_doc(index, profile, None)?;
     let choices = BTreeMap::new();
-    Ok(Graph::new(&doc, &choices)?.candidates(landing))
+    let graph = Graph::new(&doc, &choices)?;
+    let Some(Entry::Node(_, node)) = graph.entries.get(landing) else {
+        return Err(CoreError::Unsupported(
+            "A static SOCKS5 node is required".into(),
+        ));
+    };
+    if node.get("type").and_then(Value::as_str) != Some("socks5")
+        || (node.get("dialer-proxy").is_some() && !profile.proxy_chains.contains_key(landing))
+    {
+        return Err(CoreError::Unsupported(
+            "Use a static SOCKS5 node without a source dialer".into(),
+        ));
+    }
+    Ok(graph.candidates(landing))
 }
 
 impl ChainEdit {

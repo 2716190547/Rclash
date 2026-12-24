@@ -37,7 +37,11 @@ pub fn render_proxies(
             .flex_col()
             .gap(ui_rem(layout.section_gap))
             .w_full()
-            .child(render_page_header(i18n.nav_proxies, None, theme))
+            .child(render_page_header(
+                i18n.nav_proxies,
+                Some(chains::manager(store_entity, theme, cx)),
+                theme,
+            ))
             .child(layout.card(theme).child(render_empty_state(
                 "icons/globe.svg",
                 i18n.proxies_empty,
@@ -598,12 +602,22 @@ pub fn render_proxies(
                                     theme.text_muted
                                 },
                             );
+                            let upstream =
+                                store.chain_profile().and_then(|p| p.proxy_chains.get(name));
                             let details = div()
                                 .flex()
                                 .items_center()
                                 .when(grid, |el| el.justify_between())
                                 .when(!grid, |el| el.gap(ui_rem(tk::GAP_COMPACT)))
-                                .child(pill(theme.control_bg(), theme.text_muted, kind.to_owned()))
+                                .child(if upstream.is_some() {
+                                    pill(
+                                        theme.control_selection_bg(),
+                                        theme.selection_text(),
+                                        format!("↗ {kind}"),
+                                    )
+                                } else {
+                                    pill(theme.control_bg(), theme.text_muted, kind.to_owned())
+                                })
                                 .child(value);
                             let body = div()
                                 .flex_1()
@@ -657,24 +671,24 @@ pub fn render_proxies(
                             let tile = with_tooltip(
                                 tile,
                                 name.clone(),
-                                Some(format!("{kind}{udp} · {}", i18n.proxies_click_select_tip)),
+                                Some(upstream.map_or_else(
+                                    || format!("{kind}{udp} · {}", i18n.proxies_click_select_tip),
+                                    |via| format!("{via} → {name}"),
+                                )),
                                 tooltip_colors,
                             );
                             let tile = if let Some(profile) = store.chain_profile() {
                                 let supports_node = kind.eq_ignore_ascii_case("socks5");
                                 let removable = profile.proxy_chains.contains_key(name);
-                                if supports_node || removable {
-                                    chains::node_menu(
-                                        tile,
-                                        &store_nodes,
-                                        &profile.id,
-                                        name,
-                                        removable,
-                                        theme,
-                                    )
-                                } else {
-                                    tile.into_any_element()
-                                }
+                                chains::node_menu(
+                                    tile,
+                                    &store_nodes,
+                                    &profile.id,
+                                    name,
+                                    removable,
+                                    supports_node,
+                                    theme,
+                                )
                             } else {
                                 tile.into_any_element()
                             };
@@ -897,7 +911,11 @@ pub fn render_proxies(
         .flex()
         .flex_col()
         .gap(ui_rem(tk::GAP_TOOLBAR))
-        .child(render_page_header(i18n.nav_proxies, None, theme))
+        .child(render_page_header(
+            i18n.nav_proxies,
+            Some(chains::manager(store_entity, theme, cx)),
+            theme,
+        ))
         .child(
             div()
                 .flex_1()
