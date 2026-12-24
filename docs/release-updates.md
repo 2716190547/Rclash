@@ -29,7 +29,21 @@ echo
 
 ## 发布流程
 
-从 v0.2.8-beta.5 开始，桌面脚本统一构建 `rclash_rune`，在包内保留 `rclash_app` 文件名。带 `-beta.N` 的发布还需同一提交的 Web、Android 和两份 iOS 包。收包前请参阅[六端计划与归档结构](plans/v0.2.8-beta.5.md)。预览包的生产流程尚待实现，当前脚本只负责校验和分发。
+从 v0.2.8-beta.5 开始，桌面脚本统一构建 `rclash_rune`，在包内保留 `rclash_app` 文件名。带 `-beta.N` 的发布还需同一提交的 Web、Android 和两份 iOS 包。收包前请参阅[六端计划与归档结构](plans/v0.2.8-beta.5.md)。预览包复用 Cargo.lock 锁定的 Rune CLI、Android Activity 和 iOS 模板。每版同步 AndroidManifest.xml 的 versionName 并递增 versionCode，iOS 沿用相同的构建号。
+
+Beta 需要安装 wasm-bindgen-cli 0.2.130、JDK、Android Build Tools 的 apksigner，以及 wasm32-unknown-unknown、aarch64-apple-ios 和 aarch64-apple-ios-sim Rust 目标。可用 WASM_BINDGEN 指定可执行文件、APKSIGNER_JAR 指定签名工具。妥善离线备份 `~/.config/rclash-release/` 中的 `android-beta.p12` 和 `android-beta.pass`，私钥仅在本机使用。脚本固定了证书 SHA-256，换证会影响覆盖升级。
+
+向 main 推送后，在干净的发布提交执行以下步骤。Android 构建期间可同时打包 Web 和 iOS。
+
+```bash
+gh workflow run android.yml --ref main
+./scripts/package-previews.sh local
+gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
+# 取上面成功运行的编号作为 RUN_ID
+./scripts/package-previews.sh android "$RUN_ID"
+```
+
+脚本核对工作流、提交、分支和归档元数据后才签署 APK。四包和摘要暂存于 target/packages/<提交 SHA>/。
 
 在 Apple Silicon Mac 上安装项目工具链与 Xcode，使用 `gh auth login` 登录有发布权限的 GitHub 账号。同步 `Cargo.toml`、`Cargo.lock` 与 `CHANGELOG.md` 后，将待发布提交推到 `main`。在与远端 `main` 一致的干净工作区执行
 
