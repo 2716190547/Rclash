@@ -299,6 +299,75 @@ fn redirect_url(current: &str, location: &str) -> Result<String, CoreError> {
     Ok(next.to_string())
 }
 
+fn safe_error_detail(headers: &BTreeMap<String, String>, redirects: usize) -> String {
+    let mut parts = Vec::new();
+    let cloudfront = headers.contains_key("x-amz-cf-id")
+        || headers
+            .get("via")
+            .is_some_and(|v| v.to_ascii_lowercase().contains("cloudfront"));
+    let cloudflare = headers.contains_key("cf-ray") || headers.contains_key("cf-mitigated");
+    if headers.contains_key("cf-mitigated") {
+        parts.push("Cloudflare challenge".to_owned());
+    } else if cloudflare {
+        parts.push("Cloudflare".to_owned());
+    } else if cloudfront {
+        parts.push("CloudFront".to_owned());
+    }
+    if let Some(server) = headers.get("server") {
+        let product = server
+            .split(['/', ' ', ';', '('])
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if matches!(
+            product.as_str(),
+            "cloudflare"
+                | "cloudfront"
+                | "nginx"
+                | "openresty"
+                | "caddy"
+                | "apache"
+                | "envoy"
+                | "tengine"
+                | "haproxy"
+        ) && !parts
+            .iter()
+            .any(|p| p.to_ascii_lowercase().contains(&product))
+        {
+            parts.push(product);
+        }
+    }
+    if let Some(ct) = headers.get("content-type") {
+        let mime = ct
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if matches!(
+            mime.as_str(),
+            "text/html"
+                | "text/plain"
+                | "text/xml"
+                | "application/json"
+                | "application/problem+json"
+                | "application/xml"
+                | "application/octet-stream"
+        ) {
+            parts.push(mime);
+        }
+    }
+    if redirects > 0 {
+        parts.push(format!("{redirects}x redirect"));
+    }
+    if parts.is_empty() {
+        "Download rejected".to_owned()
+    } else {
+        parts.join(", ")
+    }
+}
+
 async fn fetch_following_redirects(
     url: &str,
     user_agent: &str,
@@ -306,7 +375,7 @@ async fn fetch_following_redirects(
     route: FetchRoute,
 ) -> Result<HttpFetchResponse, CoreError> {
     let mut current = url.to_string();
-    for _ in 0..=MAX_REDIRECTS {
+    for step in 0..=MAX_REDIRECTS {
         let (status, headers, body) = send_once(&current, user_agent, proxy_addr).await?;
         if matches!(
             status,
@@ -325,7 +394,7 @@ async fn fetch_following_redirects(
         if !status.is_success() {
             return Err(CoreError::HttpStatus {
                 status: status.as_u16(),
-                body: "Download rejected".into(),
+                body: safe_error_detail(&headers, step),
             });
         }
 
@@ -401,14 +470,20 @@ async fn fetch_download(
                         (false, FetchRoute::ViaProxy) => "ViaProxy",
                     };
                     failures.push(match &error {
-                        CoreError::HttpStatus { status, body } if zh => format!(
-                            "{label} HTTP {status}{}",
+                        CoreError::HttpStatus { status, body } if zh => {
                             if body == "CONNECT rejected" {
-                                " (CONNECT)"
+                                format!("{label} HTTP {status} (CONNECT)")
+                            } else if !body.is_empty() && body != "Download rejected" {
+                                format!("{label} HTTP {status} ({body})")
                             } else {
-                                ""
+                                format!("{label} HTTP {status}")
                             }
-                        ),
+                        }
+                        CoreError::HttpStatus { status, body }
+                            if !body.is_empty() && body != "Download rejected" =>
+                        {
+                            format!("{label}: HTTP {status} ({body})")
+                        }
                         CoreError::Transport(reason) => format!("{label}: {reason}"),
                         _ => format!("{label}: {error}"),
                     });
@@ -655,6 +730,24 @@ mod tests {
     use rclash_core::config::{AppPaths, ProfileIndex};
     use tokio::io::AsyncReadExt;
     use tokio::net::TcpListener;
+
+    #[test]
+    fn safe_error_detail_keeps_known_origin_markers_without_leaking_headers() {
+        let headers = BTreeMap::from([
+            ("via".into(), "1.1 abc.cloudfront.net (CloudFront)".into()),
+            ("server".into(), "nginx/1.24.0 secret-token".into()),
+            ("content-type".into(), "text/html; charset=utf-8".into()),
+            ("location".into(), "https://example.test/private".into()),
+        ]);
+        let detail = safe_error_detail(&headers, 1);
+        assert_eq!(detail, "CloudFront, nginx, text/html, 1x redirect");
+        assert!(!detail.contains("secret-token") && !detail.contains("private"));
+        let unknown = BTreeMap::from([
+            ("server".into(), "custom-secret-server".into()),
+            ("content-type".into(), "application/x-private-token".into()),
+        ]);
+        assert_eq!(safe_error_detail(&unknown, 0), "Download rejected");
+    }
 
     #[test]
     fn follows_relative_redirects_without_downgrading_tls() {

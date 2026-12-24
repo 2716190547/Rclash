@@ -178,11 +178,12 @@ pub(crate) fn system_tls_config() -> Result<Arc<ClientConfig>, CoreError> {
     if let Some(cfg) = CONFIG.get() {
         return Ok(cfg.clone());
     }
-    let cfg = Arc::new(
-        tls_builder()?
-            .with_root_certificates(webpki_roots())
-            .with_no_client_auth(),
-    );
+    let mut cfg = tls_builder()?
+        .with_root_certificates(webpki_roots())
+        .with_no_client_auth();
+    // Both MihomoTransport and subscription downloads speak HTTP/1.1 (or WS over HTTP/1.1).
+    cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let cfg = Arc::new(cfg);
     Ok(CONFIG.get_or_init(|| cfg).clone())
 }
 

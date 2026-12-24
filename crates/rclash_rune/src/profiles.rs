@@ -89,7 +89,11 @@ pub(super) struct Library {
     confirm: Option<ConfirmDelete>,
     selected_profile_id: Option<String>,
     show_diff: bool,
+    add_advanced: bool,
     add_mode: Option<SubscriptionProxyMode>,
+    add_agent: TextEdit,
+    edit_agent: TextEdit,
+    sub_options: Option<(String, SubscriptionProxyMode)>,
     name: TextEdit,
     url: TextEdit,
     yaml: TextEdit,
@@ -149,7 +153,11 @@ impl Library {
             confirm: None,
             selected_profile_id,
             show_diff: false,
+            add_advanced: false,
             add_mode: None,
+            add_agent: TextEdit::default(),
+            edit_agent: TextEdit::default(),
+            sub_options: None,
             name: TextEdit::default(),
             url: TextEdit::default().secure(),
             yaml,
@@ -212,6 +220,7 @@ impl Library {
 
     fn clear_sub_inputs(&mut self) {
         self.add_mode = None;
+        self.add_agent = TextEdit::default();
         self.name = TextEdit::default();
         self.url = TextEdit::default().secure();
     }
@@ -1009,6 +1018,40 @@ impl Client {
         );
     }
 
+    fn save_subscription_options(&mut self, id: String, mode: SubscriptionProxyMode) {
+        if self.profiles.busy || self.profiles.locked || !self.local.can_edit() {
+            return;
+        }
+        let ua = self.profiles.edit_agent.text.trim().to_owned();
+        if ua.chars().any(|c| c.is_control()) {
+            self.profiles.error = Some("Invalid User-Agent".into());
+            return;
+        }
+        let mut index = self.profiles.index.clone();
+        let Some(ProfileKind::Subscription {
+            user_agent,
+            proxy_mode,
+            ..
+        }) = index
+            .profiles
+            .iter_mut()
+            .find(|p| p.id == id)
+            .map(|p| &mut p.kind)
+        else {
+            return;
+        };
+        *user_agent = (!ua.is_empty()).then_some(ua);
+        *proxy_mode = Some(mode);
+        match self.profiles.store.save_index(&index) {
+            Ok(()) => {
+                self.profiles.index = index;
+                self.profiles.sub_options = None;
+                self.profiles.error = None;
+            }
+            Err(error) => self.profiles.error = Some(error.to_string()),
+        }
+    }
+
     pub(super) fn reactivate_current(&mut self) {
         let Some(id) = self.profiles.active_for_host() else {
             return;
@@ -1455,6 +1498,25 @@ impl Page<'_> {
                 s.profiles.add_mode = Some(mode);
             },
         );
+        let sub_agent = self
+            .input(&lib.add_agent, "subscription-agent", "User-Agent")
+            .min_w(180.0)
+            .on_edit(|s: &mut Client| &mut s.profiles.add_agent);
+        let advanced_btn = button::<Client>(
+            "subscription-advanced",
+            None,
+            if zh { "高级设置" } else { "Advanced" },
+            tk::CONTROL_H,
+            if lib.add_advanced {
+                ButtonKind::Primary
+            } else {
+                ButtonKind::Secondary
+            },
+            p,
+            |s| {
+                s.profiles.add_advanced = !s.profiles.add_advanced;
+            },
+        );
         let add_btn = if adding {
             ui::loading_button_base(
                 "add-subscription-btn",
@@ -1482,7 +1544,7 @@ impl Page<'_> {
                         s.profiles
                             .add_mode
                             .unwrap_or(s.preferences.subscription_proxy_mode),
-                        "",
+                        &s.profiles.add_agent.text,
                     );
                     s.change_profiles(Change::Download(request));
                 },
@@ -1493,19 +1555,30 @@ impl Page<'_> {
                 btn
             }
         };
-        body = body.child(
-            card(p).px(card_px).py(tk::ROW_PY).child(
+        let mut add_bar = col().w_full().gap(tk::GAP_COMPACT).child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .items_center()
+                .gap(tk::GAP_COMPACT)
+                .child(sub_url)
+                .child(advanced_btn)
+                .child(add_btn),
+        );
+        if lib.add_advanced {
+            add_bar = add_bar.child(
                 row()
+                    .key("profiles-sub-advanced")
                     .w_full()
                     .flex_wrap()
                     .items_center()
                     .gap(tk::GAP_COMPACT)
-                    .child(sub_url)
+                    .child(sub_agent)
                     .child(sub_name)
-                    .child(sub_modes)
-                    .child(add_btn),
-            ),
-        );
+                    .child(sub_modes),
+            );
+        }
+        body = body.child(card(p).px(card_px).py(tk::ROW_PY).child(add_bar));
 
         // Collapsible import report banner
         let has_report = lib.import_report.is_some();
@@ -1880,6 +1953,45 @@ impl Page<'_> {
                 top_row = top_row.child(refresh_el);
             }
 
+            if is_sub && can_edit {
+                let target = id.clone();
+                let (saved_mode, saved_agent) = match &prof.kind {
+                    ProfileKind::Subscription {
+                        proxy_mode,
+                        user_agent,
+                        ..
+                    } => (
+                        proxy_mode.unwrap_or(s.preferences.subscription_proxy_mode),
+                        user_agent.clone().unwrap_or_default(),
+                    ),
+                    _ => (s.preferences.subscription_proxy_mode, String::new()),
+                };
+                top_row = top_row.child(
+                    icon_button(
+                        format!("sub-more-{id}"),
+                        &icons::MORE,
+                        "User-Agent",
+                        tk::CONTROL_H,
+                        tk::TEXT_LABEL,
+                        color(p.text_primary),
+                        p,
+                    )
+                    .on_press(move |s: &mut Client| {
+                        let closing = s
+                            .profiles
+                            .sub_options
+                            .as_ref()
+                            .is_some_and(|(oid, _)| oid == &target);
+                        if closing {
+                            s.profiles.sub_options = None;
+                        } else {
+                            s.profiles.edit_agent = TextEdit::new(&saved_agent);
+                            s.profiles.sub_options = Some((target.clone(), saved_mode));
+                        }
+                    }),
+                );
+            }
+
             if can_edit {
                 let target = id.clone();
                 top_row = top_row.child(
@@ -1982,6 +2094,61 @@ impl Page<'_> {
             } = &prof.kind
             {
                 item = item.children(self.subscription_usage(u));
+            }
+
+            if is_sub && can_edit {
+                if let Some(draft) = lib
+                    .sub_options
+                    .as_ref()
+                    .and_then(|(oid, mode)| (oid == &id).then_some(*mode))
+                {
+                    let mut mode_row = row().w_full().flex_wrap().gap(tk::GAP_INLINE);
+                    for (choice, text_val) in [
+                        (SubscriptionProxyMode::AutoFallback, t.profiles_sub_proxy_auto),
+                        (SubscriptionProxyMode::Direct, t.profiles_sub_proxy_direct),
+                        (SubscriptionProxyMode::ViaProxy, t.profiles_sub_proxy_via),
+                    ] {
+                        let pid = id.clone();
+                        mode_row = mode_row.child(button::<Client>(
+                            format!("sub-opt-mode-{id}-{}", choice as usize),
+                            None,
+                            text_val,
+                            26.0,
+                            if draft == choice {
+                                ButtonKind::Primary
+                            } else {
+                                ButtonKind::Secondary
+                            },
+                            p,
+                            move |s| {
+                                s.profiles.sub_options = Some((pid.clone(), choice));
+                            },
+                        ));
+                    }
+                    let save_id = id.clone();
+                    item = item
+                        .child(el().w_full().h(1.0).fill(p.hairline()))
+                        .child(mode_row)
+                        .child(
+                            row().w_full().child(
+                                self.input(&lib.edit_agent, "sub-edit-agent", "User-Agent")
+                                    .on_edit(|s: &mut Client| &mut s.profiles.edit_agent),
+                            ),
+                        )
+                        .child(
+                            row().w_full().child(button::<Client>(
+                                format!("save-sub-opts-{id}"),
+                                None,
+                                t.profiles_save,
+                                26.0,
+                                ButtonKind::Primary,
+                                p,
+                                move |s| {
+                                    s.save_subscription_options(save_id.clone(), draft);
+                                },
+                            )),
+                        );
+                }
             }
 
             if matches!(&lib.confirm, Some(ConfirmDelete::Profile(target)) if target == &id) {
