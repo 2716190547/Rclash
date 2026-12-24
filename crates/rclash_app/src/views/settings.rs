@@ -729,17 +729,6 @@ fn tray_section(p: &SettingsPage) -> impl IntoElement {
     )
 }
 
-fn localize_hotkey_action(action: HotkeyAction, i18n: &'static I18nStrings) -> &'static str {
-    match action {
-        HotkeyAction::TogglePanel => i18n.hotkey_toggle_panel,
-        HotkeyAction::ToggleProxyPower => i18n.hotkey_toggle_proxy,
-        HotkeyAction::ToggleSystemProxy => i18n.hotkey_toggle_sysproxy,
-        HotkeyAction::ToggleTun => i18n.hotkey_toggle_tun,
-        HotkeyAction::EnterLightweight => i18n.hotkey_enter_lightweight,
-        HotkeyAction::ReactivateSubscription => i18n.hotkey_reactivate_subscription,
-    }
-}
-
 fn hotkeys_section(p: &SettingsPage, cx: &App) -> impl IntoElement {
     let SettingsPage {
         store_entity,
@@ -892,15 +881,10 @@ fn hotkeys_section(p: &SettingsPage, cx: &App) -> impl IntoElement {
             .flex()
             .flex_col()
             .gap(ui_rem(tk::TITLE_GAP))
-            .child(render_setting_row(
-                localize_hotkey_action(action, i18n),
-                None,
-                control,
-                theme,
-            ))
+            .child(render_setting_row(action.label(i18n), None, control, theme))
             .when_some(row_notice, |el, msg| el.child(render_help_text(msg, theme)))
             .when_some(row_conflict, |el, (target, new_spec, conflicting)| {
-                let conflict_name = localize_hotkey_action(conflicting, i18n);
+                let conflict_name = conflicting.label(i18n);
                 let key_display = crate::hotkeys::format_shortcut_spec(&new_spec, os)
                     .unwrap_or_else(|| new_spec.clone());
                 let msg = format!(

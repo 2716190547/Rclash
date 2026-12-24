@@ -80,6 +80,7 @@ pub enum SubscriptionTask {
 
 pub struct SubscriptionRequest {
     pub task: SubscriptionTask,
+    pub reapply_unchanged: bool,
     source: String,
     user_agent: String,
     mode: SubscriptionProxyMode,
@@ -98,6 +99,7 @@ impl SubscriptionRequest {
     pub fn add(name: String, url: &str, prefs: &Preferences) -> Self {
         Self {
             task: SubscriptionTask::Add(name),
+            reapply_unchanged: false,
             source: url.trim().to_owned(),
             user_agent: prefs.subscription_user_agent.clone(),
             mode: prefs.subscription_proxy_mode,
@@ -126,6 +128,13 @@ impl SubscriptionRequest {
         if let Some(agent) = user_agent.as_ref().filter(|ua| !ua.trim().is_empty()) {
             request.user_agent.clone_from(agent);
         }
+        Some(request)
+    }
+
+    /// The reactivation shortcut also reloads an unchanged active subscription.
+    pub fn reactivation(index: &ProfileIndex, id: String, prefs: &Preferences) -> Option<Self> {
+        let mut request = Self::refresh(index, id, prefs)?;
+        request.reapply_unchanged = true;
         Some(request)
     }
 
