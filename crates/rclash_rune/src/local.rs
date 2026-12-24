@@ -179,6 +179,7 @@ impl Client {
                         }
                         s.save_preferences();
                     }
+                    s.sync_desktop_chrome();
                     if s.finish_profile_apply(error) {
                         return;
                     }

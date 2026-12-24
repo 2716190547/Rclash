@@ -10,8 +10,8 @@ use rclash_state::{
     EndpointSession, HostCapabilities, ModeRequest, Selection,
 };
 use rune::{
-    App, AppHandle, AppSpec, CloseResponse, Key, KeyEvent, MenuItem, QuitCleanup, Tray, TrayEvent,
-    TrayIcon, TrayItem, TraySpec, Tx,
+    App, AppHandle, AppSpec, CloseResponse, Key, KeyEvent, QuitCleanup, Tray, TrayEvent, TraySpec,
+    Tx,
 };
 use std::{
     path::PathBuf,
@@ -34,6 +34,7 @@ mod proxies;
 mod settings;
 mod shell;
 mod traffic;
+mod tray;
 mod ui;
 use rclash_core::navigation::NavPage;
 
@@ -114,7 +115,14 @@ struct Client {
     app_update_package: Option<rclash_backend::app_update::Package>,
     app_update_version: Option<String>,
     launch_at_login: bool,
+    tray: Option<Arc<Tray>>,
     tray_available: bool,
+    tray_snapshot: Option<tray::TraySnapshot>,
+    menu_snapshot: Option<tray::AppMenuSnapshot>,
+    tray_traffic_revision: u64,
+    tray_traffic_task: JoinSet<()>,
+    tray_traffic_active: bool,
+    last_speed_title: Option<String>,
     sidebar: std::cell::Cell<Sidebar>,
     command_palette_open: bool,
     command_query: rune::TextEdit,
@@ -172,6 +180,7 @@ impl Client {
             probe.generation = 0;
         }
         self.connected_at = None;
+        self.sync_desktop_chrome();
     }
 
     fn connect(&mut self, index: usize) {
@@ -247,6 +256,7 @@ impl Client {
                     if std::mem::take(&mut state.followup) || update.retry {
                         state.refresh_snapshot();
                     }
+                    state.sync_desktop_chrome();
                     true
                 });
             },
@@ -818,6 +828,7 @@ impl Client {
                     } else if !failed {
                         state.route_changed();
                     }
+                    state.sync_desktop_chrome();
                     true
                 });
             },
@@ -950,11 +961,267 @@ impl Client {
                     } else if !failed {
                         state.route_changed();
                     }
+                    state.sync_desktop_chrome();
                     true
                 });
             },
             &self.runtime,
         );
+    }
+
+    fn effective_tun_enabled(&self) -> bool {
+        match self.local.session.status() {
+            LocalStatus::Running(takeover) if self.session.capabilities.is_managed => takeover.tun,
+            _ => self.config.tun.as_ref().is_some_and(|tun| tun.enable),
+        }
+    }
+
+    fn effective_sysproxy_enabled(&self) -> bool {
+        match self.local.session.status() {
+            LocalStatus::Running(takeover) if self.session.capabilities.is_managed => {
+                takeover.system_proxy
+            }
+            _ => self.preferences.sysproxy_enabled,
+        }
+    }
+
+    fn tray_snapshot(&self) -> tray::TraySnapshot {
+        let selector_groups = self
+            .snapshot
+            .as_ref()
+            .map(|snap| {
+                snap.groups
+                    .iter()
+                    .filter(|g| !g.hidden && g.is_selector() && g.name != "GLOBAL")
+                    .take(8)
+                    .map(|g| {
+                        (
+                            g.name.clone(),
+                            g.now.clone(),
+                            g.all.iter().take(40).cloned().collect(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let connected = matches!(self.session.health, EndpointHealth::Connected);
+        let active_outbound = if connected {
+            self.snapshot.as_ref().and_then(|snap| {
+                let group = rclash_state::proxies::primary_group(
+                    snap,
+                    self.config.mode,
+                    self.data.rules.catch_all_target(),
+                    &self.preferences,
+                )?;
+                let resolved = snap.resolve_proxy(group);
+                let first = resolved.chain()[0];
+                Some(if resolved.chain().len() == 1 {
+                    first.to_owned()
+                } else {
+                    format!("{first} → {}", resolved.leaf())
+                })
+            })
+        } else {
+            None
+        };
+        let mixed_port = if self.config.mixed_port > 0 {
+            self.config.mixed_port
+        } else if self.session.capabilities.is_managed {
+            self.preferences.managed_mixed_port
+        } else {
+            0
+        };
+        tray::TraySnapshot {
+            routing_mode: self.config.mode,
+            capabilities: self.session.capabilities,
+            connected,
+            is_reconnecting: matches!(self.session.health, EndpointHealth::Reconnecting),
+            sysproxy_enabled: self.effective_sysproxy_enabled(),
+            tun_enabled: self.effective_tun_enabled(),
+            mixed_port,
+            active_outbound,
+            selector_groups,
+            locale: self.preferences.effective_locale(),
+            menubar_speed_enabled: self.preferences.macos_menubar_speed,
+        }
+    }
+
+    fn app_menu_snapshot(&self) -> tray::AppMenuSnapshot {
+        let connected = self.power_active();
+        tray::AppMenuSnapshot {
+            locale: self.preferences.effective_locale(),
+            connected,
+            is_managed: self.local.host.is_some(),
+            routing_mode: self.config.mode,
+            can_change_mode: !connected || self.session.capabilities.allow_runtime_config_patch,
+            can_control_sysproxy: self.session.capabilities.can_control_sysproxy,
+            sysproxy_enabled: self.effective_sysproxy_enabled(),
+            can_control_tun: self.session.capabilities.can_control_tun,
+            tun_enabled: self.effective_tun_enabled(),
+        }
+    }
+
+    fn sync_tray(&mut self) {
+        let Some(tray) = self.tray.as_ref() else {
+            return;
+        };
+        let next = self.tray_snapshot();
+        if self.tray_snapshot.as_ref() == Some(&next) {
+            return;
+        }
+        let prev_mode = self
+            .tray_snapshot
+            .as_ref()
+            .map(tray::TraySnapshot::icon_mode);
+        let next_mode = next.icon_mode();
+        if prev_mode != Some(next_mode) {
+            let _ = tray.set_icon(tray::tray_icon_for_mode(next_mode));
+        }
+        tray.set_tooltip(tray::build_tray_tooltip(&next));
+        tray.set_menu(tray::build_tray_menu(&next));
+        self.tray_snapshot = Some(next);
+    }
+
+    fn sync_app_menus(&mut self) {
+        let next = self.app_menu_snapshot();
+        if self.menu_snapshot.as_ref() == Some(&next) {
+            return;
+        }
+        let _ = self.app.set_menu(tray::build_app_menu_items(&next));
+        self.menu_snapshot = Some(next);
+    }
+
+    fn update_tray_speed(&mut self, sample: rclash_core::models::TrafficSample) {
+        let Some(tray) = self.tray.as_ref() else {
+            return;
+        };
+        if !cfg!(target_os = "macos") || !self.preferences.macos_menubar_speed {
+            if self.last_speed_title.take().is_some() {
+                tray.set_title("");
+            }
+            return;
+        }
+        let title = rclash_core::formatting::format_speed_fixed(sample.up, sample.down);
+        if self.last_speed_title.as_deref() != Some(title.as_str()) {
+            tray.set_title(&title);
+            self.last_speed_title = Some(title);
+        }
+    }
+
+    fn sync_tray_traffic(&mut self) {
+        let want_bg = cfg!(target_os = "macos")
+            && self.preferences.macos_menubar_speed
+            && self.tray_available
+            && self.session.backend.is_some();
+        if !want_bg {
+            if self.tray_traffic_active {
+                self.tray_traffic_revision = self.tray_traffic_revision.wrapping_add(1);
+                self.tray_traffic_task.abort_all();
+                while self.tray_traffic_task.try_join_next().is_some() {}
+                self.tray_traffic_active = false;
+            }
+            if let Some(tray) = self.tray.as_ref() {
+                if self.last_speed_title.take().is_some() {
+                    tray.set_title("");
+                }
+            }
+            return;
+        }
+        // Reuse Home's active `/traffic` WebSocket instead of opening a second stream.
+        if self.foreground && self.page == NavPage::Home && self.snapshot.is_some() {
+            if self.tray_traffic_active {
+                self.tray_traffic_revision = self.tray_traffic_revision.wrapping_add(1);
+                self.tray_traffic_task.abort_all();
+                while self.tray_traffic_task.try_join_next().is_some() {}
+                self.tray_traffic_active = false;
+            }
+            return;
+        }
+        if self.tray_traffic_active {
+            return;
+        }
+        let Some(backend) = self.session.backend.clone() else {
+            return;
+        };
+        let mut stream = backend.subscribe_traffic();
+        let revision = self.tray_traffic_revision;
+        let epoch = self.session.epoch;
+        let app = self.app.clone();
+        self.tray_traffic_active = true;
+        self.tray_traffic_task.spawn_on(
+            async move {
+                while let Some(item) = stream.next().await {
+                    let Ok(sample) = item else {
+                        continue;
+                    };
+                    let (sent, received) = tokio::sync::oneshot::channel();
+                    app.update_if(move |s, _| {
+                        if s.tray_traffic_revision != revision || s.session.epoch != epoch {
+                            return false;
+                        }
+                        s.update_tray_speed(sample);
+                        let _ = sent.send(());
+                        false
+                    });
+                    if received.await.is_err() {
+                        break;
+                    }
+                }
+            },
+            &self.runtime,
+        );
+    }
+
+    fn sync_desktop_chrome(&mut self) {
+        self.sync_tray();
+        self.sync_app_menus();
+        self.sync_tray_traffic();
+    }
+
+    fn handle_tray_menu(&mut self, id: &str) -> bool {
+        match id {
+            "mode:rule" => self.change_mode(RoutingMode::Rule),
+            "mode:global" => self.change_mode(RoutingMode::Global),
+            "mode:direct" => self.change_mode(RoutingMode::Direct),
+            "toggle:sysproxy" => self.toggle_takeover(false),
+            "toggle:tun" => self.toggle_takeover(true),
+            other => {
+                let Some(rest) = other.strip_prefix("select:") else {
+                    return false;
+                };
+                let Some((g_idx, n_idx)) = rest.split_once(':') else {
+                    return false;
+                };
+                let (Ok(g_idx), Ok(n_idx)) = (g_idx.parse::<usize>(), n_idx.parse::<usize>())
+                else {
+                    return false;
+                };
+                let target = self
+                    .tray_snapshot
+                    .as_ref()
+                    .and_then(|snap| snap.selector_groups.get(g_idx))
+                    .and_then(|(group, _, nodes)| {
+                        nodes.get(n_idx).map(|node| (group.clone(), node.clone()))
+                    });
+                let Some((group, node)) = target else {
+                    return false;
+                };
+                self.select(group, node);
+            }
+        }
+        true
+    }
+
+    fn set_zoom(&mut self, zoom: f32) {
+        let next = ((zoom.clamp(0.75, 1.5)) * 100.0).round() / 100.0;
+        if (self.preferences.ui_zoom - next).abs() > f32::EPSILON {
+            self.preferences.ui_zoom = next;
+            self.save_preferences();
+        }
+    }
+
+    fn adjust_zoom(&mut self, delta: f32) {
+        self.set_zoom(self.preferences.ui_zoom + delta);
     }
 }
 
@@ -1063,11 +1330,21 @@ pub fn run(
             }),
         ];
     }
-    let app = App::new(spec)
+    let launched_via_autostart = host.is_some() && std::env::args().any(|arg| arg == "--autostart");
+    let silent_autostart = launched_via_autostart && preferences.silent_start;
+    #[cfg(target_os = "macos")]
+    if host.is_some() && preferences.launch_at_login {
+        let _ = set_launch_at_login(true);
+    }
+    let mut app = App::new(spec)
         .keep_running()
         .release_gpu_when_closed()
         .release_gpu_when_minimized(Duration::from_secs(30))
         .on_close_request(on_close_request)
+        .on_reopen(|s, _, tx| {
+            show_window(s, tx);
+            true
+        })
         .on_rest(on_rest)
         .on_memory_warning(on_memory_warning)
         .on_active_trim(on_active_trim)
@@ -1102,53 +1379,67 @@ pub fn run(
     if let Some(dir) = rclash_backend::importer::detect_flclash_dir() {
         import_sources.push(("FlClash", dir));
     }
-    let strings = rclash_core::i18n::I18nStrings::for_locale(preferences.effective_locale());
-    let menu_app = app
-        .menu_item(
-            MenuItem::new(strings.menu_view_toggle_sidebar, |s: &mut Client, _| {
-                s.toggle_sidebar()
-            })
-            .id("toggle-sidebar")
-            .menu(strings.menu_view)
-            .key_equivalent("mod+b".parse().expect("valid sidebar shortcut"))
-            .keys_first(),
-        )
-        .menu_item(
-            MenuItem::new("显示 Rclash", show_window)
-                .id("show")
-                .menu("Rclash"),
-        )
-        .menu_item(MenuItem::separator().menu("Rclash"))
-        .menu_item(
-            MenuItem::new("退出 Rclash", |_: &mut Client, tx: &mut Tx| {
-                tx.request_quit()
-            })
-            .id("quit")
-            .menu("Rclash"),
-        );
+    let initial_tray_snapshot = tray::TraySnapshot {
+        routing_mode: preferences.routing_mode,
+        sysproxy_enabled: preferences.sysproxy_enabled,
+        tun_enabled: preferences.tun_enabled,
+        mixed_port: preferences.managed_mixed_port,
+        locale: preferences.effective_locale(),
+        menubar_speed_enabled: preferences.macos_menubar_speed,
+        ..Default::default()
+    };
+    let initial_menu_snapshot = tray::AppMenuSnapshot {
+        locale: preferences.effective_locale(),
+        connected: false,
+        is_managed: host.is_some(),
+        routing_mode: preferences.routing_mode,
+        can_change_mode: true,
+        can_control_sysproxy: host.is_some(),
+        sysproxy_enabled: preferences.sysproxy_enabled,
+        can_control_tun: host.is_some(),
+        tun_enabled: preferences.tun_enabled,
+    };
     let tray_handle = handle.clone();
     let tray = Tray::new(
         TraySpec::new(
             "dev.rclash.app",
             "Rclash",
-            TrayIcon::rgba(16, 16, vec![40, 160, 220, 255].repeat(256)),
+            tray::tray_icon_for_mode(initial_tray_snapshot.icon_mode()),
         )
-        .tooltip("Rclash")
-        .menu(vec![
-            TrayItem::action("show", "显示 Rclash"),
-            TrayItem::Separator,
-            TrayItem::action("quit", "退出 Rclash"),
-        ]),
+        .tooltip(tray::build_tray_tooltip(&initial_tray_snapshot))
+        .menu(tray::build_tray_menu(&initial_tray_snapshot))
+        .menu_on_primary_click(true),
         move |event| match event {
-            TrayEvent::Activate { .. } => tray_handle.open(),
-            TrayEvent::Menu(id) if id == "show" => tray_handle.open(),
+            TrayEvent::Activate { .. } => {
+                tray_handle.update(|s, tx| show_window(s, tx));
+            }
+            TrayEvent::MenuOpened => {
+                tray_handle.update_if(|s, _| {
+                    s.sync_tray();
+                    false
+                });
+            }
+            TrayEvent::Menu(id) if id == "open" => {
+                tray_handle.update(|s, tx| show_window(s, tx));
+            }
             TrayEvent::Menu(id) if id == "quit" => tray_handle.request_quit(),
+            TrayEvent::Menu(id) => {
+                tray_handle.update_if(move |s, _| s.handle_tray_menu(&id));
+            }
             _ => {}
         },
     )
-    .ok();
+    .ok()
+    .map(Arc::new);
     let tray_available = tray.is_some();
-    let app = menu_app;
+    if silent_autostart && tray_available {
+        app = app.windowless();
+        if preferences.macos_hide_dock_when_closed {
+            handle.set_dock_icon(false);
+        }
+    }
+    let client_tray = tray.clone();
+    let start_foreground = !(silent_autostart && tray_available);
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     let app = if host.is_some() && preferences.hotkeys.enabled {
         register_hotkeys(app, &preferences)
@@ -1156,6 +1447,8 @@ pub fn run(
         app
     };
     let launch_at_login = host.is_some() && is_launch_at_login_enabled();
+    let initial_tray_for_client = initial_tray_snapshot.clone();
+    let initial_menu_for_client = initial_menu_snapshot.clone();
     app.init(move || Client {
         app: init,
         runtime,
@@ -1179,7 +1472,7 @@ pub fn run(
         page_tasks: JoinSet::new(),
         data: Default::default(),
         chart_hover: Default::default(),
-        foreground: true,
+        foreground: start_foreground,
         refreshing: false,
         followup: false,
         connection_query: Default::default(),
@@ -1225,7 +1518,14 @@ pub fn run(
         app_update_version: None,
         launch_at_login,
         core_download_status: None,
+        tray: client_tray,
         tray_available,
+        tray_snapshot: Some(initial_tray_for_client),
+        menu_snapshot: None,
+        tray_traffic_revision: 0,
+        tray_traffic_task: JoinSet::new(),
+        tray_traffic_active: false,
+        last_speed_title: None,
         sidebar: std::cell::Cell::new(Sidebar::BottomNav),
         command_palette_open: false,
         command_query: Default::default(),
@@ -1239,7 +1539,10 @@ pub fn run(
     })
     .on_ready(move |_| {
         let startup_error = startup_error.clone();
+        let initial_menu = initial_menu_for_client.clone();
         handle.update(move |s, _| {
+            let _ = s.app.set_menu(tray::build_app_menu_items(&initial_menu));
+            s.menu_snapshot = Some(initial_menu);
             s.sync_local();
             s.refresh_lan_ip_async();
             s.refresh_service_status_async();
@@ -1247,6 +1550,7 @@ pub fn run(
             if !s.endpoints.is_empty() {
                 s.connect(s.active);
             }
+            s.sync_desktop_chrome();
             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             if let Some(error) = s.app.take_shortcut_errors().first() {
                 s.settings_error = Some(error.to_string());
@@ -1293,6 +1597,9 @@ fn register_hotkeys(mut app: App<Client>, prefs: &Preferences) -> App<Client> {
 }
 
 fn show_window(state: &mut Client, _tx: &mut Tx) {
+    if state.preferences.macos_hide_dock_when_closed {
+        state.app.set_dock_icon(true);
+    }
     state.app.open();
     if !state.foreground {
         state.foreground = true;
@@ -1301,6 +1608,7 @@ fn show_window(state: &mut Client, _tx: &mut Tx) {
         }
         state.sync_page();
     }
+    state.sync_desktop_chrome();
 }
 
 fn on_close_request(state: &mut Client, _tx: &mut Tx) -> CloseResponse {
@@ -1308,12 +1616,17 @@ fn on_close_request(state: &mut Client, _tx: &mut Tx) -> CloseResponse {
         state.foreground = false;
         state.stop_page();
         state.trim_for_lightweight_mode();
+        state.sync_desktop_chrome();
         let app = state.app.clone();
+        let hide_dock = state.preferences.macos_hide_dock_when_closed;
         state.runtime.spawn(async move {
             // Allow Rune & AppKit to finish tearing down the window and GPU resources first.
             tokio::time::sleep(Duration::from_millis(80)).await;
-            app.update_if(|s, _| {
+            app.update_if(move |s, _| {
                 if !s.foreground {
+                    if hide_dock && s.preferences.macos_hide_dock_when_closed {
+                        s.app.set_dock_icon(false);
+                    }
                     reclaim_memory();
                 }
                 false
@@ -1417,7 +1730,7 @@ fn set_launch_at_login(enabled: bool) -> Result<(), String> {
         if enabled {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             let contents = if cfg!(target_os = "macos") {
-                format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>Label</key><string>dev.rclash.app</string><key>ProgramArguments</key><array><string>{}</string><string>--autostart</string></array><key>RunAtLoad</key><true/></dict></plist>", exe.display())
+                tray::build_macos_launch_agent_plist(&exe)
             } else {
                 format!("[Desktop Entry]\nType=Application\nName=Rclash\nExec=\"{}\" --autostart\nX-GNOME-Autostart-enabled=true\n", exe.display())
             };
@@ -1477,6 +1790,22 @@ fn on_key(state: &mut Client, event: &KeyEvent, tx: &mut Tx) -> bool {
     match (&event.key, primary) {
         (Key::Text(value), true) if value.eq_ignore_ascii_case("k") => {
             state.command_palette_open = !state.command_palette_open;
+            true
+        }
+        (Key::Text(value), true) if value == "," => {
+            state.navigate(NavPage::Settings);
+            true
+        }
+        (Key::Text(value), true) if value == "=" || value == "+" => {
+            state.adjust_zoom(0.1);
+            true
+        }
+        (Key::Text(value), true) if value == "-" => {
+            state.adjust_zoom(-0.1);
+            true
+        }
+        (Key::Text(value), true) if value == "0" => {
+            state.set_zoom(1.0);
             true
         }
         (Key::Escape, _) if state.command_palette_open => {

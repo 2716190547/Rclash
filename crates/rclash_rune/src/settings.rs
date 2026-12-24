@@ -38,6 +38,7 @@ impl Client {
         self.preferences = prefs;
         self.settings_error = None;
         self.save_preferences();
+        self.sync_desktop_chrome();
         true
     }
 

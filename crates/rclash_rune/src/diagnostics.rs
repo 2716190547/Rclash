@@ -10,7 +10,7 @@ use rclash_core::{
     models::{
         ConnectionKey, ConnectionRow, ConnectionSnapshot, ConnectionSortColumn,
         ConnectionStatusFilter, ConnectionTotals, LogEntry, LogLevel, MemorySample, ProxyProvider,
-        RuleEntry, RuleProvider, SortDirection, TrafficSample,
+        RuleEntry, RuleProvider, SortDirection,
     },
     navigation::NavPage,
     CoreError,
@@ -348,6 +348,7 @@ impl Client {
             self.chart_hover.age = None;
             self.page = page;
             self.sync_page();
+            self.sync_tray_traffic();
         }
     }
 
@@ -401,10 +402,33 @@ impl Client {
             );
         }
         if self.page == NavPage::Home && plan.traffic_ws {
-            self.subscribe(
-                epoch,
-                backend.subscribe_traffic(),
-                |data, sample: TrafficSample, _, _| data.traffic.push(sample),
+            let mut stream = backend.subscribe_traffic();
+            let revision = self.page_revision;
+            let app = self.app.clone();
+            self.page_tasks.spawn_on(
+                async move {
+                    while let Some(item) = stream.next().await {
+                        let (sent, received) = tokio::sync::oneshot::channel();
+                        app.update_if(move |s, _| {
+                            if s.page_revision != revision || s.session.epoch != epoch {
+                                return false;
+                            }
+                            match item {
+                                Ok(sample) => {
+                                    s.data.traffic.push(sample);
+                                    s.update_tray_speed(sample);
+                                }
+                                Err(err) => s.data.error = Some(redact_secrets(&err.to_string())),
+                            }
+                            let _ = sent.send(());
+                            true
+                        });
+                        if received.await.is_err() {
+                            break;
+                        }
+                    }
+                },
+                &self.runtime,
             );
         }
         if plan.memory_ws {
