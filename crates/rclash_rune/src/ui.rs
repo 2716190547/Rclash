@@ -205,8 +205,6 @@ pub mod motion {
     pub const SNAP: Spring = Spring::new(0.22, 0.0);
     pub const SETTLE: Spring = Spring::new(0.28, 0.0);
     pub const REFLOW: Spring = Spring::new(0.34, 0.0);
-    // MarkUI Morph: k = 144, c = 24, mass = 1.
-    pub const MORPH: Spring = Spring::from_omega_zeta(12., 1.);
 }
 
 pub fn page_enter_transition(slide: bool) -> Transition {
@@ -1042,12 +1040,22 @@ static POWER_ARC: Icon = Icon::svg(
 #[derive(Clone, Copy)]
 pub struct PowerButtonState {
     pub phase: Phase,
-    pub stopping: bool,
+    pub core_ready: bool,
+    pub pending: bool,
     pub animate: bool,
 }
 
-/// Rclash 首页主开关：按 GPUI 解耦底盘形变（请求即启动）、播放/暂停字形（已连通才切换）
-/// 与外圈旋转加载弧（在等待内核启停确认时显示）。
+impl PowerButtonState {
+    pub fn spring(self) -> rune::Spring {
+        if self.animate {
+            motion::SETTLE
+        } else {
+            rune::Spring::NONE
+        }
+    }
+}
+
+/// 底盘在点击时开始变形，端口就绪后切换字形。关闭时两者同步复位。
 pub fn play_pause_button<S: 'static>(
     key: &'static str,
     action: &'static str,
@@ -1058,14 +1066,11 @@ pub fn play_pause_button<S: 'static>(
     let size = tk::HERO_ACTION_SIZE;
     let bg = color(palette.accent);
     let fg = palette.on_accent_text();
-    let PowerButtonState {
-        phase,
-        stopping,
-        animate,
-    } = state;
+    let spring = state.spring();
+    let phase = state.phase;
     let half = size * 0.5;
     let round_goal = f32::from(phase != Phase::Idle);
-    let pause = f32::from(phase == Phase::Running);
+    let pause = f32::from(state.core_ready);
     let radius = move |t: f32| tk::HERO_ACTION_RADIUS + (half - tk::HERO_ACTION_RADIUS) * t;
 
     // Keep Rune's shape tracks alive across unprompted traffic and memory
@@ -1075,33 +1080,30 @@ pub fn play_pause_button<S: 'static>(
             .transition(Transition::none())
             .absolute(0., 0.)
             .size(size, size)
-            .reflow_motion(motion::MORPH)
+            .reflow_motion(spring)
             .inert()
     };
 
     let plate = face("power-plate").shape_between_morph(
         [],
         round_goal,
-        motion::MORPH,
+        spring,
         mix_progress,
         move |_, pose, shape| {
             let t = pose.copied().unwrap_or(round_goal);
-            if t == 0. || t == 1. {
-                return shape.rounded_rect([0., 0., size, size], radius(t), bg);
-            }
             // GPUI turning_plate: soften the corners before the turn and
             // compensate for the wider diagonal. Only rotate the background.
             let turn = t * t * (2. - t) * std::f32::consts::FRAC_PI_2;
             let angle = t * std::f32::consts::PI;
             let pulse = 1. - 0.095 * angle.sin() - 0.022 * (2. * angle).sin();
             let inset = half * (1. - pulse);
-            shape
-                .rounded_rect(
-                    [inset, inset, size * pulse, size * pulse],
-                    radius(t) * pulse,
-                    bg,
-                )
-                .rotated(turn, [half, half])
+            // Keep the same vector primitive at rest and in flight. Rotating
+            // a Rect only on intermediate frames swaps Rect and Fill batches.
+            let plate = rune::shape::rounded_rect_points(
+                [inset, inset, size * pulse, size * pulse],
+                [radius(t) * pulse; 4],
+            );
+            shape.fill(plate, bg).rotated(turn, [half, half])
         },
     );
 
@@ -1110,7 +1112,7 @@ pub fn play_pause_button<S: 'static>(
     let glyph = face("power-symbol").shape_between_morph(
         [],
         pause,
-        motion::MORPH,
+        spring,
         mix_progress,
         move |_, pose, shape| {
             let raw = pose.copied().unwrap_or(pause);
@@ -1156,38 +1158,35 @@ pub fn play_pause_button<S: 'static>(
         },
     );
 
-    // Keep feedback visible until the host confirms the operation, even
-    // when restoring the system proxy takes longer than the morph.
-    let pending = phase == Phase::Starting || stopping;
-    let mut spinner = icon(&POWER_ARC, size)
-        .key("power-loading")
+    // The hit target never paints. A box shadow on a transparent, scaled
+    // parent remains axis-aligned as the plate shrinks and turns underneath.
+    let mut button = icon_button_base(key, action)
         .transition(Transition::none())
-        .absolute(0., 0.)
-        .color(fg)
-        .opacity(f32::from(pending))
-        .opacity_motion(motion::MORPH)
-        .inert();
-    if animate {
-        spinner = spinner.looping(LoopSpec::rotation(1.05));
-    }
+        .size(size, size)
+        .radius(radius(round_goal))
+        .disabled(state.pending)
+        .child(plate)
+        .child(glyph);
 
-    press_feel(
-        icon_button_base(key, action)
+    // Like MarkUI, the arc only bridges the gap between plate and glyph.
+    // Avoid group opacity on a rotating SVG, and stop the loop at rest.
+    if phase == Phase::Starting && !state.core_ready {
+        let mut arc = icon(&POWER_ARC, size)
+            .key("power-loading")
             .transition(Transition::none())
-            .size(size, size)
-            .radius(radius(round_goal))
-            .shadow(
-                1.,
-                if palette.is_dark { 3. } else { 2.5 },
-                palette.card_shadow(),
-            )
-            .motion(motion::MORPH)
-            .disabled(pending)
-            .child(plate)
-            .child(glyph)
-            .child(spinner),
-    )
-    .on_press(on_press)
+            .absolute(0., 0.)
+            .color(fg)
+            .inert();
+        if state.animate {
+            arc = arc.looping(LoopSpec::rotation(1.05));
+        }
+        button = button.child(arc);
+    }
+    if state.pending {
+        button
+    } else {
+        button.on_press(on_press)
+    }
 }
 
 /// Fixed 22-byte stack buffer matching Rune's inline `RowKey` storage limit.

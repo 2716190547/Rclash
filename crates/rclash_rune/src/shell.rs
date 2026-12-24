@@ -472,7 +472,7 @@ impl<'a> Page<'a> {
         let health = &s.session.health;
         let connected = matches!(health, EndpointHealth::Connected);
         let starting = power.phase == Phase::Starting;
-        let stopping = power.stopping;
+        let stopping = power.pending && power.phase == Phase::Idle;
         let compact = width < tk::HOME_MARK_COMPACT_BELOW;
         let tight = width < 475. || (tk::HOME_HERO_INLINE_W..810.).contains(&width);
         let managed = s.local.host.is_some();
@@ -926,7 +926,7 @@ impl<'a> Page<'a> {
             } else {
                 tk::HOME_MARK_W
             };
-            top = top.child(crate::connection::mark(s, power_state.phase, mark_w, p));
+            top = top.child(crate::connection::mark(s, power_state, mark_w, p));
         }
         top = top.child(status);
         let mut hero = card(p)
