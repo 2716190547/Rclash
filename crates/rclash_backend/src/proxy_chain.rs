@@ -46,15 +46,10 @@ pub fn landing_candidates(
     let graph = Graph::new(&doc, &choices)?;
     let mut names = graph
         .entries
-        .iter()
-        .filter_map(|(&name, entry)| {
-            let Entry::Node(_, node) = entry else {
-                return None;
-            };
-            (graph.edges(name, &[]).is_ok()
-                && (node.get("dialer-proxy").is_none() || profile.proxy_chains.contains_key(name)))
-            .then(|| name.to_owned())
-        })
+        .keys()
+        .copied()
+        .filter(|name| graph.can_edit_landing(name, &profile.proxy_chains))
+        .map(str::to_owned)
         .collect::<Vec<_>>();
     names.sort_unstable();
     Ok(names)
@@ -71,14 +66,7 @@ pub fn upstream_candidates(
     let doc = pipeline.static_chain_doc(index, profile, None)?;
     let choices = BTreeMap::new();
     let graph = Graph::new(&doc, &choices)?;
-    let Some(Entry::Node(_, node)) = graph.entries.get(landing) else {
-        return Err(CoreError::Unsupported(
-            "A static SOCKS5 node is required".into(),
-        ));
-    };
-    if node.get("type").and_then(Value::as_str) != Some("socks5")
-        || (node.get("dialer-proxy").is_some() && !profile.proxy_chains.contains_key(landing))
-    {
+    if !graph.can_edit_landing(landing, &profile.proxy_chains) {
         return Err(CoreError::Unsupported(
             "Use a static SOCKS5 node without a source dialer".into(),
         ));
@@ -253,6 +241,16 @@ impl<'a> Graph<'a> {
         Ok(Self { entries, choices })
     }
 
+    // The static document already contains saved chains. A dialer that came
+    // from the profile itself must remain owned by the source YAML.
+    fn can_edit_landing(&self, name: &str, saved: &BTreeMap<String, String>) -> bool {
+        let Some((&key, Entry::Node(_, node))) = self.entries.get_key_value(name) else {
+            return false;
+        };
+        self.edges(key, &[]).is_ok()
+            && (node.get("dialer-proxy").is_none() || saved.contains_key(name))
+    }
+
     fn edges(&self, name: &'a str, path: &[&str]) -> Result<Vec<&'a str>, CoreError> {
         let fail = |why| chain_error(path, name, why);
         if matches!(
@@ -424,6 +422,32 @@ mod tests {
 proxy-groups:
   - {name: Select, type: select, proxies: [Hop, Entry]}
 ";
+
+    #[test]
+    fn manager_and_node_menu_agree_on_editable_destinations() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::ProfileStore::new(rclash_core::config::AppPaths {
+            config_dir: dir.path().join("cfg"),
+            data_dir: dir.path().join("data"),
+        });
+        let mut index = ProfileIndex::default();
+        let raw = YAML.replace("proxy-groups:", "  - {name: Fixed, type: socks5, dialer-proxy: Entry}\n  - {name: Other, type: http}\nproxy-groups:");
+        store
+            .create_local_profile(&mut index, "Local", &raw)
+            .unwrap();
+        index.profiles[0]
+            .proxy_chains
+            .insert("Exit".into(), "Hop".into());
+        let pipeline = OverridePipeline::new(store);
+        assert_eq!(
+            landing_candidates(&pipeline, &index).unwrap(),
+            ["Entry", "Exit", "Hop"]
+        );
+        assert!(upstream_candidates(&pipeline, &index, "Exit").is_ok());
+        for name in ["Fixed", "Other", "Select", "Missing"] {
+            assert!(upstream_candidates(&pipeline, &index, name).is_err());
+        }
+    }
 
     #[test]
     fn candidates_exclude_inactive_and_indirect_returns_to_landing() {
