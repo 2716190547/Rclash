@@ -61,6 +61,14 @@ pub enum ProfilesTab {
     Endpoints,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProfileSection {
+    #[default]
+    File,
+    LocalOverrides,
+    GlobalOverrides,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditorTarget {
     Profile(String),
@@ -69,6 +77,16 @@ pub enum EditorTarget {
         profile_id: String,
         override_id: String,
     },
+}
+
+impl EditorTarget {
+    pub fn section(&self) -> ProfileSection {
+        match self {
+            Self::Profile(_) => ProfileSection::File,
+            Self::ProfileOverride { .. } => ProfileSection::LocalOverrides,
+            Self::GlobalOverride(_) => ProfileSection::GlobalOverrides,
+        }
+    }
 }
 
 pub use rclash_core::navigation::NavPage;
@@ -159,6 +177,8 @@ pub struct AppStore {
     pub editing_content: String,
     pub editing_revision: u64,
     pub profiles_tab: ProfilesTab,
+    pub profile_create_open: bool,
+    pub profile_section: ProfileSection,
     pub subscription_advanced: bool,
     pub profile_details: Option<(String, SubscriptionProxyMode)>,
     pub show_diff_preview: bool,
@@ -313,6 +333,8 @@ impl AppStore {
             editing_content: String::new(),
             editing_revision: 0,
             profiles_tab: ProfilesTab::Managed,
+            profile_create_open: false,
+            profile_section: Default::default(),
             subscription_advanced: false,
             profile_details: None,
             show_diff_preview: false,
