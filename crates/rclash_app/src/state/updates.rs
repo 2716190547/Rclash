@@ -376,7 +376,7 @@ impl AppStore {
             let handoff = tokio::task::spawn_blocking(move || stage.arm(&version, &snapshot))
                 .await
                 .map_err(|e| CoreError::Validation(e.to_string()))??;
-            Ok((handoff, prefs))
+            Ok::<_, CoreError>((handoff, prefs))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
