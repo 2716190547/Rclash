@@ -147,6 +147,19 @@ pub(super) fn apply(root: &mut Mapping, inj: &RuntimeInjection) -> Result<(), Co
     Ok(())
 }
 
+// Resolver policies may contain one server or a list per domain. Never
+// include the offending value in diagnostics because it may contain a token.
+fn risky_upstream(value: &Value) -> bool {
+    match value {
+        Value::String(server) => !["https://", "tls://", "quic://"]
+            .iter()
+            .any(|prefix| server.starts_with(*prefix)),
+        Value::Sequence(values) => values.iter().any(risky_upstream),
+        Value::Mapping(entries) => entries.values().any(risky_upstream),
+        _ => true,
+    }
+}
+
 /// Report only fixed labels. Resolver URLs and profiles can contain credentials.
 pub fn warnings(raw: &str, zh: bool) -> Result<Vec<&'static str>, CoreError> {
     let doc = parse_profile(raw)?;
@@ -173,19 +186,12 @@ pub fn warnings(raw: &str, zh: bool) -> Result<Vec<&'static str>, CoreError> {
         "direct-nameserver",
         "default-nameserver",
         "fallback",
+        "nameserver-policy",
+        "proxy-server-nameserver-policy",
     ]
     .iter()
-    .any(|key| {
-        dns.get(*key)
-            .and_then(Value::as_sequence)
-            .is_some_and(|values| {
-                values.iter().filter_map(Value::as_str).any(|server| {
-                    !server.starts_with("https://")
-                        && !server.starts_with("tls://")
-                        && !server.starts_with("quic://")
-                })
-            })
-    }) || dns["append-system"].as_bool() == Some(true)
+    .any(|key| dns.get(*key).is_some_and(risky_upstream))
+        || dns["append-system"].as_bool() == Some(true)
     {
         issues.push(if zh {
             "检测到明文、系统或未知 DNS 上游"
@@ -278,6 +284,26 @@ mod tests {
         let issues=warnings("dns:\n  nameserver: [https://example.org/private-token, 1.1.1.1]\n  append-system: true\ntun: {enable: true}",true).unwrap();
         assert!(issues.iter().any(|s| s.contains("明文")));
         assert!(!issues.join(" ").contains("private-token"));
+    }
+
+    #[test]
+    fn diagnostics_cover_scalar_and_list_policy_overrides() {
+        let raw = format!(
+            "dns:\n{}",
+            RULES_YAML
+                .lines()
+                .map(|line| format!("  {line}\n"))
+                .collect::<String>()
+        );
+        assert!(warnings(&raw, false).unwrap().is_empty());
+        for entry in ["system", "[https://example.org/private-token, 192.0.2.1]"] {
+            let changed =
+                format!("{raw}  proxy-server-nameserver-policy:\n    '+.example.org': {entry}\n");
+            let warnings = warnings(&changed, false).unwrap();
+            assert_eq!(warnings.len(), 1);
+            assert!(warnings[0].contains("Plaintext"));
+            assert!(!warnings[0].contains("private-token"));
+        }
     }
 
     #[test]

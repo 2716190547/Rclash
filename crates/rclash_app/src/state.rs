@@ -957,6 +957,15 @@ impl AppStore {
 
     pub fn set_routing_mode(&mut self, mode: RoutingMode, cx: &mut Context<Self>) {
         if self.session.capabilities.is_managed && self.reload_running {
+            self.last_error = Some(
+                if self.preferences.effective_locale() == SupportedLocale::ZhCn {
+                    "请等待配置重载完成后再切换路由模式"
+                } else {
+                    "Wait for the configuration reload before switching routing modes"
+                }
+                .into(),
+            );
+            cx.notify();
             return;
         }
         let Some(backend) = self.session.backend.clone() else {

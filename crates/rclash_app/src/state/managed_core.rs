@@ -292,6 +292,7 @@ impl AppStore {
             cx.notify();
             return;
         }
+        self.dns_report = None;
         let mut dns = self.dns_draft.clone();
         if dns.strategy == DnsStrategy::Custom {
             dns.custom_yaml = custom_yaml;
@@ -319,7 +320,6 @@ impl AppStore {
         } else if self.session.capabilities.can_manage_profiles
             && self.profile_index.active_profile_or_first().is_some()
         {
-            self.dns_report = None;
             self.apply_profile_inner(None, None, false, Some(dns), cx);
         } else {
             self.last_error = Some(
