@@ -216,6 +216,14 @@ impl Library {
         self.url = TextEdit::default().secure();
     }
 
+    pub(super) fn trim_for_lightweight_mode(&mut self) {
+        self.import_report = None;
+        self.show_diff = false;
+        if self.editing.is_none() {
+            self.yaml = TextEdit::default();
+        }
+    }
+
     fn sync_editor_after_index_change(&mut self) {
         let keep = match &self.editing {
             Some(EditTarget::Profile(id)) => self.index.profiles.iter().any(|p| &p.id == id),

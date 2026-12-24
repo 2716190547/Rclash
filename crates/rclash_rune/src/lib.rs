@@ -131,6 +131,21 @@ struct Client {
 }
 
 impl Client {
+    fn trim_for_lightweight_mode(&mut self) {
+        self.command_palette_open = false;
+        self.command_query = Default::default();
+        self.search = Default::default();
+        self.connection_query = Default::default();
+        self.rules_query = Default::default();
+        self.logs_query = Default::default();
+        self.diff_preview = None;
+        self.chain_manager_open = false;
+        self.chain_manager_candidates.clear();
+        self.chain_manager_candidates.shrink_to_fit();
+        self.data.trim_for_lightweight_mode();
+        self.profiles.trim_for_lightweight_mode();
+    }
+
     fn disconnect(&mut self) {
         self.tasks.abort_all();
         while self.tasks.try_join_next().is_some() {}
@@ -1047,6 +1062,8 @@ pub fn run(
     }
     let app = App::new(spec)
         .keep_running()
+        .release_gpu_when_closed()
+        .release_gpu_when_minimized(Duration::from_secs(30))
         .on_close_request(on_close_request)
         .on_rest(on_rest)
         .on_memory_warning(on_memory_warning)
@@ -1276,6 +1293,9 @@ fn show_window(state: &mut Client, _tx: &mut Tx) {
     state.app.open();
     if !state.foreground {
         state.foreground = true;
+        if state.session.backend.is_some() {
+            state.refresh_snapshot();
+        }
         state.sync_page();
     }
 }
@@ -1284,7 +1304,18 @@ fn on_close_request(state: &mut Client, _tx: &mut Tx) -> CloseResponse {
     if state.tray_available {
         state.foreground = false;
         state.stop_page();
-        state.data.trim_caches();
+        state.trim_for_lightweight_mode();
+        let app = state.app.clone();
+        state.runtime.spawn(async move {
+            // Allow Rune & AppKit to finish tearing down the window and GPU resources first.
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            app.update_if(|s, _| {
+                if !s.foreground {
+                    reclaim_memory();
+                }
+                false
+            });
+        });
         CloseResponse::Close
     } else {
         CloseResponse::Defer
@@ -1298,13 +1329,27 @@ fn on_rest(state: &mut Client, _tx: &mut Tx) -> bool {
 
 fn on_memory_warning(state: &mut Client, _tx: &mut Tx) -> bool {
     state.data.trim_caches();
+    reclaim_memory();
     false
 }
 
 fn on_active_trim(state: &mut Client, _tx: &mut Tx) -> bool {
-    state.data.trim_caches();
+    state.data.trim_inactive_caches(state.page);
     false
 }
+
+#[cfg(target_os = "macos")]
+fn reclaim_memory() {
+    extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+    }
+    unsafe {
+        let _ = malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn reclaim_memory() {}
 
 fn on_quit_cleanup(state: &mut Client, cleanup: QuitCleanup, _tx: &mut Tx) {
     let path = state.preferences_path.clone();

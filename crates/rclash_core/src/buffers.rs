@@ -159,6 +159,27 @@ pub fn matches_log(entry: &LogEntry, level: LogLevel, query: &str) -> bool {
     entry.level <= level && contains_ignore_ascii_case(&entry.payload, query.trim())
 }
 
+const SECRET_MARKERS: [&str; 10] = [
+    "authorization: bearer ",
+    "authorization: basic ",
+    "bearer ",
+    "token=",
+    "secret=",
+    "password=",
+    "key=",
+    "auth=",
+    "pass=",
+    "api_key=",
+];
+
+/// Fast zero-allocation check for whether `redact_secrets` may modify `input`.
+pub fn may_contain_secret(input: &str) -> bool {
+    input.contains("://")
+        || SECRET_MARKERS
+            .iter()
+            .any(|marker| contains_ignore_ascii_case(input, marker))
+}
+
 /// Redacts bearer tokens, URL query secrets, basic-auth URLs, and password fields before logging or copying.
 pub fn redact_secrets(input: &str) -> String {
     let url_redacted = redact_url_userinfo(input);
@@ -214,20 +235,8 @@ struct MarkerMatch {
 }
 
 fn find_next_secret_marker(lower: &str) -> Option<MarkerMatch> {
-    let markers = [
-        "authorization: bearer ",
-        "authorization: basic ",
-        "bearer ",
-        "token=",
-        "secret=",
-        "password=",
-        "key=",
-        "auth=",
-        "pass=",
-        "api_key=",
-    ];
     let mut best: Option<MarkerMatch> = None;
-    for m in markers {
+    for m in SECRET_MARKERS {
         if let Some(idx) = lower.find(m) {
             if best.as_ref().is_none_or(|b| idx < b.start) {
                 best = Some(MarkerMatch {

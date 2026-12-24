@@ -4,7 +4,7 @@ use rclash_backend::{
     batch_logs_stream, streams::connection_samples, ConnectionsTracker, StreamPlan, StreamViewMode,
 };
 use rclash_core::{
-    buffers::{redact_secrets, LogBuffer, TrafficHistory},
+    buffers::{may_contain_secret, redact_secrets, LogBuffer, TrafficHistory},
     models::{
         ConnectionKey, ConnectionRow, ConnectionSnapshot, ConnectionSortColumn,
         ConnectionStatusFilter, LogEntry, LogLevel, MemorySample, ProxyProvider, RuleEntry,
@@ -31,6 +31,7 @@ pub(super) struct Diagnostics {
     pub logs: LogBuffer,
     log_view: RefCell<Option<LogView>>,
     pub rules: RuleSnapshot,
+    rules_view: RefCell<Option<RulesView>>,
     pub rule_providers: Vec<RuleProvider>,
     pub rules_expanded: bool,
     pub proxy_providers: Vec<ProxyProvider>,
@@ -55,6 +56,11 @@ struct LogView {
     level: LogLevel,
     query: String,
     rows: LogRows,
+}
+
+struct RulesView {
+    query: String,
+    indices: Arc<Vec<usize>>,
 }
 
 struct ConnectionView {
@@ -168,8 +174,26 @@ impl Diagnostics {
         rows
     }
 
+    pub fn rule_indices(&self, query: &str) -> Arc<Vec<usize>> {
+        let query = query.trim();
+        let mut cache = self.rules_view.borrow_mut();
+        if let Some(view) = cache.as_ref() {
+            if view.query == query {
+                return view.indices.clone();
+            }
+        }
+        let indices = Arc::new(rclash_backend::filter_rules_indices(&self.rules, query));
+        *cache = Some(RulesView {
+            query: query.to_owned(),
+            indices: indices.clone(),
+        });
+        indices
+    }
+
     pub fn push_log(&mut self, mut entry: LogEntry) {
-        entry.payload = redact_secrets(&entry.payload);
+        if may_contain_secret(&entry.payload) {
+            entry.payload = redact_secrets(&entry.payload);
+        }
         if self.paused.is_none() {
             if let Some(view) = self.log_view.get_mut() {
                 self.logs
@@ -203,6 +227,34 @@ impl Diagnostics {
     pub(super) fn trim_caches(&mut self) {
         self.cache.get_mut().take();
         self.log_view.get_mut().take();
+        self.rules_view.get_mut().take();
+    }
+
+    pub(super) fn trim_inactive_caches(&mut self, active: NavPage) {
+        if active != NavPage::Connections {
+            self.cache.get_mut().take();
+        }
+        if active != NavPage::Logs {
+            self.log_view.get_mut().take();
+        }
+        if active != NavPage::Rules {
+            self.rules_view.get_mut().take();
+        }
+    }
+
+    pub(super) fn trim_for_lightweight_mode(&mut self) {
+        self.trim_caches();
+        self.connections = self.connections.totals_only();
+        self.selected_connection = None;
+        self.confirm_close_all = false;
+        self.logs.clear_and_shrink();
+        self.paused = None;
+        self.selected_log = None;
+        self.log_copy_feedback = None;
+        self.rules = RuleSnapshot::default();
+        self.rule_providers.clear();
+        self.rule_providers.shrink_to_fit();
+        self.selected_rule = None;
     }
 }
 
@@ -250,6 +302,9 @@ impl Client {
             }
             if self.page == NavPage::Logs && page != NavPage::Logs {
                 self.data.log_view.get_mut().take();
+            }
+            if self.page == NavPage::Rules && page != NavPage::Rules {
+                self.data.rules_view.get_mut().take();
             }
             self.data.confirm_close_all = false;
             self.chart_hover.age = None;
@@ -368,6 +423,7 @@ impl Client {
                                     s.data.selected_rule = None;
                                 }
                                 s.data.rules = rules;
+                                s.data.rules_view.get_mut().take();
                             }
                             Err(err) => s.data.error = Some(redact_secrets(&err.to_string())),
                         }

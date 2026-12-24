@@ -766,8 +766,7 @@ impl Page<'_> {
                 (list, count, t.connections_empty)
             }
             NavPage::Rules => {
-                let indices =
-                    rclash_backend::filter_rules_indices(&s.data.rules, &s.rules_query.text);
+                let indices = s.data.rule_indices(&s.rules_query.text);
                 let count = indices.len();
                 let total_count = s.data.rules.len();
                 let prov_count = s.data.rule_providers.len();
