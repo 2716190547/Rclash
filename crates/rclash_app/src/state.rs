@@ -177,6 +177,8 @@ pub struct AppStore {
     pub editing_content: String,
     pub editing_revision: u64,
     pub profiles_tab: ProfilesTab,
+    pub dns_draft: rclash_core::config::DnsPreferences,
+    pub dns_report: Option<String>,
     pub profile_create_open: bool,
     pub profile_section: ProfileSection,
     pub subscription_advanced: bool,
@@ -291,6 +293,8 @@ impl AppStore {
             refreshing_proxy_providers: HashMap::new(),
             group_delay_gen: HashMap::new(),
             node_delay_gen: HashMap::new(),
+            dns_draft: preferences.dns.clone(),
+            dns_report: None,
             preferences,
             preference_revision: Default::default(),
             saved_revision: Default::default(),
@@ -840,6 +844,7 @@ impl AppStore {
         self.latest_traffic = TrafficSample::default();
         self.latest_memory = MemorySample::default();
         self.memory_clock = Default::default();
+        self.dns_report = None;
         self.peak_up_bps = 0;
         self.peak_down_bps = 0;
         self.connected_since = None;
@@ -949,6 +954,9 @@ impl AppStore {
     }
 
     pub fn set_routing_mode(&mut self, mode: RoutingMode, cx: &mut Context<Self>) {
+        if self.session.capabilities.is_managed && self.reload_running {
+            return;
+        }
         let Some(backend) = self.session.backend.clone() else {
             // Offline, this is the startup preference for the next managed core.
             if self.session.active_endpoint.is_none() {
@@ -1493,10 +1501,7 @@ impl AppStore {
         let update_guidance =
             I18nStrings::for_locale(self.preferences.effective_locale()).home_tun_update_guidance;
         let mixed_port = self.preferences.managed_mixed_port;
-        let allow_lan = self.preferences.managed_allow_lan;
-        let ipv6 = self.preferences.managed_ipv6;
-        let log_level = self.preferences.managed_log_level;
-        let routing_mode = self.preferences.routing_mode;
+        let injection = RuntimeInjection::managed(&self.preferences, next);
         let saved_selections = self.preferences.selected_proxies.clone();
 
         self.tun_busy = true;
@@ -1614,12 +1619,7 @@ impl AppStore {
                 };
 
             let _ = GeoDbManager::new(paths.clone()).initialize_from_bundled(None);
-            let injection = RuntimeInjection {
-                engine, mixed_port, allow_lan, ipv6, log_level,
-                routing_mode: Some(routing_mode),
-                tun_enable: Some(next),
-                ..Default::default()
-            }.with_controller((!next).then_some(&ctrl_ep));
+            let injection=injection.with_controller((!next).then_some(&ctrl_ep));
             let pipeline = OverridePipeline::new(store_fs);
             let outcome = prepare_runtime(&pipeline, &index, &profile, &injection, Some(&unpriv_bin)).await;
             let launch = ManagedLaunch {

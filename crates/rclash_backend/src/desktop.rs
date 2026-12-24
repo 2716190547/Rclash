@@ -112,6 +112,18 @@ pub async fn prepare_config(
         }
         Err(_) => SubprocessScriptEngine::new(Default::default()),
     };
+    if injection.dns.strategy != rclash_core::config::DnsStrategy::Follow
+        && !core_binary.is_some_and(|path| path.is_file())
+    {
+        return PipelineOutcome {
+            success: false,
+            rolled_back_to_last_good: false,
+            error: Some("Managed DNS requires an installed core for validation".into()),
+            console_logs: vec![],
+            base_yaml: String::new(),
+            runtime_yaml: None,
+        };
+    }
     let validator = validator(injection.engine, core_binary);
     match candidate {
         Some(yaml) => {

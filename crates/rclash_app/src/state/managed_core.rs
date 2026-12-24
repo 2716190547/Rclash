@@ -85,6 +85,20 @@ impl AppStore {
     }
 
     pub fn set_core_engine(&mut self, engine: CoreEngine, cx: &mut Context<Self>) {
+        if self.preferences.dns.strategy != rclash_core::config::DnsStrategy::Follow
+            && !rclash_backend::override_pipeline::dns::supported(engine)
+        {
+            self.last_error = Some(
+                if self.preferences.effective_locale() == SupportedLocale::ZhCn {
+                    "请先将 DNS 策略切换为跟随配置"
+                } else {
+                    "Set DNS to Follow profile before switching cores"
+                }
+                .into(),
+            );
+            cx.notify();
+            return;
+        }
         if self.preferences.core_engine == engine {
             return;
         }
@@ -255,11 +269,122 @@ impl AppStore {
         self.apply_profile(selection, None, false, cx);
     }
 
+    pub fn apply_dns(&mut self, custom_yaml: String, cx: &mut Context<Self>) {
+        use rclash_core::config::DnsStrategy;
+        let zh = self.preferences.effective_locale() == SupportedLocale::ZhCn;
+        if self.reload_running
+            || self.activating_profile
+            || self.importing_profiles
+            || self.subscription_task.is_some()
+            || self.tun_busy
+            || self.managed_stopping
+            || self.session.pending_mode().is_some()
+            || self.managed_core_status.as_deref() == Some("Starting...")
+        {
+            self.last_error = Some(
+                if zh {
+                    "请等待当前操作完成后再应用 DNS"
+                } else {
+                    "Wait for the current operation before applying DNS"
+                }
+                .into(),
+            );
+            cx.notify();
+            return;
+        }
+        let mut dns = self.dns_draft.clone();
+        if dns.strategy == DnsStrategy::Custom {
+            dns.custom_yaml = custom_yaml;
+        }
+        let mut injection = RuntimeInjection::managed(&self.preferences, self.tun_enabled);
+        injection.dns = dns.clone();
+        if let Err(err) = rclash_backend::override_pipeline::dns::validate(&injection) {
+            self.last_error = Some(err.to_string());
+            cx.notify();
+            return;
+        }
+        if self.managed_backend.is_none() {
+            self.preferences.dns = dns;
+            self.save_preferences();
+            self.last_error = None;
+            self.dns_report = Some(
+                if zh {
+                    "已保存，启动托管内核时校验并应用。"
+                } else {
+                    "Saved. Validation and application run at managed startup."
+                }
+                .into(),
+            );
+            cx.notify();
+        } else if self.session.capabilities.can_manage_profiles
+            && self.profile_index.active_profile_or_first().is_some()
+        {
+            self.dns_report = None;
+            self.apply_profile_inner(None, None, false, Some(dns), cx);
+        } else {
+            self.last_error = Some(
+                if zh {
+                    "请先切换到本地托管配置"
+                } else {
+                    "Select the local managed profile first"
+                }
+                .into(),
+            );
+            cx.notify();
+        }
+    }
+
+    pub fn inspect_dns(&mut self, cx: &mut Context<Self>) {
+        if !self.session.capabilities.is_managed || self.managed_backend.is_none() {
+            return;
+        }
+        let path = self.paths.runtime_config_file();
+        let epoch = self.session.epoch;
+        let zh = self.preferences.effective_locale() == SupportedLocale::ZhCn;
+        let lock = self.config_lock.clone();
+        let task = cx.background_spawn(async move {
+            let _guard = lock.lock().await;
+            let raw = std::fs::read_to_string(path)?;
+            rclash_backend::override_pipeline::dns::warnings(&raw, zh)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                if s.session.epoch != epoch || s.reload_running {
+                    return;
+                }
+                s.dns_report = Some(match result {
+                    Ok(items) if items.is_empty() => if zh {
+                        "运行配置未发现上述风险。实际出口仍需实测。"
+                    } else {
+                        "No flagged settings. Actual routing still needs verification."
+                    }
+                    .into(),
+                    Ok(items) => items.join(" · "),
+                    Err(error) => error.to_string(),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn apply_profile(
         &mut self,
         selection: Option<ProfileIndex>,
         candidate: Option<rclash_backend::profile_sync::Candidate>,
         background: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_profile_inner(selection, candidate, background, None, cx);
+    }
+
+    fn apply_profile_inner(
+        &mut self,
+        selection: Option<ProfileIndex>,
+        candidate: Option<rclash_backend::profile_sync::Candidate>,
+        background: bool,
+        dns: Option<rclash_core::config::DnsPreferences>,
         cx: &mut Context<Self>,
     ) {
         if !self.session.capabilities.can_manage_profiles {
@@ -284,21 +409,15 @@ impl AppStore {
             return;
         };
 
-        let injection = RuntimeInjection {
-            engine: self.preferences.core_engine,
-            mixed_port: self.preferences.managed_mixed_port,
-            allow_lan: self.preferences.managed_allow_lan,
-            ipv6: self.preferences.managed_ipv6,
-            log_level: self.preferences.managed_log_level,
-            routing_mode: Some(self.preferences.routing_mode),
-            tun_enable: Some(self.tun_enabled),
-            ..Default::default()
+        let mut injection = RuntimeInjection::managed(&self.preferences, self.tun_enabled)
+            .with_controller(
+                managed
+                    .endpoint()
+                    .filter(|_| !managed.is_service_elevated()),
+            );
+        if let Some(policy) = &dns {
+            injection.dns = policy.clone();
         }
-        .with_controller(
-            managed
-                .endpoint()
-                .filter(|_| !managed.is_service_elevated()),
-        );
         let saved_selections = self.preferences.selected_proxies.clone();
         let resolved_bin = self.resolved_core_binary().map(|r| r.path);
 
@@ -380,6 +499,22 @@ impl AppStore {
                 match res {
                     Ok(Ok(mut outcome)) => {
                         if outcome.success {
+                            store.dns_report = None;
+                            if let Some(policy) = dns {
+                                store.preferences.dns = policy;
+                                store.save_preferences();
+                                store.dns_report =
+                                    Some(
+                                        if store.preferences.effective_locale()
+                                            == SupportedLocale::ZhCn
+                                        {
+                                            "托管内核已接受 DNS 配置"
+                                        } else {
+                                            "DNS settings accepted by the managed core"
+                                        }
+                                        .into(),
+                                    );
+                            }
                             store.last_error = None;
                             if switching {
                                 if let Some(id) = store.profile_index.active_profile_id.clone() {
@@ -615,9 +750,11 @@ impl AppStore {
             cx.notify();
             return;
         }
-        let ipv6 = self.preferences.managed_ipv6;
-        let log_level = self.preferences.managed_log_level;
-        let routing_mode = self.preferences.routing_mode;
+        let injection = RuntimeInjection {
+            engine,
+            mixed_port,
+            ..RuntimeInjection::managed(&self.preferences, want_tun)
+        };
         let saved_selections = self.preferences.selected_proxies.clone();
         let mut prev_managed = self.managed_backend.clone();
         let switching_engine = engine != self.preferences.core_engine;
@@ -673,14 +810,8 @@ impl AppStore {
                     binary_path.clone()
                 };
                 let injection = RuntimeInjection {
-                    engine,
-                    mixed_port,
-                    allow_lan,
-                    ipv6,
-                    log_level,
-                    routing_mode: Some(routing_mode),
                     tun_enable: Some(use_elevated),
-                    ..Default::default()
+                    ..injection
                 }
                 .with_controller((!use_elevated).then_some(&ctrl_ep));
                 let pipeline = OverridePipeline::new(store);

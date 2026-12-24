@@ -60,7 +60,11 @@ fn clash_verge_importer_zero_write_and_full_migration_report() {
     let verge_profiles_dir = verge_dir.join("profiles");
     fs::create_dir_all(&verge_profiles_dir).unwrap();
 
-    fs::write(verge_dir.join("dns_config.yaml"), "enable: true").unwrap();
+    fs::write(
+        verge_dir.join("dns_config.yaml"),
+        "dns:\n  nameserver: [1.1.1.1]\nsecret: excluded\n",
+    )
+    .unwrap();
     fs::write(
         verge_dir.join("profiles.yaml"),
         r#"
@@ -213,6 +217,8 @@ theme_setting:
         .map(|s| s.feature.as_str())
         .collect();
     assert!(skipped_features.contains(&"dns_config.yaml"));
+    let dns = rclash_backend::importer::read_verge_dns(&report).unwrap();
+    assert!(dns.contains("1.1.1.1") && !dns.contains("excluded"));
     assert!(skipped_features.contains(&"WebDAV Sync"));
     assert!(skipped_features.contains(&"Global OS Hotkeys"));
     assert!(skipped_features.contains(&"Verge CSS Injection"));

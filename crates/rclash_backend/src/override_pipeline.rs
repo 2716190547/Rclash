@@ -1,4 +1,5 @@
 use crate::proxy_chain;
+pub mod dns;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use crate::script_engine::SubprocessScriptEngine;
 use crate::storage::ProfileStore;
@@ -68,6 +69,7 @@ impl ConfigValidator for YamlSyntaxValidator {
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeInjection {
     pub engine: CoreEngine,
+    pub dns: rclash_core::config::DnsPreferences,
     pub mixed_port: u16,
     pub allow_lan: bool,
     pub ipv6: bool,
@@ -81,6 +83,20 @@ pub struct RuntimeInjection {
 }
 
 impl RuntimeInjection {
+    pub fn managed(p: &rclash_core::config::Preferences, tun: bool) -> Self {
+        Self {
+            engine: p.core_engine,
+            mixed_port: p.managed_mixed_port,
+            allow_lan: p.managed_allow_lan,
+            ipv6: p.managed_ipv6,
+            log_level: p.managed_log_level,
+            routing_mode: Some(p.routing_mode),
+            tun_enable: Some(tun),
+            dns: p.dns.clone(),
+            ..Default::default()
+        }
+    }
+
     pub fn with_controller(mut self, endpoint: Option<&CoreEndpoint>) -> Self {
         if let Some(endpoint) = endpoint {
             match &endpoint.transport {
@@ -263,7 +279,9 @@ impl OverridePipeline {
             Ok(doc) => doc,
             Err(error) => return rejected(error.to_string(), Vec::new(), source.to_owned()),
         };
-        inject_runtime_params(&mut doc, injection);
+        if let Err(err) = inject_runtime_params(&mut doc, injection) {
+            return rejected(err.to_string(), Vec::new(), source.to_owned());
+        }
         let runtime_yaml = match serde_yaml_ng::to_string(&doc) {
             Ok(yaml) => yaml,
             Err(error) => return rejected(error.to_string(), Vec::new(), source.to_owned()),
@@ -515,7 +533,9 @@ impl OverridePipeline {
         }
 
         // Stage 6: Inject Rclash managed runtime parameters so scripts cannot cut off control
-        inject_runtime_params(&mut doc, injection);
+        if let Err(err) = inject_runtime_params(&mut doc, injection) {
+            return rejected(err.to_string(), console_logs, base_yaml);
+        }
 
         let candidate_yaml = match serde_yaml_ng::to_string(&doc) {
             Ok(s) => s,
@@ -801,9 +821,9 @@ impl Drop for RuntimeUpdate<'_> {
     }
 }
 
-fn inject_runtime_params(doc: &mut Value, inj: &RuntimeInjection) {
+fn inject_runtime_params(doc: &mut Value, inj: &RuntimeInjection) -> Result<(), CoreError> {
     let Some(map) = doc.as_mapping_mut() else {
-        return;
+        return Err(CoreError::Validation("Expected a YAML mapping".into()));
     };
     if inj.mixed_port > 0 {
         map.insert(
@@ -855,7 +875,7 @@ fn inject_runtime_params(doc: &mut Value, inj: &RuntimeInjection) {
                 }
             }
         }
-        if tun_en {
+        if tun_en && inj.dns.strategy == rclash_core::config::DnsStrategy::Follow {
             let dns_key = Value::String("dns".into());
             if !map.get(&dns_key).is_some_and(Value::is_mapping) {
                 map.insert(dns_key.clone(), Value::Mapping(Mapping::new()));
@@ -882,6 +902,7 @@ fn inject_runtime_params(doc: &mut Value, inj: &RuntimeInjection) {
             }
         }
     }
+    dns::apply(map, inj)?;
     if let Some(ctrl) = &inj.external_controller {
         map.insert(
             Value::String("external-controller".into()),
@@ -912,6 +933,7 @@ fn inject_runtime_params(doc: &mut Value, inj: &RuntimeInjection) {
         }
         CoreEngine::Mihomo => {}
     }
+    Ok(())
 }
 
 fn normalize_meow_nameserver_entry(raw: &str) -> String {
@@ -1027,7 +1049,7 @@ proxies:
             mixed_port: 7897,
             ..Default::default()
         };
-        inject_runtime_params(&mut doc, &inj);
+        inject_runtime_params(&mut doc, &inj).unwrap();
         let map = doc.as_mapping().unwrap();
         assert_eq!(
             map.get(Value::String("mmdb".into()))
@@ -1065,7 +1087,7 @@ proxies:
             routing_mode: Some(RoutingMode::Global),
             ..Default::default()
         };
-        inject_runtime_params(&mut doc, &inj);
+        inject_runtime_params(&mut doc, &inj).unwrap();
         assert_eq!(
             doc.as_mapping()
                 .unwrap()

@@ -257,6 +257,35 @@ pub fn normalize_hex_rgb(input: &str) -> Option<String> {
     Some(format!("#{}", trimmed.to_ascii_lowercase()))
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DnsStrategy {
+    #[default]
+    Follow,
+    Rules,
+    Custom,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DnsPreferences {
+    pub strategy: DnsStrategy,
+    pub strict_route: bool,
+    pub sniffer: bool,
+    pub custom_yaml: String,
+}
+
+impl Default for DnsPreferences {
+    fn default() -> Self {
+        Self {
+            strategy: DnsStrategy::Follow,
+            strict_route: true,
+            sniffer: false,
+            custom_yaml: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -294,6 +323,7 @@ pub struct Preferences {
     pub managed_mixed_port: u16,
     pub managed_allow_lan: bool,
     pub managed_ipv6: bool,
+    pub dns: DnsPreferences,
     pub managed_log_level: LogLevel,
     pub core_engine: CoreEngine,
     pub core_channel: CoreChannel,
@@ -343,6 +373,7 @@ impl Default for Preferences {
             managed_mixed_port: DEFAULT_MIXED_PORT,
             managed_allow_lan: false,
             managed_ipv6: false,
+            dns: Default::default(),
             managed_log_level: LogLevel::Info,
             core_engine: CoreEngine::Concord,
             core_channel: CoreChannel::Stable,
