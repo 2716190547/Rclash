@@ -7,12 +7,10 @@ out="$PWD/target/packages/$sha"
 prefix="$out/Rclash-$tag"
 mkdir -p "$out"
 work="$(mktemp -d "$PWD/target/preview.XXXXXX")"
-trap 'rm -rf "$work"' EXIT
+trap 'wait; rm -rf "$work"' EXIT
 
 package_web() {
-  local bindgen="${WASM_BINDGEN:-wasm-bindgen}" web="$work/web"
-  [[ "$("$bindgen" --version)" == "wasm-bindgen 0.2.130" ]] || { echo "Require wasm-bindgen 0.2.130" >&2; exit 1; }
-  cargo build --locked --release --target wasm32-unknown-unknown -p rclash_rune --bin rclash_rune
+  local web="$work/web"
   "$bindgen" target/wasm32-unknown-unknown/release/rclash_rune.wasm --target web --no-typescript --out-dir "$web"
   cp packaging/web/index.html assets/brand/rclash-favicon-small-16px.svg "$web/"
   preview_metadata "$web"
@@ -27,8 +25,6 @@ package_ios() {
     platform=iPhoneSimulator
     dest="$work/sim"
   fi
-  export IPHONEOS_DEPLOYMENT_TARGET=15.0
-  cargo build --locked --release --target "$target" -p rclash_rune --bin rclash_rune
   bash "$rune_root/scripts/ios-app" --manifest-path "$PWD/Cargo.toml" --package rclash_rune --name Rclash \
     --version "${version%%-*}" --build-number "$build_number" --bundle-id com.rclash.remote \
     --binary "$PWD/target/$target/release/rclash_rune" --out "$dest" --target "$mode" \
@@ -67,7 +63,24 @@ sign_android() {
 }
 
 case "${1:-}" in
-  local) package_web; package_ios device; package_ios sim ;;
+  local)
+    bindgen="${WASM_BINDGEN:-wasm-bindgen}"
+    [[ "$("$bindgen" --version)" == "wasm-bindgen 0.2.130" ]] || { echo "Require wasm-bindgen 0.2.130" >&2; exit 1; }
+    rune_root="$(resolve_rune_root aarch64-apple-ios)"
+    cargo build --locked --release --target wasm32-unknown-unknown -p rclash_rune --bin rclash_rune
+    package_web &
+    web_pid=$!
+    # One Cargo process owns the shared target directory and job budget.
+    export IPHONEOS_DEPLOYMENT_TARGET=15.0
+    cargo build --locked --release -p rclash_rune --bin rclash_rune \
+      --target aarch64-apple-ios --target aarch64-apple-ios-sim
+    wait "$web_pid"
+    package_ios device &
+    device_pid=$!
+    package_ios sim
+    wait "$device_pid"
+    echo "[Rclash] Web and iOS packages ready after ${SECONDS}s"
+    ;;
   android) sign_android "${2:?Android workflow run id required}" ;;
   *) echo "usage: $0 local | android RUN_ID" >&2; exit 2 ;;
 esac

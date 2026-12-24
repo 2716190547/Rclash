@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/preview-common.sh
+rune_root="$(resolve_rune_root aarch64-linux-android)"
 out="$PWD/target/apk"
 mkdir -p "$out/res/mipmap-xxxhdpi"
 cp assets/brand/rclash-icon-512.png "$out/res/mipmap-xxxhdpi/ic_launcher.png"

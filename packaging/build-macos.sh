@@ -80,48 +80,63 @@ if [[ -n "${RCLASH_GEODB_DIR:-}" ]]; then
 fi
 
 echo "[Rclash macOS] Root: ${ROOT_DIR} (profile: ${CARGO_PROFILE}${TARGET:+, target: ${TARGET}})"
+mkdir -p "$(dirname "$APP_BUNDLE")"
+work="$(mktemp -d "$DIST_DIR/.bundle.XXXXXX")"
+stage="$work/Rclash.app"
+trap 'wait; rm -rf "$work"' EXIT
+
+prepare_resources() {
+  # An empty geodb directory stops runtime discovery at the bundle boundary.
+  mkdir -p "${stage}/Contents/MacOS" \
+           "${stage}/Contents/Resources/sidecar" \
+           "${stage}/Contents/Resources/geodb"
+  if [[ ${#geodb_files[@]} -gt 0 ]]; then
+    cp -- "${geodb_files[@]}" "${stage}/Contents/Resources/geodb/"
+    echo "[Rclash macOS] Bundled ${#geodb_files[@]} GeoDB files from ${RCLASH_GEODB_DIR}"
+  fi
+
+  cp "${ROOT_DIR}/packaging/macos/Info.plist" "${stage}/Contents/Info.plist"
+
+  cp "${ROOT_DIR}/assets/brand/Anton-OFL.txt" "${stage}/Contents/Resources/"
+  cp "${ROOT_DIR}/assets/emoji/Twemoji-NOTICE.txt" "${stage}/Contents/Resources/"
+  VERSION="$("${ROOT_DIR}/scripts/version.sh")"
+  for key in CFBundleShortVersionString CFBundleVersion; do
+    plutil -replace "$key" -string "$VERSION" "${stage}/Contents/Info.plist"
+  done
+
+  ICON_SRC="${ROOT_DIR}/packaging/macos/AppIcon.icon"
+  FALLBACK_ICNS="${ROOT_DIR}/packaging/macos/AppIcon.icns"
+  if [[ -d "${ICON_SRC}" ]] && xcrun --find actool >/dev/null 2>&1; then
+    PARTIAL_PLIST="${work}/partial-info.plist"
+    xcrun actool "${ICON_SRC}" \
+      --compile "${stage}/Contents/Resources" \
+      --platform macosx \
+      --minimum-deployment-target 13.0 \
+      --app-icon AppIcon \
+      --include-all-app-icons \
+      --output-format human-readable-text \
+      --output-partial-info-plist "${PARTIAL_PLIST}" >/dev/null
+    rm -f "${PARTIAL_PLIST}"
+    echo "[Rclash macOS] Compiled Liquid Glass AppIcon.icon -> Assets.car + AppIcon.icns"
+  elif [[ -f "${FALLBACK_ICNS}" ]]; then
+    cp "${FALLBACK_ICNS}" "${stage}/Contents/Resources/AppIcon.icns"
+    echo "[Rclash macOS] Copied fallback AppIcon.icns"
+  fi
+}
+
+# Keep the previous bundle intact if Cargo or actool fails.
+prepare_resources &
+resources_pid=$!
 if [[ "$DRY_RUN" == "false" ]]; then
-  cargo build --locked --profile "${CARGO_PROFILE}" ${CARGO_TARGET_ARGS[@]+"${CARGO_TARGET_ARGS[@]}"} --manifest-path "${ROOT_DIR}/Cargo.toml" \
+  cargo build --locked --bins --profile "${CARGO_PROFILE}" ${CARGO_TARGET_ARGS[@]+"${CARGO_TARGET_ARGS[@]}"} --manifest-path "${ROOT_DIR}/Cargo.toml" \
     -p rclash_rune -p rclash_script_runner -p rclash_service
 fi
-
-rm -rf "${APP_BUNDLE}"
-# An empty geodb directory stops runtime discovery at the bundle boundary.
-mkdir -p "${APP_BUNDLE}/Contents/MacOS" \
-         "${APP_BUNDLE}/Contents/Resources/sidecar" \
-         "${APP_BUNDLE}/Contents/Resources/geodb"
-if [[ ${#geodb_files[@]} -gt 0 ]]; then
-  cp -- "${geodb_files[@]}" "${APP_BUNDLE}/Contents/Resources/geodb/"
-  echo "[Rclash macOS] Bundled ${#geodb_files[@]} GeoDB files from ${RCLASH_GEODB_DIR}"
-fi
-
-cp "${ROOT_DIR}/packaging/macos/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
-
-cp "${ROOT_DIR}/assets/brand/Anton-OFL.txt" "${APP_BUNDLE}/Contents/Resources/"
-cp "${ROOT_DIR}/assets/emoji/Twemoji-NOTICE.txt" "${APP_BUNDLE}/Contents/Resources/"
-VERSION="$("${ROOT_DIR}/scripts/version.sh")"
-for key in CFBundleShortVersionString CFBundleVersion; do
-  plutil -replace "$key" -string "$VERSION" "${APP_BUNDLE}/Contents/Info.plist"
-done
-
-ICON_SRC="${ROOT_DIR}/packaging/macos/AppIcon.icon"
-FALLBACK_ICNS="${ROOT_DIR}/packaging/macos/AppIcon.icns"
-if [[ -d "${ICON_SRC}" ]] && xcrun --find actool >/dev/null 2>&1; then
-  PARTIAL_PLIST="${DIST_DIR}/partial-info.plist"
-  xcrun actool "${ICON_SRC}" \
-    --compile "${APP_BUNDLE}/Contents/Resources" \
-    --platform macosx \
-    --minimum-deployment-target 13.0 \
-    --app-icon AppIcon \
-    --include-all-app-icons \
-    --output-format human-readable-text \
-    --output-partial-info-plist "${PARTIAL_PLIST}" >/dev/null
-  rm -f "${PARTIAL_PLIST}"
-  echo "[Rclash macOS] Compiled Liquid Glass AppIcon.icon -> Assets.car + AppIcon.icns"
-elif [[ -f "${FALLBACK_ICNS}" ]]; then
-  cp "${FALLBACK_ICNS}" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
-  echo "[Rclash macOS] Copied fallback AppIcon.icns"
-fi
+wait "$resources_pid"
+echo "[Rclash macOS] Compilation and resources: ${SECONDS}s"
+rm -rf "$APP_BUNDLE"
+mv "$stage" "$APP_BUNDLE"
+rm -rf "$work"
+trap - EXIT
 
 if [[ "$DRY_RUN" == "false" ]]; then
   for bin in rclash_app rclash_script_runner rclash_service; do
@@ -146,14 +161,20 @@ if [[ "$DRY_RUN" == "false" ]]; then
   codesign --force --sign - "${APP_BUNDLE}/Contents/Resources/sidecar/concord"
   codesign --force --deep --sign - "${APP_BUNDLE}"
   echo "[Rclash macOS] Ad-hoc signed ${APP_BUNDLE}"
+  echo "[Rclash macOS] Bundle ready after ${SECONDS}s"
   if [[ "$INSTALL" == "false" || "$NO_DMG" == "false" ]]; then
+    # Both archives only read the signed bundle. Join before any installation.
     rm -f "${ARCHIVE_PREFIX}.zip"
-    ditto -c -k --sequesterRsrc --keepParent "${APP_BUNDLE}" "${ARCHIVE_PREFIX}.zip"
+    ditto -c -k --sequesterRsrc --keepParent "${APP_BUNDLE}" "${ARCHIVE_PREFIX}.zip" &
+    zip_pid=$!
+    trap 'wait' EXIT
+    if [[ "$NO_DMG" == "false" ]] && command -v hdiutil >/dev/null 2>&1; then
+      hdiutil create -volname "Rclash" -srcfolder "${APP_BUNDLE}" -ov -format UDZO "${ARCHIVE_PREFIX}.dmg"
+    fi
+    wait "$zip_pid"
+    trap - EXIT
+    echo "[Rclash macOS] Archives ready after ${SECONDS}s"
   fi
-fi
-
-if [[ "$DRY_RUN" == "false" && "$NO_DMG" == "false" ]] && command -v hdiutil >/dev/null 2>&1; then
-  hdiutil create -volname "Rclash" -srcfolder "${APP_BUNDLE}" -ov -format UDZO "${ARCHIVE_PREFIX}.dmg"
 fi
 
 if [[ "$DRY_RUN" == "false" && "$INSTALL" == "true" ]]; then

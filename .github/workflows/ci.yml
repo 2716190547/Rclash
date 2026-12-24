@@ -85,10 +85,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - name: Build desktop clients and GPUI preview
-        run: |
-          cargo build --locked -p rclash_rune -p rclash_app --bins
-          cargo build --locked -p rclash_app --example selection_preview
-      # Backend integration tests spawn the standalone runner.
-      - run: cargo build --locked -p rclash_script_runner
+      # Backend integration tests spawn the standalone runner. Compile it with
+      # the clients so Cargo can schedule Boa alongside Rune and GPUI.
+      - name: Build desktop clients, GPUI preview and script runner
+        run: cargo build --locked -p rclash_rune -p rclash_app -p rclash_script_runner --bins --example selection_preview
       - run: cargo test --locked --workspace --no-fail-fast
