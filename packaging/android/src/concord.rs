@@ -175,10 +175,12 @@ impl Core {
         if handle == 0 {
             return Err(failed("TUN"));
         }
+        // InheritedTun.dns feeds Concord's interception matcher. Its wildcard
+        // catches apps using a different IPv4 resolver than VpnService's server.
         self.call(
             "tun.start",
             json!({"source":{"kind":"inherited","handle":handle},
-            "mtu":1500,"address":["172.19.0.1/30"],"dns":["172.19.0.2"]}),
+            "mtu":1500,"address":["172.19.0.1/30"],"dns":["0.0.0.0"]}),
         )
         .await
     }

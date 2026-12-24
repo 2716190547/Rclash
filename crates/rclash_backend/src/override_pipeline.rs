@@ -847,59 +847,17 @@ fn inject_runtime_params(doc: &mut Value, inj: &RuntimeInjection) -> Result<(), 
         );
     }
     if let Some(tun_en) = inj.tun_enable {
-        let tun_key = Value::String("tun".into());
-        if !map.get(&tun_key).is_some_and(Value::is_mapping) {
-            map.insert(tun_key.clone(), Value::Mapping(Mapping::new()));
+        let tun = map.entry(Value::from("tun")).or_insert(Value::Null);
+        if !tun.is_mapping() {
+            *tun = Value::Mapping(Mapping::new());
         }
-        if let Some(Value::Mapping(tun_map)) = map.get_mut(&tun_key) {
-            tun_map.insert(Value::String("enable".into()), Value::Bool(tun_en));
-            if tun_en {
-                let stack_key = Value::String("stack".into());
-                if !tun_map.contains_key(&stack_key) {
-                    tun_map.insert(stack_key, Value::String("mixed".into()));
-                }
-                let auto_route_key = Value::String("auto-route".into());
-                if !tun_map.contains_key(&auto_route_key) {
-                    tun_map.insert(auto_route_key, Value::Bool(true));
-                }
-                let auto_detect_key = Value::String("auto-detect-interface".into());
-                if !tun_map.contains_key(&auto_detect_key) {
-                    tun_map.insert(auto_detect_key, Value::Bool(true));
-                }
-                let hijack_key = Value::String("dns-hijack".into());
-                if !tun_map.contains_key(&hijack_key) {
-                    tun_map.insert(
-                        hijack_key,
-                        Value::Sequence(vec![Value::String("any:53".into())]),
-                    );
-                }
-            }
-        }
-        if tun_en && inj.dns.strategy == rclash_core::config::DnsStrategy::Follow {
-            let dns_key = Value::String("dns".into());
-            if !map.get(&dns_key).is_some_and(Value::is_mapping) {
-                map.insert(dns_key.clone(), Value::Mapping(Mapping::new()));
-            }
-            if let Some(Value::Mapping(dns_map)) = map.get_mut(&dns_key) {
-                let enable_key = Value::String("enable".into());
-                if dns_map.get(&enable_key) != Some(&Value::Bool(true)) {
-                    dns_map.insert(enable_key, Value::Bool(true));
-                }
-                let mode_key = Value::String("enhanced-mode".into());
-                if !dns_map.contains_key(&mode_key) {
-                    dns_map.insert(mode_key, Value::String("fake-ip".into()));
-                }
-                let ns_key = Value::String("nameserver".into());
-                if !dns_map.contains_key(&ns_key) {
-                    dns_map.insert(
-                        ns_key,
-                        Value::Sequence(vec![
-                            Value::String("223.5.5.5".into()),
-                            Value::String("119.29.29.29".into()),
-                        ]),
-                    );
-                }
-            }
+        tun["enable"] = Value::Bool(tun_en);
+        if tun_en {
+            let tun = tun.as_mapping_mut().unwrap();
+            tun.entry("stack".into()).or_insert("mixed".into());
+            tun.entry("auto-route".into()).or_insert(true.into());
+            tun.entry("auto-detect-interface".into())
+                .or_insert(true.into());
         }
     }
     dns::apply(map, inj)?;

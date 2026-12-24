@@ -57,8 +57,8 @@ pub(super) fn section(p: &SettingsPage) -> impl IntoElement {
     let help=match (available,draft.strategy,zh) {
         (false,_,true)=>"托管 DNS 仅适用于 Concord 和 Mihomo。当前内核沿用配置。",
         (false,_,false)=>"Managed DNS requires Concord or Mihomo. This core uses the profile.",
-        (_,DnsStrategy::Follow,true)=>"保留订阅和覆写，TUN 沿用原有的 DNS 补全规则。",
-        (_,DnsStrategy::Follow,false)=>"Keep profile overrides and existing TUN defaults.",
+        (_,DnsStrategy::Follow,true)=>"保留订阅和覆写的 DNS。检查发现风险时，可选「规则防护」并保存应用。",
+        (_,DnsStrategy::Follow,false)=>"Keep profile DNS. If risks appear, select Rules and save to apply.",
         (_,DnsStrategy::Rules,true)=>"替换 DNS 段。默认使用 Cloudflare DoH，节点、直连和 .cn 使用阿里 DoH。实际出口遵循当前路由模式和规则。",
         (_,DnsStrategy::Rules,false)=>"Replaces DNS. Cloudflare DoH by default, AliDNS for nodes, direct and .cn. Egress follows the active routing mode and rules.",
         (_,DnsStrategy::Custom,true)=>"用下方 YAML 替换 DNS 段，自动启用 DNS 并遵循内核 IPv6 开关。请先检查监听地址与上游。",
@@ -135,9 +135,9 @@ pub(super) fn section(p: &SettingsPage) -> impl IntoElement {
         let strict = store_entity.clone();
         let sniff = store_entity.clone();
         let strict_help = if zh {
-            "仅补全缺失的 strict-route，保留显式配置。"
+            "开启时覆盖订阅的严格路由和 53 端口接管设置。关闭时跟随配置。"
         } else {
-            "Only fill a missing strict-route option."
+            "Override strict routing and port 53 interception. Off keeps profile settings."
         };
         let sniff_help = if zh {
             "开启后替换嗅探配置，识别 TLS、HTTP 和 QUIC。关闭时跟随原配置。"

@@ -338,6 +338,7 @@ impl AppStore {
         if !self.session.capabilities.is_managed || self.managed_backend.is_none() {
             return;
         }
+        let engine = self.preferences.core_engine;
         let path = self.paths.runtime_config_file();
         let epoch = self.session.epoch;
         let zh = self.preferences.effective_locale() == SupportedLocale::ZhCn;
@@ -345,7 +346,7 @@ impl AppStore {
         let task = cx.background_spawn(async move {
             let _guard = lock.lock().await;
             let raw = std::fs::read_to_string(path)?;
-            rclash_backend::override_pipeline::dns::warnings(&raw, zh)
+            rclash_backend::override_pipeline::dns::warnings(&raw, engine, zh)
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;

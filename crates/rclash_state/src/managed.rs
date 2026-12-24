@@ -1,7 +1,9 @@
 //! Lifecycle of the host's local core. No controller URL, remote endpoint or
 //! window lifetime participates in deciding whether traffic is taken over.
 use futures::{future::BoxFuture, stream::BoxStream};
-use rclash_core::{buffers::redact_secrets, models::TrafficTakeover, CoreError};
+use rclash_core::{
+    buffers::redact_secrets, config::DnsPreferences, models::TrafficTakeover, CoreError,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LocalStatus {
@@ -22,7 +24,7 @@ impl LocalStatus {
 pub enum HostCommand {
     Query,
     Start(String),
-    Apply(String),
+    Apply(String, Option<DnsPreferences>),
     Stop,
     SystemProxy(bool),
     Tunnel(bool),
@@ -57,7 +59,11 @@ pub trait ManagedHost: Send + Sync {
         Box::pin(async { Err(CoreError::Unsupported("TUN".into())) })
     }
     fn start(&self, profile: String) -> BoxFuture<'_, Result<(), CoreError>>;
-    fn apply(&self, profile: String) -> BoxFuture<'_, Result<(), CoreError>>;
+    fn apply(
+        &self,
+        profile: String,
+        dns: Option<DnsPreferences>,
+    ) -> BoxFuture<'_, Result<(), CoreError>>;
     fn apply_candidate(
         &self,
         _profile: String,
@@ -124,7 +130,7 @@ impl LocalRequest {
         let action = match self.command {
             HostCommand::Query => Ok(()),
             HostCommand::Start(id) => host.start(id).await,
-            HostCommand::Apply(id) => host.apply(id).await,
+            HostCommand::Apply(id, dns) => host.apply(id, dns).await,
             HostCommand::SystemProxy(enabled) => host.set_system_proxy(enabled).await,
             HostCommand::Tunnel(enabled) => host.set_tunnel(enabled).await,
             HostCommand::Stop => host.stop().await,
@@ -183,7 +189,7 @@ impl LocalSession {
                         LocalStatus::Stopped | LocalStatus::PermissionRequired
                     )
             }
-            HostCommand::Apply(id) => {
+            HostCommand::Apply(id, _) => {
                 !id.is_empty() && matches!(self.status, LocalStatus::Running(_))
             }
             HostCommand::Stop | HostCommand::SystemProxy(_) | HostCommand::Tunnel(_) => {
@@ -276,8 +282,15 @@ mod tests {
                 }
             })
         }
-        fn apply(&self, profile: String) -> BoxFuture<'_, Result<(), CoreError>> {
-            self.calls.lock().unwrap().push(HostCommand::Apply(profile));
+        fn apply(
+            &self,
+            profile: String,
+            dns: Option<DnsPreferences>,
+        ) -> BoxFuture<'_, Result<(), CoreError>> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(HostCommand::Apply(profile, dns));
             Box::pin(async { Ok(()) })
         }
         fn stop(&self) -> BoxFuture<'_, Result<(), CoreError>> {
@@ -342,8 +355,17 @@ mod tests {
         issue(
             &mut session,
             &host,
-            HostCommand::Apply("profile".into()),
+            HostCommand::Apply(
+                "profile".into(),
+                Some(DnsPreferences {
+                    strategy: rclash_core::config::DnsStrategy::Rules,
+                    ..Default::default()
+                }),
+            ),
             vpn,
+        );
+        assert!(
+            matches!(host.calls.lock().unwrap().last(), Some(HostCommand::Apply(_, Some(dns))) if dns.strategy == rclash_core::config::DnsStrategy::Rules)
         );
         assert!(session.status().connected());
         issue(&mut session, &host, HostCommand::Stop, LocalStatus::Unknown);

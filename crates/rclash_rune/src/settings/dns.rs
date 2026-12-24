@@ -69,15 +69,8 @@ impl Client {
             );
             return;
         };
-        let mut prefs = self.preferences.clone();
-        prefs.dns = next.clone();
-        if let Err(err) = prefs.save_atomic(&self.preferences_path) {
-            self.settings_error = Some(err.to_string());
-            return;
-        }
-        self.preferences = prefs;
         self.settings_error = None;
-        if self.try_local_command(HostCommand::Apply(active_id)) {
+        if self.try_local_command(HostCommand::Apply(active_id, Some(next))) {
             self.dns_report = Some(
                 if zh {
                     "托管内核正在应用 DNS 配置"
@@ -93,6 +86,7 @@ impl Client {
         if !self.session.capabilities.is_managed || self.local.host.is_none() {
             return;
         }
+        let engine = self.preferences.core_engine;
         let path = self.profiles.paths().runtime_config_file();
         let epoch = self.session.epoch;
         let zh = self.preferences.effective_locale() == SupportedLocale::ZhCn;
@@ -100,12 +94,12 @@ impl Client {
         self.runtime.spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
                 let raw = std::fs::read_to_string(path)?;
-                dns::warnings(&raw, zh)
+                dns::warnings(&raw, engine, zh)
             })
             .await
             .unwrap_or_else(|e| Err(rclash_core::CoreError::Transport(e.to_string())));
             app.update_if(move |s, _| {
-                if s.session.epoch != epoch {
+                if s.session.epoch != epoch || s.local.session.busy() {
                     return false;
                 }
                 s.dns_report = Some(match result {
@@ -172,8 +166,8 @@ impl Page<'_> {
         let help = match (available, draft.strategy, zh) {
             (false, _, true) => "托管 DNS 仅适用于 Concord 和 Mihomo。当前内核沿用配置。",
             (false, _, false) => "Managed DNS requires Concord or Mihomo. This core uses the profile.",
-            (_, DnsStrategy::Follow, true) => "保留订阅和覆写，TUN 沿用原有的 DNS 补全规则。",
-            (_, DnsStrategy::Follow, false) => "Keep profile overrides and existing TUN defaults.",
+            (_, DnsStrategy::Follow, true) => "保留订阅和覆写的 DNS。检查发现风险时，可选「规则防护」并保存应用。",
+            (_, DnsStrategy::Follow, false) => "Keep profile DNS. If risks appear, select Rules and save to apply.",
             (_, DnsStrategy::Rules, true) => {
                 "替换 DNS 段。默认使用 Cloudflare DoH，节点、直连和 .cn 使用阿里 DoH。实际出口遵循当前路由模式和规则。"
             }
@@ -252,6 +246,7 @@ impl Page<'_> {
             }
         }
         if available && draft.strategy != DnsStrategy::Follow {
+            #[cfg(rclash_desktop)]
             rows.push(setting_row(
                 if zh {
                     "TUN 严格路由"
@@ -259,9 +254,9 @@ impl Page<'_> {
                     "Strict TUN routing"
                 },
                 if zh {
-                    "仅补全缺失的 strict-route，保留显式配置。"
+                    "开启时覆盖订阅的严格路由和 53 端口接管设置。关闭时跟随配置。"
                 } else {
-                    "Only fill a missing strict-route option."
+                    "Override strict routing and port 53 interception. Off keeps profile settings."
                 },
                 switch::<Client>(
                     "dns-strict",
@@ -321,7 +316,7 @@ impl Page<'_> {
             }
         };
         let mut actions = row().flex_wrap().items_center().gap(tk::GAP_COMPACT);
-        if running {
+        if running && !s.local.session.busy() {
             actions = actions.child(button::<Client>(
                 "inspect-dns",
                 None,

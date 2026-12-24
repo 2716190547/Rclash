@@ -202,6 +202,14 @@ impl Client {
                     let select = (detached || matches!(command, HostCommand::Start(_)))
                         && epoch == s.session.epoch;
                     let reconnected = s.reconcile_backend(select, command == HostCommand::Stop);
+                    if let HostCommand::Apply(_, Some(dns)) = &command {
+                        // Persist only a policy acknowledged by the host. On failure
+                        // leave the draft editable and the saved preference intact.
+                        s.dns_report = error.clone();
+                        if error.is_none() {
+                            s.preferences.dns = dns.clone();
+                        }
+                    }
                     if error.is_none() && command != HostCommand::Query {
                         match s.local.session.status() {
                             LocalStatus::Running(t) => {
@@ -253,7 +261,7 @@ impl Client {
         let Some(id) = self.profiles.active_for_host() else {
             return false;
         };
-        self.try_local_command(HostCommand::Apply(id))
+        self.try_local_command(HostCommand::Apply(id, None))
     }
 }
 
@@ -325,7 +333,7 @@ impl Page<'_> {
                 move |s| {
                     if s.profiles.active_for_host().as_ref() == Some(&id) {
                         s.local_command(if running {
-                            HostCommand::Apply(id.clone())
+                            HostCommand::Apply(id.clone(), None)
                         } else {
                             HostCommand::Start(id.clone())
                         });

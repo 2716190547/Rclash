@@ -305,7 +305,7 @@ impl Change {
                         }
                         let profile = candidate.index.active_profile_or_first().unwrap();
                         if !candidate.changed {
-                            host.apply(id.clone()).await?;
+                            host.apply(id.clone(), None).await?;
                         } else if profile.proxy_chains.is_empty() {
                             host.apply_candidate(id.clone(), candidate.yaml.clone())
                                 .await?;
@@ -318,7 +318,7 @@ impl Change {
                             host.apply_chain_config(id.clone(), yaml).await?;
                         }
                         if let Err(error) = candidate.publish(store, index) {
-                            host.apply(id).await?;
+                            host.apply(id, None).await?;
                             return Err(error);
                         }
                     } else {
@@ -356,7 +356,7 @@ impl Change {
                 });
                 if let Err(error) = saved {
                     if let Some(host) = host {
-                        host.apply(profile.id.clone()).await?;
+                        host.apply(profile.id.clone(), None).await?;
                     }
                     return Err(error);
                 }
@@ -626,7 +626,7 @@ impl Client {
             && matches!(self.local.session.status(), LocalStatus::Running(_))
         {
             if let Some(active_id) = self.profiles.active_for_host() {
-                self.try_local_command(HostCommand::Apply(active_id));
+                self.try_local_command(HostCommand::Apply(active_id, None));
             }
         }
     }
@@ -740,7 +740,7 @@ impl Client {
                 .active_profile_or_first()
                 .is_some_and(|p| p.id == profile.id)
         {
-            if self.try_local_command(HostCommand::Apply(profile.id)) {
+            if self.try_local_command(HostCommand::Apply(profile.id, None)) {
                 self.profiles.error = None;
                 self.profiles.pipeline_notice = Some((
                     true,
@@ -1164,7 +1164,7 @@ impl Client {
                                         LocalStatus::Running(_)
                                     );
                                 if host_running {
-                                    if s.try_local_command(HostCommand::Apply(id.clone())) {
+                                    if s.try_local_command(HostCommand::Apply(id.clone(), None)) {
                                         s.profile_rollback = Some(previous_index);
                                     } else {
                                         let reason =

@@ -10,7 +10,7 @@ use rclash_backend::{
     OsSystemProxyDriver, OverridePipeline, ProfileStore, RuntimeInjection,
 };
 use rclash_core::{
-    config::{AppPaths, Preferences},
+    config::{AppPaths, DnsPreferences, Preferences},
     models::{CoreEndpoint, TrafficTakeover},
     traits::CoreBackend,
     CoreError,
@@ -277,6 +277,7 @@ impl DesktopHost {
         id: &str,
         candidate: Option<String>,
         raw: Option<String>,
+        dns: Option<DnsPreferences>,
     ) -> Result<(), CoreError> {
         let _guard = self.operations.lock().await;
         let core = self
@@ -290,7 +291,10 @@ impl DesktopHost {
             .filter(|profile| id.is_empty() || profile.id == id)
             .ok_or_else(|| CoreError::Validation("Active profile changed".into()))?;
         let pipeline = OverridePipeline::new(store);
-        let injection = injection(&p, core.endpoint(), core.is_service_elevated());
+        let mut injection = injection(&p, core.endpoint(), core.is_service_elevated());
+        if let Some(dns) = dns {
+            injection.dns = dns;
+        }
         let binary = core
             .running_binary_path()
             .await
@@ -351,14 +355,14 @@ impl ManagedHost for DesktopHost {
             self.set_proxy(&p, enabled)
         })
     }
-    fn apply(&self, id: String) -> BoxFuture<'_, Result<(), CoreError>> {
-        Box::pin(async move { self.reload(&id, None, None).await })
+    fn apply(&self, id: String, dns: Option<DnsPreferences>) -> BoxFuture<'_, Result<(), CoreError>> {
+        Box::pin(async move { self.reload(&id, None, None, dns).await })
     }
     fn apply_candidate(&self, id: String, yaml: String) -> BoxFuture<'_, Result<(), CoreError>> {
-        Box::pin(async move { self.reload(&id, Some(yaml), None).await })
+        Box::pin(async move { self.reload(&id, Some(yaml), None, None).await })
     }
     fn apply_chain_config(&self, id: String, yaml: String) -> BoxFuture<'_, Result<(), CoreError>> {
-        Box::pin(async move { self.reload(&id, None, Some(yaml)).await })
+        Box::pin(async move { self.reload(&id, None, Some(yaml), None).await })
     }
     fn stop(&self) -> BoxFuture<'_, Result<(), CoreError>> {
         Box::pin(async move {
