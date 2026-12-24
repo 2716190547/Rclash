@@ -371,6 +371,15 @@ impl Client {
         if !self.visible || self.snapshot.is_none() {
             return;
         }
+        if self.page == NavPage::Home
+            && self.session.capabilities.is_managed
+            && matches!(
+                self.local.session.pending_command(),
+                Some(rclash_state::managed::HostCommand::Stop)
+            )
+        {
+            return;
+        }
         let Some(backend) = self.session.backend.clone() else {
             return;
         };

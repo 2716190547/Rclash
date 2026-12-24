@@ -1,6 +1,6 @@
 use super::{
     shell::{color, tk, Page},
-    Client,
+    Client, NavPage,
 };
 use futures::StreamExt;
 use rclash_core::buffers::redact_secrets;
@@ -87,6 +87,14 @@ impl Client {
             return false;
         }
         if let Some(request) = self.local.session.begin(command) {
+            if request.command() == &HostCommand::Stop
+                && self.session.capabilities.is_managed
+                && self.page == NavPage::Home
+            {
+                // Invalidate queued samples before shutting down their sockets.
+                // Preserve the last chart until the host confirms the stop.
+                self.stop_page();
+            }
             self.session.chain_delays.invalidate();
             self.execute_local(request);
             true
@@ -158,7 +166,10 @@ impl Client {
         self.local.tasks.spawn_on(
             async move {
                 let response = request.execute(host.as_ref()).await;
-                app.update(move |s, tx| {
+                app.update_if(move |s, tx| {
+                    if command == HostCommand::Query && !s.local.session.is_current(&response) {
+                        return false;
+                    }
                     let error = response.error().map(redact_secrets);
                     let next = s.local.session.finish(response);
                     if matches!(&command, HostCommand::Start(_) | HostCommand::Stop) {
@@ -167,6 +178,14 @@ impl Client {
                     let select =
                         matches!(command, HostCommand::Start(_)) && epoch == s.session.epoch;
                     let reconnected = s.reconcile_backend(select);
+                    if command == HostCommand::Stop
+                        && !reconnected
+                        && s.session.capabilities.is_managed
+                        && s.page == NavPage::Home
+                    {
+                        // Stop failed and the managed endpoint is still attached.
+                        s.sync_page();
+                    }
                     if error.is_none() && command != HostCommand::Query {
                         match s.local.session.status() {
                             LocalStatus::Running(t) => {
@@ -185,12 +204,12 @@ impl Client {
                         s.save_preferences();
                     }
                     s.sync_desktop_chrome();
-                    if s.finish_profile_apply(error) {
-                        return;
+                    if !s.finish_profile_apply(error) {
+                        if let Some(next) = next {
+                            s.execute_local(next);
+                        }
                     }
-                    if let Some(next) = next {
-                        s.execute_local(next);
-                    }
+                    true
                 });
             },
             &self.runtime,
@@ -229,8 +248,11 @@ impl Page<'_> {
         if local.host.is_none() {
             return t.local_unavailable;
         }
-        if local.session.busy() {
-            return t.status_reconnecting;
+        match local.session.pending_command() {
+            Some(HostCommand::Stop) => return t.home_action_stop,
+            Some(HostCommand::Start(_)) => return t.home_action_starting,
+            Some(HostCommand::Query) | None => {}
+            Some(_) => return t.status_reconnecting,
         }
         match local.session.status() {
             LocalStatus::Running(_) if local.session.status().connected() => t.status_connected,

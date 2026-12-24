@@ -441,21 +441,20 @@ impl Client {
     }
 
     pub(crate) fn toggle_power(&mut self) {
+        if self.local.host.is_some()
+            && matches!(self.local.session.status(), LocalStatus::Running(_))
+        {
+            // LocalSession serializes writes, but a focus query must not swallow Stop.
+            self.local_command(HostCommand::Stop);
+            return;
+        }
         if self.local.session.busy() {
             return;
         }
         if self.local.host.is_some() {
-            match self.local.session.status() {
-                LocalStatus::Running(_) => {
-                    self.local_command(HostCommand::Stop);
-                    return;
-                }
-                LocalStatus::Stopped | LocalStatus::PermissionRequired | LocalStatus::Unknown => {
-                    if let Some(profile) = self.profiles.active_for_host() {
-                        self.local_command(HostCommand::Start(profile));
-                        return;
-                    }
-                }
+            if let Some(profile) = self.profiles.active_for_host() {
+                self.local_command(HostCommand::Start(profile));
+                return;
             }
         }
         if self.session.backend.is_some() {

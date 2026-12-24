@@ -155,7 +155,11 @@ impl LocalSession {
     }
 
     pub fn begin(&mut self, command: HostCommand) -> Option<LocalRequest> {
-        if self.busy() {
+        // A focus refresh only observes the host. A stop of a known running
+        // core can replace it, and Stop already reads back the final status.
+        let replaces_query = command == HostCommand::Stop
+            && matches!(self.pending_command(), Some(HostCommand::Query));
+        if self.busy() && !replaces_query {
             self.query_again |= matches!(command, HostCommand::Query);
             return None;
         }
@@ -178,6 +182,7 @@ impl LocalSession {
         if !allowed {
             return None;
         }
+        self.query_again = false;
         self.revision = self.revision.wrapping_add(1);
         self.pending = Some((self.revision, command.clone()));
         self.error = None;
@@ -187,8 +192,12 @@ impl LocalSession {
         })
     }
 
+    pub fn is_current(&self, response: &LocalResponse) -> bool {
+        self.pending.as_ref().map(|(rev, _)| *rev) == Some(response.revision)
+    }
+
     pub fn finish(&mut self, response: LocalResponse) -> Option<LocalRequest> {
-        if self.pending.as_ref().map(|(rev, _)| *rev) != Some(response.revision) {
+        if !self.is_current(&response) {
             return None;
         }
         self.pending = None;
@@ -346,6 +355,29 @@ mod tests {
         session.finish(late);
         assert_eq!(session.status(), LocalStatus::PermissionRequired);
         assert!(!session.status().connected());
+    }
+
+    #[test]
+    fn stop_supersedes_a_focus_query_but_not_another_stop() {
+        let mut session = LocalSession::default();
+        let host = Host::default();
+        issue(
+            &mut session,
+            &host,
+            HostCommand::Query,
+            LocalStatus::Running(Default::default()),
+        );
+        let query = session.begin(HostCommand::Query).unwrap();
+        let stale = block_on(query.execute(&host));
+        let stop = session.begin(HostCommand::Stop).unwrap();
+        assert!(!session.is_current(&stale));
+        session.finish(stale);
+        assert_eq!(session.pending_command(), Some(&HostCommand::Stop));
+        assert!(session.begin(HostCommand::Stop).is_none());
+        *host.observed.lock().unwrap() = LocalStatus::Stopped;
+        assert!(session.finish(block_on(stop.execute(&host))).is_none());
+        assert_eq!(session.status(), LocalStatus::Stopped);
+        assert!(!session.busy());
     }
 
     #[test]
