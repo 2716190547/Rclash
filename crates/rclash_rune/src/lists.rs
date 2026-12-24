@@ -960,11 +960,10 @@ impl Page<'_> {
         };
         if s.page != NavPage::Connections {
             if let Some(panel) = detail {
-                body = body.child(
-                    panel
-                        .key("row-detail")
-                        .transition(Transition::opacity().combined(Transition::offset(0., -4.))),
-                );
+                body = body.child(panel.key("row-detail").transition(Transition::asymmetric(
+                    Transition::opacity().combined(Transition::offset(0., -4.)),
+                    Transition::none(),
+                )));
             }
             return body.child(table);
         }

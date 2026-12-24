@@ -400,6 +400,7 @@ pub fn button_base(
     let style = button_style(palette, kind);
     let mut button = row()
         .key(key.into())
+        .transition(Transition::none())
         .role("button")
         .label(title.clone())
         .help(title.clone())
@@ -425,6 +426,7 @@ pub fn text_action_base(key: impl Into<String>, title: impl Into<String>, palett
     press_feel(
         row()
             .key(key.into())
+            .transition(Transition::none())
             .role("button")
             .label(title)
             .focusable(true)
@@ -677,6 +679,7 @@ pub fn toggle_track(
         ));
     }
     el().key(key)
+        .transition(Transition::none())
         .role("switch")
         .checked(on)
         .label(aria.to_owned())

@@ -1677,6 +1677,7 @@ impl Page<'_> {
                 press_feel(
                     row()
                         .key(format!("command-{title}"))
+                        .transition(rune::Transition::none())
                         .role("button")
                         .label(title.clone())
                         .focusable(true)

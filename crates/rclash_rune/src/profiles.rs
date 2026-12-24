@@ -1438,6 +1438,7 @@ impl Page<'_> {
         let has_report = lib.import_report.is_some();
         let mut report_container = col()
             .key("profiles-import-report-collapse")
+            .transition(rune::Transition::none())
             .w_full()
             .animated_height_auto(has_report, motion::REFLOW);
         if let Some(report) = &lib.import_report {
@@ -1530,50 +1531,30 @@ impl Page<'_> {
         } else {
             col().w_full().child(profiles_list_card)
         };
-        let section_tabs = row()
-            .w_full()
-            .flex_wrap()
-            .items_center()
-            .gap(tk::GAP_INLINE)
-            .child(button::<Client>(
-                "profile-workspace-file",
-                None,
-                if zh { "配置文件" } else { "Profile" },
-                tk::CONTROL_H,
-                if section == ProfileSection::File {
-                    ButtonKind::Primary
-                } else {
-                    ButtonKind::Secondary
-                },
-                p,
-                |s| s.profile_section = ProfileSection::File,
-            ))
-            .child(button::<Client>(
-                "profile-workspace-local",
-                None,
-                t.profiles_profile_overrides,
-                tk::CONTROL_H,
-                if section == ProfileSection::LocalOverrides {
-                    ButtonKind::Primary
-                } else {
-                    ButtonKind::Secondary
-                },
-                p,
-                |s| s.profile_section = ProfileSection::LocalOverrides,
-            ))
-            .child(button::<Client>(
-                "profile-workspace-global",
-                None,
-                t.profiles_global_overrides,
-                tk::CONTROL_H,
-                if section == ProfileSection::GlobalOverrides {
-                    ButtonKind::Primary
-                } else {
-                    ButtonKind::Secondary
-                },
-                p,
-                |s| s.profile_section = ProfileSection::GlobalOverrides,
-            ));
+        let section_tabs = segmented::<Client, ProfileSection>(
+            "profile-section-tabs",
+            section,
+            [
+                (
+                    "profile-workspace-file",
+                    ProfileSection::File,
+                    if zh { "配置文件" } else { "Profile" },
+                ),
+                (
+                    "profile-workspace-local",
+                    ProfileSection::LocalOverrides,
+                    t.profiles_profile_overrides,
+                ),
+                (
+                    "profile-workspace-global",
+                    ProfileSection::GlobalOverrides,
+                    t.profiles_global_overrides,
+                ),
+            ],
+            false,
+            p,
+            |s, next| s.profile_section = next,
+        );
         let overrides = match section {
             ProfileSection::File => None,
             ProfileSection::GlobalOverrides => Some(self.override_group_card(
@@ -1602,12 +1583,17 @@ impl Page<'_> {
                     EditTarget::Override(None, _) => true,
                 }
         });
-        let mut right_panel = col().w_full().gap(tk::GAP_COMPACT).child(section_tabs);
+        let mut section_body = col()
+            .key(format!("profile-section-{section:?}"))
+            .w_full()
+            .gap(tk::GAP_COMPACT)
+            .transition(crate::ui::content_fade_transition())
+            .transition_motion(motion::content_enter(), rune::Curve::Instant);
         if let Some(group) = overrides {
-            right_panel = right_panel.child(group);
+            section_body = section_body.child(group);
         }
         if editor_visible {
-            right_panel = right_panel.child(self.editor_panel(can_edit, split, card_px, true));
+            section_body = section_body.child(self.editor_panel(can_edit, split, card_px, true));
         } else if section != ProfileSection::GlobalOverrides {
             let prompt_text = match (selected_profile, section) {
                 (Some(prof), ProfileSection::File) => prof.name.clone(),
@@ -1646,8 +1632,13 @@ impl Page<'_> {
                     ));
                 }
             }
-            right_panel = right_panel.child(card(p).px(card_px).py(tk::ROW_PY).child(open_row));
+            section_body = section_body.child(card(p).px(card_px).py(tk::ROW_PY).child(open_row));
         }
+        let right_panel = col()
+            .w_full()
+            .gap(tk::GAP_COMPACT)
+            .child(section_tabs)
+            .child(section_body);
 
         let workspace = if split {
             row()
@@ -1837,6 +1828,7 @@ impl Page<'_> {
             let select_id = id.clone();
             let mut item = col()
                 .key(format!("profile-card-{id}"))
+                .transition(rune::Transition::none())
                 .role("button")
                 .focusable(true)
                 .label(prof.name.clone())
@@ -2080,6 +2072,7 @@ impl Page<'_> {
             let del_id = oid.clone();
             let mut item = row()
                 .key(format!("ov-row-{prefix}-{}", ov.file_name))
+                .transition(rune::Transition::none())
                 .role("button")
                 .focusable(true)
                 .label(ov.name.clone())
@@ -2274,6 +2267,7 @@ impl Page<'_> {
             .child(
                 text_input(&lib.yaml, TextStyle::new(tk::TEXT_BODY, 400.0).mono())
                     .key("profile-editor")
+                    .transition(rune::Transition::none())
                     .w_full()
                     .flex_basis(0.0)
                     .grow(1.0)
@@ -2312,6 +2306,7 @@ impl Page<'_> {
         let show_diff = editor_visible && lib.show_diff && self.client.diff_preview.is_some();
         let mut diff_container = col()
             .key("profiles-diff-collapse")
+            .transition(rune::Transition::none())
             .w_full()
             .animated_height_auto(show_diff, motion::REFLOW);
         if show_diff {

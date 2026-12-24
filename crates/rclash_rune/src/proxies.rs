@@ -77,6 +77,7 @@ impl Page<'_> {
         }
         let mut item = row()
             .key(format!("proxy-group-select-{}", group.name))
+            .transition(rune::Transition::none())
             .role("tab")
             .label(group.name.clone())
             .help(format!("{} · {now_label}", group.group_type))
@@ -146,6 +147,7 @@ impl Page<'_> {
         press_feel(
             row()
                 .key(format!("proxy-group-chip-{}", group.name))
+                .transition(rune::Transition::none())
                 .role("tab")
                 .label(group.name.clone())
                 .help(format!("{} · {}", group.group_type, group.now))
@@ -390,6 +392,7 @@ impl Page<'_> {
 
         let mut tile = row()
             .key(format!("proxy-node-{}-{name}", group.name))
+            .transition(rune::Transition::none())
             .role("radio")
             .label(format!("{} {name}", group.name))
             .help(upstream.map_or_else(
@@ -904,6 +907,7 @@ impl Page<'_> {
                 body = body.child(
                     row()
                         .key(format!("saved-chain-{landing}"))
+                        .transition(rune::Transition::none())
                         .w_full()
                         .items_center()
                         .justify_between()
@@ -1006,6 +1010,7 @@ impl Page<'_> {
                     press_feel(
                         row()
                             .key(format!("chain-choice-{name}"))
+                            .transition(rune::Transition::none())
                             .h(30.0)
                             .px(8.0)
                             .items_center()

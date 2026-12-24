@@ -460,6 +460,7 @@ impl Page<'_> {
             Some(
                 card(p)
                     .key("settings-color-picker")
+                    .transition(rune::Transition::none())
                     .w(picker_width + tk::GAP_COMPACT * 2.)
                     .padding(tk::GAP_COMPACT)
                     .child(
