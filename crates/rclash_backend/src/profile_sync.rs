@@ -365,6 +365,38 @@ mod tests {
     }
 
     #[test]
+    fn saved_subscription_options_override_defaults_for_both_refresh_intents() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProfileStore::new(AppPaths {
+            config_dir: dir.path().join("cfg"),
+            data_dir: dir.path().join("data"),
+        });
+        let mut index = ProfileIndex::default();
+        let profile = store
+            .create_subscription_with_mode(
+                &mut index,
+                "Test".into(),
+                "https://example.invalid/sub".into(),
+                "proxies: []",
+                None,
+                None,
+                Some("TestAgent".into()),
+                Some(SubscriptionProxyMode::Direct),
+            )
+            .unwrap();
+        let index = store.try_load_index().unwrap();
+        let prefs = Preferences::default();
+        let normal = SubscriptionRequest::refresh(&index, profile.id.clone(), &prefs).unwrap();
+        let hotkey = SubscriptionRequest::reactivation(&index, profile.id, &prefs).unwrap();
+        assert!(!normal.reapply_unchanged);
+        assert!(hotkey.reapply_unchanged);
+        for request in [normal, hotkey] {
+            assert_eq!(request.mode, SubscriptionProxyMode::Direct);
+            assert_eq!(request.user_agent, "TestAgent");
+        }
+    }
+
+    #[test]
     fn refresh_rejects_renamed_chain_member_and_keeps_saved_profile() {
         let dir = tempfile::tempdir().unwrap();
         let store = ProfileStore::new(AppPaths {
