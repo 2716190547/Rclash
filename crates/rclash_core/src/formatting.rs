@@ -230,3 +230,21 @@ mod tests {
         assert!(!is_info_pseudo_node("自定义-美国LA-Reality"));
     }
 }
+
+/// Fast background-safe index filter for 100k-scale rule tables without cloning `RuleEntry`s.
+pub fn filter_rules_indices(rules: &[crate::models::RuleEntry], query: &str) -> Vec<usize> {
+    let q = query.trim();
+    if q.is_empty() {
+        return (0..rules.len()).collect();
+    }
+    rules
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| {
+            contains_ignore_ascii_case(&r.rule_type, q)
+                || contains_ignore_ascii_case(&r.payload, q)
+                || contains_ignore_ascii_case(&r.proxy, q)
+        })
+        .map(|(idx, _)| idx)
+        .collect()
+}

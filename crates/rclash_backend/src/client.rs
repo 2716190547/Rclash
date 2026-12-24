@@ -1,19 +1,24 @@
+#[cfg(not(target_arch = "wasm32"))]
 use crate::streams::throttle_frames;
 use crate::transport::MihomoTransport;
+#[cfg(not(target_arch = "wasm32"))]
 use bytes::Bytes;
+#[cfg(not(target_arch = "wasm32"))]
 use futures::stream::{self, BoxStream, StreamExt};
-use hyper::Method;
+use http::Method;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use rclash_core::models::{
     ConnectionSnapshot, ConnectionTotals, CoreConfig, CoreConfigPatch, CoreEndpoint, CoreVersion,
-    LogEntry, LogLevel, MemorySample, ProxiesSnapshot, ProxyItem, ProxyProvider, RuleEntry,
-    RuleProvider, TrafficSample,
+    ProxiesSnapshot, ProxyItem, ProxyProvider, RuleEntry, RuleProvider,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use rclash_core::models::{LogEntry, LogLevel, MemorySample, TrafficSample};
 use rclash_core::url_encode::encode_path_segment;
 use rclash_core::CoreError;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Deserialize)]
@@ -45,6 +50,7 @@ struct DelayResponse {
     delay: u32,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn now_unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -234,7 +240,10 @@ impl MihomoClient {
         self.transport.request(Method::PUT, &path, None).await?;
         Ok(())
     }
+}
 
+#[cfg(not(target_arch = "wasm32"))]
+impl MihomoClient {
     pub fn subscribe_traffic(&self) -> BoxStream<'static, Result<TrafficSample, CoreError>> {
         self.ws_frames("/traffic")
             .map(|frame| {
@@ -315,6 +324,7 @@ impl MihomoClient {
 }
 
 // The stream owns the socket and the retry wait. Dropping it cancels both.
+#[cfg(not(target_arch = "wasm32"))]
 struct Subscription {
     transport: Arc<MihomoTransport>,
     path: String,
@@ -322,6 +332,7 @@ struct Subscription {
     retries: u32,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn retry_delay(error: &CoreError, retries: u32) -> Option<Duration> {
     match error {
         CoreError::Transport(_) | CoreError::Io(_) if retries < 5 => {
@@ -331,6 +342,7 @@ fn retry_delay(error: &CoreError, retries: u32) -> Option<Duration> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn decode_frame<T: serde::de::DeserializeOwned>(
     frame: Result<Bytes, CoreError>,
 ) -> Result<T, CoreError> {

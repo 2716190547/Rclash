@@ -1,0 +1,12 @@
+[package]
+name = "rclash_android"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+rune.workspace = true
+rclash_rune = { path = "../../crates/rclash_rune" }

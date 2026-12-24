@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "packaging/android",
     "vendor/mark-ui",
     "crates/rclash_core",
     "crates/rclash_state",

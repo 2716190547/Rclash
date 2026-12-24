@@ -1,13 +1,14 @@
 //! Rune 端共享视觉基座。组件结构与动效沿用 Rplayer，颜色和尺寸对齐 Rclash GPUI。
 
-use crate::{icons, shell::tk};
+use crate::{icons, tk};
 use rclash_core::{
     models::EndpointHealth,
     theme::{readable, NetworkSemanticColors, PaletteSpec, RgbColor},
 };
 use rclash_state::connection_orbit::Phase;
 use rune::{
-    col, el, icon, row, text, Color, Curve, Easing, El, Icon, LoopSpec, Path, TextStyle, Transition,
+    col, el, icon, row, text, text_input, Color, Curve, Easing, El, Icon, LoopSpec, Path,
+    TextStyle, Transition,
 };
 
 pub fn color(rgb: RgbColor) -> Color {
@@ -1322,4 +1323,31 @@ pub(crate) fn emit_group_row_key(
     let _ = buf.push_byte(b'-');
     let _ = buf.push_base36(index as u64);
     emit(buf.as_str());
+}
+
+pub fn input(
+    edit: &rune::TextEdit,
+    key: &'static str,
+    label: &'static str,
+    height: f32,
+    p: Palette,
+) -> El {
+    let font = TextStyle::new(tk::TEXT_BODY, 400.);
+    text_input(edit, font.clone())
+        .key(key)
+        .single_line()
+        .label(label)
+        .placeholder(label, color(p.text_muted))
+        .color(color(p.text_primary))
+        .grow(1.)
+        .shrink()
+        .min_w(0.)
+        .h(height)
+        .py(((height - font.line_px()) * 0.5).max(0.))
+        .px(10.0)
+        .radius(tk::RADIUS)
+        .continuous_corners()
+        .fill(color(p.surface))
+        .border(1., color(p.border))
+        .focus_border(color(p.accent))
 }

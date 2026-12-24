@@ -22,8 +22,8 @@ use rclash_state::{
     ProviderKind,
 };
 use rune::{
-    col, el, row, text_input, AnimExt, Color, Curve, Cx, Easing, El, GrowthSpec, ScrollSpec,
-    TextStyle,
+    col, el, row, AnimExt, Color, Curve, Cx, Easing, El, GrowthSpec, ScrollSpec,
+
 };
 
 fn command_home(s: &mut Client) {
@@ -51,16 +51,7 @@ fn command_verge(s: &mut Client) {
     s.import_clash_verge();
 }
 
-// Mark UI's scalar tokens are independent of GPUI.
-#[allow(dead_code, unexpected_cfgs)]
-pub(super) mod tk {
-    include!("../../../vendor/mark-ui/src/tokens.rs");
-    pub use rclash_core::layout::*;
-    pub const PROFILES_SPLIT_W: f32 = 780.0;
-    pub const PROFILE_LIST_MIN_W: f32 = 272.0;
-    pub const PROFILE_LIST_MAX_W: f32 = 360.0;
-    pub const DNS_EDITOR_H: f32 = 240.0;
-}
+pub(super) use crate::tk;
 
 const BOTTOM_NAV_H: f32 = 62.;
 
@@ -1893,26 +1884,7 @@ impl<'a> Page<'a> {
         key: &'static str,
         label: &'static str,
     ) -> El {
-        let p = self.palette;
-        let font = TextStyle::new(tk::TEXT_BODY, 400.);
-        let height = tk::CONTROL_H;
-        text_input(edit, font.clone())
-            .key(key)
-            .single_line()
-            .label(label)
-            .placeholder(label, color(p.text_muted))
-            .color(color(p.text_primary))
-            .grow(1.)
-            .shrink()
-            .min_w(0.)
-            .h(height)
-            .py(((height - font.line_px()) * 0.5).max(0.))
-            .px(10.0)
-            .radius(tk::RADIUS)
-            .continuous_corners()
-            .fill(color(p.surface))
-            .border(1., color(p.border))
-            .focus_border(color(p.accent))
+        ui::input(edit, key, label, tk::CONTROL_H, self.palette)
     }
 
     fn sidebar_brand(&self, collapsed: bool) -> El {

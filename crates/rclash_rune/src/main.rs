@@ -285,5 +285,7 @@ mod preview {
     }
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
-fn main() {}
+#[cfg(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))]
+fn main() {
+    rclash_rune::run_remote();
+}

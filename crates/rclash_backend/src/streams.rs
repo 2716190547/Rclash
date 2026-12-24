@@ -2,7 +2,7 @@ use futures::stream::{self, BoxStream, StreamExt};
 use rclash_core::formatting::contains_ignore_ascii_case;
 use rclash_core::models::{
     ConnectionKey, ConnectionRecord, ConnectionRow, ConnectionSnapshot, ConnectionSortColumn,
-    ConnectionStatusFilter, ConnectionTotals, LogEntry, RuleEntry, SortDirection,
+    ConnectionStatusFilter, ConnectionTotals, LogEntry, SortDirection,
 };
 use rclash_core::CoreError;
 use std::cmp::Ordering;
@@ -450,27 +450,12 @@ pub fn batch_logs_stream(
     .boxed()
 }
 
-/// Fast background-safe index filter for 100k-scale rule tables without cloning `RuleEntry`s.
-pub fn filter_rules_indices(rules: &[RuleEntry], query: &str) -> Vec<usize> {
-    let q = query.trim();
-    if q.is_empty() {
-        return (0..rules.len()).collect();
-    }
-    rules
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| {
-            contains_ignore_ascii_case(&r.rule_type, q)
-                || contains_ignore_ascii_case(&r.payload, q)
-                || contains_ignore_ascii_case(&r.proxy, q)
-        })
-        .map(|(idx, _)| idx)
-        .collect()
-}
+pub use rclash_core::formatting::filter_rules_indices;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rclash_core::models::RuleEntry;
 
     #[test]
     fn rule_search_matches_fields_in_original_order_without_folding_non_ascii() {

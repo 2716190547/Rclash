@@ -6084,6 +6084,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rclash_android"
+version = "0.2.8-beta.5"
+dependencies = [
+ "rclash_rune",
+ "rune",
+]
+
+[[package]]
 name = "rclash_app"
 version = "0.2.8-beta.5"
 dependencies = [
@@ -6127,6 +6135,7 @@ dependencies = [
  "flate2",
  "futures",
  "hex",
+ "http",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -6150,6 +6159,8 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "webpki-roots",
  "windows 0.62.2",
  "windows-sys 0.61.2",
@@ -6185,6 +6196,7 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -6410,6 +6422,7 @@ dependencies = [
  "procwatch",
  "raw-window-handle",
  "rune-core",
+ "rune-cpu-boot",
  "rune-dbus",
  "rune-devtools",
  "rune-edit",
@@ -6466,6 +6479,19 @@ dependencies = [
  "rune-win32",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "rune-cpu-boot"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=4434ae9f6e82bdee833be66cec7bae3db52e33b3#4434ae9f6e82bdee833be66cec7bae3db52e33b3"
+dependencies = [
+ "bytemuck",
+ "procwatch",
+ "rune-core",
+ "rune-image",
+ "rune-paint",
+ "rune-text",
 ]
 
 [[package]]
@@ -6585,6 +6611,7 @@ dependencies = [
  "procwatch",
  "raw-window-handle",
  "rune-core",
+ "rune-cpu-boot",
  "rune-dbus",
  "rune-el",
  "rune-gpu",
@@ -6615,6 +6642,7 @@ name = "rune-image"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=4434ae9f6e82bdee833be66cec7bae3db52e33b3#4434ae9f6e82bdee833be66cec7bae3db52e33b3"
 dependencies = [
+ "js-sys",
  "procwatch",
  "rune-core",
  "rune-deflate",
@@ -6622,6 +6650,7 @@ dependencies = [
  "rune-svg",
  "rune-vector",
  "rune-win32",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -6881,6 +6910,7 @@ dependencies = [
  "rune-text-types",
  "rune-unicode",
  "rune-win32",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -6897,6 +6927,7 @@ dependencies = [
  "rune-text-types",
  "rune-unicode",
  "rune-win32",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -6905,6 +6936,7 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=4434ae9f6e82bdee833be66cec7bae3db52e33b3#4434ae9f6e82bdee833be66cec7bae3db52e33b3"
 dependencies = [
  "bytemuck",
+ "js-sys",
  "libc",
  "procwatch",
  "rune-core",
@@ -6918,6 +6950,8 @@ dependencies = [
  "rune-text-fonts",
  "rune-text-types",
  "rune-win32",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -6925,10 +6959,12 @@ name = "rune-text-types"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=4434ae9f6e82bdee833be66cec7bae3db52e33b3#4434ae9f6e82bdee833be66cec7bae3db52e33b3"
 dependencies = [
+ "js-sys",
  "rune-core",
  "rune-motion",
  "rune-objc",
  "rune-unicode",
+ "wasm-bindgen",
 ]
 
 [[package]]

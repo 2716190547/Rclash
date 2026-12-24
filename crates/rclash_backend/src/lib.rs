@@ -9,27 +9,42 @@ pub mod client;
 pub mod core_supervisor;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod desktop;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod diff;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod discovery;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod external_backend;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod geodb;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod importer;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod override_pipeline;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod profile_sync;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod proxy_chain;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod retry;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod rule_content;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod script_engine;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod storage;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod streams;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod subscription;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod sysproxy;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod telemetry;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod transport;
+#[cfg(target_arch = "wasm32")]
+#[path = "web_transport.rs"]
 pub mod transport;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod tun_service;
@@ -49,12 +64,14 @@ pub use core_supervisor::{
     CoreBinarySource, CoreReleaseAsset, CoreReleaseManager, CoreSupervisor, ManagedCoreBackend,
     ManagedCoreConfig, ManagedRuntimeHandle, ResolvedCoreBinary,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use diff::{
     compute_yaml_diff, compute_yaml_diff_async, DiffPreview, MAX_PREVIEW_HUNKS,
     MAX_SYNC_DIFF_BYTES, MAX_SYNC_DIFF_LINES,
 };
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use discovery::{default_discovery_candidates, discover_local_endpoints, probe_endpoint};
+#[cfg(not(target_arch = "wasm32"))]
 pub use external_backend::{ExternalCoreBackend, StreamPlan, StreamViewMode};
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use geodb::{GeoDbAssetSpec, GeoDbFileStatus, GeoDbManager, GEODB_ASSETS};
@@ -63,6 +80,7 @@ pub use importer::{
     default_clash_verge_dirs, ClashVergeImporter, ImportReport, ImportedCoreSettings,
     SkippedImportItem,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use override_pipeline::{
     apply_yaml_merge, ConfigValidator, OverridePipeline, PipelineOutcome, RuntimeInjection,
     YamlSyntaxValidator,
@@ -71,11 +89,14 @@ pub use override_pipeline::{
 pub use override_pipeline::{ConcordCliValidator, MihomoCliValidator};
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use script_engine::{discover_runner_binary, SubprocessScriptEngine};
+#[cfg(not(target_arch = "wasm32"))]
 pub use storage::ProfileStore;
+#[cfg(not(target_arch = "wasm32"))]
 pub use streams::{
     batch_logs_stream, filter_rules_indices, throttle_connections_stream, ConnectionsTracker,
     CONNECTIONS_THROTTLE_MS, LOGS_THROTTLE_MS, SEARCH_DEBOUNCE_MS,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use subscription::{
     fetch_url, probe_url_via_proxy, FetchRoute, HttpFetchResponse, ProxyProbeOutcome,
     SubscriptionFetchResult, SubscriptionFetcher,
@@ -87,6 +108,7 @@ pub use sysproxy::{
     NicProxySnapshot, OsSystemProxyDriver, ProxyEnvConflict, ProxyEnvSource, RecoveryOutcome,
     SystemProxyBackup, SystemProxyDriver,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use telemetry::{
     current_process_rss_bytes, fetch_exit_ip, probe_service_url, ExitIpInfo, ServiceProbeEntry,
     ServiceProbeStatus,

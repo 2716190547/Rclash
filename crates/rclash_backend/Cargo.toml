@@ -7,6 +7,17 @@ publish.workspace = true
 
 [dependencies]
 rclash_core = { path = "../rclash_core" }
+serde.workspace = true
+serde_json.workspace = true
+percent-encoding.workspace = true
+url = "2.5"
+http = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio.workspace = true
 tempfile.workspace = true
 futures.workspace = true
@@ -20,14 +31,10 @@ rustls.workspace = true
 rustls-pemfile.workspace = true
 rustls-pki-types.workspace = true
 webpki-roots.workspace = true
-serde.workspace = true
-serde_json.workspace = true
 serde_yaml_ng.workspace = true
 similar.workspace = true
 md-5 = "0.10"
 thiserror.workspace = true
-percent-encoding.workspace = true
-url = "2.5"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 tokio = { workspace = true, features = ["process"] }
