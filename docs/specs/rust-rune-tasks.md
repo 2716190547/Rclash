@@ -1,6 +1,8 @@
-# Rclash 五端迁移任务表
+# Rclash 六端迁移任务表
 
 [统一客户端规格](rust-rune.md) · [桌面基线](../plans/rclash-architecture.md) · [发布与更新](../release-updates.md)
+
+**2026-12-24 更新**　[下一版 beta](../plans/v0.2.8-beta.5.md)采用 Rune 桌面包，并纳入 Web、Android 和 iOS 远程预览。下方 12 月 23 日的桌面进度为历史记录。打包入口已切换，应用安装、更新、回滚和真机仍待验收。
 
 **近期交付**　[v0.2.8 正式版任务表](v0.2.8-tasks.md)集中跟踪下载、订阅、链式代理、Linux 体验与分发。配置恢复复用 C3、C4，桌面验收结果回填 D4、D5 对应场景。五端整体迁移单独跟踪。
 

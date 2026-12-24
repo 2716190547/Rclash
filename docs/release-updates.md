@@ -29,6 +29,8 @@ echo
 
 ## 发布流程
 
+从 v0.2.8-beta.5 开始，桌面脚本统一构建 `rclash_rune`，在包内保留 `rclash_app` 文件名。带 `-beta.N` 的发布还需同一提交的 Web、Android 和两份 iOS 包。收包前请参阅[六端计划与归档结构](plans/v0.2.8-beta.5.md)。预览包的生产流程尚待实现，当前脚本只负责校验和分发。
+
 在 Apple Silicon Mac 上安装项目工具链与 Xcode，使用 `gh auth login` 登录有发布权限的 GitHub 账号。同步 `Cargo.toml`、`Cargo.lock` 与 `CHANGELOG.md` 后，将待发布提交推到 `main`。在与远端 `main` 一致的干净工作区执行
 
 ```bash
@@ -36,8 +38,8 @@ echo
 ```
 
 1. 本机从仓库变量读取更新公钥，依次运行 Apple Silicon（`arm64`）与 Intel（`x86_64`）的完整 macOS release 构建，检查应用签名与对应架构。脚本不安装、不重启，不采用个人 GeoDB 目录或自定义内核路径。DMG 供手动安装，ZIP 供应用内更新。
-2. 脚本将四份 macOS 安装包上传到以提交 SHA 为目标的 GitHub 草稿，草稿正文暂存公钥和四个 SHA-256。随后触发 `main` 上的 Desktop release。云端只构建 Windows、Linux 各两份安装包。日常 CI 仍包括 macOS 和 iOS 目标。
-3. 发布任务核对草稿状态、提交、公钥及下载摘要。[签名脚本](../scripts/sign-update.py)只在 GitHub 的签名步骤读取私钥，为八份安装包签署更新清单。发布前再次逐项比对十份附件，含 `Rclash-update.json` 和 `SHA256SUMS`。发布时用对应版本的变更记录替换草稿正文。
+2. 脚本将四份 macOS 安装包和本次所需的预览包上传到以提交 SHA 为目标的 GitHub 草稿，草稿正文暂存公钥和所有本机文件的 SHA-256。随后触发 `main` 上的 Rune release。云端只构建 Windows、Linux 各两份安装包。日常 CI 仍包括 macOS 和 iOS 目标。
+3. 发布任务核对草稿状态、提交、公钥及下载摘要。[签名脚本](../scripts/sign-update.py)只在 GitHub 的签名步骤读取私钥，为八份安装包签署更新清单。发布前再次逐项比对附件（beta 十四份，正式版十份），含 `Rclash-update.json` 和 `SHA256SUMS`。发布时用对应版本的变更记录替换草稿正文。
 4. 含预发布标识的版本仅发布为 Pre-release。正式版同步 Gitee，并从 `website` 分支部署官网。只有开启 Beta 通道的客户端接收测试版。
 
 ### 独立 `macos-x86_64`（Intel Mac）包
@@ -46,13 +48,13 @@ echo
 
 1. **前置工具链**（仅首次）：执行 `rustup +1.100.0 target add x86_64-apple-darwin`（使用 Xcode 的 `clang -arch x86_64` 与 Concord 指定的 `go1.27.3`）。
 2. **构建与缓存**：[build-macos.sh](../packaging/build-macos.sh) 支持 `--target x86_64-apple-darwin`，显式设置 `MACOSX_DEPLOYMENT_TARGET=13.0`（与 `Info.plist` 的 `LSMinimumSystemVersion` 对齐），产物输出到 `dist/macos/x86_64/Rclash.app` 与 `dist/macos/Rclash-macos-x86_64.{dmg,zip}`，并拒绝在 `arm64` 宿主机上 `--install`。 [release-core.py](../scripts/release-core.py) 按目标架构隔离 `.cache/concord-prebuilt/<rev>/<target>/` 缓存，避免覆盖 `arm64`。
-3. **自动更新与发布**：[app_update.rs](../crates/rclash_backend/src/app_update.rs) 与 [app_updater.rs](../crates/rclash_backend/src/app_updater.rs) 已接入 `("macos", "x86_64") => "macos-x86_64.zip"`；[release-macos.sh](../scripts/release-macos.sh)、[release-draft.py](../scripts/release-draft.py)、[release.yml](../.github/workflows/release.yml)、[sign-update.py](../scripts/sign-update.py) 与 [mirror-gitee.py](../scripts/mirror-gitee.py) 已同步为 4 份 macOS 包 / 8 份安装包 / 10 份附件。
+3. **自动更新与发布**：[app_update.rs](../crates/rclash_backend/src/app_update.rs) 与 [app_updater.rs](../crates/rclash_backend/src/app_updater.rs) 已接入 `("macos", "x86_64") => "macos-x86_64.zip"`；[release-macos.sh](../scripts/release-macos.sh)、[release-draft.py](../scripts/release-draft.py)、[release.yml](../.github/workflows/release.yml)、[sign-update.py](../scripts/sign-update.py) 与 [mirror-gitee.py](../scripts/mirror-gitee.py) 使用四份 macOS 包和八份桌面包的命名约定。
 4. **验收范围**：本机可借 Rosetta 2 做基础启动冒烟测试，GPU 渲染、TUN 与特权服务仍需在 Intel Mac 实机验收。
 
 ### 分步操作与恢复
 
-- 仅打本机包用 `./packaging/build-macos.sh`。仅构建 Windows 和 Linux 时，在 Desktop release 留空 `publish_tag`。
-- `./scripts/release-macos.sh --stage-only` 只上传草稿。随后在同一提交上手动运行 Desktop release 并填写 `publish_tag`，或推送对应的版本标签。两种方式选其一。单独推标签无法生成 macOS 包。
+- 仅打本机包用 `./packaging/build-macos.sh`。仅构建 Windows 和 Linux 时，在 Rune release 留空 `publish_tag`。
+- `./scripts/release-macos.sh --stage-only` 只上传草稿。随后在同一提交上手动运行 Rune release 并填写 `publish_tag`，或推送对应的版本标签。两种方式选其一。单独推标签无法生成 macOS 包。
 - 草稿完整但触发失败时，可从 `main` 手动触发。云端任务中断时优先重跑原任务的失败步骤，保留已上传且摘要相同的附件。不要修改草稿正文或手动发布。若草稿不完整、版本或摘要不符，先检查对应提交和文件，仅在确认未发布后清理错误草稿，已发布标签不得重用。
 
 ### 构建耗时与缓存

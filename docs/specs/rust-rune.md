@@ -2,7 +2,7 @@
 
 [迁移任务表](rust-rune-tasks.md) · [桌面架构基线](../plans/rclash-architecture.md) · [领域术语](../../GLOSSARY.md) · [设计规范](../design/design-system.md)
 
-**目标**　macOS、Windows、Linux、Android、iOS 从同一个 Rust workspace 构建。五端共用一套业务逻辑、一套 Rune 页面和一套配置语义。窗口尺寸决定布局，操作系统决定可用的系统能力。本文为迁移规划，当前正式客户端仍使用 GPUI。
+**目标**　macOS、Windows、Linux、Android、iOS 和 Web 从同一个 Rust workspace 构建。六端共用一套业务逻辑、一套 Rune 页面和一套配置语义。窗口尺寸决定布局，操作系统决定可用的系统能力。桌面打包入口已切换到 Rune，已发布的正式客户端仍使用 GPUI。近期范围以[六端 beta 计划](../plans/v0.2.8-beta.5.md)为准。
 
 ## 1. 要解决的问题
 
@@ -67,7 +67,7 @@
 
 ## 6. 范围和风险
 
-首轮聚焦五个原生平台。Web 管理面板、跨设备同步、移动端任意下载内核、移动脚本沙箱、独立跨项目组件库均暂缓。统一代码不要求设备间共享用户数据。
+首轮包含 Web 远程管理预览。跨设备同步、移动端任意下载内核、移动脚本沙箱、独立跨项目组件库均暂缓。统一代码不要求设备间共享用户数据。
 
 [锁定的 Concord](../../scripts/release-core.py) 提供 [Android 嵌入接口](https://github.com/concord-net/concord/blob/0b9ec3d6200428f03647bda4de7a534878021aa7/.agents/embedding.md)，iOS 的 packetFlow 对接、扩展资源预算和签名需要先验证。遇阻时保留共用 UI 与远程控制，单独记录内核取舍。分发前核对 Concord GPL、Rplayer AGPL 代码复用权属、商店规则与签名条件。
 

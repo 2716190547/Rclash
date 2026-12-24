@@ -7,17 +7,19 @@
 
 # Rclash
 
-**用 Rust 和 GPUI 构建的轻量桌面代理客户端**
+**用 Rust 和 Rune 构建的轻量桌面代理客户端**
 
 [![Release](https://img.shields.io/github/v/release/2716190547/Rclash?label=Release&color=3D6599&style=flat-square)](https://github.com/2716190547/Rclash/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-1.100.0-AD583B?logo=rust&logoColor=white&style=flat-square)](rust-toolchain.toml)
-[![GPUI](https://img.shields.io/badge/UI-GPUI-3D6599?style=flat-square)](https://www.gpui.rs/)
+[![Rune](https://img.shields.io/badge/UI-Rune-3D6599?style=flat-square)](https://github.com/anomalyco/rune)
 [![Platforms](https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-485260?style=flat-square)](https://github.com/2716190547/Rclash/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-537566?style=flat-square)](LICENSE-MIT)
 
 **简体中文** · [English](README.en.md) · [官网](https://2716190547.github.io/Rclash/zh-cn/) · [下载正式版](https://github.com/2716190547/Rclash/releases/latest) · [快速上手](#快速上手) · [交流群](#交流群) · [更新记录](CHANGELOG.md)
 
 </div>
+
+当前源码的桌面安装包已切换到 Rune。已发布的 v0.2.8-beta.4 仍使用 GPUI。Web、Android 与 iOS 预览的进度见[下一版 beta 计划](docs/plans/v0.2.8-beta.5.md)。
 
 在概览页看出口、测延迟、换节点。想知道某个请求为什么走了这条线路？在「连接」里搜索域名，就能查看命中的规则和实际代理链路。关闭主窗口后，Rclash 继续在托盘运行。
 
@@ -94,7 +96,7 @@ Windows 便携版和 Linux 可在「关于与诊断」查看新版下载入口�
 
 ## 如何降低常驻占用
 
-Rust 和 GPUI 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chromium。Tokio 在后台处理内核通信和订阅更新，界面根据当前页面决定要接收哪些数据。
+Rust 和 Rune 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chromium。Tokio 在后台处理内核通信和订阅更新，界面根据当前页面决定要接收哪些数据。
 
 | 使用场景 | 客户端做了什么 |
 | --- | --- |
@@ -102,7 +104,7 @@ Rust 和 GPUI 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 | 查看日志 | 仅在日志页订阅内核日志，按批处理。默认保留最近 5,000 条，流量图保留 60 个采样点，避免历史数据无限增长。 |
 | 关闭主窗口 | 停止连接、日志和内存采集，释放连接列表、规则和差异预览等缓存。开启 macOS 菜单栏网速时，仅保留流量订阅。 |
 
-在「概览」中可以分别查看应用和内核的内存占用。Windows 的应用内存取进程工作集。内核内存优先取自 `/memory`，必要时使用 `/connections` 快照。没有有效读数时显示「—」。实现细节见[数据订阅策略](crates/rclash_backend/src/external_backend.rs)、[定长缓冲区](crates/rclash_core/src/buffers.rs)和[窗口缓存管理](crates/rclash_app/src/state.rs)。
+在「概览」中可以分别查看应用和内核的内存占用。Windows 的应用内存取进程工作集。内核内存优先取自 `/memory`，必要时使用 `/connections` 快照。没有有效读数时显示「—」。实现细节见[数据订阅策略](crates/rclash_backend/src/external_backend.rs)、[定长缓冲区](crates/rclash_core/src/buffers.rs)和[窗口缓存管理](crates/rclash_rune/src/diagnostics.rs)。
 
 ## 开发与发布
 
@@ -114,7 +116,7 @@ Rust 和 GPUI 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 
 Windows 安装器需要 NSIS 3，Linux DEB 需要 `dpkg-dev`。仅生成压缩包时，三个平台分别传入 `--no-dmg`、`-ZipOnly`、`--tar-only`。
 
-本机 macOS 更新使用 `./packaging/build-macos.sh --install --no-dmg`。首次发布前需[配置更新签名密钥](docs/release-updates.md)。发布前同步 `Cargo.toml` 的工作区版本、`Cargo.lock` 和 [CHANGELOG.md](CHANGELOG.md)。将待发布提交推送到 `main` 后，在 Apple Silicon Mac 的干净工作区执行 `./scripts/release-macos.sh`。它会在本机打包 DMG 与 ZIP，上传到草稿，并触发 Desktop release 构建 Windows 和 Linux 版本、签署更新清单并发布。仅正式版同步到 Gitee。已发布标签不重用。
+本机 macOS 更新使用 `./packaging/build-macos.sh --install --no-dmg`。首次发布前需[配置更新签名密钥](docs/release-updates.md)。发布前同步 `Cargo.toml` 的工作区版本、`Cargo.lock` 和 [CHANGELOG.md](CHANGELOG.md)。将待发布提交推送到 `main` 后，beta 还需先按发布计划备齐四个预览包。在 Apple Silicon Mac 的干净工作区执行 `./scripts/release-macos.sh`。它会在本机打包 DMG 与 ZIP，上传到草稿，并触发 Rune release 构建 Windows 和 Linux 版本、签署更新清单并发布。仅正式版同步到 Gitee。已发布标签不重用。
 
 ## 交流群
 
