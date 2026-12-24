@@ -29,6 +29,7 @@ pub(super) struct Diagnostics {
     pub memory: Option<MemorySample>,
     memory_clock: rclash_backend::telemetry::MemoryClock,
     pub runtime_region: rune::RetainedRegion,
+    pub probe_region: rune::RetainedRegion,
     pub connections: ConnectionsTracker,
     pub logs: LogBuffer,
     log_view: RefCell<Option<LogView>>,

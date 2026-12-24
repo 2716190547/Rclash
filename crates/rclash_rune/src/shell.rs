@@ -17,6 +17,7 @@ use rclash_core::{
     theme::{NetworkSemanticColors, PaletteSpec},
 };
 use rclash_state::{
+    connection_orbit::Phase,
     managed::{HostCommand, LocalStatus},
     ProviderKind,
 };
@@ -79,7 +80,16 @@ pub(super) struct Page<'a> {
     pub(super) colors: NetworkSemanticColors,
 }
 
-impl Page<'_> {
+impl<'a> Page<'a> {
+    fn new(client: &'a Client, strings: &'static I18nStrings, palette: Palette) -> Self {
+        Self {
+            client,
+            strings,
+            palette,
+            colors: palette.colors,
+        }
+    }
+
     // Use the platform picker for small, finite settings. On platforms without
     // popup menus, keep the same choices available via a cycle button.
     pub(super) fn picker<T: Copy + Eq + 'static, const N: usize>(
@@ -455,14 +465,14 @@ impl Page<'_> {
         name.to_owned()
     }
 
-    fn home_status(&self, width: f32) -> (El, Option<El>) {
+    fn home_status(&self, width: f32, power: ui::PowerButtonState) -> (El, Option<El>) {
         let s = self.client;
         let p = self.palette;
         let t = self.strings;
         let health = &s.session.health;
         let connected = matches!(health, EndpointHealth::Connected);
-        let starting = s.power_starting() && !connected;
-        let stopping = s.power_stopping();
+        let starting = power.phase == Phase::Starting;
+        let stopping = power.stopping;
         let compact = width < tk::HOME_MARK_COMPACT_BELOW;
         let tight = width < 475. || (tk::HOME_HERO_INLINE_W..810.).contains(&width);
         let managed = s.local.host.is_some();
@@ -471,6 +481,8 @@ impl Page<'_> {
             t.home_local_core,
             s.preferences.core_engine.display_name()
         );
+        // Replace each status in one frame. The IP and provider already have
+        // their own value transitions when the lookup completes.
         let stack = col()
             .key(if stopping {
                 "home-status-stopping"
@@ -481,8 +493,7 @@ impl Page<'_> {
             } else {
                 "home-status-idle"
             })
-            .transition(ui::content_fade_transition())
-            .transition_motion(motion::content_enter(), Curve::Instant)
+            .transition(rune::Transition::none())
             .flex_basis(0.)
             .grow(1.)
             .min_w(0.)
@@ -814,15 +825,22 @@ impl Page<'_> {
                     .group_opacity(0.0, 0.8),
             );
         }
-        let ip = ui::fade_value(ip, format!("home-ip-{}-{address}", s.route_revision), 4.);
-        let org = ui::fade_value(
-            label(summary, tk::TEXT_LABEL, 400., color(p.text_muted))
-                .help(details)
-                .opacity(if s.exit_ip_loading { 0.65 } else { 1. })
-                .truncate_fade(),
-            format!("home-org-{}-{address}", s.route_revision),
-            3.,
-        );
+        let mut org = label(summary, tk::TEXT_LABEL, 400., color(p.text_muted))
+            .help(details)
+            .opacity(if s.exit_ip_loading { 0.65 } else { 1. })
+            .truncate_fade();
+        // A quick lookup can finish before the placeholder finishes fading in.
+        if exit.is_none() && s.exit_ip_loading {
+            ip = ip
+                .key("home-ip-loading")
+                .transition(rune::Transition::none());
+            org = org
+                .key("home-org-loading")
+                .transition(rune::Transition::none());
+        } else {
+            ip = ui::fade_value(ip, format!("home-ip-{}-{address}", s.route_revision), 4.);
+            org = ui::fade_value(org, format!("home-org-{}-{address}", s.route_revision), 3.);
+        }
         if compact {
             (
                 line.flex_basis(0.).grow(1.).min_w(0.),
@@ -848,7 +866,8 @@ impl Page<'_> {
         let inline = width >= tk::HOME_HERO_INLINE_W;
         let horizontal = !inline && width >= tk::HOME_CONTROLS_INLINE_W;
         let compact = width < tk::HOME_MARK_COMPACT_BELOW;
-        let (status, compact_exit) = self.home_status(width);
+        let power_state = s.power_state();
+        let (status, compact_exit) = self.home_status(width, power_state);
         let mode = s.session.pending_mode().unwrap_or(s.config.mode);
         let mode_selector = segmented::<Client, RoutingMode>(
             "home-mode-segments",
@@ -935,43 +954,39 @@ impl Page<'_> {
             }
         };
 
-        let power_connected = matches!(s.session.health, EndpointHealth::Connected);
-        let power_starting = s.power_starting() && !power_connected;
-        let power_stopping = s.power_stopping();
-        let power = ui::play_pause_button::<Client>(
-            "home-power",
-            if s.power_active() {
-                t.home_action_stop
-            } else {
-                t.home_action_start
+        let action = if s.power_active() {
+            t.home_action_stop
+        } else {
+            t.home_action_start
+        };
+        let power_slot = rune::memo(
+            "home-power-slot",
+            (
+                power_state.phase as u8,
+                power_state.stopping,
+                power_state.animate,
+                action,
+                p.accent.to_hex_u32(),
+                p.is_dark,
+            ),
+            || {
+                el().key("home-power-slot")
+                    .transition(rune::Transition::none())
+                    .size(tk::HERO_ACTION_SIZE, tk::HERO_ACTION_SIZE)
+                    .shrink()
+                    .child(crate::connection::orbit(power_state, p))
+                    .child(ui::play_pause_button::<Client>(
+                        "home-power",
+                        action,
+                        p,
+                        power_state,
+                        |s, tx| {
+                            tx.request_urgent_frame();
+                            s.toggle_power();
+                        },
+                    ))
             },
-            ui::PlayButtonStyle {
-                size: tk::HERO_ACTION_SIZE,
-                icon_size: tk::HERO_ACTION_ICON,
-                bg: p.accent,
-                fg: if p.accent.relative_luminance() > 0.32 {
-                    rclash_core::theme::RgbColor::from_hex(0x1B1B1A)
-                } else {
-                    rclash_core::theme::RgbColor::from_hex(0xFAF9F6)
-                },
-                shadow: (1., if p.is_dark { 3. } else { 2.5 }, p.card_shadow()),
-            },
-            ui::PowerButtonState {
-                connected: power_connected,
-                starting: power_starting,
-                stopping: power_stopping,
-                animate: s.visible && !s.reduce_motion(),
-            },
-            |s| s.toggle_power(),
         );
-
-        let power_slot = el()
-            .key("home-power-slot")
-            .transition(rune::Transition::none())
-            .size(tk::HERO_ACTION_SIZE, tk::HERO_ACTION_SIZE)
-            .shrink()
-            .child(crate::connection::orbit(s, p))
-            .child(power);
 
         let height = if compact && compact_exit.is_some() {
             tk::HERO_ACTION_SIZE
@@ -1344,12 +1359,7 @@ impl Page<'_> {
                             else {
                                 return row();
                             };
-                            let page = Page {
-                                client,
-                                strings: t,
-                                palette: p,
-                                colors: p.colors,
-                            };
+                            let page = Page::new(client, t, p);
                             let mut line =
                                 row().w_full().h(step).items_start().gap(tk::GAP_TOOLBAR);
                             for slot in 0..columns {
@@ -1629,24 +1639,26 @@ impl Page<'_> {
         let split = inner >= tk::HOME_STATUS_W + tk::GAP_CARD + pair_width + 2.;
         let two_columns = !narrow && inner >= pair_width;
         let mut status = col().gap(tk::GAP_CARD).justify_between();
-        if connected {
-            status = status.child(self.home_service_probes(width < tk::HOME_STATUS_W));
-        }
         let strings = self.strings;
         let palette = self.palette;
+        let data = &self.client.data;
+        if connected {
+            // Each probe finishes independently during the power morph.
+            let stacked = width < tk::HOME_STATUS_W;
+            status = status.child(
+                data.probe_region
+                    .view("home-probes", move |client: &Client, _| {
+                        Page::new(client, strings, palette).home_service_probes(stacked)
+                    })
+                    .w_full()
+                    .transition(rune::Transition::none()),
+            );
+        }
         // Keep the region's outer size stable when a counter gains a digit.
-        let runtime = self
-            .client
-            .data
+        let runtime = data
             .runtime_region
             .view("home-counters", move |client: &Client, _| {
-                Page {
-                    client,
-                    strings,
-                    palette,
-                    colors: palette.colors,
-                }
-                .home_runtime()
+                Page::new(client, strings, palette).home_runtime()
             })
             .w_full()
             .h(2. * (tk::CARD_PX + 1.)
@@ -2239,12 +2251,11 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         dark,
         &prefs.custom_theme,
     ));
-    let page = Page {
+    let page = Page::new(
         client,
+        I18nStrings::for_locale(prefs.effective_locale()),
         palette,
-        colors: palette.colors,
-        strings: I18nStrings::for_locale(prefs.effective_locale()),
-    };
+    );
     let [top, right, bottom, left] = cx.safe_area();
     let (window_width, window_height) = cx.window_size();
     let width = window_width - left - right;

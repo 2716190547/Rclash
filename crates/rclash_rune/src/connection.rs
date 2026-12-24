@@ -7,7 +7,8 @@ use crate::{
 use rclash_core::models::EndpointHealth;
 use rclash_state::{
     connection_mark::{lettering, outline, Segment},
-    connection_orbit::{RUN_PERIOD, START_PERIOD},
+    connection_orbit::{Phase, RUN_PERIOD, START_PERIOD},
+    managed::HostCommand,
 };
 use rune::{el, icon, El, Icon, LoopSpec, OwnedIcon, Path};
 use std::f32::consts::TAU;
@@ -17,29 +18,52 @@ static PETALS: Icon = Icon::svg(
     include_str!("../../../assets/brand/home-petals.svg"),
 );
 
-pub(super) fn orbit(s: &Client, p: Palette) -> El {
+impl Client {
+    pub(super) fn power_state(&self) -> ui::PowerButtonState {
+        let pending = self.local.session.pending_command();
+        // A stop request reverses the motion immediately. If it fails, the
+        // next health snapshot (or the still-connected session) reverses it back.
+        let stopping = matches!(pending, Some(HostCommand::Stop));
+        let phase = if stopping {
+            Phase::Idle
+        } else if matches!(self.session.health, EndpointHealth::Connected) {
+            Phase::Running
+        } else if matches!(pending, Some(HostCommand::Start(_)))
+            || matches!(self.session.health, EndpointHealth::Reconnecting)
+        {
+            Phase::Starting
+        } else {
+            Phase::Idle
+        };
+        ui::PowerButtonState {
+            phase,
+            stopping,
+            animate: self.visible && !self.reduce_motion(),
+        }
+    }
+}
+
+pub(super) fn orbit(state: ui::PowerButtonState, p: Palette) -> El {
     let size = tk::HOME_ORBIT_SIZE;
     let offset = (tk::HERO_ACTION_SIZE - size) / 2.;
-    let connected = matches!(s.session.health, EndpointHealth::Connected);
-    let starting = s.power_starting() && !connected;
-    let stopping = s.power_stopping();
-    let (alpha, period) = if starting {
-        (tk::HOME_ORBIT_START_ALPHA, Some(START_PERIOD.as_secs_f64()))
-    } else if connected && !stopping {
-        (tk::HOME_ORBIT_RUNNING_ALPHA, Some(RUN_PERIOD.as_secs_f64()))
-    } else {
-        (tk::HOME_ORBIT_IDLE_ALPHA, None)
+    let (alpha, period) = match state.phase {
+        Phase::Starting => (tk::HOME_ORBIT_START_ALPHA, START_PERIOD),
+        Phase::Running => (tk::HOME_ORBIT_RUNNING_ALPHA, RUN_PERIOD),
+        Phase::Idle => (tk::HOME_ORBIT_IDLE_ALPHA, RUN_PERIOD),
     };
-    let mut petals = icon(&PETALS, size)
+    // Rune retimes a persistent rotation without losing its angle. Freeze
+    // only the icon clock at rest so the parent can still fade to idle.
+    let rotating = state.animate && state.phase != Phase::Idle;
+    let petals = icon(&PETALS, size)
         .key("home-petals")
         .transition(rune::Transition::none())
-        .color(ui::alpha(p.accent, alpha))
-        .motion(motion::SETTLE)
+        .color(ui::color(p.accent))
+        .looping(LoopSpec::rotation(period.as_secs_f64()))
+        .time_scale(f32::from(rotating))
         .inert();
-    // Keep the parent orbit layer unscaled so home-petals stays on Rune's
-    // zero-cost GPU RotationSlot fast path without full-tree frame rebuilds.
-    let layer = el()
-        .key("home-orbit")
+    el().key("home-orbit")
+        .opacity(alpha)
+        .opacity_motion(motion::MORPH)
         .absolute(
             offset + tk::HOME_ORBIT_OFFSET_X,
             offset - tk::HOME_ORBIT_OFFSET_Y,
@@ -47,12 +71,8 @@ pub(super) fn orbit(s: &Client, p: Palette) -> El {
         .size(size, size)
         .center()
         .inert()
-        .transition(rune::Transition::none());
-    if let Some(period) = period.filter(|_| s.visible && !s.reduce_motion()) {
-        // Drive at native display refresh rate so ProMotion panels stay smooth.
-        petals = petals.looping(LoopSpec::rotation(period));
-    }
-    layer.child(petals)
+        .transition(rune::Transition::none())
+        .child(petals)
 }
 
 pub(super) fn mark(s: &Client, width: f32, p: Palette) -> El {
@@ -79,10 +99,11 @@ pub(super) fn mark(s: &Client, width: f32, p: Palette) -> El {
                 .key("home-mark-shape")
                 .transition(rune::Transition::none())
                 .size(width, height)
+                .reflow_motion(motion::MORPH)
                 .shape_between_morph(
                     [],
                     goal,
-                    motion::SETTLE,
+                    motion::MORPH,
                     ui::mix_progress,
                     move |_, pose, shape| {
                         let t = pose.copied().unwrap_or(goal);

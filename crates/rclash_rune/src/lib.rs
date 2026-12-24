@@ -373,6 +373,9 @@ impl Client {
                         tx.animated();
                         probe.status = status;
                         probe.generation = probe.generation.wrapping_add(1);
+                        if let Some(token) = state.data.probe_region.mount_token() {
+                            tx.retained_only(token);
+                        }
                         true
                     });
                 },
@@ -435,23 +438,6 @@ impl Client {
             &self.session.health,
             rclash_core::models::EndpointHealth::Connected
         ) || matches!(self.local.session.status(), LocalStatus::Running(_))
-    }
-
-    pub(crate) fn power_starting(&self) -> bool {
-        matches!(
-            self.local.session.pending_command(),
-            Some(HostCommand::Start(_))
-        ) || matches!(
-            &self.session.health,
-            rclash_core::models::EndpointHealth::Reconnecting
-        )
-    }
-
-    pub(crate) fn power_stopping(&self) -> bool {
-        matches!(
-            self.local.session.pending_command(),
-            Some(HostCommand::Stop)
-        )
     }
 
     pub(crate) fn toggle_power(&mut self) {

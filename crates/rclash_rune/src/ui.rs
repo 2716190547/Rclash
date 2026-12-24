@@ -5,6 +5,7 @@ use rclash_core::{
     models::EndpointHealth,
     theme::{readable, NetworkSemanticColors, PaletteSpec, RgbColor},
 };
+use rclash_state::connection_orbit::Phase;
 use rune::{
     col, el, icon, row, text, Color, Curve, Easing, El, Icon, LoopSpec, Path, TextStyle, Transition,
 };
@@ -204,7 +205,8 @@ pub mod motion {
     pub const SNAP: Spring = Spring::new(0.22, 0.0);
     pub const SETTLE: Spring = Spring::new(0.28, 0.0);
     pub const REFLOW: Spring = Spring::new(0.34, 0.0);
-    pub const POP: Spring = Spring::new(0.24, 0.14);
+    // MarkUI Morph: k = 144, c = 24, mass = 1.
+    pub const MORPH: Spring = Spring::from_omega_zeta(12., 1.);
 }
 
 pub fn page_enter_transition(slide: bool) -> Transition {
@@ -1034,20 +1036,12 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
 
 static POWER_ARC: Icon = Icon::svg(
     "power-arc",
-    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M54 32 A22 22 0 1 1 32 10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>"#,
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M54 32 A22 22 0 1 1 32 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>"#,
 );
 
-pub struct PlayButtonStyle {
-    pub size: f32,
-    pub icon_size: f32,
-    pub bg: RgbColor,
-    pub fg: RgbColor,
-    pub shadow: (f32, f32, Color),
-}
-
+#[derive(Clone, Copy)]
 pub struct PowerButtonState {
-    pub connected: bool,
-    pub starting: bool,
+    pub phase: Phase,
     pub stopping: bool,
     pub animate: bool,
 }
@@ -1057,187 +1051,143 @@ pub struct PowerButtonState {
 pub fn play_pause_button<S: 'static>(
     key: &'static str,
     action: &'static str,
-    style: PlayButtonStyle,
+    palette: Palette,
     state: PowerButtonState,
-    on_press: impl Fn(&mut S) + 'static,
+    on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let PlayButtonStyle {
-        size,
-        icon_size,
-        bg,
-        fg,
-        shadow,
-    } = style;
+    let size = tk::HERO_ACTION_SIZE;
+    let bg = color(palette.accent);
+    let fg = palette.on_accent_text();
     let PowerButtonState {
-        connected,
-        starting,
+        phase,
         stopping,
         animate,
     } = state;
     let half = size * 0.5;
-    let round = connected || starting;
-    let radius = if round { half } else { tk::HERO_ACTION_RADIUS };
-    let round_goal = if round { 1.0_f32 } else { 0.0 };
-    let disabled = starting || stopping;
-    let plate_opacity = if stopping { 0.86 } else { 1.0 };
+    let round_goal = f32::from(phase != Phase::Idle);
+    let pause = f32::from(phase == Phase::Running);
+    let radius = move |t: f32| tk::HERO_ACTION_RADIUS + (half - tk::HERO_ACTION_RADIUS) * t;
 
-    // Keep drop shadow on its own unrotated backing node locked to the same
-    // corner spring so corners never snap and the shadow never turns sideways.
-    let backing = el()
-        .key("power-shadow")
-        .transition(Transition::none())
-        .absolute(0., 0.)
-        .size(size, size)
-        .radius(radius)
-        .continuous_corners()
-        .motion(motion::SETTLE)
-        .shadow(shadow.0, shadow.1, shadow.2)
-        .inert();
+    // Keep Rune's shape tracks alive across unprompted traffic and memory
+    // commits. The plate and glyph have separate targets and retain velocity.
+    let face = |key: &'static str| {
+        el().key(key)
+            .transition(Transition::none())
+            .absolute(0., 0.)
+            .size(size, size)
+            .reflow_motion(motion::MORPH)
+            .inert()
+    };
 
-    // Mirror GPUI's `turning_plate`: soften corners before turning and subtly
-    // compensate the wider diagonal partway through the 90-degree rotation.
-    let plate = el()
-        .key("power-plate")
-        .transition(Transition::none())
-        .absolute(0., 0.)
-        .size(size, size)
-        .opacity(plate_opacity)
-        .motion(motion::SNAP)
-        .inert()
-        .shape_between_morph(
-            [],
-            round_goal,
-            motion::SETTLE,
-            mix_progress,
-            move |_, pose, shape| {
-                let progress = pose.copied().unwrap_or(round_goal).clamp(0.0, 1.0);
-                let ref_half = tk::HERO_ACTION_SIZE * 0.5;
-                let r = tk::HERO_ACTION_RADIUS + (ref_half - tk::HERO_ACTION_RADIUS) * progress;
-                let edge = ref_half - r;
-                let tangent = edge + 0.552_284_8 * r;
-                let turn = progress * progress * (2.0 - progress);
-                let (sin, cos) = (turn * std::f32::consts::FRAC_PI_2).sin_cos();
-                let angle = progress * std::f32::consts::PI;
-                let pulse = 1.0 - 0.095 * angle.sin() - 0.022 * (2.0 * angle).sin();
-                let scale = (size / tk::HERO_ACTION_SIZE) * pulse;
-                let mut path = Path::new();
-                let mut first = true;
-                for (rx, ry) in [(1.0_f32, 0.0_f32), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
-                    let pt = |a: f32, b: f32| {
-                        let lx = a * rx - b * ry;
-                        let ly = a * ry + b * rx;
-                        [
-                            half + (lx * cos - ly * sin) * scale,
-                            half + (lx * sin + ly * cos) * scale,
-                        ]
-                    };
-                    if first {
-                        path = path.move_to(pt(-edge, -ref_half));
-                        first = false;
-                    }
-                    path = path.line_to(pt(edge, -ref_half)).cubic_to(
-                        pt(tangent, -ref_half),
-                        pt(ref_half, -tangent),
-                        pt(ref_half, -edge),
-                    );
-                }
-                shape.fill_path(&path.close(), color(bg))
-            },
-        );
+    let plate = face("power-plate").shape_between_morph(
+        [],
+        round_goal,
+        motion::MORPH,
+        mix_progress,
+        move |_, pose, shape| {
+            let t = pose.copied().unwrap_or(round_goal);
+            if t == 0. || t == 1. {
+                return shape.rounded_rect([0., 0., size, size], radius(t), bg);
+            }
+            // GPUI turning_plate: soften the corners before the turn and
+            // compensate for the wider diagonal. Only rotate the background.
+            let turn = t * t * (2. - t) * std::f32::consts::FRAC_PI_2;
+            let angle = t * std::f32::consts::PI;
+            let pulse = 1. - 0.095 * angle.sin() - 0.022 * (2. * angle).sin();
+            let inset = half * (1. - pulse);
+            shape
+                .rounded_rect(
+                    [inset, inset, size * pulse, size * pulse],
+                    radius(t) * pulse,
+                    bg,
+                )
+                .rotated(turn, [half, half])
+        },
+    );
 
     // Match GPUI's `play_pause_glyph`: smoothstep delay lets the plate lead
     // and settle last in either direction.
-    let pause = if connected { 1.0_f32 } else { 0.0 };
-    let glyph = el()
-        .key("power-symbol")
+    let glyph = face("power-symbol").shape_between_morph(
+        [],
+        pause,
+        motion::MORPH,
+        mix_progress,
+        move |_, pose, shape| {
+            let raw = pose.copied().unwrap_or(pause);
+            let glyph_t = smoothstep(0.10, 0.90, raw);
+            let cx = half;
+            let cy = half;
+            let unit = tk::HERO_ACTION_ICON / 28.0;
+            let mix = |a: f32, b: f32| unit * (a + (b - a) * glyph_t - 14.0);
+            let point = |x: f32, y: f32, u: f32, v: f32| [cx + mix(x, u), cy + mix(y, v)];
+            let mirror = |pt: [f32; 2]| [pt[0], 2.0 * cy - pt[1]];
+            let join = 3.5 + (14.0 - 9.4) * (12.0 - 3.5) / (24.5 - 9.4);
+            let left = [
+                point(6.0, 5.4, 4.0, 5.0),
+                point(6.0, 1.6, 4.0, 3.0),
+                point(9.4, 3.5, 6.0, 3.0),
+                point(14.0, join, 9.0, 3.0),
+                point(14.0, join, 11.0, 3.0),
+                point(14.0, join, 11.0, 5.0),
+            ];
+            let right = [
+                point(14.0, join, 17.0, 5.0),
+                point(14.0, join, 17.0, 3.0),
+                point(14.0, join, 19.0, 3.0),
+                point(24.5, 12.0, 22.0, 3.0),
+                point(26.0, 13.0, 24.0, 3.0),
+                point(26.0, 14.0, 24.0, 5.0),
+            ];
+            let mut glyph = Path::new();
+            for [a, ab, b, c, cd, d] in [left, right] {
+                glyph = glyph
+                    .move_to(a)
+                    .quad_to(ab, b)
+                    .line_to(c)
+                    .quad_to(cd, d)
+                    .line_to(mirror(d))
+                    .quad_to(mirror(cd), mirror(c))
+                    .line_to(mirror(b))
+                    .quad_to(mirror(ab), mirror(a))
+                    .close();
+            }
+
+            shape.fill_path(&glyph, fg)
+        },
+    );
+
+    // GPUI uses roundness - pause. Driving their target difference with
+    // the same spring keeps short starts faint and avoids remounting the arc.
+    // Rune skips loop wakes at zero opacity.
+    let mut spinner = icon(&POWER_ARC, size)
+        .key("power-loading")
         .transition(Transition::none())
-        .size(size, size)
-        .opacity(plate_opacity)
-        .motion(motion::SNAP)
-        .inert()
-        .shape_between_morph(
-            [],
-            pause,
-            motion::SETTLE,
-            mix_progress,
-            move |_, pose, shape| {
-                let raw = pose.copied().unwrap_or(pause);
-                let glyph_t = smoothstep(0.10, 0.90, raw);
-                let cx = half;
-                let cy = half;
-                let unit = icon_size / 28.0;
-                let mix = |a: f32, b: f32| unit * (a + (b - a) * glyph_t - 14.0);
-                let point = |x: f32, y: f32, u: f32, v: f32| [cx + mix(x, u), cy + mix(y, v)];
-                let mirror = |pt: [f32; 2]| [pt[0], 2.0 * cy - pt[1]];
-                let join = 3.5 + (14.0 - 9.4) * (12.0 - 3.5) / (24.5 - 9.4);
-                let left = [
-                    point(6.0, 5.4, 4.0, 5.0),
-                    point(6.0, 1.6, 4.0, 3.0),
-                    point(9.4, 3.5, 6.0, 3.0),
-                    point(14.0, join, 9.0, 3.0),
-                    point(14.0, join, 11.0, 3.0),
-                    point(14.0, join, 11.0, 5.0),
-                ];
-                let right = [
-                    point(14.0, join, 17.0, 5.0),
-                    point(14.0, join, 17.0, 3.0),
-                    point(14.0, join, 19.0, 3.0),
-                    point(24.5, 12.0, 22.0, 3.0),
-                    point(26.0, 13.0, 24.0, 3.0),
-                    point(26.0, 14.0, 24.0, 5.0),
-                ];
-                let mut glyph = Path::new();
-                for [a, ab, b, c, cd, d] in [left, right] {
-                    glyph = glyph
-                        .move_to(a)
-                        .quad_to(ab, b)
-                        .line_to(c)
-                        .quad_to(cd, d)
-                        .line_to(mirror(d))
-                        .quad_to(mirror(cd), mirror(c))
-                        .line_to(mirror(b))
-                        .quad_to(mirror(ab), mirror(a))
-                        .close();
-                }
-
-                shape.fill_path(&glyph, color(fg))
-            },
-        );
-
-    let mut button = icon_button_base(key, action)
-        .transition(Transition::none())
-        .size(size, size)
-        .radius(radius)
-        .continuous_corners()
-        .motion(motion::SETTLE)
-        .center()
-        .hover_scale(1.02)
-        .press_scale(0.95)
-        .press_motion(Curve::tween(0.07, Easing::EASE_OUT), motion::POP)
-        .disabled(disabled)
-        .child(backing)
-        .child(plate)
-        .child(glyph);
-
-    // Show the spinning arc strictly during the pending interval before
-    // connection settles, using an SVG icon leaf for Rune's GPU RotationSlot.
-    if starting && !connected {
-        let mut spinner = icon(&POWER_ARC, size)
-            .key("power-loading")
-            .transition(Transition::opacity())
-            .transition_motion(
-                Curve::tween(0.14, Easing::EASE_OUT),
-                Curve::tween(0.12, Easing::EASE_IN),
-            )
-            .absolute(0., 0.)
-            .color(color(fg))
-            .inert();
-        if animate {
-            spinner = spinner.looping(LoopSpec::rotation(1.05));
-        }
-        button = button.child(spinner);
+        .absolute(0., 0.)
+        .color(fg)
+        .opacity(round_goal - pause)
+        .opacity_motion(motion::MORPH)
+        .inert();
+    if animate {
+        spinner = spinner.looping(LoopSpec::rotation(1.05));
     }
-    button.on_press(on_press)
+
+    press_feel(
+        icon_button_base(key, action)
+            .transition(Transition::none())
+            .size(size, size)
+            .radius(radius(round_goal))
+            .shadow(
+                1.,
+                if palette.is_dark { 3. } else { 2.5 },
+                palette.card_shadow(),
+            )
+            .motion(motion::MORPH)
+            .disabled(phase == Phase::Starting || stopping)
+            .child(plate)
+            .child(glyph)
+            .child(spinner),
+    )
+    .on_press(on_press)
 }
 
 /// Fixed 22-byte stack buffer matching Rune's inline `RowKey` storage limit.
