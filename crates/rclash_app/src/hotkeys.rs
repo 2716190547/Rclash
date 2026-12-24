@@ -404,7 +404,9 @@ pub fn dispatch_hotkey(action: HotkeyAction, store: &gpui::Entity<AppStore>, cx:
             store.update(cx, |s, cx: &mut Context<AppStore>| {
                 if let Some(active) = s.profile_index.active_profile_or_first().cloned() {
                     match active.kind {
-                        ProfileKind::Subscription { .. } => s.refresh_subscription(active.id, cx),
+                        ProfileKind::Subscription { .. } => {
+                            s.reactivate_subscription(active.id, cx)
+                        }
                         ProfileKind::Local { .. } => {
                             if s.session.capabilities.is_managed && s.managed_backend.is_some() {
                                 s.reload_managed_core_config(cx);
