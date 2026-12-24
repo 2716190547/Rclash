@@ -82,7 +82,7 @@ fi
 echo "[Rclash macOS] Root: ${ROOT_DIR} (profile: ${CARGO_PROFILE}${TARGET:+, target: ${TARGET}})"
 if [[ "$DRY_RUN" == "false" ]]; then
   cargo build --locked --profile "${CARGO_PROFILE}" ${CARGO_TARGET_ARGS[@]+"${CARGO_TARGET_ARGS[@]}"} --manifest-path "${ROOT_DIR}/Cargo.toml" \
-    -p rclash_app -p rclash_script_runner -p rclash_service
+    -p rclash_rune -p rclash_script_runner -p rclash_service
 fi
 
 rm -rf "${APP_BUNDLE}"
@@ -125,7 +125,8 @@ fi
 
 if [[ "$DRY_RUN" == "false" ]]; then
   for bin in rclash_app rclash_script_runner rclash_service; do
-    src="${BIN_DIR}/${CARGO_PROFILE}/${bin}"
+    # Keep the executable name expected by existing shortcuts and update helpers.
+    src="${BIN_DIR}/${CARGO_PROFILE}/${bin/rclash_app/rclash_rune}"
     dst="${APP_BUNDLE}/Contents/MacOS/${bin}"
     if [[ "$CARGO_PROFILE" == "release-local" ]]; then
       # Keep Cargo's symbols for debugging. The bundle is re-signed below.

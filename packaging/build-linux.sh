@@ -21,7 +21,7 @@ done
 echo "[Rclash Linux] Root: ${ROOT_DIR} (profile: ${CARGO_PROFILE})"
 if [[ "$DRY_RUN" == "false" ]]; then
   cargo build --locked --profile "${CARGO_PROFILE}" --manifest-path "${ROOT_DIR}/Cargo.toml" \
-    -p rclash_app -p rclash_script_runner -p rclash_service
+    -p rclash_rune -p rclash_script_runner -p rclash_service
 fi
 
 rm -rf "${APP_DIR}"
@@ -39,7 +39,7 @@ cp "${ROOT_DIR}/assets/brand/rclash-icon-512.png" "${APP_DIR}/usr/share/icons/hi
 cp "${ROOT_DIR}/assets/brand/rclash-app-icon-light.svg" "${APP_DIR}/usr/share/icons/hicolor/scalable/apps/rclash.svg"
 
 if [[ "$DRY_RUN" == "false" ]]; then
-  cp "${ROOT_DIR}/target/${CARGO_PROFILE}/rclash_app" "${APP_DIR}/usr/bin/rclash_app"
+  cp "${ROOT_DIR}/target/${CARGO_PROFILE}/rclash_rune" "${APP_DIR}/usr/bin/rclash_app"
   cp "${ROOT_DIR}/target/${CARGO_PROFILE}/rclash_script_runner" "${APP_DIR}/usr/bin/rclash_script_runner"
   cp "${ROOT_DIR}/target/${CARGO_PROFILE}/rclash_service" "${APP_DIR}/usr/bin/rclash_service"
   chmod +x "${APP_DIR}/usr/bin/rclash_app" \
@@ -101,7 +101,7 @@ Architecture: amd64
 Section: net
 Priority: optional
 Maintainer: Rclash <2716190547@users.noreply.github.com>
-Description: Desktop proxy client built with Rust and GPUI
+Description: Desktop proxy client built with Rust and Rune
 EOF
   deps="$(dpkg-shlibdeps -O pkg/usr/lib/rclash/rclash_* pkg/usr/lib/rclash/sidecar/concord)"
   version="$("${ROOT_DIR}/scripts/version.sh")"

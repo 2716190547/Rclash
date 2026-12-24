@@ -1,4 +1,5 @@
 [package]
+build = "../../packaging/windows/build.rs"
 name = "rclash_app"
 version.workspace = true
 edition.workspace = true

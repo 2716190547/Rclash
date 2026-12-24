@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Rclash
-Comment=Desktop proxy client built with Rust and GPUI
+Comment=Desktop proxy client built with Rust and Rune
 Exec=rclash_app
 Icon=rclash
 Terminal=false

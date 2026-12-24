@@ -1,4 +1,4 @@
-// GPUI loads the window icon from resource ID 1.
+// Application icon and version for both desktop clients.
 1 ICON "rclash.ico"
 
 

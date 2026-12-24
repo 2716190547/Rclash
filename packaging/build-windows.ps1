@@ -58,7 +58,7 @@ function Assert-ConcordBuildToolchain {
 
 Write-Host "[Rclash Windows] Root: $RootDir (profile: $ProfileName)"
 if (-not $DryRun) {
-    cargo build --locked --profile $ProfileName --manifest-path (Join-Path $RootDir "Cargo.toml") -p rclash_app -p rclash_script_runner -p rclash_service
+    cargo build --locked --profile $ProfileName --manifest-path (Join-Path $RootDir "Cargo.toml") -p rclash_rune -p rclash_script_runner -p rclash_service
     if ($LASTEXITCODE -ne 0) { throw "Cargo build failed" }
 }
 
@@ -74,7 +74,7 @@ Copy-Item (Join-Path $RootDir "assets\brand\Anton-OFL.txt") $StageDir
 Copy-Item (Join-Path $RootDir "assets\emoji\Twemoji-NOTICE.txt") $StageDir
 if (-not $DryRun) {
     $BinOutDir = Join-Path $RootDir "target\$ProfileName"
-    Copy-Item (Join-Path $BinOutDir "rclash_app.exe") (Join-Path $StageDir "rclash_app.exe")
+    Copy-Item (Join-Path $BinOutDir "rclash_rune.exe") (Join-Path $StageDir "rclash_app.exe")
     Copy-Item (Join-Path $BinOutDir "rclash_script_runner.exe") (Join-Path $StageDir "rclash_script_runner.exe")
     Copy-Item (Join-Path $BinOutDir "rclash_service.exe") (Join-Path $StageDir "rclash_service.exe")
 }
@@ -121,8 +121,8 @@ if (-not $DryRun) {
         }
         if (-not $MakeNSIS) { throw "Install NSIS 3 (choco install nsis) or use -ZipOnly." }
         $Metadata = cargo metadata --locked --format-version 1 --no-deps --manifest-path (Join-Path $RootDir "Cargo.toml") | ConvertFrom-Json
-        $Version = ($Metadata.packages | Where-Object name -eq "rclash_app").version
-        if (-not $Version) { throw "Cannot read rclash_app version" }
+        $Version = ($Metadata.packages | Where-Object name -eq "rclash_rune").version
+        if (-not $Version) { throw "Cannot read rclash_rune version" }
         $SetupPath = Join-Path $DistDir "Rclash-windows-x86_64-setup.exe"
         & $MakeNSIS.Source "/DVERSION=$Version" "/DSTAGE_DIR=$StageDir" "/DOUT_PATH=$SetupPath" `
             (Join-Path $RootDir "packaging\windows\rclash.nsi")

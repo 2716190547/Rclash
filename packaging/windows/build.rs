@@ -1,10 +1,10 @@
 fn main() {
-    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../../packaging/windows/build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
 
-    let resource = "resources/windows/rclash.rc";
+    let resource = "../../packaging/windows/rclash.rc";
     let icons = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/windows");
     println!("cargo:rerun-if-changed={resource}");
     println!("cargo:rerun-if-changed={icons}/rclash.ico");
@@ -16,7 +16,7 @@ fn main() {
     ];
     embed_resource::compile_for(
         resource,
-        ["rclash_app"],
+        [env!("CARGO_PKG_NAME")],
         embed_resource::ParamsMacrosAndIncludeDirs(defines, [icons]),
     )
     .manifest_required()

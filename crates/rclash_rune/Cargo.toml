@@ -1,4 +1,5 @@
 [package]
+build = "../../packaging/windows/build.rs"
 name = "rclash_rune"
 version.workspace = true
 edition.workspace = true
@@ -31,3 +32,6 @@ rune = { workspace = true, features = ["metal-backend"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 rune = { workspace = true, features = ["direct-vulkan"] }
+
+[build-dependencies]
+embed-resource = "3"
