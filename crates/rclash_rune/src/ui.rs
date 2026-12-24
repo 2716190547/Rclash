@@ -223,37 +223,81 @@ pub fn selection_bar(height: f32, palette: Palette) -> El {
         .fill(color(palette.accent))
 }
 
-/// Replaces leading auto-select / shuffle emojis with monochrome icons while
-/// leaving country flags and normal names untouched (mirrors GPUI `components.rs`).
-pub fn split_node_emoji_icon(name: &str) -> (Option<&'static Icon>, &str) {
-    let trimmed = name.trim_start();
-    if let Some(rest) = trimmed
-        .strip_prefix("♻️")
-        .or_else(|| trimmed.strip_prefix('♻'))
-    {
-        return (Some(&icons::SPARKLES), rest.trim_start());
+/// Use bundled artwork for regional indicator pairs even without an emoji font.
+fn node_emoji(text: &str) -> Option<(&'static Icon, &str)> {
+    use std::{collections::HashMap, sync::OnceLock};
+    static ICONS: OnceLock<HashMap<&str, Icon>> = OnceLock::new();
+    let mut chars = text.chars();
+    let first = chars.next()?;
+    if first < '\u{2000}' {
+        return None;
     }
-    if let Some(rest) = trimmed
-        .strip_prefix('🔄')
-        .or_else(|| trimmed.strip_prefix('🔀'))
-    {
-        return (Some(&icons::SHUFFLE), rest.trim_start());
+    if ('🇦'..='🇿').contains(&first) && !('🇦'..='🇿').contains(&chars.next()?) {
+        return None;
     }
-    (None, name)
+    let rest = chars.as_str();
+    let key = &text[..text.len() - rest.len()];
+    let icons = ICONS.get_or_init(|| {
+        include_str!("../../../assets/emoji/node-icons.tsv")
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .map(|(name, svg)| (name, Icon::svg(name, svg)))
+            .collect()
+    });
+    let icon = icons.get(key)?;
+    let rest = rest.strip_prefix('\u{fe0f}').unwrap_or(rest);
+    if rest.starts_with(['\u{200d}', '\u{fe0e}']) {
+        return None;
+    }
+    Some((icon, rest))
 }
 
 pub fn node_label(name: &str, size: f32, weight: f32, text_ink: Color, icon_ink: Color) -> El {
-    let (ic, display) = split_node_emoji_icon(name);
-    let mut r = row().min_w(0.).shrink().items_center().gap(5.0);
-    if let Some(ic) = ic {
-        r = r.child(icon_el(ic, 13.0, icon_ink));
+    let mut r = row().min_w(0.).shrink().items_center();
+    let mut text = name.trim_start();
+    for (prefix, ic) in [
+        ("♻", &icons::SPARKLES),
+        ("🔄", &icons::SHUFFLE),
+        ("🔀", &icons::SHUFFLE),
+    ] {
+        if let Some(rest) = text.strip_prefix(prefix) {
+            r = r
+                .child(icon_el(ic, size, icon_ink))
+                .child(el().w(tk::GAP_INLINE));
+            text = rest.trim_start_matches('\u{fe0f}').trim_start();
+            break;
+        }
     }
-    r.child(
-        label(display.to_owned(), size, weight, text_ink)
+    let segment = |value: &str| {
+        label(value.to_owned(), size, weight, text_ink)
             .min_w(0.)
             .shrink()
-            .truncate_fade(),
-    )
+            .truncate_fade()
+    };
+    let mut cursor = text;
+    while let Some((index, ic, rest)) = cursor
+        .char_indices()
+        .find_map(|(i, _)| node_emoji(&cursor[i..]).map(|(ic, rest)| (i, ic, rest)))
+    {
+        if index > 0 {
+            r = r.child(segment(&cursor[..index]));
+        }
+        r = r.child(icon(ic, size + tk::GAP_INLINE));
+        cursor = rest;
+    }
+    if !cursor.is_empty() {
+        r = r.child(segment(cursor));
+    }
+    r
+}
+
+#[test]
+fn node_emoji_consumes_only_supported_sequences() {
+    assert_eq!(node_emoji("🇯🇵 Tokyo").unwrap().1, " Tokyo");
+    assert_eq!(node_emoji("🚀️节点").unwrap().1, "节点");
+    assert!(node_emoji("🇯A").is_none());
+    assert!(node_emoji("🇿🇿").is_none());
+    assert!(node_emoji("香港").is_none());
 }
 
 pub fn press_feel(el_node: El) -> El {

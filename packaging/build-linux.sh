@@ -33,6 +33,7 @@ mkdir -p "${APP_DIR}/usr/lib/systemd/system" \
          "${APP_DIR}/usr/share/icons/hicolor/scalable/apps"
 
 cp "${ROOT_DIR}"/LICENSE-{APACHE,MIT} "${ROOT_DIR}/assets/brand/Anton-OFL.txt" "${APP_DIR}/usr/bin/"
+cp "${ROOT_DIR}/assets/emoji/Twemoji-NOTICE.txt" "${APP_DIR}/usr/bin/"
 cp "${ROOT_DIR}/packaging/linux/rclash.desktop" "${APP_DIR}/usr/share/applications/rclash.desktop"
 cp "${ROOT_DIR}/assets/brand/rclash-icon-512.png" "${APP_DIR}/usr/share/icons/hicolor/512x512/apps/rclash.png"
 cp "${ROOT_DIR}/assets/brand/rclash-app-icon-light.svg" "${APP_DIR}/usr/share/icons/hicolor/scalable/apps/rclash.svg"

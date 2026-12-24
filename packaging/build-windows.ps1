@@ -71,6 +71,7 @@ if ($Portable) {
 }
 
 Copy-Item (Join-Path $RootDir "assets\brand\Anton-OFL.txt") $StageDir
+Copy-Item (Join-Path $RootDir "assets\emoji\Twemoji-NOTICE.txt") $StageDir
 if (-not $DryRun) {
     $BinOutDir = Join-Path $RootDir "target\$ProfileName"
     Copy-Item (Join-Path $BinOutDir "rclash_app.exe") (Join-Path $StageDir "rclash_app.exe")

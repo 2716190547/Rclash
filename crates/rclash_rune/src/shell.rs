@@ -1066,17 +1066,13 @@ impl<'a> Page<'a> {
                 .children(
                     nested.then(|| icon_el(&icons::LAYERS, tk::TEXT_SECTION, color(p.text_muted))),
                 )
-                .child(
-                    label(
-                        title,
-                        tk::TEXT_LABEL,
-                        if selected { 600. } else { 400. },
-                        ink,
-                    )
-                    .shrink()
-                    .min_w(0.)
-                    .truncate_fade(),
-                )
+                .child(ui::node_label(
+                    title,
+                    tk::TEXT_LABEL,
+                    if selected { 600. } else { 400. },
+                    ink,
+                    color(p.text_muted),
+                ))
                 .children(parts.map(|(_, protocol)| {
                     label(protocol, tk::TEXT_SMALL, 400., color(p.text_muted))
                 })),
@@ -1135,15 +1131,13 @@ impl<'a> Page<'a> {
         let group_name = group.name.clone();
         let row_group = group_name.clone();
         let group_hash = ui::group_key_hash(&group_name);
-        let title = label(
-            group_name.clone(),
+        let title = ui::node_label(
+            &group_name,
             tk::TEXT_SECTION,
             600.,
             color(p.text_primary),
-        )
-        .shrink()
-        .min_w(0.)
-        .truncate_fade();
+            color(p.text_muted),
+        );
         let group_title = if rune::popup_menu_supported() {
             row()
                 .key("home-group-selector")

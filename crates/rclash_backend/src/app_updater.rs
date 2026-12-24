@@ -348,6 +348,7 @@ fn cleanup_windows_install(backup: &Path, version: &str) {
         "rclash_service.exe",
         "Uninstall.exe",
         "Anton-OFL.txt",
+        "Twemoji-NOTICE.txt",
         "Concord-LICENSE",
         "Concord-THIRD_PARTY_NOTICES.md",
         "sidecar/concord.exe",

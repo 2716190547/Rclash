@@ -98,6 +98,7 @@ fi
 cp "${ROOT_DIR}/packaging/macos/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
 
 cp "${ROOT_DIR}/assets/brand/Anton-OFL.txt" "${APP_BUNDLE}/Contents/Resources/"
+cp "${ROOT_DIR}/assets/emoji/Twemoji-NOTICE.txt" "${APP_BUNDLE}/Contents/Resources/"
 VERSION="$("${ROOT_DIR}/scripts/version.sh")"
 for key in CFBundleShortVersionString CFBundleVersion; do
   plutil -replace "$key" -string "$VERSION" "${APP_BUNDLE}/Contents/Info.plist"

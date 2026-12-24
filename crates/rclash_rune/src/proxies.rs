@@ -128,9 +128,13 @@ impl Page<'_> {
                     selected_ink,
                     icon_ink,
                 ))
-                .child(
-                    label(now_label, tk::TEXT_SMALL, 400.0, color(p.text_muted)).truncate_fade(),
-                ),
+                .child(ui::node_label(
+                    &now_label,
+                    tk::TEXT_SMALL,
+                    400.0,
+                    color(p.text_muted),
+                    color(p.text_muted),
+                )),
         )
         .child(delay_el)
         .on_press(move |s: &mut Client| {

@@ -1,0 +1,8 @@
+Node flags and emoji artwork by Twitter, Inc. and other contributors.
+Twemoji https://github.com/jdecked/twemoji
+Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+Selected optimized SVGs from @twemoji/svg 15.0.0 (Samuel Kopp)
+https://registry.npmjs.org/@twemoji/svg/-/svg-15.0.0.tgz
+Bundled by Unicode sequence in node-icons.tsv for offline display.
