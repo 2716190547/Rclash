@@ -14,6 +14,10 @@ rune-kit-core.workspace = true
 tokio.workspace = true
 futures.workspace = true
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+mimalloc = { version = "0.1", default-features = false, features = ["extended"] }
+libmimalloc-sys = { version = "0.1.49", default-features = false, features = ["extended"] }
+
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 serde_json.workspace = true
 tempfile.workspace = true

@@ -144,6 +144,9 @@ impl Client {
         self.chain_manager_candidates.shrink_to_fit();
         self.data.trim_for_lightweight_mode();
         self.profiles.trim_for_lightweight_mode();
+        if let Some(backend) = &self.session.backend {
+            backend.clear_idle_connections();
+        }
     }
 
     fn disconnect(&mut self) {
@@ -1338,18 +1341,22 @@ fn on_active_trim(state: &mut Client, _tx: &mut Tx) -> bool {
     false
 }
 
-#[cfg(target_os = "macos")]
 fn reclaim_memory() {
-    extern "C" {
-        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
-    }
+    #[cfg(not(target_arch = "wasm32"))]
+    // SAFETY: `mi_collect(true)` safely forces mimalloc to collect and purge unused segments.
     unsafe {
-        let _ = malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+        libmimalloc_sys::mi_collect(true);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        unsafe {
+            let _ = malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+        }
     }
 }
-
-#[cfg(not(target_os = "macos"))]
-fn reclaim_memory() {}
 
 fn on_quit_cleanup(state: &mut Client, cleanup: QuitCleanup, _tx: &mut Tx) {
     let path = state.preferences_path.clone();

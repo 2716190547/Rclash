@@ -1,5 +1,22 @@
+#[cfg(not(target_arch = "wasm32"))]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn configure_allocator() {
+    // mimalloc v3 `mi_option_t` indices (not re-exported by libmimalloc-sys v0.1.49).
+    const MI_OPTION_ARENA_EAGER_COMMIT: libmimalloc_sys::mi_option_t = 4;
+    const MI_OPTION_PURGE_DELAY: libmimalloc_sys::mi_option_t = 15;
+    // SAFETY: called once at the start of `main()` before spawning worker threads.
+    unsafe {
+        libmimalloc_sys::mi_option_set(MI_OPTION_ARENA_EAGER_COMMIT, 0);
+        libmimalloc_sys::mi_option_set(MI_OPTION_PURGE_DELAY, 0);
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    configure_allocator();
     use rclash_backend::{discover_local_endpoints, ExternalCoreBackend};
     use rclash_core::{
         config::{AppPaths, Preferences},
