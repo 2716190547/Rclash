@@ -205,6 +205,8 @@ pub mod motion {
     pub const SNAP: Spring = Spring::new(0.22, 0.0);
     pub const SETTLE: Spring = Spring::new(0.28, 0.0);
     pub const REFLOW: Spring = Spring::new(0.34, 0.0);
+    // MarkUI Morph: stiffness 144, damping 24, unit mass.
+    pub const MORPH: Spring = Spring::from_omega_zeta(12., 1.);
 }
 
 pub fn page_enter_transition(slide: bool) -> Transition {
@@ -1034,7 +1036,7 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
 
 static POWER_ARC: Icon = Icon::svg(
     "power-arc",
-    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M54 32 A22 22 0 1 1 32 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>"#,
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="8 8 48 48"><path d="M54 32 A22 22 0 1 1 32 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>"#,
 );
 
 #[derive(Clone, Copy)]
@@ -1048,7 +1050,7 @@ pub struct PowerButtonState {
 impl PowerButtonState {
     pub fn spring(self) -> rune::Spring {
         if self.animate {
-            motion::SETTLE
+            motion::MORPH
         } else {
             rune::Spring::NONE
         }
@@ -1069,57 +1071,40 @@ pub fn play_pause_button<S: 'static>(
     let spring = state.spring();
     let phase = state.phase;
     let half = size * 0.5;
-    let round_goal = f32::from(phase != Phase::Idle);
+    let round = phase != Phase::Idle;
     let pause = f32::from(state.core_ready);
-    let radius = move |t: f32| tk::HERO_ACTION_RADIUS + (half - tk::HERO_ACTION_RADIUS) * t;
-
-    // Keep Rune's shape tracks alive across unprompted traffic and memory
-    // commits. The plate and glyph have separate targets and retain velocity.
-    let face = |key: &'static str| {
+    let glyph_size = tk::HERO_ACTION_ICON;
+    let face = |key: &'static str, edge: f32| {
+        let inset = (size - edge) * 0.5;
         el().key(key)
             .transition(Transition::none())
-            .absolute(0., 0.)
-            .size(size, size)
-            .reflow_motion(spring)
+            .absolute(inset, inset)
+            .size(edge, edge)
             .inert()
     };
 
-    let plate = face("power-plate").shape_between_morph(
-        [],
-        round_goal,
-        spring,
-        mix_progress,
-        move |_, pose, shape| {
-            let t = pose.copied().unwrap_or(round_goal);
-            // GPUI turning_plate: soften the corners before the turn and
-            // compensate for the wider diagonal. Only rotate the background.
-            let turn = t * t * (2. - t) * std::f32::consts::FRAC_PI_2;
-            let angle = t * std::f32::consts::PI;
-            let pulse = 1. - 0.095 * angle.sin() - 0.022 * (2. * angle).sin();
-            let inset = half * (1. - pulse);
-            // Keep the same vector primitive at rest and in flight. Rotating
-            // a Rect only on intermediate frames swaps Rect and Fill batches.
-            let plate = rune::shape::rounded_rect_points(
-                [inset, inset, size * pulse, size * pulse],
-                [radius(t) * pulse; 4],
-            );
-            shape.fill(plate, bg).rotated(turn, [half, half])
-        },
-    );
+    // Rune can turn a solid leaf box directly, without an offscreen layer.
+    // Keep the hit target, glyph and loading arc out of that rotation.
+    let plate = face("power-plate", size)
+        .fill(bg)
+        .radius(if round { half } else { tk::HERO_ACTION_RADIUS })
+        .rotate(if round {
+            std::f32::consts::FRAC_PI_2
+        } else {
+            0.
+        })
+        .motion(spring);
 
     // Match GPUI's `play_pause_glyph`: smoothstep delay lets the plate lead
     // and settle last in either direction.
-    let glyph = face("power-symbol").shape_between_morph(
-        [],
-        pause,
-        spring,
-        mix_progress,
-        move |_, pose, shape| {
+    let glyph = face("power-symbol", glyph_size)
+        .reflow_motion(spring)
+        .shape_between_morph([], pause, spring, mix_progress, move |_, pose, shape| {
             let raw = pose.copied().unwrap_or(pause);
             let glyph_t = smoothstep(0.10, 0.90, raw);
-            let cx = half;
-            let cy = half;
-            let unit = tk::HERO_ACTION_ICON / 28.0;
+            let cx = glyph_size * 0.5;
+            let cy = cx;
+            let unit = glyph_size / 28.0;
             let mix = |a: f32, b: f32| unit * (a + (b - a) * glyph_t - 14.0);
             let point = |x: f32, y: f32, u: f32, v: f32| [cx + mix(x, u), cy + mix(y, v)];
             let mirror = |pt: [f32; 2]| [pt[0], 2.0 * cy - pt[1]];
@@ -1155,38 +1140,41 @@ pub fn play_pause_button<S: 'static>(
             }
 
             shape.fill_path(&glyph, fg)
-        },
-    );
+        });
 
-    // The hit target never paints. A box shadow on a transparent, scaled
-    // parent remains axis-aligned as the plate shrinks and turns underneath.
-    let mut button = icon_button_base(key, action)
+    let mut artwork = el()
+        .key("power-artwork")
         .transition(Transition::none())
         .size(size, size)
-        .radius(radius(round_goal))
-        .disabled(state.pending)
         .child(plate)
         .child(glyph);
 
-    // Like MarkUI, the arc only bridges the gap between plate and glyph.
-    // Avoid group opacity on a rotating SVG, and stop the loop at rest.
     if phase == Phase::Starting && !state.core_ready {
-        let mut arc = icon(&POWER_ARC, size)
+        let edge = size * (48. / 64.);
+        let inset = (size - edge) * 0.5;
+        let mut arc = icon(&POWER_ARC, edge)
             .key("power-loading")
             .transition(Transition::none())
-            .absolute(0., 0.)
+            .absolute(inset, inset)
             .color(fg)
             .inert();
         if state.animate {
             arc = arc.looping(LoopSpec::rotation(1.05));
         }
-        button = button.child(arc);
+        artwork = artwork.child(arc);
     }
-    if state.pending {
-        button
+
+    let target = icon_button_base(key, action)
+        .transition(Transition::none())
+        .absolute(0., 0.)
+        .size(size, size)
+        .radius(tk::HERO_ACTION_RADIUS)
+        .disabled(state.pending);
+    artwork.child(if state.pending {
+        target
     } else {
-        button.on_press(on_press)
-    }
+        target.on_press(on_press)
+    })
 }
 
 /// Fixed 22-byte stack buffer matching Rune's inline `RowKey` storage limit.
