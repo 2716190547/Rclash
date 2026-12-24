@@ -23,6 +23,15 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
+pub(super) struct ProviderView {
+    pub name: String,
+    pub rows: Vec<RuleEntry>,
+    pub loading: bool,
+    pub references_only: bool,
+    previous_query: rune::TextEdit,
+    request: Arc<()>,
+}
+
 #[derive(Default)]
 pub(super) struct Diagnostics {
     pub traffic: TrafficHistory,
@@ -39,6 +48,7 @@ pub(super) struct Diagnostics {
     rules_view_version: Cell<u64>,
     pub rule_providers: Vec<RuleProvider>,
     pub rules_expanded: bool,
+    pub provider_view: Option<ProviderView>,
     pub rules_refreshing: bool,
     pub proxy_providers: Vec<ProxyProvider>,
     pub refreshing: HashSet<(ProviderKind, String)>,
@@ -204,6 +214,14 @@ impl Diagnostics {
         (rows, version)
     }
 
+    pub fn visible_rules(&self) -> &[RuleEntry] {
+        match &self.provider_view {
+            Some(view) if view.loading => &[],
+            Some(view) => &view.rows,
+            None => &self.rules,
+        }
+    }
+
     pub fn rule_indices(&self, query: &str) -> (Arc<Vec<usize>>, u64) {
         let query = query.trim();
         let mut cache = self.rules_view.borrow_mut();
@@ -212,7 +230,10 @@ impl Diagnostics {
                 return (view.indices.clone(), view.version);
             }
         }
-        let indices = Arc::new(rclash_backend::filter_rules_indices(&self.rules, query));
+        let indices = Arc::new(rclash_backend::filter_rules_indices(
+            self.visible_rules(),
+            query,
+        ));
         let version = self.rules_view_version.get().wrapping_add(1);
         self.rules_view_version.set(version);
         *cache = Some(RulesView {
@@ -290,6 +311,7 @@ impl Diagnostics {
         self.paused = None;
         self.selected_log = None;
         self.log_copy_feedback = None;
+        self.provider_view = None;
         self.rules = RuleSnapshot::default();
         self.rules_refreshing = false;
         self.rule_providers.clear();
@@ -355,7 +377,96 @@ impl Client {
         }
     }
 
+    pub(super) fn close_rule_provider(&mut self) {
+        if let Some(view) = self.data.provider_view.take() {
+            self.data.rules_view.get_mut().take();
+            self.data.selected_rule = None;
+            self.rules_query = view.previous_query;
+        }
+    }
+
+    pub(super) fn open_rule_provider(&mut self, name: String) {
+        let Some(provider) = self.data.rule_providers.iter().find(|p| p.name == name) else {
+            return;
+        };
+        let behavior = provider.behavior.clone();
+        let managed = self.session.capabilities.is_managed;
+        self.data.rules_expanded = false;
+        self.data.selected_rule = None;
+        self.data.rules_view.get_mut().take();
+        let request = Arc::new(());
+        let references = self
+            .data
+            .rules
+            .iter()
+            .filter(|r| {
+                r.payload.as_str() == name
+                    && (r.rule_type.eq_ignore_ascii_case("RuleSet")
+                        || r.rule_type.eq_ignore_ascii_case("RULE-SET"))
+            })
+            .cloned()
+            .collect();
+        self.data.provider_view = Some(ProviderView {
+            name: name.clone(),
+            rows: references,
+            previous_query: std::mem::take(&mut self.rules_query),
+            request: request.clone(),
+            loading: managed,
+            references_only: true,
+        });
+        if !managed {
+            return;
+        }
+        let paths = self.profiles.paths();
+        let revision = self.page_revision;
+        let epoch = self.session.epoch;
+        let app = self.app.clone();
+        self.page_tasks.spawn_on(
+            async move {
+                let rows = tokio::task::spawn_blocking(move || {
+                    let payload = rclash_backend::rule_content::managed_payload(&paths, &name)?;
+                    Some(
+                        payload
+                            .into_iter()
+                            .map(|line| RuleEntry {
+                                rule_type: behavior.as_str().into(),
+                                payload: line.into(),
+                                proxy: "—".into(),
+                                ..Default::default()
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .await
+                .ok()
+                .flatten();
+                app.update_if(move |s, _| {
+                    if revision != s.page_revision || epoch != s.session.epoch {
+                        return false;
+                    }
+                    let Some(view) = s
+                        .data
+                        .provider_view
+                        .as_mut()
+                        .filter(|v| Arc::ptr_eq(&v.request, &request))
+                    else {
+                        return false;
+                    };
+                    view.loading = false;
+                    if let Some(rows) = rows {
+                        view.references_only = false;
+                        view.rows = rows;
+                    }
+                    s.data.rules_view.get_mut().take();
+                    true
+                });
+            },
+            &self.runtime,
+        );
+    }
+
     pub(super) fn stop_page(&mut self) {
+        self.close_rule_provider();
         self.page_revision = self.page_revision.wrapping_add(1);
         self.page_tasks.abort_all();
         while self.page_tasks.try_join_next().is_some() {}

@@ -136,6 +136,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     rules_col_proxy: "Proxy",
     rules_col_size: "Größe",
     rules_empty: "Keine passenden Regeln",
+    rules_references_only: "Inhalt nicht verfügbar. Nur verweisende Regeln werden angezeigt.",
     logs_search_placeholder: "Protokolle filtern…",
     logs_pause: "Pause",
     logs_resume: "Fortsetzen",

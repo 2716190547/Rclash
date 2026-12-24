@@ -136,6 +136,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     rules_col_proxy: "ủy quyền",
     rules_col_size: "Kích thước",
     rules_empty: "Không có quy tắc phù hợp",
+    rules_references_only: "Không thể tải nội dung. Chỉ hiển thị các quy tắc tham chiếu đến bộ này.",
     logs_search_placeholder: "Lọc nhật ký...",
     logs_pause: "Tạm dừng",
     logs_resume: "Tiếp tục",

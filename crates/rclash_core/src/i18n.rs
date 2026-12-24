@@ -156,6 +156,7 @@ pub struct I18nStrings {
     pub rules_col_payload: &'static str,
     pub rules_col_proxy: &'static str,
     pub rules_col_size: &'static str,
+    pub rules_references_only: &'static str,
     pub rules_empty: &'static str,
 
     pub logs_search_placeholder: &'static str,
@@ -629,6 +630,7 @@ pub const EN: I18nStrings = I18nStrings {
     rules_col_payload: "Payload",
     rules_col_proxy: "Proxy",
     rules_col_size: "Size",
+    rules_references_only: "Contents unavailable. Only routing rules referencing this provider are shown.",
     rules_empty: "No matching rules",
 
     logs_search_placeholder: "Filter logs...",
@@ -1097,6 +1099,7 @@ pub const ZH_CN: I18nStrings = I18nStrings {
     rules_col_payload: "匹配载荷",
     rules_col_proxy: "策略动作",
     rules_col_size: "规则数",
+    rules_references_only: "无法读取集合内容，仅显示引用此集合的路由规则。",
     rules_empty: "暂无匹配规则",
 
     logs_search_placeholder: "过滤日志关键字...",
@@ -1616,6 +1619,7 @@ mod tests {
                 table.rules_col_payload,
                 table.rules_col_proxy,
                 table.rules_col_size,
+                table.rules_references_only,
                 table.rules_empty,
                 table.logs_search_placeholder,
                 table.logs_pause,

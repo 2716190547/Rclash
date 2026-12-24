@@ -136,6 +136,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     rules_col_proxy: "プロキシ",
     rules_col_size: "サイズ",
     rules_empty: "一致するルールがありません",
+    rules_references_only: "内容を取得できないため、このセットを参照するルールのみ表示します。",
     logs_search_placeholder: "ログを絞り込み…",
     logs_pause: "一時停止",
     logs_resume: "再開",

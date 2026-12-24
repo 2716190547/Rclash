@@ -136,6 +136,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     rules_col_proxy: "프록시",
     rules_col_size: "크기",
     rules_empty: "일치하는 규칙이 없습니다",
+    rules_references_only: "내용을 불러올 수 없어 이 집합을 참조하는 규칙만 표시합니다.",
     logs_search_placeholder: "로그 필터링…",
     logs_pause: "일시 정지",
     logs_resume: "재개",

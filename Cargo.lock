@@ -6133,6 +6133,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "libc",
+ "md-5",
  "percent-encoding",
  "rcgen",
  "rclash_core",

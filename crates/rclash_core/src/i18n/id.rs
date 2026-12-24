@@ -136,6 +136,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     rules_col_proxy: "Proksi",
     rules_col_size: "Ukuran",
     rules_empty: "Tidak ada aturan yang cocok",
+    rules_references_only: "Isi tidak tersedia. Hanya aturan yang merujuk ke penyedia ini yang ditampilkan.",
     logs_search_placeholder: "Filter log...",
     logs_pause: "Jeda",
     logs_resume: "Lanjutkan",

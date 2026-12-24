@@ -265,12 +265,12 @@ impl Page<'_> {
         panel
     }
 
-    fn rule_providers_strip(&self, width: f32) -> El {
+    fn rule_providers_strip(&self, width: f32, height: f32) -> El {
         let p = self.palette;
         let t = self.strings;
         let s = self.client;
         let providers = &s.data.rule_providers;
-        if providers.is_empty() {
+        if providers.is_empty() || !s.data.rules_expanded {
             return el();
         }
         let cols = if width >= 960.0 {
@@ -282,7 +282,6 @@ impl Page<'_> {
         } else {
             1
         };
-        let expanded = s.data.rules_expanded;
         let mut grid = el().w_full().equal_columns(cols).gap(8.0);
         for prov in providers {
             let busy = s
@@ -317,6 +316,7 @@ impl Page<'_> {
                     s.refresh_provider(ProviderKind::Rule, target.clone())
                 })
             };
+            let name = prov.name.clone();
             grid = grid.child(
                 row()
                     .min_w(0.0)
@@ -331,6 +331,13 @@ impl Page<'_> {
                     .border(1.0, p.hairline())
                     .child(
                         col()
+                            .key(format!("inspect-rule-provider-{name}"))
+                            .role("button")
+                            .label(name.clone())
+                            .focusable(true)
+                            .press_on_return()
+                            .hover_fill(p.control_hover_bg())
+                            .on_press(move |s: &mut Client| s.open_rule_provider(name.clone()))
                             .flex_basis(0.0)
                             .grow(1.0)
                             .min_w(0.0)
@@ -360,17 +367,19 @@ impl Page<'_> {
                     .child(refresh),
             );
         }
-        let mut container = col()
-            .key("rules-providers-strip-collapse")
+        card(p)
+            .key("rules-providers-scroll")
             .w_full()
-            .animated_height_auto(expanded, motion::REFLOW);
-        if expanded {
-            container = container.child(card(p).padding(10.0).child(grid));
-        }
-        container
+            .max_h((height * 0.4).max(tk::RULE_STACKED_ROW_H + tk::GAP_TOOLBAR))
+            .shrink()
+            .min_h(0.)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(col().w_full().padding(tk::GAP_COMPACT).child(grid))
     }
 
-    pub(super) fn diagnostics(&self, width: f32, _height: f32) -> El {
+    pub(super) fn diagnostics(&self, width: f32, height: f32) -> El {
         let t = self.strings;
         let s = self.client;
         let p = self.palette;
@@ -771,7 +780,7 @@ impl Page<'_> {
             NavPage::Rules => {
                 let (indices, rows_version) = s.data.rule_indices(&s.rules_query.text);
                 let count = indices.len();
-                let total_count = s.data.rules.len();
+                let total_count = s.data.visible_rules().len();
                 let prov_count = s.data.rule_providers.len();
                 let mut right_bar = row().flex_wrap().items_center().gap(8.0).child(mono_label(
                     format!("{count} / {total_count}"),
@@ -826,6 +835,7 @@ impl Page<'_> {
                                 )),
                         )
                         .on_press(|s: &mut Client| {
+                            s.close_rule_provider();
                             s.data.rules_expanded = !s.data.rules_expanded;
                         }),
                     );
@@ -864,8 +874,31 @@ impl Page<'_> {
                         )
                         .child(right_bar),
                 );
-                if prov_count > 0 {
-                    extra = Some(self.rule_providers_strip(width));
+                if let Some(view) = &s.data.provider_view {
+                    let title = if view.loading {
+                        format!("{} · {}", view.name, t.home_exit_loading)
+                    } else {
+                        view.name.clone()
+                    };
+                    toolbar = toolbar.child(self.detail_header(
+                        "provider".into(),
+                        title,
+                        Client::close_rule_provider,
+                    ));
+                    if view.references_only && !view.loading {
+                        toolbar = toolbar.child(
+                            label(
+                                t.rules_references_only,
+                                tk::TEXT_SMALL,
+                                400.,
+                                color(p.text_muted),
+                            )
+                            .w_full()
+                            .wrap(),
+                        );
+                    }
+                } else if prov_count > 0 && s.data.rules_expanded {
+                    extra = Some(self.rule_providers_strip(width, height));
                 }
                 if !narrow {
                     header = Some(rule_row(
@@ -895,7 +928,7 @@ impl Page<'_> {
                         },
                         move |_: &Client, i, emit| emit_prefixed_hex_key('r', keys[i], emit),
                         move |s: &Client, i| {
-                            let Some(rule) = s.data.rules.get(indices[i]) else {
+                            let Some(rule) = s.data.visible_rules().get(indices[i]) else {
                                 return col();
                             };
                             let rule = rule.clone();
@@ -936,7 +969,15 @@ impl Page<'_> {
                     )
                     .virtual_rows_version(rows_version)
                     .virtual_overscan(0.5, 0.25);
-                (list, count, t.rules_empty)
+                (
+                    list,
+                    count,
+                    if s.data.provider_view.as_ref().is_some_and(|v| v.loading) {
+                        t.home_exit_loading
+                    } else {
+                        t.rules_empty
+                    },
+                )
             }
             _ => unreachable!(),
         };
@@ -968,6 +1009,8 @@ impl Page<'_> {
                 col()
                     .key(if s.page == NavPage::Connections {
                         format!("scroll-Connections-{:?}", s.data.filter)
+                    } else if let Some(view) = &s.data.provider_view {
+                        format!("scroll-provider-{}", view.name)
                     } else {
                         format!("scroll-{:?}", s.page)
                     })
