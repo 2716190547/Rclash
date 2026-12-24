@@ -39,6 +39,10 @@ Get the package for your platform from [GitHub Releases](https://github.com/2716
 | macOS · Intel x86_64 | v0.2.8-beta.5 · [DMG](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.5/Rclash-v0.2.8-beta.5-macos-x86_64.dmg) · [ZIP](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.5/Rclash-v0.2.8-beta.5-macos-x86_64.zip) · [SHA256SUMS](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.5/SHA256SUMS) | macOS 13 or later. Choose the `macos-x86_64` beta package and install as above. |
 | Windows · x86_64 | `windows-x86_64-setup.exe`, `windows-x86_64.zip` | Run the installer and launch Rclash from Start, or extract the entire ZIP and run `rclash_app.exe`. The app is unsigned. Enabling TUN installs the bundled Windows service via UAC. |
 | Linux · x86_64 | `linux-x86_64.deb`, `linux-x86_64.tar.gz` | On Debian or Ubuntu, run `sudo apt install ./Rclash-*.deb`. Alternatively, extract the tar.gz and run `Rclash.AppDir/usr/bin/rclash_app`. |
+| Arch Linux · x86_64 | [rclash-bin PKGBUILD](packaging/aur/rclash-bin) | From the repository, run `cd packaging/aur/rclash-bin && makepkg -si`. |
+| Nix / NixOS · x86_64 | [nixpkgs expression](packaging/nix/package.nix) | From the repository root, run `nix-build && ./result/bin/rclash`. |
+
+The Arch and Nix recipes use the pinned beta.5 DEB and are distributed in this repository.
 
 Available formats vary by release. On Windows and Linux, use v0.2.2 or later to avoid the startup crash in v0.2.0.
 

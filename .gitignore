@@ -6,3 +6,9 @@
 .idea
 .vscode
 *.swp
+/result
+/result-*
+/packaging/aur/*/src/
+/packaging/aur/*/pkg/
+/packaging/aur/*/*.deb
+/packaging/aur/*/*.pkg.tar.*

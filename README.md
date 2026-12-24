@@ -39,6 +39,10 @@
 | macOS · Intel x86_64 | v0.2.8-beta.5 · [DMG](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.5/Rclash-v0.2.8-beta.5-macos-x86_64.dmg) · [ZIP](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.5/Rclash-v0.2.8-beta.5-macos-x86_64.zip) · [SHA256SUMS](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.5/SHA256SUMS) | macOS 13 及以上，当前可下载测试版。请选 `macos-x86_64`，安装步骤同上。 |
 | Windows · x86_64 | `windows-x86_64-setup.exe`、`windows-x86_64.zip` | 运行安装器后从开始菜单启动，或完整解压 ZIP 后运行 `rclash_app.exe`。程序未签名；开启 TUN 时按提示通过 UAC 安装内置系统服务。 |
 | Linux · x86_64 | `linux-x86_64.deb`、`linux-x86_64.tar.gz` | Debian / Ubuntu 可用 `sudo apt install ./Rclash-*.deb` 安装。也可解压 tar.gz 后运行 `Rclash.AppDir/usr/bin/rclash_app`。 |
+| Arch Linux · x86_64 | [rclash-bin 的 PKGBUILD](packaging/aur/rclash-bin) | 在源码目录执行 `cd packaging/aur/rclash-bin && makepkg -si`。 |
+| Nix / NixOS · x86_64 | [nixpkgs 包定义](packaging/nix/package.nix) | 在源码根目录执行 `nix-build && ./result/bin/rclash`。 |
+
+Arch 和 Nix 配方固定使用 beta.5 的 DEB，目前从本仓库构建，详见[打包说明](packaging/linux/README.md)。
 
 可用格式以所选版本的附件为准。Windows 和 Linux 用户请使用 v0.2.2 或更新版本，避免 v0.2.0 的启动闪退问题。
 

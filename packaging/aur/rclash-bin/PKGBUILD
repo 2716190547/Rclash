@@ -1,0 +1,29 @@
+pkgname=rclash-bin
+_version=0.2.8-beta.5
+pkgver=${_version/-/}
+pkgrel=1
+pkgdesc='Rune desktop proxy client with the Concord core'
+arch=('x86_64')
+url='https://github.com/2716190547/Rclash'
+license=('MIT OR Apache-2.0' 'GPL-3.0-or-later' 'OFL-1.1' 'CC-BY-4.0')
+depends=('glibc>=2.39' 'libgcc' 'libstdc++' 'fontconfig' 'freetype2' 'glib2' 'libx11' 'libxcb'
+         'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland' 'xdg-utils')
+optdepends=('polkit: privileged service setup' 'gsettings-desktop-schemas: GNOME proxy settings')
+provides=("rclash=$pkgver")
+conflicts=('rclash')
+options=('!strip' 'emptydirs')
+_deb="Rclash-v${_version}-linux-x86_64.deb"
+source=("$url/releases/download/v$_version/$_deb")
+noextract=("$_deb")
+sha256sums=('b717db659b92e0670b459893e767412b52fc427c5743c3c255f2f8971c26baa3')
+
+package() {
+    # Use only the payload. No Debian maintainer scripts run on Arch.
+    bsdtar -xOf "$srcdir/$_deb" data.tar.xz | bsdtar -xf - -C "$pkgdir"
+    ln -s rclash_app "$pkgdir/usr/bin/rclash"
+    install -d "$pkgdir/usr/share/licenses/$pkgname"
+    local file
+    for file in LICENSE-MIT LICENSE-APACHE Concord-LICENSE Concord-THIRD_PARTY_NOTICES.md Anton-OFL.txt Twemoji-NOTICE.txt; do
+        mv "$pkgdir/usr/lib/rclash/$file" "$pkgdir/usr/share/licenses/$pkgname/$file"
+    done
+}
