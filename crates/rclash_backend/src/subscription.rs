@@ -653,6 +653,7 @@ mod tests {
     use super::*;
     use crate::storage::ProfileStore;
     use rclash_core::config::{AppPaths, ProfileIndex};
+    use tokio::io::AsyncReadExt;
     use tokio::net::TcpListener;
 
     #[test]
