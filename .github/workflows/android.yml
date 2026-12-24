@@ -52,7 +52,7 @@ jobs:
         run: |
           rustup target add aarch64-linux-android
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
-          test -d "$ANDROID_NDK_HOME" || sdkmanager 'ndk;28.2.13676358'
+          test -d "$ANDROID_NDK_HOME" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'ndk;28.2.13676358'
           bash scripts/build-android-core.sh
       - uses: actions/upload-artifact@v4
         with:
