@@ -163,7 +163,6 @@ impl<'a> Page<'a> {
                 .size(tk::CONTROL_H, tk::CONTROL_H)
                 .radius(tk::RADIUS)
                 .continuous_corners()
-                .fill(p.control_bg())
                 .center()
                 .child(ui::spinning_icon(
                     "header-refresh-spin",
@@ -181,7 +180,6 @@ impl<'a> Page<'a> {
                 color(p.text_primary),
                 p,
             )
-            .fill(p.control_bg())
             .on_press(|s: &mut Client| {
                 s.sync_local();
                 s.refresh_exit_ip();
@@ -201,7 +199,6 @@ impl<'a> Page<'a> {
                     color(p.text_primary),
                     p,
                 )
-                .fill(p.control_bg())
                 .on_press(|s: &mut Client| s.app.close()),
             );
         }
