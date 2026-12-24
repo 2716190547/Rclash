@@ -1,0 +1,14 @@
+post_install() {
+  cat <<'EOF'
+Rclash is installed as /usr/bin/rclash_app.
+The privileged helper unit is /usr/lib/systemd/system/rclash-service.service;
+Rclash does not enable it automatically, and it is only needed for TUN mode.
+Enable and start it with: systemctl enable --now rclash-service
+The first launch downloads the core and GeoIP data into the user cache.
+Icon and desktop caches are refreshed by pacman hooks.
+EOF
+}
+
+post_upgrade() {
+  post_install
+}
