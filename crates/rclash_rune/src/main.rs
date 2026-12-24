@@ -152,19 +152,10 @@ mod production {
         config::{ensure_secure_dir, write_atomic_secure, AppPaths},
         CoreError,
     };
-    use std::{
-        collections::HashMap,
-        fs,
-        path::PathBuf,
-        sync::{
-            atomic::{AtomicU64, Ordering},
-            Mutex,
-        },
-    };
+    use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex};
 
     pub struct FileSecrets {
         path: PathBuf,
-        serial: AtomicU64,
         values: Mutex<HashMap<String, String>>,
     }
 
@@ -172,13 +163,14 @@ mod production {
         pub fn load(paths: &AppPaths) -> Result<Self, CoreError> {
             ensure_secure_dir(&paths.config_dir)?;
             let path = paths.config_dir.join("secrets.json");
-            let values: HashMap<String, String> = fs::read(&path)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                .unwrap_or_default();
+            let values = match fs::read(&path) {
+                Ok(bytes) => serde_json::from_slice(&bytes)
+                    .map_err(|_| CoreError::Serialization("Invalid secrets.json".into()))?,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+                Err(err) => return Err(err.into()),
+            };
             Ok(Self {
                 path,
-                serial: AtomicU64::new(values.len() as u64),
                 values: Mutex::new(values),
             })
         }
@@ -190,15 +182,39 @@ mod production {
         }
     }
 
+    #[test]
+    fn removing_a_secret_then_restarting_keeps_other_references_intact() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = AppPaths {
+            config_dir: temp.path().into(),
+            data_dir: temp.path().into(),
+        };
+        let vault = FileSecrets::load(&paths).unwrap();
+        let first = vault.insert("first").unwrap();
+        let second = vault.insert("second").unwrap();
+        vault.remove(&first).unwrap();
+        let vault = FileSecrets::load(&paths).unwrap();
+        let third = vault.insert("third").unwrap();
+        assert_ne!(second, third);
+        assert_eq!(vault.get(&second).unwrap(), "second");
+    }
+
     impl SubscriptionSecrets for FileSecrets {
         fn insert(&self, value: &str) -> Result<String, CoreError> {
-            let key = self.serial.fetch_add(1, Ordering::Relaxed).to_string();
             let mut values = self
                 .values
                 .lock()
                 .map_err(|_| CoreError::Transport("secret vault lock poisoned".into()))?;
-            values.insert(key.clone(), value.to_owned());
-            self.persist(&values)?;
+            // Sparse keys survive a restart after another subscription was removed.
+            let mut id = values.len();
+            while values.contains_key(&id.to_string()) {
+                id += 1;
+            }
+            let key = id.to_string();
+            let mut next = values.clone();
+            next.insert(key.clone(), value.to_owned());
+            self.persist(&next)?;
+            *values = next;
             Ok(key)
         }
         fn get(&self, key: &str) -> Result<String, CoreError> {
@@ -214,8 +230,11 @@ mod production {
                 .values
                 .lock()
                 .map_err(|_| CoreError::Transport("secret vault lock poisoned".into()))?;
-            values.remove(key);
-            self.persist(&values)
+            let mut next = values.clone();
+            next.remove(key);
+            self.persist(&next)?;
+            *values = next;
+            Ok(())
         }
     }
 }
