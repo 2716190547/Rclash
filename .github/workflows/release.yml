@@ -1,9 +1,9 @@
-name: Desktop release
+name: Rune release
 on:
   workflow_dispatch:
     inputs:
       publish_tag:
-        description: 'Publish a staged macOS draft from main (vX.Y.Z). Empty builds Windows/Linux only.'
+        description: 'Publish a staged Rune draft from main (vX.Y.Z or vX.Y.Z-beta.N). Empty builds Windows/Linux only.'
         type: string
   push:
     tags: ['v*']
@@ -127,7 +127,7 @@ jobs:
           pattern: desktop-*
           merge-multiple: true
           path: output
-      - name: Verify local macOS draft
+      - name: Verify staged Rune packages and draft commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -141,9 +141,7 @@ jobs:
         working-directory: output
         env:
           RCLASH_UPDATE_PRIVATE_KEY: ${{ secrets.RCLASH_UPDATE_PRIVATE_KEY }}
-        run: |
-          test "$(find . -type f | wc -l)" -eq 8
-          python3 ../scripts/sign-update.py
+        run: python3 ../scripts/sign-update.py
       - name: Publish verified release
         env:
           GH_TOKEN: ${{ github.token }}

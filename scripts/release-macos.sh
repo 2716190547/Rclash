@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage the Apple Silicon and Intel macOS assets. No installation, restart or signing secret.
+# Stage both macOS architectures and the beta client packages. No installation, restart or signing secret.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
@@ -21,7 +21,13 @@ if [[ -n "$existing" ]]; then
   echo "Tag $tag already exists." >&2; exit 1
 fi
 if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
-  echo "Release or draft $tag already exists. Resume it in Desktop release." >&2; exit 1
+  echo "Release or draft $tag already exists. Resume it in Rune release." >&2; exit 1
+fi
+
+# A beta is a single release. Refuse incomplete inputs before building macOS.
+client_names="$(python3 -B scripts/release_assets.py "$tag" "$sha")"
+if [[ -n "$client_names" ]]; then
+  client_sums="$(cat "target/packages/$sha/SHA256SUMS")"
 fi
 
 # Keep the build outputs and Cargo cache on this Mac. A developer's auxiliary
@@ -62,6 +68,14 @@ check_source
       assets+=("$prefix.$ext")
     done
   done
+  if [[ -n "$client_names" ]]; then
+    while IFS= read -r name; do
+      cp "../../target/packages/$sha/$name" "$name"
+      assets+=("$name")
+    done <<< "$client_names"
+    # The preview directory can change during the two macOS builds.
+    shasum -a 256 -c - <<< "$client_sums"
+  fi
   notes="$(printf '%s\n' "$RCLASH_UPDATE_PUBLIC_KEY"; shasum -a 256 "${assets[@]}")"
   gh release create "$tag" --repo "$repo" --draft --target "$sha" --title "Rclash $tag" \
     --notes "$notes" "${assets[@]}"

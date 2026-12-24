@@ -1,5 +1,5 @@
 """Collect a local macOS draft, then publish the same verified set after signing."""
-import hashlib
+from release_assets import DESKTOP, MAC, digest, previews, verify_preview
 import json
 import os
 from pathlib import Path
@@ -9,11 +9,6 @@ import sys
 
 def gh(*args):
     return subprocess.check_output(["gh", *args], text=True).strip()
-
-
-def digest(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def verify_draft(tag, sha):
@@ -29,26 +24,29 @@ def main(mode):
     sha = os.environ["GITHUB_SHA"]
     public_key = os.environ["RCLASH_UPDATE_PUBLIC_KEY"]
     out = Path("output")
-    mac = [
-        out / f"Rclash-{tag}-macos-{arch}.{ext}"
-        for arch in ("arm64", "x86_64")
-        for ext in ("dmg", "zip")
-    ]
+    clients = previews(tag)
+    staged = [out / f"Rclash-{tag}-{suffix}" for suffix in MAC + clients]
     notes, assets = verify_draft(tag, sha)
     if mode == "collect":
-        for path in mac:
+        for path in staged:
             gh("release", "download", tag, "--pattern", path.name, "--dir", str(out))
-    sums = {p.name: digest(p) for p in mac}
+    sums = {p.name: digest(p) for p in staged}
     if notes != [public_key, *(f"{value}  {name}" for name, value in sums.items())]:
-        raise SystemExit("Local public key or macOS checksums do not match")
+        raise SystemExit("Local public key or staged checksums do not match")
     if any(assets.get(name) != "sha256:" + value for name, value in sums.items()):
-        raise SystemExit("macOS assets changed in the draft")
+        raise SystemExit("Staged assets changed in the draft")
+    expected = {f"Rclash-{tag}-{suffix}" for suffix in DESKTOP + clients}
     if mode == "collect":
+        if {p.name for p in out.iterdir()} != expected:
+            raise SystemExit("Unexpected release package set")
+        for suffix in clients:
+            verify_preview(out / f"Rclash-{tag}-{suffix}", tag, sha)
         return
 
     # Retry interrupted uploads without overwriting a published asset.
     files = {p.name: "sha256:" + (sums.get(p.name) or digest(p)) for p in out.iterdir()}
-    if len(files) != 10 or any(files.get(name) != value for name, value in assets.items()):
+    expected.update(("Rclash-update.json", "SHA256SUMS"))
+    if files.keys() != expected or any(files.get(name) != value for name, value in assets.items()):
         raise SystemExit("Unexpected or modified draft assets")
     missing = files.keys() - assets.keys()
     if missing:
