@@ -1,6 +1,11 @@
 fn main() {
     println!("cargo:rerun-if-changed=../../packaging/windows/build.rs");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+    println!("cargo:rustc-check-cfg=cfg(rclash_desktop)");
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
+    if matches!(os.as_str(), "macos" | "linux" | "windows") {
+        println!("cargo:rustc-cfg=rclash_desktop");
+    }
+    if os != "windows" {
         return;
     }
 
@@ -11,7 +16,7 @@ fn main() {
     let version = env!("CARGO_PKG_VERSION");
     let numeric = version.split('-').next().unwrap_or(version);
     let defines = [
-        format!("VERSION_TEXT=\"{version}\""),
+        format!("RCLASH_VERSION={version}"),
         format!("VERSION_NUM={},0", numeric.replace('.', ",")),
     ];
     embed_resource::compile_for(

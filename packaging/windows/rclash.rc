@@ -1,6 +1,9 @@
 // Application icon and version for both desktop clients.
 1 ICON "rclash.ico"
 
+#define STRINGIFY_IMPL(x) #x
+#define STRINGIFY(x) STRINGIFY_IMPL(x)
+#define VERSION_TEXT STRINGIFY(RCLASH_VERSION)
 
 1 VERSIONINFO
 FILEVERSION VERSION_NUM
