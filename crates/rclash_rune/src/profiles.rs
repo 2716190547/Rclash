@@ -1354,7 +1354,8 @@ impl Page<'_> {
             );
         }
 
-        let profiles_list_card = self.profiles_list_card(can_edit, can_activate, split, narrow);
+        let profiles_list_card =
+            self.profiles_list_card(can_edit, can_activate, split, narrow, width);
         let global_ov_card = self.override_group_card(
             None,
             t.profiles_global_overrides,
@@ -1427,6 +1428,7 @@ impl Page<'_> {
         can_activate: bool,
         split: bool,
         narrow: bool,
+        width: f32,
     ) -> El {
         let p = self.palette;
         let t = self.strings;
@@ -2003,7 +2005,7 @@ impl Page<'_> {
                     tk::CONTROL_H,
                     ButtonKind::Secondary,
                     p,
-                    Client::open_editing_in_external_editor,
+                    |s| s.open_editing_in_external_editor(),
                 )
                 .help(t.profiles_open_external_tip),
             );

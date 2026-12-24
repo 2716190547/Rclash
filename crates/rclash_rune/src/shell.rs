@@ -21,7 +21,7 @@ use rclash_state::{
     ProviderKind,
 };
 use rune::{
-    col, el, row, text, text_input, Color, Curve, Cx, Easing, El, GrowthSpec, ScrollSpec, TextStyle,
+    col, el, row, text_input, Color, Curve, Cx, Easing, El, GrowthSpec, ScrollSpec, TextStyle,
 };
 
 fn command_home(s: &mut Client) {

@@ -4,10 +4,7 @@ use super::{
 };
 use crate::{
     icons,
-    ui::{
-        self, badge, button, card, icon_el, label, mono_label, motion, press_feel, segmented,
-        ButtonKind,
-    },
+    ui::{self, badge, button, card, label, mono_label, motion, press_feel, segmented, ButtonKind},
 };
 use rclash_backend::proxy_chain;
 use rclash_core::{
@@ -32,7 +29,7 @@ impl Page<'_> {
         let delay = resolved.delay.or(group.delay);
         let testing = chain
             .iter()
-            .any(|name| self.client.session.delays.running.contains(name.as_str()));
+            .any(|name| self.client.session.delays.running.contains(*name));
         let testable = rclash_state::delay::is_testable(&group.now);
         let group_name = group.name.clone();
         let test_target = group.name.clone();
@@ -145,7 +142,7 @@ impl Page<'_> {
         let testing = resolved
             .chain()
             .iter()
-            .any(|item| self.client.session.delays.running.contains(item.as_str()));
+            .any(|item| self.client.session.delays.running.contains(*item));
         press_feel(
             row()
                 .key(format!("proxy-group-chip-{}", group.name))
