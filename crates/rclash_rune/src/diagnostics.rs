@@ -373,6 +373,7 @@ impl Client {
             self.chart_hover.age = None;
             self.page = page;
             self.sync_page();
+            #[cfg(rclash_desktop)]
             self.sync_tray_traffic();
         }
     }
@@ -476,6 +477,7 @@ impl Client {
 
     pub(super) fn sync_page(&mut self) {
         self.stop_page();
+        #[cfg(rclash_desktop)]
         if self.visible && self.page == NavPage::Settings {
             self.refresh_core_source_async();
         }
@@ -540,6 +542,7 @@ impl Client {
                             match item {
                                 Ok(sample) => {
                                     s.data.traffic.push(sample);
+                                    #[cfg(rclash_desktop)]
                                     s.update_tray_speed(sample);
                                 }
                                 Err(err) => s.data.error = Some(redact_secrets(&err.to_string())),

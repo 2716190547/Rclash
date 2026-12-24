@@ -64,3 +64,62 @@ pub const CONNECTION_DRAWER_MAX_W: f32 = 320.0;
 pub fn connection_drawer_width(page_width: f32) -> f32 {
     (page_width * 0.34).clamp(260.0, CONNECTION_DRAWER_MAX_W)
 }
+
+// Compact navigation sits inside the system safe area.
+pub const DOCK_HEIGHT: f32 = 56.;
+pub const DOCK_MARGIN: f32 = 12.;
+pub const DOCK_INSET: f32 = 5.;
+pub const DOCK_ICON: f32 = 20.;
+pub const DOCK_SHADOW_BLUR: f32 = 18.;
+
+#[derive(Debug, PartialEq)]
+pub struct DockLayout {
+    pub left: f32,
+    pub top: f32,
+    pub width: f32,
+}
+
+impl DockLayout {
+    pub const RESERVED: f32 = DOCK_HEIGHT + DOCK_MARGIN;
+
+    /// Coordinates are relative to the window, including a possible landscape cutout.
+    pub fn for_window(
+        (w, h): (f32, f32),
+        [top, right, bottom, left]: [f32; 4],
+        keyboard: f32,
+        header: f32,
+    ) -> Option<Self> {
+        let safe_width = w - left - right;
+        let width = (safe_width - 2. * DOCK_MARGIN).min(NARROW_PAGE_W);
+        if keyboard > bottom || h - top - bottom < header + 2. * DOCK_HEIGHT || width <= 0. {
+            return None;
+        }
+        Some(Self {
+            left: left + (safe_width - width) / 2.,
+            top: h - bottom - Self::RESERVED,
+            width,
+        })
+    }
+}
+
+#[cfg(test)]
+mod dock_tests {
+    use super::*;
+
+    #[test]
+    fn phone_and_landscape_respect_safe_edges() {
+        let phone = DockLayout::for_window((416., 916.), [42., 0., 30., 0.], 0., 40.).unwrap();
+        assert_eq!(phone.left, DOCK_MARGIN);
+        assert_eq!(phone.width, 416. - 2. * DOCK_MARGIN);
+        assert_eq!(phone.top + DOCK_HEIGHT + DOCK_MARGIN, 916. - 30.);
+        let landscape = DockLayout::for_window((916., 416.), [0., 0., 20., 44.], 0., 40.).unwrap();
+        assert_eq!(landscape.left * 2. + landscape.width, 916. + 44.);
+        assert_eq!(landscape.width, NARROW_PAGE_W);
+    }
+
+    #[test]
+    fn keyboard_and_short_windows_release_dock_space() {
+        assert!(DockLayout::for_window((390., 800.), [0.; 4], 304., 40.).is_none());
+        assert!(DockLayout::for_window((600., 130.), [0.; 4], 0., 40.).is_none());
+    }
+}

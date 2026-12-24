@@ -1,4 +1,4 @@
-//! The mobile and browser hosts control an existing core. No local runtime or disk secrets.
+//! The browser controls an existing core. No local runtime or disk secrets.
 use crate::{
     icons, tk,
     ui::{self, button, card, color, label, segmented, ButtonKind, Palette},
@@ -62,8 +62,6 @@ async fn load(api: &MihomoClient, action: Request) -> Result<Data, CoreError> {
 
 struct Remote {
     app: AppHandle<Self>,
-    #[cfg(not(target_arch = "wasm32"))]
-    runtime: tokio::runtime::Runtime,
     api: Option<Arc<MihomoClient>>,
     url: TextEdit,
     token: TextEdit,
@@ -86,12 +84,6 @@ pub fn run_remote() {
     let handle = app.handle();
     app.init(move || Remote {
         app: handle,
-        #[cfg(not(target_arch = "wasm32"))]
-        runtime: tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .expect("Mihomo client runtime"),
         api: None,
         url: TextEdit::default(),
         token: TextEdit::default().secure(),
@@ -169,13 +161,7 @@ impl Remote {
         let revision = self.revision;
         let app = self.app.clone();
         let task = async move {
-            let future = load(&api, action);
-            #[cfg(target_arch = "wasm32")]
-            let result = future.await;
-            #[cfg(not(target_arch = "wasm32"))]
-            let result = tokio::time::timeout(std::time::Duration::from_secs(20), future)
-                .await
-                .unwrap_or_else(|_| Err(CoreError::Transport("Timeout".into())));
+            let result = load(&api, action).await;
             app.update(move |s, _| {
                 if s.revision != revision {
                     return;
@@ -204,10 +190,7 @@ impl Remote {
                 }
             });
         };
-        #[cfg(target_arch = "wasm32")]
         wasm_bindgen_futures::spawn_local(task);
-        #[cfg(not(target_arch = "wasm32"))]
-        self.runtime.spawn(task);
     }
 
     fn login(&self, p: Palette) -> El {
@@ -558,9 +541,16 @@ fn view(s: &Remote, cx: &mut Cx<Remote>) -> El {
     if let Some(error) = &s.error {
         body = body.child(label(error, tk::TEXT_LABEL, 600., color(p.accent)));
     }
+    let dock = tk::DockLayout::for_window(
+        cx.window_size(),
+        cx.safe_area(),
+        cx.keyboard_inset(),
+        tk::HEADER_H,
+    )
+    .filter(|_| s.api.is_some() && width < tk::BOTTOM_NAV_BREAKPOINT);
     if s.api.is_some() {
-        body = body
-            .child(
+        if dock.is_none() {
+            body = body.child(
                 segmented(
                     "pages",
                     s.page,
@@ -575,17 +565,23 @@ fn view(s: &Remote, cx: &mut Cx<Remote>) -> El {
                     Remote::open,
                 )
                 .h(tk::HEADER_H),
-            )
-            .child(s.content(p));
+            );
+        }
+        body = body.child(s.content(p));
     } else {
         body = body.child(s.login(p));
     }
-    col()
+    let root = col()
         .w_full()
         .h_full()
         .fill(color(p.bg))
         .pt(top)
-        .pb(bottom.max(cx.keyboard_inset()))
+        .pb(bottom.max(cx.keyboard_inset())
+            + if dock.is_some() {
+                tk::DockLayout::RESERVED
+            } else {
+                0.
+            })
         .pl(left + pad)
         .pr(right + pad)
         .child(
@@ -598,5 +594,25 @@ fn view(s: &Remote, cx: &mut Cx<Remote>) -> El {
                     stick_bottom: false,
                 })
                 .child(body),
+        );
+    if let Some(dock) = dock {
+        root.child(
+            ui::dock(
+                [
+                    NavPage::Home,
+                    NavPage::Proxies,
+                    NavPage::Rules,
+                    NavPage::Connections,
+                ],
+                s.page,
+                &T,
+                dock.width,
+                p,
+                Remote::open,
+            )
+            .absolute(dock.left, dock.top),
         )
+    } else {
+        root
+    }
 }

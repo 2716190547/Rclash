@@ -21,10 +21,7 @@ use rclash_state::{
     managed::{HostCommand, LocalStatus},
     ProviderKind,
 };
-use rune::{
-    col, el, row, AnimExt, Color, Curve, Cx, Easing, El, GrowthSpec, ScrollSpec,
-
-};
+use rune::{col, el, row, AnimExt, Color, Curve, Cx, Easing, El, GrowthSpec, ScrollSpec};
 
 fn command_home(s: &mut Client) {
     s.navigate(NavPage::Home);
@@ -41,19 +38,19 @@ fn command_settings(s: &mut Client) {
 fn command_refresh(s: &mut Client) {
     s.refresh_snapshot();
 }
+#[cfg(rclash_desktop)]
 fn command_geodb(s: &mut Client) {
     s.update_geodb();
 }
 fn command_diff(s: &mut Client) {
     s.preview_diff();
 }
+#[cfg(rclash_desktop)]
 fn command_verge(s: &mut Client) {
     s.import_clash_verge();
 }
 
 pub(super) use crate::tk;
-
-const BOTTOM_NAV_H: f32 = 62.;
 
 fn symbol(key: &'static str, p: Palette) -> El {
     icons::brand_symbol_mark(
@@ -178,9 +175,10 @@ impl<'a> Page<'a> {
                 s.sync_page();
             })
         };
-        let mut actions = row().gap(tk::GAP_COMPACT).items_center();
-        if self.client.tray_available {
-            actions = actions.child(
+        let actions = row().gap(tk::GAP_COMPACT).items_center();
+        #[cfg(rclash_desktop)]
+        let actions = if self.client.tray_available {
+            actions.child(
                 icon_button(
                     "home-header-lightweight",
                     &icons::FEATHER,
@@ -191,8 +189,10 @@ impl<'a> Page<'a> {
                     p,
                 )
                 .on_press(|s: &mut Client| s.app.close()),
-            );
-        }
+            )
+        } else {
+            actions
+        };
         actions.child(refresh)
     }
 
@@ -218,40 +218,10 @@ impl<'a> Page<'a> {
         )
     }
 
-    fn nav_icon(target: NavPage) -> &'static rune::Icon {
-        match target {
-            NavPage::Home => &icons::HOUSE,
-            NavPage::Proxies => &icons::GLOBE,
-            NavPage::Profiles => &icons::LAYERS,
-            NavPage::Connections => &icons::ACTIVITY,
-            NavPage::Rules => &icons::LIST_FILTER,
-            NavPage::Logs => &icons::TERMINAL,
-            NavPage::Settings => &icons::SETTINGS,
-        }
-    }
-
-    fn navigation(&self, collapsed: bool, narrow: bool) -> El {
+    fn navigation(&self, collapsed: bool) -> El {
         let p = self.palette;
-        let pages: &[NavPage] = if narrow {
-            &NavPage::PRIMARY
-        } else {
-            &NavPage::ALL
-        };
-        let group = if narrow {
-            "bottom-nav-thumb"
-        } else {
-            "sidebar-nav-thumb"
-        };
-        let mut nav = if narrow {
-            row()
-                .w_full()
-                .h(BOTTOM_NAV_H)
-                .gap(4.0)
-                .px(6.0)
-                .py(5.0)
-                .fill(color(p.sidebar_bg()))
-                .border_sides([1.0, 0.0, 0.0, 0.0], p.hairline())
-        } else if collapsed {
+        let group = "sidebar-nav-thumb";
+        let mut nav = if collapsed {
             col().w_full().gap(tk::NAV_GAP).items_center()
         } else {
             col().w_full().gap(tk::NAV_GAP).px(tk::GAP_COMPACT)
@@ -268,23 +238,11 @@ impl<'a> Page<'a> {
             &[p.sidebar_bg()],
             4.5,
         ));
-        for &target in pages {
-            let active = if narrow {
-                self.client.page.primary() == target
-            } else {
-                self.client.page == target
-            };
+        for target in NavPage::ALL {
+            let active = self.client.page == target;
             let title = target.title(self.strings);
             let fg = if active { selected_ink } else { normal_ink };
-            let mut item = if narrow {
-                col()
-                    .flex_basis(0.)
-                    .grow(1.0)
-                    .min_w(0.)
-                    .h(52.0)
-                    .gap(2.0)
-                    .center()
-            } else if collapsed {
+            let mut item = if collapsed {
                 row().w(tk::NAV_COLLAPSED_W).h(tk::NAV_ITEM_H).center()
             } else {
                 row()
@@ -328,27 +286,21 @@ impl<'a> Page<'a> {
             }
             // Inserting the matched pill must not remount the icon or its label.
             item = item.child(
-                icon_el(
-                    Self::nav_icon(target),
-                    if narrow { 18.0 } else { tk::SIDEBAR_NAV_ICON },
-                    fg,
-                )
-                .key("nav-icon")
-                .transition(rune::Transition::none()),
+                icon_el(ui::nav_icon(target), tk::SIDEBAR_NAV_ICON, fg)
+                    .key("nav-icon")
+                    .transition(rune::Transition::none()),
             );
             if collapsed {
                 item = item.help(title);
             } else {
-                let size = if narrow { 10.5 } else { tk::TEXT_NAV };
-                let mut caption = label(title, size, if active { 600. } else { 500. }, fg)
-                    .key("nav-label")
-                    .transition(rune::Transition::none());
-                if narrow {
-                    caption = caption.max_w_full().truncate_fade().help(title);
-                } else {
-                    caption = caption.grow(1.).min_w(0.).truncate_fade();
-                }
-                item = item.child(caption);
+                item = item.child(
+                    label(title, tk::TEXT_NAV, if active { 600. } else { 500. }, fg)
+                        .key("nav-label")
+                        .transition(rune::Transition::none())
+                        .grow(1.)
+                        .min_w(0.)
+                        .truncate_fade(),
+                );
             }
             nav = nav.child(item);
         }
@@ -456,12 +408,17 @@ impl<'a> Page<'a> {
         let stopping = power.pending && power.phase == Phase::Idle;
         let compact = width < tk::HOME_MARK_COMPACT_BELOW;
         let tight = width < 475. || (tk::HOME_HERO_INLINE_W..810.).contains(&width);
-        let managed = s.local.host.is_some();
-        let core_note = format!(
-            "{} · {}",
-            t.home_local_core,
-            s.preferences.core_engine.display_name()
-        );
+        let managed = s.local.host.is_some()
+            && (s.session.backend.is_none() || s.session.capabilities.is_managed);
+        let core_note = if managed {
+            format!(
+                "{} · {}",
+                t.home_local_core,
+                s.preferences.core_engine.display_name()
+            )
+        } else {
+            t.profiles_tab_endpoints.to_owned()
+        };
         // Replace each status in one frame. The IP and provider already have
         // their own value transitions when the lookup completes.
         let stack = col()
@@ -598,7 +555,7 @@ impl<'a> Page<'a> {
                 .profiles
                 .index
                 .active_profile_or_first()
-                .filter(|_| matches!(health, EndpointHealth::Disconnected));
+                .filter(|_| managed && matches!(health, EndpointHealth::Disconnected));
             let name = profile
                 .map(|profile| profile.name.clone())
                 .unwrap_or_else(|| self.active_endpoint_name());
@@ -799,8 +756,8 @@ impl<'a> Page<'a> {
             _ => None,
         };
         let connected = matches!(s.session.health, EndpointHealth::Connected);
-        let show_proxy = !connected || caps.can_control_sysproxy;
-        let show_tun = !connected || caps.can_control_tun;
+        let show_proxy = cfg!(rclash_desktop) && (!connected || caps.can_control_sysproxy);
+        let show_tun = cfg!(rclash_desktop) && (!connected || caps.can_control_tun);
         let mut secondary = row().items_center();
         if show_proxy {
             secondary = secondary.child(self.home_toggle(
@@ -823,7 +780,32 @@ impl<'a> Page<'a> {
                 true,
             ));
         }
-        if !show_proxy && !show_tun {
+        if !cfg!(rclash_desktop) && (!connected || caps.is_managed) {
+            let zh = s.preferences.effective_locale() == SupportedLocale::ZhCn;
+            let text = if s.local.host.is_none() {
+                if zh {
+                    "iOS 暂未接入系统 VPN · 可使用远程端点"
+                } else {
+                    "Local VPN unavailable on iOS · Add a remote endpoint"
+                }
+            } else if takeover.is_some_and(|t| t.tun) {
+                if zh {
+                    "本机 VPN 已连接"
+                } else {
+                    "Local VPN connected"
+                }
+            } else if s.profiles.index.profiles.is_empty() {
+                if zh {
+                    "前往配置添加订阅或粘贴 YAML"
+                } else {
+                    "Add a subscription or paste YAML in Profiles"
+                }
+            } else {
+                self.local_status()
+            };
+            secondary =
+                secondary.child(label(text, tk::TEXT_LABEL, 500., color(p.text_muted)).wrap());
+        } else if !show_proxy && !show_tun {
             secondary = secondary
                 .gap(tk::GAP_COMPACT)
                 .help(t.home_managed_externally)
@@ -1572,7 +1554,7 @@ impl<'a> Page<'a> {
             (traffic.instant_changes(), lower.instant_changes())
         };
         // Give spare height to the plot. Short windows keep the cards' intrinsic
-        // minimums and scroll the whole dashboard, including the page header.
+        // minimums and scroll the dashboard below the fixed header.
         col()
             .w_full()
             .min_h(available_height.max(0.))
@@ -1791,6 +1773,7 @@ impl<'a> Page<'a> {
                 &icons::REFRESH,
                 command_refresh,
             ),
+            #[cfg(rclash_desktop)]
             (
                 t.settings_geodb_update.into(),
                 &icons::DOWNLOAD,
@@ -1801,6 +1784,7 @@ impl<'a> Page<'a> {
                 &icons::FILE_TEXT,
                 command_diff,
             ),
+            #[cfg(rclash_desktop)]
             ("Clash Verge".into(), &icons::DOWNLOAD, command_verge),
         ];
         let mut rows = col().w_full().gap(4.0);
@@ -1891,6 +1875,7 @@ impl<'a> Page<'a> {
         let p = self.palette;
         let brand = row()
             .key("sidebar-brand")
+            .window_drag()
             .w_full()
             .h(tk::HEADER_H)
             .clip_x()
@@ -2125,11 +2110,20 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         I18nStrings::for_locale(prefs.effective_locale()),
         palette,
     );
+    #[cfg(rclash_desktop)]
+    {
+        cx.caption_color(color(palette.text_primary));
+        cx.titlebar_height(tk::HEADER_H * prefs.clamped_zoom().max(1.));
+    }
+    let chrome = cx.chrome_insets();
     let [top, right, bottom, left] = cx.safe_area();
+    let top = top.max(chrome.top);
     let (window_width, window_height) = cx.window_size();
     let width = window_width - left - right;
     let bottom_inset = bottom.max(cx.keyboard_inset());
-    let layout = if width < tk::BOTTOM_NAV_BREAKPOINT {
+    let layout = if width < tk::BOTTOM_NAV_BREAKPOINT
+        || (!cfg!(rclash_desktop) && window_height - top - bottom_inset < tk::WINDOW_MIN_H)
+    {
         Sidebar::BottomNav
     } else if width < tk::DESKTOP_BREAKPOINT {
         // Only preserve the manual override while we stay in the compact range.
@@ -2166,17 +2160,17 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     } else {
         tk::CONTENT_PAD
     };
-    let sidebar_top = if cfg!(target_os = "macos") {
-        top.max(36.0)
-    } else {
-        top + 10.0
-    };
-    // The traffic lights occupy the sidebar on desktop, not the page header.
-    let top_pad = if cfg!(target_os = "macos") && !narrow {
-        tk::CARD_PX
-    } else {
-        sidebar_top
-    };
+    let sidebar_top = top
+        + if chrome.leading > 0. {
+            chrome.height
+        } else {
+            0.
+        };
+    let leading = (chrome.leading - sidebar_w).max(0.);
+    let trailing = chrome.trailing;
+    let separate =
+        leading + trailing > 0. && width - sidebar_w - leading - trailing < tk::NARROW_PAGE_W;
+    let top_pad = top + if separate { chrome.height } else { 0. };
     let content_w = width - sidebar_w;
     let content_narrow = content_w < tk::NARROW_PAGE_W;
     let inner = (content_w - 2.0 * pad).max(240.0);
@@ -2186,7 +2180,18 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         tk::SECTION_GAP
     };
     let content_height = (window_height - top_pad - 2.0 * pad - 78.0).max(260.0);
-    let nav_height = if narrow { BOTTOM_NAV_H } else { 0. };
+    let dock = tk::DockLayout::for_window(
+        cx.window_size(),
+        [top_pad, right, bottom, left],
+        cx.keyboard_inset(),
+        tk::HEADER_H,
+    )
+    .filter(|_| narrow);
+    let nav_height = if dock.is_some() {
+        tk::DockLayout::RESERVED
+    } else {
+        0.
+    };
     let available =
         window_height - bottom_inset - nav_height - top_pad - pad - tk::HEADER_H - tk::GAP_CARD;
     let full_height_virtualized = matches!(
@@ -2209,8 +2214,18 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
             page.proxies(inner, content_height)
         }
         NavPage::Profiles => {
-            actions = Some(page.profiles_header_actions(content_narrow));
-            page.profiles(inner, content_narrow)
+            let tools = page.profiles_header_actions(content_narrow);
+            let profiles = page.profiles(inner, content_narrow);
+            if content_narrow {
+                col()
+                    .w_full()
+                    .gap(tk::GAP_CARD)
+                    .child(tools)
+                    .child(profiles)
+            } else {
+                actions = Some(tools);
+                profiles
+            }
         }
         NavPage::Settings => page.settings(content_w),
         NavPage::Connections | NavPage::Rules => page.diagnostics(inner, content_height),
@@ -2224,70 +2239,91 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         NavPage::Logs => page.strings.nav_logs,
         NavPage::Settings => page.strings.nav_settings,
     };
+    if narrow {
+        let subpage = match client.page {
+            NavPage::Home => Some(NavPage::Connections),
+            NavPage::Profiles => Some(NavPage::Rules),
+            NavPage::Settings => Some(NavPage::Logs),
+            _ => None,
+        };
+        if let Some(target) = subpage {
+            let mut links = row()
+                .items_center()
+                .gap(tk::GAP_INLINE)
+                .max_w_full()
+                .flex_wrap();
+            links = links.child(
+                icon_button(
+                    "subpage",
+                    ui::nav_icon(target),
+                    target.title(page.strings),
+                    tk::HEADER_H,
+                    tk::SIDEBAR_NAV_ICON,
+                    color(palette.text_primary),
+                    palette,
+                )
+                .on_press(move |s: &mut Client| s.navigate(target)),
+            );
+            actions = Some(links.children(actions));
+        }
+    }
     let header = if client.page == NavPage::Home {
         page_header_sized(title, actions, palette, tk::HOME_TITLE_SIZE)
     } else {
         page_header(title, actions, palette)
     };
+    let header = col()
+        .w_full()
+        .pt(top_pad)
+        .pl(pad + if separate { 0. } else { leading })
+        .pr(pad + if separate { 0. } else { trailing })
+        .window_drag()
+        .child(header);
     let page_gap = match client.page {
         NavPage::Home => tk::GAP_CARD,
         NavPage::Profiles | NavPage::Settings => section_gap,
         _ => tk::GAP_TOOLBAR,
     };
-    // Each route owns its scroll state and unmounts immediately while the incoming
-    // page plays a subtle fade/rise reveal aligned with GPUI `shell.rs`.
+    // Scroll only the page. Window controls and the drag region stay above it.
+    let viewport = col()
+        .key(format!("main-page-{:?}", client.page))
+        .w_full()
+        .flex_basis(0.)
+        .grow(1.)
+        .min_h(0.)
+        .shrink();
+    let content = col()
+        .w_full()
+        .px(pad)
+        .pb(pad)
+        .transition(ui::page_enter_transition(true))
+        .transition_motion(motion::page_enter(), Curve::Instant);
     let main_body = if full_height_virtualized {
-        col()
-            .key(format!("main-page-{:?}", client.page))
-            .w_full()
-            .flex_basis(0.)
-            .grow(1.)
-            .min_h(0.)
-            .shrink()
-            .px(pad)
-            .pt(top_pad)
-            .pb(pad)
-            .gap(page_gap)
-            .transition(ui::page_enter_transition(true))
-            .transition_motion(motion::page_enter(), Curve::Instant)
-            .child(header)
-            .child(body.flex_basis(0.).grow(1.).min_h(0.))
+        viewport.child(
+            content
+                .flex_basis(0.)
+                .grow(1.)
+                .min_h(0.)
+                .child(body.flex_basis(0.).grow(1.).min_h(0.)),
+        )
     } else {
-        col()
-            .key(format!("main-scroll-{:?}", client.page))
-            .transition(rune::Transition::none())
-            .w_full()
-            .flex_basis(0.)
-            .grow(1.0)
-            .min_h(0.)
-            .shrink()
+        viewport
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .child(
-                col()
-                    .key(format!("page-enter-{:?}", client.page))
-                    .w_full()
-                    .px(pad)
-                    .pt(top_pad)
-                    .pb(pad)
-                    .gap(page_gap)
-                    .transition(ui::page_enter_transition(true))
-                    .transition_motion(motion::page_enter(), Curve::Instant)
-                    .child(header)
-                    .child(body),
-            )
+            .child(content.child(body))
     };
-    let mut main = col()
+    let main = col()
         .w_full()
         .h_full()
-        .grow(1.0)
+        .grow(1.)
+        .min_w(0.)
         .shrink()
+        .pb(nav_height)
+        .gap(page_gap)
         .fill(color(palette.bg))
+        .child(header)
         .child(main_body);
-    if narrow {
-        main = main.child(page.navigation(false, true));
-    }
     let sidebar = if narrow {
         el()
     } else {
@@ -2306,7 +2342,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                     .pb(tk::GAP_COMPACT)
                     .gap(tk::TITLE_GAP)
                     .child(page.sidebar_brand(collapsed))
-                    .child(page.navigation(collapsed, false)),
+                    .child(page.navigation(collapsed)),
             )
             .child(el().grow(1.0))
             .child(page.sidebar_footer(!collapsed))
@@ -2333,6 +2369,19 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         })
         .children((!narrow).then_some(sidebar))
         .child(main);
+    if let Some(dock) = dock {
+        root = root.child(
+            ui::dock(
+                NavPage::PRIMARY,
+                client.page.primary(),
+                page.strings,
+                dock.width,
+                palette,
+                Client::navigate,
+            )
+            .absolute(dock.left, dock.top),
+        );
+    }
     root = root.child(page.command_palette());
     root
 }

@@ -1,4 +1,5 @@
 use futures::StreamExt;
+#[cfg(rclash_desktop)]
 use rclash_backend::autostart::{
     is_launch_at_login_enabled, set_launch_at_login, sync_launch_at_login_if_enabled,
 };
@@ -12,10 +13,9 @@ use rclash_state::{
     managed::{HostCommand, LocalStatus},
     EndpointSession, HostCapabilities, ModeRequest, Selection,
 };
-use rune::{
-    App, AppHandle, AppSpec, CloseResponse, Key, KeyEvent, QuitCleanup, Tray, TrayEvent, TraySpec,
-    Tx,
-};
+use rune::{App, AppHandle, AppSpec, Key, KeyEvent, Tx};
+#[cfg(rclash_desktop)]
+use rune::{CloseResponse, QuitCleanup, Tray, TrayEvent, TraySpec};
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -24,7 +24,7 @@ use std::{
 use tokio::{runtime::Handle, task::JoinSet};
 
 mod connection;
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(rclash_desktop)]
 pub mod desktop;
 mod diagnostics;
 pub mod endpoints;
@@ -36,6 +36,7 @@ mod proxies;
 mod settings;
 mod shell;
 mod traffic;
+#[cfg(rclash_desktop)]
 mod tray;
 use rclash_core::navigation::NavPage;
 
@@ -103,27 +104,46 @@ struct Client {
         String,
         rclash_core::hotkeys::HotkeyAction,
     )>,
+    #[cfg(rclash_desktop)]
     geodb_statuses: Vec<rclash_backend::GeoDbFileStatus>,
+    #[cfg(rclash_desktop)]
     geodb_busy: bool,
+    #[cfg(rclash_desktop)]
     geodb_error: Option<String>,
     diff_preview: Option<rclash_backend::DiffPreview>,
     diff_busy: bool,
+    #[cfg(rclash_desktop)]
     core_settings: settings::CoreSettings,
+    #[cfg(rclash_desktop)]
     core_download_busy: bool,
+    #[cfg(rclash_desktop)]
     core_download_status: Option<String>,
+    #[cfg(rclash_desktop)]
     app_update_busy: bool,
+    #[cfg(rclash_desktop)]
     app_update_status: Option<String>,
+    #[cfg(rclash_desktop)]
     app_update_release: Option<rclash_backend::app_update::Release>,
+    #[cfg(rclash_desktop)]
     app_update_package: Option<rclash_backend::app_update::Package>,
+    #[cfg(rclash_desktop)]
     app_update_version: Option<String>,
+    #[cfg(rclash_desktop)]
     launch_at_login: bool,
+    #[cfg(rclash_desktop)]
     tray: Option<Arc<Tray>>,
     tray_available: bool,
+    #[cfg(rclash_desktop)]
     tray_snapshot: Option<tray::TraySnapshot>,
+    #[cfg(rclash_desktop)]
     menu_snapshot: Option<tray::AppMenuSnapshot>,
+    #[cfg(rclash_desktop)]
     tray_traffic_revision: u64,
+    #[cfg(rclash_desktop)]
     tray_traffic_task: JoinSet<()>,
+    #[cfg(rclash_desktop)]
     tray_traffic_active: bool,
+    #[cfg(rclash_desktop)]
     last_speed_title: Option<String>,
     sidebar: std::cell::Cell<Sidebar>,
     command_palette_open: bool,
@@ -137,6 +157,7 @@ struct Client {
     dns_draft: rclash_core::config::DnsPreferences,
     dns_custom_yaml: rune::TextEdit,
     dns_report: Option<String>,
+    #[cfg(rclash_desktop)]
     import_sources: Vec<(&'static str, PathBuf)>,
 }
 
@@ -451,6 +472,21 @@ impl Client {
     }
 
     pub(crate) fn toggle_power(&mut self) {
+        if !cfg!(rclash_desktop)
+            && self.session.backend.is_some()
+            && !self.session.capabilities.is_managed
+        {
+            self.disconnect();
+            // Return to the local dashboard if the user was inspecting another controller.
+            if let Some(index) = self
+                .endpoints
+                .iter()
+                .position(|b| b.capabilities().is_managed)
+            {
+                self.connect(index);
+            }
+            return;
+        }
         if self.local.host.is_some()
             && matches!(self.local.session.status(), LocalStatus::Running(_))
         {
@@ -467,13 +503,21 @@ impl Client {
         if self.local.session.busy() {
             return;
         }
-        if self.session.backend.is_some() {
+        if self.endpoints.is_empty() || (cfg!(target_os = "android") && self.local.host.is_some()) {
+            self.profiles_tab = if self.local.host.is_some() {
+                profiles::ProfilesTab::Managed
+            } else {
+                profiles::ProfilesTab::Endpoints
+            };
+            self.navigate(NavPage::Profiles);
+        } else if self.session.backend.is_some() {
             self.disconnect();
         } else {
             self.connect(self.active);
         }
     }
 
+    #[cfg(rclash_desktop)]
     fn update_geodb(&mut self) {
         if self.geodb_busy {
             return;
@@ -543,6 +587,7 @@ impl Client {
         );
     }
 
+    #[cfg(rclash_desktop)]
     fn check_app_update(&mut self) {
         if self.app_update_busy {
             return;
@@ -581,6 +626,7 @@ impl Client {
         );
     }
 
+    #[cfg(rclash_desktop)]
     fn toggle_launch_at_login(&mut self) {
         if self.local.host.is_none() {
             return;
@@ -595,6 +641,7 @@ impl Client {
         }
     }
 
+    #[cfg(rclash_desktop)]
     fn download_app_update(&mut self) {
         if self.app_update_busy {
             return;
@@ -631,6 +678,7 @@ impl Client {
         );
     }
 
+    #[cfg(rclash_desktop)]
     fn install_app_update(&mut self) {
         if self.app_update_busy {
             return;
@@ -781,6 +829,7 @@ impl Client {
         );
     }
 
+    #[cfg(rclash_desktop)]
     fn download_core(&mut self) {
         if self.core_download_busy || !self.preferences.core_engine.supports_release_download() {
             return;
@@ -1022,6 +1071,18 @@ impl Client {
         }
     }
 
+    fn sync_desktop_chrome(&mut self) {
+        #[cfg(rclash_desktop)]
+        {
+            self.sync_tray();
+            self.sync_app_menus();
+            self.sync_tray_traffic();
+        }
+    }
+}
+
+#[cfg(rclash_desktop)]
+impl Client {
     fn tray_snapshot(&self) -> tray::TraySnapshot {
         let selector_groups = self
             .snapshot
@@ -1198,12 +1259,6 @@ impl Client {
         );
     }
 
-    fn sync_desktop_chrome(&mut self) {
-        self.sync_tray();
-        self.sync_app_menus();
-        self.sync_tray_traffic();
-    }
-
     fn handle_tray_menu(&mut self, id: &str) -> bool {
         match id {
             "mode:rule" => self.change_mode(RoutingMode::Rule),
@@ -1237,7 +1292,9 @@ impl Client {
         }
         true
     }
+}
 
+impl Client {
     fn set_zoom(&mut self, zoom: f32) {
         let next = ((zoom.clamp(0.75, 1.5)) * 100.0).round() / 100.0;
         if (self.preferences.ui_zoom - next).abs() > f32::EPSILON {
@@ -1290,13 +1347,16 @@ pub fn run(
         rclash_core::layout::WINDOW_DEFAULT_SIZE,
         shell::view,
     );
-    spec.min_size = Some((
-        rclash_core::layout::WINDOW_MIN_W,
-        rclash_core::layout::WINDOW_MIN_H,
-    ));
+    #[cfg(rclash_desktop)]
+    {
+        spec.min_size = Some((
+            rclash_core::layout::WINDOW_MIN_W,
+            rclash_core::layout::WINDOW_MIN_H,
+        ));
+    }
     spec.on_key = Some(on_key);
     spec.poll = Some(Client::poll_log_feedback);
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, rclash_desktop))]
     if host.is_none() {
         // Rune preview scenes only change the isolated fixture state.
         spec.scenes = &[
@@ -1363,11 +1423,39 @@ pub fn run(
             }),
         ];
     }
+    #[cfg(rclash_desktop)]
     let silent_start = host.is_some() && preferences.silent_start;
+    #[cfg(rclash_desktop)]
     if host.is_some() {
         sync_launch_at_login_if_enabled(preferences.launch_at_login);
     }
-    let mut app = App::new(spec)
+    let app = App::new(spec)
+        .on_rest(on_rest)
+        .on_memory_warning(on_memory_warning)
+        .on_active_trim(on_active_trim);
+    #[cfg(not(rclash_desktop))]
+    let app = app.on_visibility(|s, visible, _| {
+        if s.visible == visible {
+            return;
+        }
+        s.visible = visible;
+        if visible {
+            s.sync_local();
+            if s.session.backend.is_some() {
+                s.refresh_snapshot();
+            }
+            s.sync_page();
+        } else {
+            // The VPN service lives independently of the visible page.
+            s.stop_page();
+            s.data.trim_caches();
+        }
+    });
+    #[cfg(target_os = "windows")]
+    rune::set_app_icon_resource(1);
+    #[cfg(rclash_desktop)]
+    let mut app = app
+        .titlebar(rune::Titlebar::new(tk::HEADER_H).own_frame(true))
         .keep_running()
         .release_gpu_when_closed()
         .release_gpu_when_minimized(Duration::from_secs(30))
@@ -1376,9 +1464,6 @@ pub fn run(
             show_window(s, tx);
             true
         })
-        .on_rest(on_rest)
-        .on_memory_warning(on_memory_warning)
-        .on_active_trim(on_active_trim)
         .on_quit_cleanup(std::time::Duration::from_secs(10), on_quit_cleanup);
     let handle = app.handle();
     let init = handle.clone();
@@ -1402,84 +1487,93 @@ pub fn run(
             }
         });
     }
-    let geodb_statuses = rclash_backend::GeoDbManager::new(paths.clone()).statuses();
-    let mut import_sources = Vec::new();
-    if let Some(dir) = rclash_backend::ClashVergeImporter::detect_source_dir() {
-        import_sources.push(("Clash Verge", dir));
-    }
-    if let Some(dir) = rclash_backend::importer::detect_flclash_dir() {
-        import_sources.push(("FlClash", dir));
-    }
-    let initial_tray_snapshot = tray::TraySnapshot {
-        routing_mode: preferences.routing_mode,
-        sysproxy_enabled: preferences.sysproxy_enabled,
-        tun_enabled: preferences.tun_enabled,
-        mixed_port: preferences.managed_mixed_port,
-        locale: preferences.effective_locale(),
-        menubar_speed_enabled: preferences.macos_menubar_speed,
-        ..Default::default()
-    };
-    let initial_menu_snapshot = tray::AppMenuSnapshot {
-        locale: preferences.effective_locale(),
-        connected: false,
-        is_managed: host.is_some(),
-        routing_mode: preferences.routing_mode,
-        can_change_mode: true,
-        can_control_sysproxy: host.is_some(),
-        sysproxy_enabled: preferences.sysproxy_enabled,
-        can_control_tun: host.is_some(),
-        tun_enabled: preferences.tun_enabled,
-    };
-    let tray_handle = handle.clone();
-    let tray = Tray::new(
-        TraySpec::new(
-            "dev.rclash.app",
-            "Rclash",
-            tray::tray_icon_for_mode(initial_tray_snapshot.icon_mode()),
-        )
-        .tooltip(tray::build_tray_tooltip(&initial_tray_snapshot))
-        .menu(tray::build_tray_menu(&initial_tray_snapshot))
-        .menu_on_primary_click(true),
-        move |event| match event {
-            TrayEvent::Activate { .. } => {
-                tray_handle.update(|s, tx| show_window(s, tx));
-            }
-            TrayEvent::MenuOpened => {
-                tray_handle.update_if(|s, _| {
-                    s.sync_tray();
-                    false
-                });
-            }
-            TrayEvent::Menu(id) if id == "open" => {
-                tray_handle.update(|s, tx| show_window(s, tx));
-            }
-            TrayEvent::Menu(id) if id == "quit" => tray_handle.request_quit(),
-            TrayEvent::Menu(id) => {
-                tray_handle.update_if(move |s, _| s.handle_tray_menu(&id));
-            }
-            _ => {}
-        },
-    )
-    .ok()
-    .map(Arc::new);
-    let tray_available = tray.is_some();
-    if silent_start && tray_available {
-        app = app.windowless();
-        if preferences.macos_hide_dock_when_closed {
-            handle.set_dock_icon(false);
+    #[cfg(rclash_desktop)]
+    let (
+        geodb_statuses,
+        import_sources,
+        initial_tray_for_client,
+        client_tray,
+        tray_available,
+        start_foreground,
+        launch_at_login,
+    ) = {
+        let geodb_statuses = rclash_backend::GeoDbManager::new(paths.clone()).statuses();
+        let mut import_sources = Vec::new();
+        if let Some(dir) = rclash_backend::ClashVergeImporter::detect_source_dir() {
+            import_sources.push(("Clash Verge", dir));
         }
-    }
-    let client_tray = tray.clone();
-    let start_foreground = !(silent_start && tray_available);
-    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if let Some(dir) = rclash_backend::importer::detect_flclash_dir() {
+            import_sources.push(("FlClash", dir));
+        }
+        let initial_tray_snapshot = tray::TraySnapshot {
+            routing_mode: preferences.routing_mode,
+            sysproxy_enabled: preferences.sysproxy_enabled,
+            tun_enabled: preferences.tun_enabled,
+            mixed_port: preferences.managed_mixed_port,
+            locale: preferences.effective_locale(),
+            menubar_speed_enabled: preferences.macos_menubar_speed,
+            ..Default::default()
+        };
+        let tray_handle = handle.clone();
+        let tray = Tray::new(
+            TraySpec::new(
+                "dev.rclash.app",
+                "Rclash",
+                tray::tray_icon_for_mode(initial_tray_snapshot.icon_mode()),
+            )
+            .tooltip(tray::build_tray_tooltip(&initial_tray_snapshot))
+            .menu(tray::build_tray_menu(&initial_tray_snapshot))
+            .menu_on_primary_click(true),
+            move |event| match event {
+                TrayEvent::Activate { .. } => {
+                    tray_handle.update(|s, tx| show_window(s, tx));
+                }
+                TrayEvent::MenuOpened => {
+                    tray_handle.update_if(|s, _| {
+                        s.sync_tray();
+                        false
+                    });
+                }
+                TrayEvent::Menu(id) if id == "open" => {
+                    tray_handle.update(|s, tx| show_window(s, tx));
+                }
+                TrayEvent::Menu(id) if id == "quit" => tray_handle.request_quit(),
+                TrayEvent::Menu(id) => {
+                    tray_handle.update_if(move |s, _| s.handle_tray_menu(&id));
+                }
+                _ => {}
+            },
+        )
+        .ok()
+        .map(Arc::new);
+        let tray_available = tray.is_some();
+        if silent_start && tray_available {
+            app = app.windowless();
+            if preferences.macos_hide_dock_when_closed {
+                handle.set_dock_icon(false);
+            }
+        }
+        let client_tray = tray;
+        let start_foreground = !(silent_start && tray_available);
+        let launch_at_login = host.is_some() && is_launch_at_login_enabled();
+        (
+            geodb_statuses,
+            import_sources,
+            initial_tray_snapshot,
+            client_tray,
+            tray_available,
+            start_foreground,
+            launch_at_login,
+        )
+    };
+    #[cfg(rclash_desktop)]
     let app = if host.is_some() && preferences.hotkeys.enabled {
         register_hotkeys(app, &preferences)
     } else {
         app
     };
-    let launch_at_login = host.is_some() && is_launch_at_login_enabled();
-    let initial_tray_for_client = initial_tray_snapshot.clone();
-    let initial_menu_for_client = initial_menu_snapshot.clone();
+    #[cfg(not(rclash_desktop))]
+    let (tray_available, start_foreground) = (false, true);
     app.init(move || Client {
         app: init,
         runtime,
@@ -1487,6 +1581,7 @@ pub fn run(
         delay_url: rune::TextEdit::new(&preferences.delay_test_url),
         delay_timeout: rune::TextEdit::new(preferences.delay_test_timeout_ms.to_string()),
         settings_error: None,
+        #[cfg(rclash_desktop)]
         core_settings: settings::CoreSettings::new(&preferences),
         theme_drafts: settings::ThemeDrafts::new(&preferences.custom_theme),
         endpoint_name: Default::default(),
@@ -1537,26 +1632,44 @@ pub fn run(
         route_revision: 0,
         tasks: JoinSet::new(),
         app_tasks: JoinSet::new(),
+        #[cfg(rclash_desktop)]
         geodb_statuses,
+        #[cfg(rclash_desktop)]
         geodb_busy: false,
+        #[cfg(rclash_desktop)]
         geodb_error: None,
         diff_preview: None,
         diff_busy: false,
+        #[cfg(rclash_desktop)]
         core_download_busy: false,
+        #[cfg(rclash_desktop)]
         app_update_busy: false,
+        #[cfg(rclash_desktop)]
         app_update_status: None,
+        #[cfg(rclash_desktop)]
         app_update_release: None,
+        #[cfg(rclash_desktop)]
         app_update_package: None,
+        #[cfg(rclash_desktop)]
         app_update_version: None,
+        #[cfg(rclash_desktop)]
         launch_at_login,
+        #[cfg(rclash_desktop)]
         core_download_status: None,
+        #[cfg(rclash_desktop)]
         tray: client_tray,
         tray_available,
+        #[cfg(rclash_desktop)]
         tray_snapshot: Some(initial_tray_for_client),
+        #[cfg(rclash_desktop)]
         menu_snapshot: None,
+        #[cfg(rclash_desktop)]
         tray_traffic_revision: 0,
+        #[cfg(rclash_desktop)]
         tray_traffic_task: JoinSet::new(),
+        #[cfg(rclash_desktop)]
         tray_traffic_active: false,
+        #[cfg(rclash_desktop)]
         last_speed_title: None,
         sidebar: std::cell::Cell::new(Sidebar::BottomNav),
         command_palette_open: false,
@@ -1567,23 +1680,26 @@ pub fn run(
         profile_section: profiles::ProfileSection::File,
         chain_manager_open: false,
         chain_manager_candidates: Vec::new(),
+        #[cfg(rclash_desktop)]
         import_sources,
     })
     .on_ready(move |_| {
         let startup_error = startup_error.clone();
-        let initial_menu = initial_menu_for_client.clone();
         handle.update(move |s, _| {
-            let _ = s.app.set_menu(tray::build_app_menu_items(&initial_menu));
-            s.menu_snapshot = Some(initial_menu);
             s.sync_local();
             s.refresh_lan_ip_async();
+            #[cfg(rclash_desktop)]
             s.refresh_service_status_async();
             s.start_subscription_updates();
-            if !s.endpoints.is_empty() {
+            if !s.endpoints.is_empty()
+                && (cfg!(rclash_desktop)
+                    || s.preferences.active_endpoint_id.as_deref()
+                        == s.endpoints[s.active].endpoint().map(|e| e.id.as_str()))
+            {
                 s.connect(s.active);
             }
             s.sync_desktop_chrome();
-            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            #[cfg(rclash_desktop)]
             if let Some(error) = s.app.take_shortcut_errors().first() {
                 s.settings_error = Some(error.to_string());
             }
@@ -1593,10 +1709,9 @@ pub fn run(
         })
     })
     .run();
-    drop(tray);
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(rclash_desktop)]
 fn register_hotkeys(mut app: App<Client>, prefs: &Preferences) -> App<Client> {
     use rclash_core::hotkeys::HotkeyAction;
     let strings = rclash_core::i18n::I18nStrings::for_locale(prefs.effective_locale());
@@ -1628,6 +1743,7 @@ fn register_hotkeys(mut app: App<Client>, prefs: &Preferences) -> App<Client> {
     app
 }
 
+#[cfg(rclash_desktop)]
 fn show_window(state: &mut Client, _tx: &mut Tx) {
     if state.preferences.macos_hide_dock_when_closed {
         state.app.set_dock_icon(true);
@@ -1646,6 +1762,7 @@ fn show_window(state: &mut Client, _tx: &mut Tx) {
     state.sync_desktop_chrome();
 }
 
+#[cfg(rclash_desktop)]
 fn on_close_request(state: &mut Client, _tx: &mut Tx) -> CloseResponse {
     if state.tray_available {
         state.visible = false;
@@ -1702,6 +1819,7 @@ fn reclaim_memory() {
     }
 }
 
+#[cfg(rclash_desktop)]
 fn on_quit_cleanup(state: &mut Client, cleanup: QuitCleanup, _tx: &mut Tx) {
     let path = state.preferences_path.clone();
     let prefs = state.preferences.clone();
@@ -1737,6 +1855,15 @@ fn on_key(state: &mut Client, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let primary = event.mods.cmd || event.mods.ctrl;
     match (&event.key, primary) {
+        (Key::Text(value), true) if value.eq_ignore_ascii_case("b") => {
+            state.toggle_sidebar();
+            true
+        }
+        (Key::Text(value), true) if value.eq_ignore_ascii_case("r") => {
+            state.refresh_snapshot();
+            state.sync_page();
+            true
+        }
         (Key::Text(value), true) if value.eq_ignore_ascii_case("k") => {
             state.command_palette_open = !state.command_palette_open;
             true

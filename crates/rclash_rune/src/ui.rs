@@ -2,7 +2,9 @@
 
 use crate::{icons, tk};
 use rclash_core::{
+    i18n::I18nStrings,
     models::EndpointHealth,
+    navigation::NavPage,
     theme::{readable, NetworkSemanticColors, PaletteSpec, RgbColor},
 };
 use rclash_state::connection_orbit::Phase;
@@ -1350,4 +1352,79 @@ pub fn input(
         .fill(color(p.surface))
         .border(1., color(p.border))
         .focus_border(color(p.accent))
+}
+
+pub fn nav_icon(target: NavPage) -> &'static Icon {
+    use rclash_core::navigation::NavPage::*;
+    match target {
+        Home => &icons::HOUSE,
+        Proxies => &icons::GLOBE,
+        Profiles => &icons::LAYERS,
+        Connections => &icons::ACTIVITY,
+        Rules => &icons::LIST_FILTER,
+        Logs => &icons::TERMINAL,
+        Settings => &icons::SETTINGS,
+    }
+}
+
+/// A single sliding selection sits behind the four hit targets.
+pub fn dock<S: 'static>(
+    pages: [NavPage; 4],
+    selected: NavPage,
+    strings: &'static I18nStrings,
+    width: f32,
+    p: Palette,
+    select: fn(&mut S, NavPage),
+) -> El {
+    let inset = tk::DOCK_INSET;
+    let height = tk::DOCK_HEIGHT;
+    let tab = (width - inset * 2.).max(1.) / pages.len() as f32;
+    let active = pages.iter().position(|&page| page == selected).unwrap_or(0);
+    let mut bar = row()
+        .key("navigation-dock")
+        .size(width, height)
+        .px(inset)
+        .radius(height / 2.)
+        .fill(color(p.surface))
+        .border(1., p.hairline())
+        .shadow(tk::TITLE_GAP, tk::DOCK_SHADOW_BLUR, p.thumb_shadow())
+        .child(
+            el().key("dock-selection")
+                .absolute(inset, inset)
+                .size(tab, height - 2. * inset)
+                .radius(height / 2. - inset)
+                .fill(color(p.selection_bg()))
+                .offset(tab * active as f32, 0.)
+                .offset_motion(motion::SNAP),
+        );
+    for page in pages {
+        let on = selected == page;
+        let title = page.title(strings);
+        let ink = if on {
+            p.selection_text()
+        } else {
+            color(readable(p.text_muted, &[p.surface], 4.5))
+        };
+        bar = bar.child(
+            press_feel(
+                col()
+                    .key(format!("nav-{page:?}"))
+                    .role("tab")
+                    .focusable(true)
+                    .checked(on)
+                    .label(title)
+                    .size(tab, height)
+                    .center()
+                    .gap(tk::TRACK_INSET)
+                    .child(icon_el(nav_icon(page), tk::DOCK_ICON, ink))
+                    .child(
+                        label(title, tk::TEXT_SMALL, if on { 650. } else { 500. }, ink)
+                            .max_w_full()
+                            .truncate_fade(),
+                    ),
+            )
+            .on_press(move |s: &mut S| select(s, page)),
+        );
+    }
+    bar
 }

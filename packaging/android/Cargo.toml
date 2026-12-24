@@ -10,3 +10,13 @@ crate-type = ["cdylib"]
 [target.'cfg(target_os = "android")'.dependencies]
 rune.workspace = true
 rclash_rune = { path = "../../crates/rclash_rune" }
+rclash_state = { path = "../../crates/rclash_state" }
+rclash_core = { path = "../../crates/rclash_core" }
+rclash_backend = { path = "../../crates/rclash_backend" }
+futures.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+ring.workspace = true
+hex.workspace = true
+jni = "0.21.1"
+libloading = "0.8"

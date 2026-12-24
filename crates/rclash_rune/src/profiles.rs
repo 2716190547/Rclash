@@ -17,7 +17,7 @@ use rclash_backend::{
     profile_sync::{
         remove_subscription_secret, SubscriptionRequest, SubscriptionSecrets, SubscriptionTask,
     },
-    ImportReport, OverridePipeline, ProfileStore,
+    OverridePipeline, ProfileStore,
 };
 use rclash_core::{
     config::{AppPaths, ProfileIndex, SubscriptionProxyMode},
@@ -27,14 +27,12 @@ use rclash_core::{
 };
 use rclash_state::managed::{HostCommand, LocalStatus};
 use rune::{col, el, row, text, text_input, El, TextEdit, TextStyle};
-use std::{path::PathBuf, sync::Arc};
+#[cfg(rclash_desktop)]
+use std::path::PathBuf;
+use std::sync::Arc;
 use tokio::task::JoinSet;
 
-const SCRIPTS_SUPPORTED: bool = cfg!(any(
-    target_os = "macos",
-    target_os = "windows",
-    target_os = "linux"
-));
+const SCRIPTS_SUPPORTED: bool = cfg!(rclash_desktop);
 
 const DEFAULT_LOCAL_YAML: &str = "mixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n";
 
@@ -98,7 +96,8 @@ pub(super) struct Library {
     url: TextEdit,
     yaml: TextEdit,
     pub(super) chain: Option<ChainDraft>,
-    pub(super) import_report: Option<ImportReport>,
+    #[cfg(rclash_desktop)]
+    pub(super) import_report: Option<rclash_backend::ImportReport>,
     pub(super) editing: Option<EditTarget>,
 }
 
@@ -162,6 +161,7 @@ impl Library {
             url: TextEdit::default().secure(),
             yaml,
             chain: None,
+            #[cfg(rclash_desktop)]
             import_report: None,
             editing,
         }
@@ -226,7 +226,10 @@ impl Library {
     }
 
     pub(super) fn trim_for_lightweight_mode(&mut self) {
-        self.import_report = None;
+        #[cfg(rclash_desktop)]
+        {
+            self.import_report = None;
+        }
         self.show_diff = false;
         if self.editing.is_none() {
             self.yaml = TextEdit::default();
@@ -419,6 +422,7 @@ impl Change {
 }
 
 impl Client {
+    #[cfg(rclash_desktop)]
     pub(super) fn import_clash_verge(&mut self) {
         let Some(source) = self
             .import_sources
@@ -432,6 +436,7 @@ impl Client {
         self.import_profiles_from(source);
     }
 
+    #[cfg(rclash_desktop)]
     pub(super) fn import_profiles_from(&mut self, source: PathBuf) {
         if self.profiles.busy || self.profiles.locked || !self.local.can_edit() {
             return;
@@ -780,6 +785,7 @@ impl Client {
         self.preview_diff();
     }
 
+    #[cfg(rclash_desktop)]
     pub(super) fn open_editing_in_external_editor(&self) {
         let store = &self.profiles.store;
         let path = match &self.profiles.editing {
@@ -1306,7 +1312,9 @@ impl Page<'_> {
         actions.child(button::<Client>(
             "profile-create-menu",
             None,
-            if zh {
+            if !cfg!(rclash_desktop) {
+                t.profiles_new_local
+            } else if zh {
                 "+ 新建 / 导入"
             } else {
                 "+ New / Import"
@@ -1318,7 +1326,13 @@ impl Page<'_> {
                 ButtonKind::Secondary
             },
             p,
-            |s| s.profile_create_open = !s.profile_create_open,
+            |s| {
+                if cfg!(rclash_desktop) {
+                    s.profile_create_open = !s.profile_create_open;
+                } else {
+                    s.create_local_profile();
+                }
+            },
         ))
     }
 
@@ -1354,6 +1368,7 @@ impl Page<'_> {
                 p,
             ));
         } else {
+            #[cfg(rclash_desktop)]
             for &(name, ref dir) in &s.import_sources {
                 let source = dir.clone();
                 let title = t.profiles_import_from.replace("{}", name);
@@ -1580,73 +1595,76 @@ impl Page<'_> {
         }
         body = body.child(card(p).px(card_px).py(tk::ROW_PY).child(add_bar));
 
-        // Collapsible import report banner
-        let has_report = lib.import_report.is_some();
-        let mut report_container = col()
-            .key("profiles-import-report-collapse")
-            .transition(rune::Transition::none())
-            .w_full()
-            .animated_height_auto(has_report, motion::REFLOW);
-        if let Some(report) = &lib.import_report {
-            let mut banner = card(p).px(card_px).py(tk::ROW_PY).gap(6.0).child(
-                row()
-                    .w_full()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(tk::GAP_COMPACT)
-                    .child(label(
-                        t.profiles_import_report,
-                        tk::TEXT_LABEL,
-                        600.0,
-                        color(p.text_primary),
-                    ))
-                    .child(badge(
-                        format!(
-                            "{} {} · {} {} · {} GeoDB",
-                            report.imported_profiles.len(),
-                            t.profiles_count_label,
-                            report.imported_overrides.len(),
-                            t.profiles_overrides_label,
-                            report.imported_geodb.len()
-                        ),
-                        color(p.selection_bg()),
-                        p.selection_text(),
-                    )),
-            );
-            for warning in &report.warnings {
-                banner = banner.child(
-                    label(
-                        rclash_core::buffers::redact_secrets(warning),
-                        tk::TEXT_SMALL,
-                        400.0,
-                        color(p.colors.health_reconnecting),
-                    )
-                    .w_full()
-                    .wrap(),
+        #[cfg(rclash_desktop)]
+        {
+            // Collapsible import report banner
+            let has_report = lib.import_report.is_some();
+            let mut report_container = col()
+                .key("profiles-import-report-collapse")
+                .transition(rune::Transition::none())
+                .w_full()
+                .animated_height_auto(has_report, motion::REFLOW);
+            if let Some(report) = &lib.import_report {
+                let mut banner = card(p).px(card_px).py(tk::ROW_PY).gap(6.0).child(
+                    row()
+                        .w_full()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(tk::GAP_COMPACT)
+                        .child(label(
+                            t.profiles_import_report,
+                            tk::TEXT_LABEL,
+                            600.0,
+                            color(p.text_primary),
+                        ))
+                        .child(badge(
+                            format!(
+                                "{} {} · {} {} · {} GeoDB",
+                                report.imported_profiles.len(),
+                                t.profiles_count_label,
+                                report.imported_overrides.len(),
+                                t.profiles_overrides_label,
+                                report.imported_geodb.len()
+                            ),
+                            color(p.selection_bg()),
+                            p.selection_text(),
+                        )),
                 );
+                for warning in &report.warnings {
+                    banner = banner.child(
+                        label(
+                            rclash_core::buffers::redact_secrets(warning),
+                            tk::TEXT_SMALL,
+                            400.0,
+                            color(p.colors.health_reconnecting),
+                        )
+                        .w_full()
+                        .wrap(),
+                    );
+                }
+                if !report.skipped_items.is_empty() {
+                    let skipped = report
+                        .skipped_items
+                        .iter()
+                        .map(|item| item.feature.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    banner = banner.child(
+                        label(
+                            format!("{} {skipped}", t.profiles_import_skipped),
+                            tk::TEXT_SMALL,
+                            400.0,
+                            color(p.colors.health_reconnecting),
+                        )
+                        .w_full()
+                        .wrap(),
+                    );
+                }
+                report_container = report_container.child(banner);
             }
-            if !report.skipped_items.is_empty() {
-                let skipped = report
-                    .skipped_items
-                    .iter()
-                    .map(|item| item.feature.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                banner = banner.child(
-                    label(
-                        format!("{} {skipped}", t.profiles_import_skipped),
-                        tk::TEXT_SMALL,
-                        400.0,
-                        color(p.colors.health_reconnecting),
-                    )
-                    .w_full()
-                    .wrap(),
-                );
-            }
-            report_container = report_container.child(banner);
+            body = body.child(report_container);
         }
-        body = body.child(report_container);
 
         if !can_edit && !can_activate {
             return body.child(
@@ -2104,7 +2122,10 @@ impl Page<'_> {
                 {
                     let mut mode_row = row().w_full().flex_wrap().gap(tk::GAP_INLINE);
                     for (choice, text_val) in [
-                        (SubscriptionProxyMode::AutoFallback, t.profiles_sub_proxy_auto),
+                        (
+                            SubscriptionProxyMode::AutoFallback,
+                            t.profiles_sub_proxy_auto,
+                        ),
                         (SubscriptionProxyMode::Direct, t.profiles_sub_proxy_direct),
                         (SubscriptionProxyMode::ViaProxy, t.profiles_sub_proxy_via),
                     ] {
@@ -2135,19 +2156,17 @@ impl Page<'_> {
                                     .on_edit(|s: &mut Client| &mut s.profiles.edit_agent),
                             ),
                         )
-                        .child(
-                            row().w_full().child(button::<Client>(
-                                format!("save-sub-opts-{id}"),
-                                None,
-                                t.profiles_save,
-                                26.0,
-                                ButtonKind::Primary,
-                                p,
-                                move |s| {
-                                    s.save_subscription_options(save_id.clone(), draft);
-                                },
-                            )),
-                        );
+                        .child(row().w_full().child(button::<Client>(
+                            format!("save-sub-opts-{id}"),
+                            None,
+                            t.profiles_save,
+                            26.0,
+                            ButtonKind::Primary,
+                            p,
+                            move |s| {
+                                s.save_subscription_options(save_id.clone(), draft);
+                            },
+                        )));
                 }
             }
 
@@ -2442,19 +2461,20 @@ impl Page<'_> {
                     Client::toggle_diff_preview,
                 )
                 .help(t.profiles_preview_diff_tip),
-            )
-            .child(
-                button::<Client>(
-                    "open-external-editor-btn",
-                    None,
-                    t.profiles_open_external,
-                    tk::CONTROL_H,
-                    ButtonKind::Secondary,
-                    p,
-                    |s| s.open_editing_in_external_editor(),
-                )
-                .help(t.profiles_open_external_tip),
             );
+        #[cfg(rclash_desktop)]
+        let toolbar_actions = toolbar_actions.child(
+            button::<Client>(
+                "open-external-editor-btn",
+                None,
+                t.profiles_open_external,
+                tk::CONTROL_H,
+                ButtonKind::Secondary,
+                p,
+                |s| s.open_editing_in_external_editor(),
+            )
+            .help(t.profiles_open_external_tip),
+        );
         let editor_card = card(p)
             .w_full()
             .min_h(340.0)

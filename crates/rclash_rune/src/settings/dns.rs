@@ -8,7 +8,9 @@ use crate::{
 use rclash_backend::{override_pipeline::dns, RuntimeInjection};
 use rclash_core::config::{DnsStrategy, SupportedLocale};
 use rclash_state::managed::{HostCommand, LocalStatus};
-use rune::{col, row, text_input, El, TextEdit, TextStyle};
+#[cfg(rclash_desktop)]
+use rune::TextEdit;
+use rune::{col, row, text_input, El, TextStyle};
 
 impl Client {
     pub(super) fn apply_dns(&mut self) {
@@ -121,6 +123,7 @@ impl Client {
         });
     }
 
+    #[cfg(rclash_desktop)]
     fn load_verge_dns_draft(&mut self) {
         let Some(report) = self.profiles.import_report.as_ref() else {
             return;
@@ -218,6 +221,7 @@ impl Page<'_> {
                     .on_edit(|s: &mut Client| &mut s.dns_custom_yaml),
                 ),
             );
+            #[cfg(rclash_desktop)]
             if s.profiles.import_report.as_ref().is_some_and(|r| {
                 r.skipped_items
                     .iter()

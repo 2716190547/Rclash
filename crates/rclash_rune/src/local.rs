@@ -117,7 +117,16 @@ impl Client {
             }
             (None, Some(backend)) => {
                 self.endpoints.push(backend);
-                if select || self.endpoints.len() == 1 {
+                let restore_local = !cfg!(rclash_desktop)
+                    && self.session.backend.is_none()
+                    && self
+                        .endpoints
+                        .last()
+                        .and_then(|b| b.endpoint())
+                        .is_some_and(|e| {
+                            self.preferences.active_endpoint_id.as_ref() == Some(&e.id)
+                        });
+                if select || self.endpoints.len() == 1 || restore_local {
                     self.connect(self.endpoints.len() - 1);
                     return true;
                 }
@@ -179,6 +188,11 @@ impl Client {
                         return false;
                     }
                     let error = response.error().map(redact_secrets);
+                    // Returning from Android's VPN dialog can queue a focus query.
+                    // Preserve a denied grant across that automatic refresh.
+                    if cfg!(target_os = "android") && matches!(command, HostCommand::Start(_)) {
+                        s.error = error.clone();
+                    }
                     let next = s.local.session.finish(response);
                     if matches!(&command, HostCommand::Start(_) | HostCommand::Stop) {
                         tx.animated();

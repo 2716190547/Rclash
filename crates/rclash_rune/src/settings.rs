@@ -1,25 +1,32 @@
+#[cfg(rclash_desktop)]
+use crate::ui::{mono_label, press_feel, switch};
 use crate::{
     icons,
     profiles::ProfilesTab,
     shell::{tk, Page},
     ui::{
-        self, button, button_base, color, icon_button, label, mono_label, press_feel, setting_card,
-        setting_row, switch, ButtonKind,
+        self, button, button_base, color, icon_button, label, setting_card, setting_row, ButtonKind,
     },
     Client,
 };
+#[cfg(rclash_desktop)]
+use rclash_core::formatting::format_bytes;
 use rclash_core::{
-    config::Preferences, formatting::format_bytes, hotkeys::HotkeyAction, models::CoreConfigPatch,
-    navigation::NavPage,
+    config::Preferences, hotkeys::HotkeyAction, models::CoreConfigPatch, navigation::NavPage,
 };
-use rune::{col, el, row, El, TextEdit};
+#[cfg(rclash_desktop)]
+use rune::el;
+use rune::{col, row, El, TextEdit};
 
 mod appearance;
+#[cfg(rclash_desktop)]
 mod core;
 mod dns;
 pub(super) use appearance::ThemeDrafts;
+#[cfg(rclash_desktop)]
 pub(super) use core::CoreSettings;
 
+#[cfg(rclash_desktop)]
 fn format_hotkey_display(spec: &str) -> String {
     spec.split('+')
         .map(|part| match part {
@@ -161,6 +168,7 @@ impl Client {
         });
     }
 
+    #[cfg(rclash_desktop)]
     pub(super) fn refresh_service_status_async(&self) {
         if self.local.host.is_none() {
             return;
@@ -180,6 +188,7 @@ impl Client {
         });
     }
 
+    #[cfg(rclash_desktop)]
     fn install_service(&mut self) {
         if self.local.host.is_none() || self.service_busy {
             return;
@@ -247,6 +256,7 @@ impl Client {
         });
     }
 
+    #[cfg(rclash_desktop)]
     fn uninstall_service(&mut self) {
         if self.local.host.is_none() || self.service_busy {
             return;
@@ -278,7 +288,7 @@ impl Client {
 
 impl Page<'_> {
     pub(super) fn settings(&self, width: f32) -> El {
-        col()
+        let page = col()
             .w_full()
             .gap(tk::SECTION_GAP)
             .children(
@@ -289,8 +299,11 @@ impl Page<'_> {
             )
             .child(self.appearance(width))
             .child(self.palette_section(width))
-            .child(self.delay_settings(width))
-            .child(self.tray_settings())
+            .child(self.delay_settings(width));
+        #[cfg(not(rclash_desktop))]
+        return page.child(self.dns_settings(width));
+        #[cfg(rclash_desktop)]
+        page.child(self.tray_settings())
             .child(self.hotkeys_settings())
             .child(self.core_settings(width))
             .child(self.dns_settings(width))
@@ -338,7 +351,8 @@ impl Page<'_> {
 
         let lan_ip_text = s.lan_ip.as_deref().unwrap_or("—");
         let lan_copied = s.lan_ip_copied_until.is_some();
-        let can_patch = s.session.capabilities.allow_runtime_config_patch;
+        let can_patch = s.session.capabilities.allow_runtime_config_patch
+            && !(cfg!(target_os = "android") && s.session.capabilities.is_managed);
         let lan_copy = if let Some(ip) = s.lan_ip.clone() {
             icon_button(
                 "settings-copy-lan-ip",
@@ -443,6 +457,7 @@ impl Page<'_> {
         )
     }
 
+    #[cfg(rclash_desktop)]
     fn tray_settings(&self) -> El {
         let t = self.strings;
         let p = self.palette;
@@ -524,6 +539,7 @@ impl Page<'_> {
         )
     }
 
+    #[cfg(rclash_desktop)]
     fn hotkeys_settings(&self) -> El {
         let t = self.strings;
         let p = self.palette;
@@ -675,6 +691,7 @@ impl Page<'_> {
         setting_card(t.settings_hotkeys_section, rows, p)
     }
 
+    #[cfg(rclash_desktop)]
     fn geodb_settings(&self, width: f32) -> El {
         let t = self.strings;
         let p = self.palette;
@@ -734,6 +751,7 @@ impl Page<'_> {
         setting_card(t.settings_geodb_section, vec![content], p)
     }
 
+    #[cfg(rclash_desktop)]
     fn service_settings(&self) -> El {
         let t = self.strings;
         let p = self.palette;
@@ -882,6 +900,7 @@ impl Page<'_> {
         setting_card(t.settings_service_section, rows, p)
     }
 
+    #[cfg(rclash_desktop)]
     fn about_settings(&self, width: f32) -> El {
         let t = self.strings;
         let p = self.palette;

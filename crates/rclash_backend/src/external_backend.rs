@@ -19,6 +19,18 @@ impl ExternalCoreBackend {
         })
     }
 
+    /// The Android service owns the authenticated loopback controller.
+    #[cfg(target_os = "android")]
+    pub fn embedded_android(endpoint: CoreEndpoint) -> Result<Self, CoreError> {
+        let mut backend = Self::new(endpoint)?;
+        backend.capabilities = BackendCapabilities {
+            can_control_sysproxy: false,
+            can_control_tun: false,
+            ..BackendCapabilities::managed()
+        };
+        Ok(backend)
+    }
+
     pub fn client(&self) -> &Arc<MihomoClient> {
         &self.client
     }
