@@ -1,10 +1,14 @@
 ---
 import { Image } from 'astro:assets';
 import bandWcMist from '../assets/art/band-watercolor-mist.jpg';
-import { getLatestRelease, RELEASE_API_URL, RELEASES_URL } from '../lib/release';
+import { compareSemver, getLatestRelease, RELEASE_API_URL, RELEASES_URL } from '../lib/release';
 
 const { zh = false } = Astro.props;
 const release = await getLatestRelease();
+
+// The last stable release before Intel packages was 0.2.7.
+const intelTag = compareSemver(release.tag, 'v0.2.8') === -1 ? 'v0.2.8-beta.4' : release.tag;
+const intelBase = `${RELEASES_URL}/download/${intelTag}`;
 
 const rows = [
 	{ platform: 'macOS (Apple Silicon)', arch: 'arm64', packages: [
@@ -78,6 +82,13 @@ const fallback: Partial<Record<string, string>> = release.assets;
 			))}
 		</tbody>
 	</table>
+	<p>
+		<strong>macOS (Intel x86_64) · {intelTag}</strong>
+		{intelTag !== release.tag && (zh ? '（测试版）' : ' (beta)')}
+		{' · '}<a href={`${intelBase}/Rclash-${intelTag}-macos-x86_64.dmg`}>DMG</a>
+		{' · '}<a href={`${intelBase}/Rclash-${intelTag}-macos-x86_64.zip`}>ZIP</a>
+		{' · '}<a href={`${intelBase}/SHA256SUMS`}>SHA256SUMS</a>
+	</p>
 </div>
 
 <style>
