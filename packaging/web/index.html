@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="referrer" content="no-referrer">
+    <link rel="icon" href="./rclash-favicon-small-16px.svg" type="image/svg+xml">
+    <title>Rclash · 远程控制器</title>
+    <style>
+      body { margin: 0; color-scheme: light dark; background: light-dark(#faf9f6,#1b1b1a); font: 15px system-ui; }
+      output { position: fixed; inset: 54px 24px auto; z-index: 10; }
+    </style>
+  </head>
+  <body>
+    <output>正在加载 Rclash…</output>
+    <script type="module">
+      const status = document.querySelector("output");
+      try {
+        const { default: init } = await import("./rclash_rune.js");
+        await init();
+        status.remove();
+      } catch {
+        status.textContent = "加载失败，请通过 HTTP 或 HTTPS 打开，并检查 WebAssembly 支持。";
+      }
+    </script>
+  </body>
+</html>
