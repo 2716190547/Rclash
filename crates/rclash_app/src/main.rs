@@ -29,45 +29,10 @@ fn main() {
     let portable_requested = std::env::args().any(|arg| arg == "--portable");
     let paths = AppPaths::resolve_with_portable(portable_requested);
     if std::env::args().any(|a| a == "--import-verge") {
-        let Some(src) = rclash_backend::ClashVergeImporter::detect_source_dir() else {
-            eprintln!("Clash Verge directory not found");
-            std::process::exit(1);
-        };
-        let had_profiles = !rclash_backend::ProfileStore::new(paths.clone())
-            .load_index()
-            .profiles
-            .is_empty();
-        let report = match rclash_backend::ClashVergeImporter::import_from_dir(&src, &paths) {
-            Ok(r) => r,
-            Err(err) => {
-                eprintln!("Import failed: {err}");
-                std::process::exit(1);
-            }
-        };
-        if report.imported_profiles.is_empty() {
-            eprintln!(
-                "No new profiles imported ({} skipped)",
-                report.warnings.len()
-            );
-            return;
-        }
-        let mut prefs = Preferences::load_or_default(&paths.preferences_file());
-        report.imported_settings.apply_to(&mut prefs, had_profiles);
-        prefs.managed_mode_enabled = true;
-        prefs.tun_enabled = true;
-        prefs.sysproxy_enabled = true;
-        if let Err(err) = prefs.save_atomic(&paths.preferences_file()) {
-            eprintln!("Failed to save preferences: {err}");
+        if let Err(error) = rclash_backend::ClashVergeImporter::import_cli(&paths) {
+            eprintln!("Import failed: {error}");
             std::process::exit(1);
         }
-        println!(
-            "Imported {} profiles, {} overrides, {} GeoDB; active={:?}; mixed_port={}",
-            report.imported_profiles.len(),
-            report.imported_overrides.len(),
-            report.imported_geodb.len(),
-            report.active_profile_id,
-            prefs.managed_mixed_port
-        );
         return;
     }
     let resuming = std::env::args_os()

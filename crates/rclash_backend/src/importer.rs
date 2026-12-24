@@ -129,6 +129,38 @@ pub fn default_clash_verge_dirs() -> Vec<PathBuf> {
 pub struct ClashVergeImporter;
 
 impl ClashVergeImporter {
+    pub fn import_cli(paths: &AppPaths) -> Result<(), CoreError> {
+        let src = Self::detect_source_dir()
+            .ok_or_else(|| CoreError::NotFound("Clash Verge directory".into()))?;
+        let had_profiles = !ProfileStore::new(paths.clone())
+            .try_load_index()?
+            .profiles
+            .is_empty();
+        let report = Self::import_from_dir(&src, paths)?;
+        if report.imported_profiles.is_empty() {
+            eprintln!(
+                "No new profiles imported ({} skipped)",
+                report.warnings.len()
+            );
+            return Ok(());
+        }
+        let mut prefs = Preferences::load_or_default(&paths.preferences_file());
+        report.imported_settings.apply_to(&mut prefs, had_profiles);
+        prefs.managed_mode_enabled = true;
+        prefs.tun_enabled = true;
+        prefs.sysproxy_enabled = true;
+        prefs.save_atomic(&paths.preferences_file())?;
+        println!(
+            "Imported {} profiles, {} overrides, {} GeoDB; active={:?}; mixed_port={}",
+            report.imported_profiles.len(),
+            report.imported_overrides.len(),
+            report.imported_geodb.len(),
+            report.active_profile_id,
+            prefs.managed_mixed_port
+        );
+        Ok(())
+    }
+
     pub fn detect_source_dir() -> Option<PathBuf> {
         default_clash_verge_dirs()
             .into_iter()

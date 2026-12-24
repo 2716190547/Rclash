@@ -6089,7 +6089,6 @@ version = "0.2.8-beta.4"
 dependencies = [
  "async-channel",
  "block2 0.6.2",
- "dirs 6.0.0",
  "embed-resource",
  "futures",
  "gpui-base",
@@ -6116,7 +6115,6 @@ dependencies = [
  "tokio",
  "tray-icon",
  "usvg",
- "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
 
@@ -6153,6 +6151,7 @@ dependencies = [
  "tokio-tungstenite",
  "url",
  "webpki-roots",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
 

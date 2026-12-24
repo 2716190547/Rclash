@@ -520,36 +520,3 @@ pub(super) fn open_url(url: &str) {
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
-
-pub(super) fn xml_escape(input: &str) -> String {
-    input
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
-pub(super) fn build_macos_launch_agent_plist(exe: &Path) -> String {
-    let escaped = xml_escape(&exe.display().to_string());
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>dev.rclash.app</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>{escaped}</string>
-        <string>--autostart</string>
-    </array>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>KeepAlive</key>
-    <false/>
-    <key>LimitLoadToSessionType</key>
-    <string>Aqua</string>
-</dict>
-</plist>
-"#
-    )
-}

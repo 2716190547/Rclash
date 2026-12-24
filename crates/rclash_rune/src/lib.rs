@@ -1,4 +1,7 @@
 use futures::StreamExt;
+use rclash_backend::autostart::{
+    is_launch_at_login_enabled, set_launch_at_login, sync_launch_at_login_if_enabled,
+};
 use rclash_backend::{ExitIpInfo, ServiceProbeEntry, ServiceProbeStatus};
 use rclash_core::config::Preferences;
 use rclash_core::{
@@ -551,10 +554,12 @@ impl Client {
             .local_proxy_addr(&self.config, self.preferences.managed_mixed_port);
         self.app_update_busy = true;
         self.app_update_status = None;
+        let include_beta = self.preferences.beta_updates;
         let app = self.app.clone();
         self.app_tasks.spawn_on(
             async move {
-                let result = rclash_backend::app_update::check(proxy.as_deref(), false).await;
+                let result =
+                    rclash_backend::app_update::check(proxy.as_deref(), include_beta).await;
                 app.update_if(move |state, _| {
                     state.app_update_busy = false;
                     state.app_update_package = None;
@@ -1251,11 +1256,18 @@ pub fn run(
         .unwrap_or(0);
     let page = NavPage::Home;
     let mut spec = AppSpec::without_init(
-        "Rclash Rune",
+        if host.is_some() {
+            "Rclash"
+        } else {
+            "Rclash Rune"
+        },
         rclash_core::layout::WINDOW_DEFAULT_SIZE,
         shell::view,
     );
-    spec.min_size = Some((rclash_core::layout::WINDOW_MIN_W, 380.));
+    spec.min_size = Some((
+        rclash_core::layout::WINDOW_MIN_W,
+        rclash_core::layout::WINDOW_MIN_H,
+    ));
     spec.on_key = Some(on_key);
     spec.poll = Some(Client::poll_log_feedback);
     #[cfg(debug_assertions)]
@@ -1326,9 +1338,8 @@ pub fn run(
         ];
     }
     let silent_start = host.is_some() && preferences.silent_start;
-    #[cfg(target_os = "macos")]
-    if host.is_some() && preferences.launch_at_login {
-        let _ = set_launch_at_login(true);
+    if host.is_some() {
+        sync_launch_at_login_if_enabled(preferences.launch_at_login);
     }
     let mut app = App::new(spec)
         .keep_running()
@@ -1676,93 +1687,6 @@ fn on_quit_cleanup(state: &mut Client, cleanup: QuitCleanup, _tx: &mut Tx) {
         }
         cleanup.finish();
     });
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn is_launch_at_login_enabled() -> bool {
-    autostart_path().is_some_and(|path| path.exists())
-}
-
-#[cfg(target_os = "windows")]
-fn is_launch_at_login_enabled() -> bool {
-    std::process::Command::new("reg")
-        .args([
-            "query",
-            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-            "/v",
-            "Rclash",
-        ])
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-fn set_launch_at_login(enabled: bool) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        let key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-        if enabled {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            std::process::Command::new("reg")
-                .args(["add", key, "/v", "Rclash", "/t", "REG_SZ", "/d"])
-                .arg(format!("\"{}\" --autostart", exe.display()))
-                .arg("/f")
-                .status()
-                .map_err(|e| e.to_string())
-                .and_then(|s| {
-                    if s.success() {
-                        Ok(())
-                    } else {
-                        Err("无法写入登录启动项".into())
-                    }
-                })?;
-        } else {
-            let _ = std::process::Command::new("reg")
-                .args(["delete", key, "/v", "Rclash", "/f"])
-                .status();
-        }
-        return Ok(());
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let path = autostart_path().ok_or_else(|| "无法定位登录启动目录".to_owned())?;
-        if enabled {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let contents = if cfg!(target_os = "macos") {
-                tray::build_macos_launch_agent_plist(&exe)
-            } else {
-                format!("[Desktop Entry]\nType=Application\nName=Rclash\nExec=\"{}\" --autostart\nX-GNOME-Autostart-enabled=true\n", exe.display())
-            };
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            rclash_core::config::write_atomic_secure(&path, contents.as_bytes())
-                .map_err(|e| e.to_string())?;
-        } else if path.exists() {
-            std::fs::remove_file(path).map_err(|e| e.to_string())?;
-        }
-        Ok(())
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn autostart_path() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/LaunchAgents/dev.rclash.app.plist"))
-}
-#[cfg(target_os = "linux")]
-fn autostart_path() -> Option<PathBuf> {
-    Some(
-        PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME")?)
-                .join(".config")
-                .into_os_string()
-        }))
-        .join("autostart/rclash.desktop"),
-    )
-}
-#[cfg(target_os = "windows")]
-fn autostart_path() -> Option<PathBuf> {
-    Some(PathBuf::new())
 }
 
 fn on_key(state: &mut Client, event: &KeyEvent, tx: &mut Tx) -> bool {

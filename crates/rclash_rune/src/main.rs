@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use rclash_backend::{discover_local_endpoints, ExternalCoreBackend};
@@ -26,10 +28,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    #[cfg(windows)]
+    if first_arg.as_deref() == Some("--remove-autostart") {
+        rclash_backend::autostart::set_launch_at_login(false)?;
+        return Ok(());
+    }
+    let paths = AppPaths::resolve_with_portable(std::env::args_os().any(|arg| arg == "--portable"));
+    if std::env::args_os().any(|arg| arg == "--import-verge") {
+        rclash_backend::ClashVergeImporter::import_cli(&paths)?;
+        return Ok(());
+    }
     if !rune::single_instance("com.rclash.Rune") {
         return Ok(());
     }
-    let paths = AppPaths::resolve();
     let _runtime_lock = rclash_backend::desktop::lock_runtime(&paths)?;
     let preferences = Preferences::load_or_default(&paths.preferences_file());
     let secrets = Arc::new(production::FileSecrets::load(&paths)?);

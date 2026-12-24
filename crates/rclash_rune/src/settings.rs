@@ -1002,8 +1002,18 @@ impl Page<'_> {
                     s.preferences.beta_updates,
                     t.update_beta_channel,
                     p,
-                    |s| s.change_appearance(|p| p.beta_updates = !p.beta_updates),
-                ),
+                    |s| {
+                        if s.app_update_busy {
+                            return;
+                        }
+                        s.app_update_release = None;
+                        s.app_update_package = None;
+                        s.app_update_version = None;
+                        s.app_update_status = None;
+                        s.change_appearance(|p| p.beta_updates = !p.beta_updates);
+                    },
+                )
+                .disabled(s.app_update_busy),
                 p,
             ));
         }
