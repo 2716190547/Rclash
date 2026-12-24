@@ -248,6 +248,12 @@ impl DesktopHost {
                 return Err(err);
             }
         };
+        // ManagedLaunch has already verified the mixed port. Let the glyph
+        // settle while the host finishes takeover, without publishing a
+        // backend that might still have to be rolled back.
+        if previous.is_none() && !id.is_empty() {
+            let _ = self.sender.send(HostEvent::CoreReady);
+        }
         if previous.is_none() && p.sysproxy_enabled {
             if let Err(error) = self.set_proxy(&p, true) {
                 core.stop_managed().await?;

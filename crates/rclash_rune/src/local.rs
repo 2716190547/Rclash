@@ -56,10 +56,16 @@ impl Client {
                 async move {
                     while let Some(event) = events.next().await {
                         app.update(move |s, tx| {
+                            if event == HostEvent::CoreReady {
+                                s.local.session.event(event);
+                                tx.animated();
+                                tx.request_urgent_frame();
+                                return;
+                            }
                             s.session.chain_delays.invalidate();
                             if matches!(event, HostEvent::Exited | HostEvent::PermissionRevoked) {
                                 tx.animated();
-                                s.reconcile_backend(false);
+                                s.reconcile_backend(false, false);
                             }
                             if let Some(query) = s.local.session.event(event) {
                                 s.execute_local(query);
@@ -103,7 +109,7 @@ impl Client {
         }
     }
 
-    fn reconcile_backend(&mut self, select: bool) -> bool {
+    fn reconcile_backend(&mut self, select: bool, explicit_stop: bool) -> bool {
         let current = self.local.host.as_ref().and_then(|host| host.backend());
         let old = self
             .endpoints
@@ -129,7 +135,9 @@ impl Client {
                 if self.active == i {
                     self.disconnect();
                     self.active = 0;
-                    if !self.endpoints.is_empty() {
+                    // An explicit stop must not immediately start another
+                    // connection animation for a discovered controller.
+                    if !explicit_stop && !self.endpoints.is_empty() {
                         self.connect(0);
                     }
                     return true;
@@ -177,7 +185,7 @@ impl Client {
                     }
                     let select =
                         matches!(command, HostCommand::Start(_)) && epoch == s.session.epoch;
-                    let reconnected = s.reconcile_backend(select);
+                    let reconnected = s.reconcile_backend(select, command == HostCommand::Stop);
                     if command == HostCommand::Stop
                         && !reconnected
                         && s.session.capabilities.is_managed

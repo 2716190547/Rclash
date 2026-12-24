@@ -448,14 +448,14 @@ impl Client {
             self.local_command(HostCommand::Stop);
             return;
         }
-        if self.local.session.busy() {
-            return;
-        }
         if self.local.host.is_some() {
             if let Some(profile) = self.profiles.active_for_host() {
                 self.local_command(HostCommand::Start(profile));
                 return;
             }
+        }
+        if self.local.session.busy() {
+            return;
         }
         if self.session.backend.is_some() {
             self.disconnect();

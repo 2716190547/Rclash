@@ -30,6 +30,8 @@ pub enum HostCommand {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HostEvent {
+    /// The new core accepts connections. OS takeover is still unconfirmed.
+    CoreReady,
     Changed,
     PermissionRevoked,
     Exited,
@@ -85,6 +87,7 @@ pub trait ManagedHost: Send + Sync {
 #[derive(Default)]
 pub struct LocalSession {
     status: LocalStatus,
+    starting_core_ready: bool,
     pending: Option<(u64, HostCommand)>,
     revision: u64,
     query_again: bool,
@@ -143,6 +146,10 @@ impl LocalSession {
     pub fn status(&self) -> LocalStatus {
         self.status
     }
+    /// For the power glyph only. Takeover indicators must use `status()`.
+    pub fn core_ready(&self) -> bool {
+        self.starting_core_ready || matches!(self.status, LocalStatus::Running(_))
+    }
     pub fn pending_command(&self) -> Option<&HostCommand> {
         self.pending.as_ref().map(|(_, command)| command)
     }
@@ -155,9 +162,9 @@ impl LocalSession {
     }
 
     pub fn begin(&mut self, command: HostCommand) -> Option<LocalRequest> {
-        // A focus refresh only observes the host. A stop of a known running
-        // core can replace it, and Stop already reads back the final status.
-        let replaces_query = command == HostCommand::Stop
+        // Power commands read back the final status themselves. The normal
+        // state checks below still apply when superseding a focus refresh.
+        let replaces_query = matches!(command, HostCommand::Start(_) | HostCommand::Stop)
             && matches!(self.pending_command(), Some(HostCommand::Query));
         if self.busy() && !replaces_query {
             self.query_again |= matches!(command, HostCommand::Query);
@@ -201,6 +208,7 @@ impl LocalSession {
             return None;
         }
         self.pending = None;
+        self.starting_core_ready = false;
         if self.revision == response.revision {
             self.status = response.status;
             self.error = response.error;
@@ -213,14 +221,21 @@ impl LocalSession {
     }
 
     pub fn event(&mut self, event: HostEvent) -> Option<LocalRequest> {
-        self.revision = self.revision.wrapping_add(1);
-        self.error = None;
-        self.query_again = false;
-        self.status = match event {
+        let status = match event {
+            HostEvent::CoreReady => {
+                self.starting_core_ready =
+                    matches!(self.pending_command(), Some(HostCommand::Start(_)));
+                return None;
+            }
             HostEvent::PermissionRevoked => LocalStatus::PermissionRequired,
             HostEvent::Exited => LocalStatus::Stopped,
             HostEvent::Unreachable | HostEvent::Changed => LocalStatus::Unknown,
         };
+        self.revision = self.revision.wrapping_add(1);
+        self.error = None;
+        self.query_again = false;
+        self.starting_core_ready = false;
+        self.status = status;
         if event == HostEvent::Changed {
             // A host event supersedes an in-flight query. Clear its marker so
             // the fresh query can start immediately and late results stay stale.
@@ -355,6 +370,30 @@ mod tests {
         session.finish(late);
         assert_eq!(session.status(), LocalStatus::PermissionRequired);
         assert!(!session.status().connected());
+    }
+
+    #[test]
+    fn core_readiness_does_not_confirm_takeover_or_finish_start() {
+        let mut session = LocalSession::default();
+        let host = Host::default();
+        issue(
+            &mut session,
+            &host,
+            HostCommand::Query,
+            LocalStatus::Stopped,
+        );
+        let focus = session.begin(HostCommand::Query).unwrap();
+        let start = session.begin(HostCommand::Start("profile".into())).unwrap();
+        session.event(HostEvent::CoreReady);
+        session.finish(block_on(focus.execute(&host)));
+        assert!(session.core_ready());
+        assert!(session.busy());
+        assert_eq!(session.status(), LocalStatus::Stopped);
+        // A failed takeover can roll the core back after the port opened.
+        session.finish(block_on(start.execute(&host)));
+        session.event(HostEvent::CoreReady);
+        assert!(!session.core_ready());
+        assert!(!session.busy());
     }
 
     #[test]
