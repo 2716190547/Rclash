@@ -909,6 +909,59 @@ pub struct ConnectionSnapshot {
     pub connections: Vec<ConnectionRecord>,
 }
 
+/// Counts items in a JSON array (or `null` as `0`) without allocating elements.
+fn count_json_array<'de, D>(deserializer: D) -> Result<usize, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct CountVisitor;
+    impl<'de> serde::de::Visitor<'de> for CountVisitor {
+        type Value = usize;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a JSON array or null")
+        }
+
+        fn visit_unit<E>(self) -> Result<usize, E> {
+            Ok(0)
+        }
+
+        fn visit_none<E>(self) -> Result<usize, E> {
+            Ok(0)
+        }
+
+        fn visit_some<D>(self, deserializer: D) -> Result<usize, D::Error>
+        where
+            D: Deserializer<'de>,
+        {
+            deserializer.deserialize_seq(self)
+        }
+
+        fn visit_seq<A>(self, mut seq: A) -> Result<usize, A::Error>
+        where
+            A: serde::de::SeqAccess<'de>,
+        {
+            let mut count = 0usize;
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                count += 1;
+            }
+            Ok(count)
+        }
+    }
+    deserializer.deserialize_any(CountVisitor)
+}
+
+/// Lightweight `/connections` summary that avoids allocating per-connection records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ConnectionTotals {
+    pub memory: Option<u64>,
+    pub download_total: u64,
+    pub upload_total: u64,
+    #[serde(rename = "connections", deserialize_with = "count_json_array")]
+    pub active_count: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RuleEntry {

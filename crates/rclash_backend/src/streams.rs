@@ -2,7 +2,7 @@ use futures::stream::{self, BoxStream, StreamExt};
 use rclash_core::formatting::contains_ignore_ascii_case;
 use rclash_core::models::{
     ConnectionKey, ConnectionRecord, ConnectionRow, ConnectionSnapshot, ConnectionSortColumn,
-    ConnectionStatusFilter, LogEntry, RuleEntry, SortDirection,
+    ConnectionStatusFilter, ConnectionTotals, LogEntry, RuleEntry, SortDirection,
 };
 use rclash_core::CoreError;
 use std::cmp::Ordering;
@@ -34,6 +34,19 @@ pub fn connection_samples(
         })
         .boxed()
     }
+}
+
+/// Poll lightweight `/connections` totals on Home without decoding per-connection records.
+pub fn connection_totals_samples(
+    b: Arc<dyn rclash_core::traits::CoreBackend>,
+) -> BoxStream<'static, Result<ConnectionTotals, CoreError>> {
+    futures::stream::unfold((b, true), |(b, first)| async move {
+        if !first {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+        Some((b.get_connection_totals().await, (b, false)))
+    })
+    .boxed()
 }
 
 pub const CONNECTIONS_THROTTLE_MS: u64 = 500;
@@ -74,6 +87,7 @@ pub struct ConnectionsTracker {
     generation: bool,
     closed: VecDeque<Arc<ConnectionRow>>,
     closed_sequence: u64,
+    summary_active_count: Option<usize>,
     pub upload_total: u64,
     pub download_total: u64,
 }
@@ -104,11 +118,25 @@ impl ConnectionsTracker {
     }
 
     pub fn active_count(&self) -> usize {
-        self.active.len()
+        self.summary_active_count.unwrap_or(self.active.len())
     }
 
     pub fn totals(&self) -> (usize, u64, u64) {
-        (self.active.len(), self.upload_total, self.download_total)
+        (self.active_count(), self.upload_total, self.download_total)
+    }
+
+    pub fn apply_totals(&mut self, totals: ConnectionTotals) {
+        self.upload_total = totals.upload_total;
+        self.download_total = totals.download_total;
+        self.summary_active_count = Some(totals.active_count);
+    }
+
+    /// Frees the active connection map and row handles while preserving totals and closed history.
+    pub fn release_active(&mut self) {
+        if !self.active.is_empty() {
+            self.summary_active_count = Some(self.active.len());
+        }
+        self.active = HashMap::new();
     }
 
     pub fn closed_count(&self) -> usize {
@@ -152,6 +180,7 @@ impl ConnectionsTracker {
         };
         self.upload_total = snap.upload_total;
         self.download_total = snap.download_total;
+        self.summary_active_count = None;
 
         // Each survivor flips its bit once. If all IDs survive, there is no sweep.
         self.generation = !self.generation;

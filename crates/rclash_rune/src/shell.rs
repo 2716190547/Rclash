@@ -1006,7 +1006,7 @@ impl Page<'_> {
         let t = self.strings;
         let group_name = group.name.clone();
         let row_group = group_name.clone();
-        let key_group = group_name.clone();
+        let group_hash = ui::group_key_hash(&group_name);
         let title = label(
             group_name.clone(),
             tk::TEXT_SECTION,
@@ -1110,11 +1110,11 @@ impl Page<'_> {
                     .w_full()
                     .h(height)
                     .growth(GrowthSpec::default())
-                    .virtual_rows(
+                    .virtual_rows_key_with(
                         rows,
                         step,
-                        move |_: &Client, index| {
-                            format!("quick-row-{key_group}-{columns}-{index}").into()
+                        move |_: &Client, index, emit| {
+                            ui::emit_group_row_key(b'q', group_hash, columns, index, emit)
                         },
                         move |client: &Client, index| {
                             let Some(snapshot) = client.snapshot.as_ref() else {
@@ -1140,7 +1140,8 @@ impl Page<'_> {
                             }
                             line
                         },
-                    ),
+                    )
+                    .virtual_overscan(0.5, 0.25),
             );
         let mut toolbar = row()
             .w_full()

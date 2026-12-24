@@ -5,9 +5,9 @@ use futures::stream::{self, BoxStream, StreamExt};
 use hyper::Method;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use rclash_core::models::{
-    ConnectionSnapshot, CoreConfig, CoreConfigPatch, CoreEndpoint, CoreVersion, LogEntry, LogLevel,
-    MemorySample, ProxiesSnapshot, ProxyItem, ProxyProvider, RuleEntry, RuleProvider,
-    TrafficSample,
+    ConnectionSnapshot, ConnectionTotals, CoreConfig, CoreConfigPatch, CoreEndpoint, CoreVersion,
+    LogEntry, LogLevel, MemorySample, ProxiesSnapshot, ProxyItem, ProxyProvider, RuleEntry,
+    RuleProvider, TrafficSample,
 };
 use rclash_core::url_encode::encode_path_segment;
 use rclash_core::CoreError;
@@ -175,6 +175,14 @@ impl MihomoClient {
     }
 
     pub async fn get_connections(&self) -> Result<ConnectionSnapshot, CoreError> {
+        let bytes = self
+            .transport
+            .request(Method::GET, "/connections", None)
+            .await?;
+        serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))
+    }
+
+    pub async fn get_connection_totals(&self) -> Result<ConnectionTotals, CoreError> {
         let bytes = self
             .transport
             .request(Method::GET, "/connections", None)

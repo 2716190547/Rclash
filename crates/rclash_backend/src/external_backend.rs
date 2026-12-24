@@ -31,9 +31,9 @@ macro_rules! forward_core_backend {
             use futures::future::BoxFuture;
             use futures::stream::BoxStream;
             use rclash_core::models::{
-                ConnectionSnapshot, CoreConfig, CoreConfigPatch, CoreEndpoint, CoreVersion,
-                LogEntry, LogLevel, MemorySample, ProxiesSnapshot, ProxyProvider, RuleEntry,
-                RuleProvider, TrafficSample,
+                ConnectionSnapshot, ConnectionTotals, CoreConfig, CoreConfigPatch, CoreEndpoint,
+                CoreVersion, LogEntry, LogLevel, MemorySample, ProxiesSnapshot, ProxyProvider,
+                RuleEntry, RuleProvider, TrafficSample,
             };
             use rclash_core::traits::CoreBackend;
             use rclash_core::{BackendCapabilities, CoreError};
@@ -112,6 +112,12 @@ macro_rules! forward_core_backend {
 
                 fn get_connections(&self) -> BoxFuture<'_, Result<ConnectionSnapshot, CoreError>> {
                     Box::pin(self.client.get_connections())
+                }
+
+                fn get_connection_totals(
+                    &self,
+                ) -> BoxFuture<'_, Result<ConnectionTotals, CoreError>> {
+                    Box::pin(self.client.get_connection_totals())
                 }
 
                 fn close_connection(&self, id: String) -> BoxFuture<'_, Result<(), CoreError>> {

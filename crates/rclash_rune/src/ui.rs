@@ -988,3 +988,129 @@ pub fn play_pause_button<S: 'static>(
     }
     button.on_press(on_press)
 }
+
+/// Fixed 22-byte stack buffer matching Rune's inline `RowKey` storage limit.
+pub(crate) struct RowKeyBuf {
+    buf: [u8; 22],
+    len: usize,
+}
+
+impl RowKeyBuf {
+    fn new() -> Self {
+        Self {
+            buf: [0; 22],
+            len: 0,
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        // SAFETY: `fmt::Write` and byte pushes below only write valid UTF-8.
+        unsafe { std::str::from_utf8_unchecked(&self.buf[..self.len]) }
+    }
+
+    fn push_byte(&mut self, byte: u8) -> std::fmt::Result {
+        debug_assert!(byte.is_ascii());
+        if self.len >= self.buf.len() {
+            return Err(std::fmt::Error);
+        }
+        self.buf[self.len] = byte;
+        self.len += 1;
+        Ok(())
+    }
+
+    fn push_base36(&mut self, mut value: u64) -> std::fmt::Result {
+        const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+        let mut tmp = [0u8; 13];
+        let mut count = 0;
+        loop {
+            tmp[count] = DIGITS[(value % 36) as usize];
+            count += 1;
+            value /= 36;
+            if value == 0 {
+                break;
+            }
+        }
+        for i in (0..count).rev() {
+            self.push_byte(tmp[i])?;
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Write for RowKeyBuf {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let bytes = s.as_bytes();
+        if self.len + bytes.len() > self.buf.len() {
+            return Err(std::fmt::Error);
+        }
+        self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+        self.len += bytes.len();
+        Ok(())
+    }
+}
+
+pub(crate) fn group_key_hash(name: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    name.hash(&mut hasher);
+    hasher.finish()
+}
+
+pub(crate) fn emit_connection_row_key(
+    row: &rclash_core::models::ConnectionRow,
+    emit: &mut dyn FnMut(&str),
+) {
+    use std::fmt::Write;
+    let mut buf = RowKeyBuf::new();
+    if let Some(seq) = row.closed_sequence {
+        let _ = write!(&mut buf, "c{seq}");
+        emit(buf.as_str());
+        return;
+    }
+    let id = row.record.id.as_ref();
+    if id.len() <= 21 && write!(&mut buf, "a{id}").is_ok() {
+        emit(buf.as_str());
+        return;
+    }
+    use std::hash::{Hash, Hasher};
+    const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let hash_with = |seed: u8| {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        seed.hash(&mut hasher);
+        id.hash(&mut hasher);
+        hasher.finish()
+    };
+    let mut bits = (u128::from(hash_with(0)) << 64) | u128::from(hash_with(1));
+    let _ = buf.push_byte(b'h');
+    // 21 base64url chars carry 126 bits in exact 22 bytes inline storage.
+    for _ in 0..21 {
+        let _ = buf.push_byte(B64[(bits & 0x3f) as usize]);
+        bits >>= 6;
+    }
+    emit(buf.as_str());
+}
+
+pub(crate) fn emit_prefixed_hex_key(prefix: char, value: usize, emit: &mut dyn FnMut(&str)) {
+    use std::fmt::Write;
+    let mut buf = RowKeyBuf::new();
+    let _ = write!(&mut buf, "{prefix}{value:x}");
+    emit(buf.as_str());
+}
+
+pub(crate) fn emit_group_row_key(
+    prefix: u8,
+    group_hash: u64,
+    columns: usize,
+    index: usize,
+    emit: &mut dyn FnMut(&str),
+) {
+    let mut buf = RowKeyBuf::new();
+    // 36^9 ≈ 1.0e14 fits in 9 bytes, keeping "p<9>-<cols>-<idx>" within 22 bytes.
+    let _ = buf.push_byte(prefix);
+    let _ = buf.push_base36(group_hash % 101_559_956_668_416);
+    let _ = buf.push_byte(b'-');
+    let _ = buf.push_base36(columns as u64);
+    let _ = buf.push_byte(b'-');
+    let _ = buf.push_base36(index as u64);
+    emit(buf.as_str());
+}

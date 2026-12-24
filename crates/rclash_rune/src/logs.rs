@@ -23,7 +23,7 @@ impl Page<'_> {
         let p = self.palette;
         let t = self.strings;
         let buffer = s.data.paused.as_ref().unwrap_or(&s.data.logs);
-        let entries = s
+        let (entries, rows_version) = s
             .data
             .visible_logs(s.preferences.managed_log_level, &s.logs_query.text);
         let count = mono_label(
@@ -105,12 +105,16 @@ impl Page<'_> {
                 .key("rows-Logs")
                 .w_full()
                 .growth(GrowthSpec::default())
-                .virtual_rows(
+                .virtual_rows_key_with(
                     entries.len(),
                     tk::TABLE_ROW_H,
-                    move |_: &Client, i| format!("log-{:p}", Arc::as_ptr(&keys[i])).into(),
+                    move |_: &Client, i, emit| {
+                        ui::emit_prefixed_hex_key('l', Arc::as_ptr(&keys[i]) as usize, emit)
+                    },
                     move |s: &Client, i| log_row(s, &entries[i], p),
-                );
+                )
+                .virtual_rows_version(rows_version)
+                .virtual_overscan(0.5, 0.25);
             table = table.child(
                 col()
                     .key("scroll-Logs")

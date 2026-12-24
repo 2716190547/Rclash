@@ -6,8 +6,8 @@ use super::{
 use crate::{
     icons,
     ui::{
-        alpha, badge, button, card, icon_button, icon_el, label, mono_label, motion, press_feel,
-        segmented, ButtonKind, Palette,
+        alpha, badge, button, card, emit_connection_row_key, emit_prefixed_hex_key, icon_button,
+        icon_el, label, mono_label, motion, press_feel, segmented, ButtonKind, Palette,
     },
 };
 use rclash_core::{
@@ -619,154 +619,150 @@ impl Page<'_> {
                             .unwrap_or_else(|| self.missing_connection_detail(selected)),
                     );
                 }
-                let records = s.data.connection_rows(&s.connection_query.text);
+                let (records, rows_version) = s.data.connection_rows(&s.connection_query.text);
                 let count = records.len();
                 let keys = records.clone();
-                let list = rows.virtual_rows(
-                    count,
-                    tk::TABLE_ROW_H,
-                    move |_: &Client, i| {
-                        let row = &keys[i];
-                        format!(
-                            "connection-{}-{:?}-{}",
-                            row.record.id, row.closed_sequence, row.active
-                        )
-                        .into()
-                    },
-                    move |s: &Client, i| {
-                        let record = &records[i];
-                        let key = record.key();
-                        let selected = s.data.selected_connection.as_ref() == Some(&key);
-                        let next = (!selected).then(|| key.clone());
-                        let ink = if selected {
-                            p.selection_bg()
-                        } else {
-                            p.surface
-                        };
-                        let host = if record.active {
-                            record.display_host().to_owned()
-                        } else {
-                            format!("{}  [{}]", record.display_host(), t.connections_closed)
-                        };
-                        let mut line = row()
-                            .w_full()
-                            .center_y()
-                            .h(tk::TABLE_ROW_H)
-                            .px(if wide_conn {
-                                tk::GAP_CARD
+                let list = rows
+                    .virtual_rows_key_with(
+                        count,
+                        tk::TABLE_ROW_H,
+                        move |_: &Client, i, emit| emit_connection_row_key(&keys[i], emit),
+                        move |s: &Client, i| {
+                            let record = &records[i];
+                            let key = record.key();
+                            let selected = s.data.selected_connection.as_ref() == Some(&key);
+                            let next = (!selected).then(|| key.clone());
+                            let ink = if selected {
+                                p.selection_bg()
                             } else {
-                                tk::GAP_COMPACT
-                            })
-                            .gap(tk::GAP_COMPACT)
-                            .fill(color(ink))
-                            .hover_fill(if selected { color(ink) } else { p.hover_bg() })
-                            .border_sides([0., 0., 1., 0.], p.hairline())
-                            .role("button")
-                            .focusable(true)
-                            .press_on_return()
-                            .label(host.clone())
-                            .on_press(move |s: &mut Client| {
-                                s.data.selected_connection = next.clone()
-                            });
-                        if wide_conn {
-                            let proc_name = record.record.metadata.process.as_str();
-                            let mut host_cell = row()
-                                .flex_basis(0.)
-                                .grow(1.)
-                                .min_w(0.)
-                                .clip_x()
-                                .items_center()
-                                .gap(tk::TITLE_GAP)
-                                .child(
-                                    label(host, tk::TEXT_BODY, 400., color(p.text_primary))
-                                        .shrink()
-                                        .truncate_fade(),
-                                );
-                            if !proc_name.is_empty() {
-                                host_cell = host_cell.child(badge(
-                                    proc_name,
-                                    p.control_bg(),
-                                    color(p.text_muted),
-                                ));
+                                p.surface
+                            };
+                            let host = if record.active {
+                                record.display_host().to_owned()
+                            } else {
+                                format!("{}  [{}]", record.display_host(), t.connections_closed)
+                            };
+                            let mut line = row()
+                                .w_full()
+                                .center_y()
+                                .h(tk::TABLE_ROW_H)
+                                .px(if wide_conn {
+                                    tk::GAP_CARD
+                                } else {
+                                    tk::GAP_COMPACT
+                                })
+                                .gap(tk::GAP_COMPACT)
+                                .fill(color(ink))
+                                .hover_fill(if selected { color(ink) } else { p.hover_bg() })
+                                .border_sides([0., 0., 1., 0.], p.hairline())
+                                .role("button")
+                                .focusable(true)
+                                .press_on_return()
+                                .label(host.clone())
+                                .on_press(move |s: &mut Client| {
+                                    s.data.selected_connection = next.clone()
+                                });
+                            if wide_conn {
+                                let proc_name = record.record.metadata.process.as_str();
+                                let mut host_cell = row()
+                                    .flex_basis(0.)
+                                    .grow(1.)
+                                    .min_w(0.)
+                                    .clip_x()
+                                    .items_center()
+                                    .gap(tk::TITLE_GAP)
+                                    .child(
+                                        label(host, tk::TEXT_BODY, 400., color(p.text_primary))
+                                            .shrink()
+                                            .truncate_fade(),
+                                    );
+                                if !proc_name.is_empty() {
+                                    host_cell = host_cell.child(badge(
+                                        proc_name,
+                                        p.control_bg(),
+                                        color(p.text_muted),
+                                    ));
+                                }
+                                let chain = record
+                                    .record
+                                    .chains
+                                    .iter()
+                                    .rev()
+                                    .map(|name| name.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(" → ");
+                                let total_speed = record.total_speed();
+                                line = line
+                                    .child(host_cell)
+                                    .child(row().w(56.).items_center().child(badge(
+                                        record.record.metadata.network.to_ascii_uppercase(),
+                                        p.control_bg(),
+                                        color(p.text_muted),
+                                    )))
+                                    .child(
+                                        label(chain, tk::TEXT_BODY, 400., color(p.text_primary))
+                                            .w(136.)
+                                            .truncate_fade(),
+                                    )
+                                    .child(
+                                        mono_label(
+                                            format_bytes(record.record.upload),
+                                            tk::TEXT_BODY,
+                                            400.,
+                                            color(p.text_primary),
+                                        )
+                                        .w(76.),
+                                    )
+                                    .child(
+                                        mono_label(
+                                            format_bytes(record.record.download),
+                                            tk::TEXT_BODY,
+                                            400.,
+                                            color(p.text_primary),
+                                        )
+                                        .w(76.),
+                                    )
+                                    .child(
+                                        mono_label(
+                                            format_speed(total_speed),
+                                            tk::TEXT_BODY,
+                                            400.,
+                                            if total_speed > 0 {
+                                                color(p.accent)
+                                            } else {
+                                                color(p.text_muted)
+                                            },
+                                        )
+                                        .w(88.),
+                                    );
+                            } else {
+                                line = line
+                                    .child(
+                                        label(host, tk::TEXT_BODY, 500., color(p.text_primary))
+                                            .shrink()
+                                            .grow(1.)
+                                            .truncate_fade(),
+                                    )
+                                    .child(mono_label(
+                                        format!(
+                                            "↑ {}   ↓ {}",
+                                            format_bytes(record.record.upload),
+                                            format_bytes(record.record.download)
+                                        ),
+                                        tk::TEXT_BODY,
+                                        400.,
+                                        color(p.text_muted),
+                                    ));
                             }
-                            let chain = record
-                                .record
-                                .chains
-                                .iter()
-                                .rev()
-                                .map(|name| name.as_str())
-                                .collect::<Vec<_>>()
-                                .join(" → ");
-                            let total_speed = record.total_speed();
-                            line = line
-                                .child(host_cell)
-                                .child(row().w(56.).items_center().child(badge(
-                                    record.record.metadata.network.to_ascii_uppercase(),
-                                    p.control_bg(),
-                                    color(p.text_muted),
-                                )))
-                                .child(
-                                    label(chain, tk::TEXT_BODY, 400., color(p.text_primary))
-                                        .w(136.)
-                                        .truncate_fade(),
-                                )
-                                .child(
-                                    mono_label(
-                                        format_bytes(record.record.upload),
-                                        tk::TEXT_BODY,
-                                        400.,
-                                        color(p.text_primary),
-                                    )
-                                    .w(76.),
-                                )
-                                .child(
-                                    mono_label(
-                                        format_bytes(record.record.download),
-                                        tk::TEXT_BODY,
-                                        400.,
-                                        color(p.text_primary),
-                                    )
-                                    .w(76.),
-                                )
-                                .child(
-                                    mono_label(
-                                        format_speed(total_speed),
-                                        tk::TEXT_BODY,
-                                        400.,
-                                        if total_speed > 0 {
-                                            color(p.accent)
-                                        } else {
-                                            color(p.text_muted)
-                                        },
-                                    )
-                                    .w(88.),
-                                );
-                        } else {
-                            line = line
-                                .child(
-                                    label(host, tk::TEXT_BODY, 500., color(p.text_primary))
-                                        .shrink()
-                                        .grow(1.)
-                                        .truncate_fade(),
-                                )
-                                .child(mono_label(
-                                    format!(
-                                        "↑ {}   ↓ {}",
-                                        format_bytes(record.record.upload),
-                                        format_bytes(record.record.download)
-                                    ),
-                                    tk::TEXT_BODY,
-                                    400.,
-                                    color(p.text_muted),
-                                ));
-                        }
-                        line
-                    },
-                );
+                            line
+                        },
+                    )
+                    .virtual_rows_version(rows_version)
+                    .virtual_overscan(0.5, 0.25);
                 (list, count, t.connections_empty)
             }
             NavPage::Rules => {
-                let indices = s.data.rule_indices(&s.rules_query.text);
+                let (indices, rows_version) = s.data.rule_indices(&s.rules_query.text);
                 let count = indices.len();
                 let total_count = s.data.rules.len();
                 let prov_count = s.data.rule_providers.len();
@@ -875,54 +871,57 @@ impl Page<'_> {
                     detail = Some(self.rule_detail(rule));
                 }
                 let keys = indices.clone();
-                let list = rows.virtual_rows(
-                    count,
-                    if narrow {
-                        tk::RULE_STACKED_ROW_H
-                    } else {
-                        tk::TABLE_ROW_H
-                    },
-                    move |_: &Client, i| format!("rule-{}", keys[i]).into(),
-                    move |s: &Client, i| {
-                        let Some(rule) = s.data.rules.get(indices[i]) else {
-                            return col();
-                        };
-                        let rule = rule.clone();
-                        let selected = s.data.selected_rule.as_ref() == Some(&rule);
-                        let next = (!selected).then(|| rule.clone());
-                        let ink = if selected {
-                            p.selection_bg()
+                let list = rows
+                    .virtual_rows_key_with(
+                        count,
+                        if narrow {
+                            tk::RULE_STACKED_ROW_H
                         } else {
-                            p.surface
-                        };
-                        let size = rule
-                            .size
-                            .filter(|n| *n > 0)
-                            .map_or_else(|| "—".to_owned(), |n| n.to_string());
-                        let description =
-                            format!("{} · {} → {}", rule.rule_type, rule.payload, rule.proxy);
-                        rule_row(
-                            p,
-                            width,
-                            [
-                                &(indices[i] + 1).to_string(),
-                                rule.rule_type.as_str(),
-                                rule.payload.as_str(),
-                                rule.proxy.as_str(),
-                                &size,
-                            ],
-                            false,
-                        )
-                        .fill(color(ink))
-                        .hover_fill(if selected { color(ink) } else { p.hover_bg() })
-                        .role("button")
-                        .focusable(true)
-                        .press_on_return()
-                        .label(description.clone())
-                        .help(description)
-                        .on_press(move |s: &mut Client| s.data.selected_rule = next.clone())
-                    },
-                );
+                            tk::TABLE_ROW_H
+                        },
+                        move |_: &Client, i, emit| emit_prefixed_hex_key('r', keys[i], emit),
+                        move |s: &Client, i| {
+                            let Some(rule) = s.data.rules.get(indices[i]) else {
+                                return col();
+                            };
+                            let rule = rule.clone();
+                            let selected = s.data.selected_rule.as_ref() == Some(&rule);
+                            let next = (!selected).then(|| rule.clone());
+                            let ink = if selected {
+                                p.selection_bg()
+                            } else {
+                                p.surface
+                            };
+                            let size = rule
+                                .size
+                                .filter(|n| *n > 0)
+                                .map_or_else(|| "—".to_owned(), |n| n.to_string());
+                            let description =
+                                format!("{} · {} → {}", rule.rule_type, rule.payload, rule.proxy);
+                            rule_row(
+                                p,
+                                width,
+                                [
+                                    &(indices[i] + 1).to_string(),
+                                    rule.rule_type.as_str(),
+                                    rule.payload.as_str(),
+                                    rule.proxy.as_str(),
+                                    &size,
+                                ],
+                                false,
+                            )
+                            .fill(color(ink))
+                            .hover_fill(if selected { color(ink) } else { p.hover_bg() })
+                            .role("button")
+                            .focusable(true)
+                            .press_on_return()
+                            .label(description.clone())
+                            .help(description)
+                            .on_press(move |s: &mut Client| s.data.selected_rule = next.clone())
+                        },
+                    )
+                    .virtual_rows_version(rows_version)
+                    .virtual_overscan(0.5, 0.25);
                 (list, count, t.rules_empty)
             }
             _ => unreachable!(),

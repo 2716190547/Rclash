@@ -1,21 +1,23 @@
 use super::Client;
 use futures::{stream::BoxStream, StreamExt};
 use rclash_backend::{
-    batch_logs_stream, streams::connection_samples, ConnectionsTracker, StreamPlan, StreamViewMode,
+    batch_logs_stream,
+    streams::{connection_samples, connection_totals_samples},
+    ConnectionsTracker, StreamPlan, StreamViewMode,
 };
 use rclash_core::{
     buffers::{may_contain_secret, redact_secrets, LogBuffer, TrafficHistory},
     models::{
         ConnectionKey, ConnectionRow, ConnectionSnapshot, ConnectionSortColumn,
-        ConnectionStatusFilter, LogEntry, LogLevel, MemorySample, ProxyProvider, RuleEntry,
-        RuleProvider, SortDirection, TrafficSample,
+        ConnectionStatusFilter, ConnectionTotals, LogEntry, LogLevel, MemorySample, ProxyProvider,
+        RuleEntry, RuleProvider, SortDirection, TrafficSample,
     },
     navigation::NavPage,
     CoreError,
 };
 use rclash_state::{ProviderKind, RuleSnapshot};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashSet, VecDeque},
     sync::Arc,
     time::{Instant, SystemTime, UNIX_EPOCH},
@@ -30,8 +32,10 @@ pub(super) struct Diagnostics {
     pub connections: ConnectionsTracker,
     pub logs: LogBuffer,
     log_view: RefCell<Option<LogView>>,
+    log_view_version: Cell<u64>,
     pub rules: RuleSnapshot,
     rules_view: RefCell<Option<RulesView>>,
+    rules_view_version: Cell<u64>,
     pub rule_providers: Vec<RuleProvider>,
     pub rules_expanded: bool,
     pub proxy_providers: Vec<ProxyProvider>,
@@ -47,6 +51,7 @@ pub(super) struct Diagnostics {
     pub selected_rule: Option<RuleEntry>,
     last_connection_update: Option<Instant>,
     cache: RefCell<Option<ConnectionView>>,
+    connection_view_version: Cell<u64>,
     pub error: Option<String>,
 }
 
@@ -56,11 +61,13 @@ struct LogView {
     level: LogLevel,
     query: String,
     rows: LogRows,
+    version: u64,
 }
 
 struct RulesView {
     query: String,
     indices: Arc<Vec<usize>>,
+    version: u64,
 }
 
 struct ConnectionView {
@@ -68,6 +75,7 @@ struct ConnectionView {
     filter: ConnectionStatusFilter,
     sort: Option<(ConnectionSortColumn, SortDirection)>,
     rows: Arc<Vec<Arc<ConnectionRow>>>,
+    version: u64,
 }
 
 impl Diagnostics {
@@ -99,16 +107,30 @@ impl Diagnostics {
         }
     }
 
+    fn apply_connection_totals(&mut self, totals: ConnectionTotals, updated_at: Instant) {
+        if self
+            .last_connection_update
+            .is_some_and(|latest| updated_at < latest)
+        {
+            return;
+        }
+        self.last_connection_update = Some(updated_at);
+        if let Some(inuse) = self.memory_clock.observe(totals.memory, false, updated_at) {
+            self.memory = Some(MemorySample { inuse, oslimit: 0 });
+        }
+        self.connections.apply_totals(totals);
+    }
+
     fn should_apply_connection_result(&self, completed_at: Instant) -> bool {
         self.last_connection_update
             .map_or(true, |updated_at| updated_at <= completed_at)
     }
 
-    pub fn connection_rows(&self, query: &str) -> Arc<Vec<Arc<ConnectionRow>>> {
+    pub fn connection_rows(&self, query: &str) -> (Arc<Vec<Arc<ConnectionRow>>>, u64) {
         let mut cache = self.cache.borrow_mut();
         if let Some(view) = cache.as_ref() {
             if view.query == query && view.filter == self.filter && view.sort == self.sort {
-                return view.rows.clone();
+                return (view.rows.clone(), view.version);
             }
         }
         let rows = Arc::new(self.connections.filter_and_sort(
@@ -116,13 +138,16 @@ impl Diagnostics {
             query,
             self.sort.as_slice(),
         ));
+        let version = self.connection_view_version.get().wrapping_add(1);
+        self.connection_view_version.set(version);
         *cache = Some(ConnectionView {
             query: query.into(),
             filter: self.filter,
             sort: self.sort,
             rows: rows.clone(),
+            version,
         });
-        rows
+        (rows, version)
     }
 
     pub fn set_filter(&mut self, filter: ConnectionStatusFilter) {
@@ -156,38 +181,44 @@ impl Diagnostics {
         });
     }
 
-    pub fn visible_logs(&self, level: LogLevel, query: &str) -> LogRows {
+    pub fn visible_logs(&self, level: LogLevel, query: &str) -> (LogRows, u64) {
         let query = query.trim();
         let mut cache = self.log_view.borrow_mut();
         if let Some(view) = cache.as_ref() {
             if view.level == level && view.query == query {
-                return view.rows.clone();
+                return (view.rows.clone(), view.version);
             }
         }
         let buffer = self.paused.as_ref().unwrap_or(&self.logs);
         let rows = Arc::new(buffer.filtered(level, query));
+        let version = self.log_view_version.get().wrapping_add(1);
+        self.log_view_version.set(version);
         *cache = Some(LogView {
             level,
             query: query.to_owned(),
             rows: rows.clone(),
+            version,
         });
-        rows
+        (rows, version)
     }
 
-    pub fn rule_indices(&self, query: &str) -> Arc<Vec<usize>> {
+    pub fn rule_indices(&self, query: &str) -> (Arc<Vec<usize>>, u64) {
         let query = query.trim();
         let mut cache = self.rules_view.borrow_mut();
         if let Some(view) = cache.as_ref() {
             if view.query == query {
-                return view.indices.clone();
+                return (view.indices.clone(), view.version);
             }
         }
         let indices = Arc::new(rclash_backend::filter_rules_indices(&self.rules, query));
+        let version = self.rules_view_version.get().wrapping_add(1);
+        self.rules_view_version.set(version);
         *cache = Some(RulesView {
             query: query.to_owned(),
             indices: indices.clone(),
+            version,
         });
-        indices
+        (indices, version)
     }
 
     pub fn push_log(&mut self, mut entry: LogEntry) {
@@ -196,8 +227,14 @@ impl Diagnostics {
         }
         if self.paused.is_none() {
             if let Some(view) = self.log_view.get_mut() {
-                self.logs
-                    .push_filtered(entry, Some(&mut view.rows), view.level, &view.query);
+                if self
+                    .logs
+                    .push_filtered(entry, Some(&mut view.rows), view.level, &view.query)
+                {
+                    let version = self.log_view_version.get().wrapping_add(1);
+                    self.log_view_version.set(version);
+                    view.version = version;
+                }
                 return;
             }
         }
@@ -299,6 +336,7 @@ impl Client {
         if self.page != page {
             if self.page == NavPage::Connections && page != NavPage::Connections {
                 self.data.cache.get_mut().take();
+                self.data.connections.release_active();
             }
             if self.page == NavPage::Logs && page != NavPage::Logs {
                 self.data.log_view.get_mut().take();
@@ -384,7 +422,14 @@ impl Client {
                 }
             });
         }
-        if plan.home_connections_poll_3s || plan.connections_ws {
+        if plan.home_connections_poll_3s {
+            self.subscribe(
+                epoch,
+                connection_totals_samples(backend.clone()),
+                |data, totals, at, _| data.apply_connection_totals(totals, at),
+            );
+        }
+        if plan.connections_ws {
             self.subscribe(
                 epoch,
                 connection_samples(backend.clone(), plan),

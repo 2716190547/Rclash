@@ -623,52 +623,58 @@ impl Page<'_> {
         let strings = self.strings;
         let colors = self.colors;
         let group_name = group.name.clone();
-        let key_group = group.name.clone();
+        let group_hash = crate::ui::group_key_hash(&group.name);
         let row_group = group.name.clone();
         let keys = indices.clone();
-        let list = col().w_full().growth(GrowthSpec::default()).virtual_rows(
-            rows,
-            row_height + gap,
-            move |_: &Client, index| format!("proxy-row-{key_group}-{columns}-{index}").into(),
-            move |client: &Client, row_index| {
-                let page = Page {
-                    client,
-                    strings,
-                    palette: p,
-                    colors,
-                };
-                let Some(snapshot) = &client.snapshot else {
-                    return row();
-                };
-                let Some(group) = snapshot.groups.iter().find(|group| group.name == row_group)
-                else {
-                    return row();
-                };
-                let mut line = row()
-                    .w_full()
-                    .h(row_height + gap)
-                    .pb(gap)
-                    .items_start()
-                    .gap(gap);
-                let start = row_index * columns;
-                let end = (start + columns).min(keys.len());
-                for position in start..end {
-                    let Some(&node_index) = keys.get(position) else {
-                        continue;
+        let list = col()
+            .w_full()
+            .growth(GrowthSpec::default())
+            .virtual_rows_key_with(
+                rows,
+                row_height + gap,
+                move |_: &Client, index, emit| {
+                    crate::ui::emit_group_row_key(b'p', group_hash, columns, index, emit)
+                },
+                move |client: &Client, row_index| {
+                    let page = Page {
+                        client,
+                        strings,
+                        palette: p,
+                        colors,
                     };
-                    let Some(name) = group.all.get(node_index) else {
-                        continue;
+                    let Some(snapshot) = &client.snapshot else {
+                        return row();
                     };
-                    line = line.child(page.node(snapshot, group, name, view_mode));
-                }
-                if grid {
-                    for _ in end..(start + columns) {
-                        line = line.child(el().flex_basis(0.0).grow(1.0).shrink());
+                    let Some(group) = snapshot.groups.iter().find(|group| group.name == row_group)
+                    else {
+                        return row();
+                    };
+                    let mut line = row()
+                        .w_full()
+                        .h(row_height + gap)
+                        .pb(gap)
+                        .items_start()
+                        .gap(gap);
+                    let start = row_index * columns;
+                    let end = (start + columns).min(keys.len());
+                    for position in start..end {
+                        let Some(&node_index) = keys.get(position) else {
+                            continue;
+                        };
+                        let Some(name) = group.all.get(node_index) else {
+                            continue;
+                        };
+                        line = line.child(page.node(snapshot, group, name, view_mode));
                     }
-                }
-                line
-            },
-        );
+                    if grid {
+                        for _ in end..(start + columns) {
+                            line = line.child(el().flex_basis(0.0).grow(1.0).shrink());
+                        }
+                    }
+                    line
+                },
+            )
+            .virtual_overscan(0.5, 0.25);
         let list = col()
             .key(format!(
                 "proxy-nodes-scroll-{group_name}-{view_mode:?}-{:?}",

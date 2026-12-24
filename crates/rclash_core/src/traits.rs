@@ -1,8 +1,9 @@
 use crate::capabilities::BackendCapabilities;
 use crate::error::CoreError;
 use crate::models::{
-    ConnectionSnapshot, CoreConfig, CoreConfigPatch, CoreEndpoint, CoreVersion, LogEntry, LogLevel,
-    MemorySample, ProxiesSnapshot, ProxyProvider, RuleEntry, RuleProvider, TrafficSample,
+    ConnectionSnapshot, ConnectionTotals, CoreConfig, CoreConfigPatch, CoreEndpoint, CoreVersion,
+    LogEntry, LogLevel, MemorySample, ProxiesSnapshot, ProxyProvider, RuleEntry, RuleProvider,
+    TrafficSample,
 };
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
@@ -36,6 +37,17 @@ pub trait CoreBackend: Send + Sync {
     fn refresh_proxy_provider(&self, name: String) -> BoxFuture<'_, Result<(), CoreError>>;
 
     fn get_connections(&self) -> BoxFuture<'_, Result<ConnectionSnapshot, CoreError>>;
+    fn get_connection_totals(&self) -> BoxFuture<'_, Result<ConnectionTotals, CoreError>> {
+        Box::pin(async move {
+            let snap = self.get_connections().await?;
+            Ok(ConnectionTotals {
+                memory: snap.memory,
+                download_total: snap.download_total,
+                upload_total: snap.upload_total,
+                active_count: snap.connections.len(),
+            })
+        })
+    }
     fn close_connection(&self, id: String) -> BoxFuture<'_, Result<(), CoreError>>;
     fn close_all_connections(&self) -> BoxFuture<'_, Result<(), CoreError>>;
 
