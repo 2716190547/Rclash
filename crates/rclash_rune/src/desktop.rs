@@ -465,16 +465,9 @@ impl ManagedHost for DesktopHost {
                 return Ok(());
             };
             core.client().transport().clear_idle_pool();
-            // Flush stale DNS entries and half-open sockets left behind across sleep
-            // with short timeouts so recovery never blocks operations on a dead pipe.
             let _ = tokio::time::timeout(
                 Duration::from_secs(2),
                 core.client().flush_dns_cache(),
-            )
-            .await;
-            let _ = tokio::time::timeout(
-                Duration::from_secs(2),
-                core.client().close_all_connections(),
             )
             .await;
             if self.proxy.is_dirty() {
