@@ -1,11 +1,12 @@
 #[cfg(rclash_desktop)]
-use crate::ui::{mono_label, press_feel, switch};
+use crate::ui::{press_feel, switch};
 use crate::{
     icons,
     profiles::ProfilesTab,
     shell::{tk, Page},
     ui::{
-        self, button, button_base, color, icon_button, label, setting_card, setting_row, ButtonKind,
+        self, button, button_base, color, icon_button, label, mono_label, setting_card,
+        setting_row, ButtonKind,
     },
     Client,
 };
@@ -14,9 +15,7 @@ use rclash_core::formatting::format_bytes;
 use rclash_core::{
     config::Preferences, hotkeys::HotkeyAction, models::CoreConfigPatch, navigation::NavPage,
 };
-#[cfg(rclash_desktop)]
-use rune::el;
-use rune::{col, row, El, TextEdit};
+use rune::{col, el, row, El, TextEdit};
 
 mod appearance;
 #[cfg(rclash_desktop)]
@@ -34,12 +33,11 @@ fn format_hotkey_display(spec: &str) -> String {
 }
 
 impl Client {
-    fn commit_settings(&mut self, prefs: Preferences) -> bool {
+    fn commit_settings(&mut self, prefs: Preferences) {
         self.preferences = prefs;
         self.settings_error = None;
         self.save_preferences();
         self.sync_desktop_chrome();
-        true
     }
 
     fn change_appearance(&mut self, edit: impl FnOnce(&mut Preferences)) {
@@ -65,11 +63,10 @@ impl Client {
         let mut prefs = self.preferences.clone();
         prefs.delay_test_url = url.to_owned();
         prefs.delay_test_timeout_ms = timeout;
-        if self.commit_settings(prefs) {
-            self.delay_url = TextEdit::new(&self.preferences.delay_test_url);
-            self.delay_timeout = TextEdit::new(timeout.to_string());
-            self.session.chain_delays.invalidate();
-        }
+        self.commit_settings(prefs);
+        self.delay_url = TextEdit::new(&self.preferences.delay_test_url);
+        self.delay_timeout = TextEdit::new(timeout.to_string());
+        self.session.chain_delays.invalidate();
     }
 
     pub(super) fn refresh_lan_ip_async(&self) {
@@ -298,16 +295,17 @@ impl Page<'_> {
             .child(self.appearance(width))
             .child(self.palette_section(width))
             .child(self.delay_settings(width));
-        #[cfg(not(rclash_desktop))]
-        return page.child(self.dns_settings(width));
         #[cfg(rclash_desktop)]
-        page.child(self.tray_settings())
+        let page = page
+            .child(self.tray_settings())
             .child(self.hotkeys_settings())
-            .child(self.core_settings(width))
-            .child(self.dns_settings(width))
+            .child(self.core_settings(width));
+        let page = page.child(self.dns_settings(width));
+        #[cfg(rclash_desktop)]
+        let page = page
             .child(self.geodb_settings(width))
-            .child(self.service_settings())
-            .child(self.about_settings(width))
+            .child(self.service_settings());
+        page.child(self.about_settings(width))
     }
 
     fn delay_settings(&self, width: f32) -> El {
@@ -902,23 +900,24 @@ impl Page<'_> {
     }
 
     #[cfg(rclash_desktop)]
-    fn about_settings(&self, width: f32) -> El {
+    fn desktop_about_rows(&self) -> Vec<El> {
+        use rclash_backend::app_update;
         let t = self.strings;
         let p = self.palette;
         let s = self.client;
-        let desktop = s.local.host.is_some();
-        let configured = rclash_backend::app_update::configured();
-        let manual_download = !configured || (s.app_update_release.is_some() && !rclash_backend::app_updater::can_install());
+        let enabled = s.local.host.is_some() && app_update::configured();
         let update = if s.app_update_busy {
             self.settings_loading(
                 "settings-update-busy",
-                if s.app_update_status.is_some() {
+                if s.app_update_package.is_some() {
                     t.update_installing
+                } else if s.app_update_status.is_some() {
+                    t.settings_core_downloading
                 } else {
                     t.update_checking
                 },
             )
-        } else if !desktop || !configured {
+        } else if !enabled {
             button_base(
                 "settings-check-app-update",
                 Some(&icons::REFRESH),
@@ -932,9 +931,9 @@ impl Page<'_> {
         } else {
             let (title, icon, action): (_, _, fn(&mut Client)) = if s.app_update_package.is_some() {
                 (t.update_install, &icons::CHECK, Client::install_app_update)
-            } else if s.app_update_release.is_some() && !manual_download {
+            } else if s.app_update_release.is_some() && rclash_backend::app_updater::can_install() {
                 (
-                    t.update_download,
+                    t.update_download_package,
                     &icons::DOWNLOAD,
                     Client::download_app_update,
                 )
@@ -951,70 +950,13 @@ impl Page<'_> {
                 action,
             )
         };
-        let mut app_version = format!("{} · Rune", env!("CARGO_PKG_VERSION"));
+        let mut version = crate::build_label();
         if let Some(status) = &s.app_update_status {
-            app_version.push_str(&format!(" · {status}"));
+            version.push('\n');
+            version.push_str(status);
         }
-        let core_version = s
-            .session
-            .version
-            .as_ref()
-            .map(|v| v.version.clone())
-            .unwrap_or_else(|| "—".to_owned());
-        let paths = s.profiles.paths();
-        let website_url = rclash_backend::app_update::website_url(s.preferences.effective_locale());
-        let logs = button::<Client>(
-            "settings-open-logs",
-            Some(&icons::TERMINAL),
-            t.nav_logs,
-            tk::CONTROL_H,
-            ButtonKind::Secondary,
-            p,
-            |s| s.navigate(NavPage::Logs),
-        );
-        let diag_item = |title: &'static str, value: String| {
-            row()
-                .min_w(0.)
-                .items_center()
-                .justify_between()
-                .gap(12.)
-                .py(2.)
-                .child(label(title, tk::TEXT_BODY, 400., color(p.text_muted)))
-                .child(
-                    mono_label(value.clone(), tk::TEXT_SMALL, 400., color(p.text_primary))
-                        .shrink()
-                        .truncate_fade()
-                        .help(value),
-                )
-        };
-        let mut rows = vec![setting_row(t.settings_app_version, app_version, update, p)];
-        if manual_download || s.app_update_status
-            .as_deref()
-            .is_some_and(|st| st.contains("失败"))
-        {
-            let releases_url = if s.preferences.beta_updates {
-                rclash_backend::app_update::RELEASES.to_owned()
-            } else {
-                format!("{}/latest", rclash_backend::app_update::RELEASES)
-            };
-            rows.push(setting_row(
-                "GitHub Releases",
-                "",
-                press_feel(button_base(
-                    "app-update-manual",
-                    Some(&icons::EXTERNAL_LINK),
-                    t.update_download,
-                    tk::CONTROL_H,
-                    ButtonKind::Secondary,
-                    p,
-                ))
-                .on_press(move |_: &mut Client, tx: &mut rune::Tx| {
-                    let _ = tx.open_url(&releases_url);
-                }),
-                p,
-            ));
-        }
-        if configured && desktop {
+        let mut rows = vec![setting_row(t.settings_app_version, version, update, p)];
+        if enabled {
             rows.push(setting_row(
                 t.update_automatic,
                 "",
@@ -1023,7 +965,9 @@ impl Page<'_> {
                     s.preferences.auto_update,
                     t.update_automatic,
                     p,
-                    |client| client.change_appearance(|prefs| prefs.auto_update = !prefs.auto_update),
+                    |client| {
+                        client.change_appearance(|prefs| prefs.auto_update = !prefs.auto_update)
+                    },
                 ),
                 p,
             ));
@@ -1050,46 +994,121 @@ impl Page<'_> {
                 p,
             ));
         }
-        rows.push(setting_row(
-            t.settings_website,
-            "2716190547.github.io/Rclash",
+        let link = |key: &str, title: &str, url: String| {
             press_feel(button_base(
-                "settings-open-website",
+                key,
                 Some(&icons::ARROW_UP_RIGHT),
-                t.menu_help_open_website,
+                title,
                 tk::CONTROL_H,
                 ButtonKind::Secondary,
                 p,
             ))
             .on_press(move |_: &mut Client, tx: &mut rune::Tx| {
-                let _ = tx.open_url(website_url);
-            }),
+                let _ = tx.open_url(&url);
+            })
+        };
+        let candidate = s
+            .app_update_package
+            .as_ref()
+            .map(|(v, _)| v.as_str())
+            .or_else(|| s.app_update_release.as_ref().map(|r| r.version.as_str()));
+        rows.push(setting_row(
+            t.update_notes,
+            candidate.map_or_else(|| "GitHub Releases".to_owned(), |v| format!("Rclash v{v}")),
+            link(
+                "app-update-manual",
+                t.update_download,
+                app_update::releases_url(candidate, s.preferences.beta_updates),
+            ),
+            p,
+        ));
+        let website = app_update::website_url(s.preferences.effective_locale());
+        rows.push(setting_row(
+            t.settings_website,
+            website.trim_start_matches("https://").trim_end_matches('/'),
+            link(
+                "settings-open-website",
+                t.menu_help_open_website,
+                website.to_owned(),
+            ),
             p,
         ));
         rows.push(setting_row(
             "GitHub",
-            "github.com/2716190547/Rclash",
-            press_feel(button_base(
+            app_update::GITHUB_REPO.trim_start_matches("https://"),
+            link(
                 "settings-open-github",
-                Some(&icons::ARROW_UP_RIGHT),
                 t.menu_help_open_github,
-                tk::CONTROL_H,
-                ButtonKind::Secondary,
-                p,
-            ))
-            .on_press(|_: &mut Client, tx: &mut rune::Tx| {
-                let _ = tx.open_url(rclash_backend::app_update::GITHUB_REPO);
-            }),
+                app_update::GITHUB_REPO.to_owned(),
+            ),
             p,
         ));
-        rows.push(setting_row(t.nav_logs, "", logs, p));
-        rows.push(
-            el().w_full()
-                .px(14.0)
-                .py(11.0)
-                .equal_columns(if width >= 720. { 2 } else { 1 })
-                .gap(tk::GAP_COMPACT)
-                .child(diag_item(t.settings_core_version, core_version))
+        rows
+    }
+
+    fn about_settings(&self, width: f32) -> El {
+        let t = self.strings;
+        let p = self.palette;
+        let core_version = self
+            .client
+            .session
+            .version
+            .as_ref()
+            .map(|v| v.version.as_str())
+            .filter(|v| !v.is_empty())
+            .unwrap_or("—");
+        let logs = button::<Client>(
+            "settings-open-logs",
+            Some(&icons::TERMINAL),
+            t.nav_logs,
+            tk::CONTROL_H,
+            ButtonKind::Secondary,
+            p,
+            |s| s.navigate(NavPage::Logs),
+        );
+        let diag_item = |title: &'static str, value: String| {
+            row()
+                .min_w(0.)
+                .items_center()
+                .justify_between()
+                .gap(tk::GAP_TOOLBAR)
+                .py(2.)
+                .child(label(title, tk::TEXT_BODY, 400., color(p.text_muted)))
+                .child(
+                    mono_label(value.clone(), tk::TEXT_SMALL, 400., color(p.text_primary))
+                        .shrink()
+                        .truncate_fade()
+                        .help(value),
+                )
+        };
+        #[cfg(rclash_desktop)]
+        let mut rows = {
+            let mut rows = self.desktop_about_rows();
+            rows.push(setting_row(t.nav_logs, "", logs, p));
+            rows
+        };
+        #[cfg(not(rclash_desktop))]
+        let mut rows = vec![setting_row(
+            t.settings_app_version,
+            crate::build_label(),
+            logs,
+            p,
+        )];
+        let details = el()
+            .w_full()
+            .px(tk::GAP_CARD)
+            .py(tk::ROW_PY)
+            .equal_columns(if width >= tk::HOME_CONTROLS_INLINE_W {
+                2
+            } else {
+                1
+            })
+            .gap(tk::GAP_COMPACT)
+            .child(diag_item(t.settings_core_version, core_version.to_owned()));
+        #[cfg(rclash_desktop)]
+        let details = {
+            let paths = self.client.profiles.paths();
+            details
                 .child(diag_item(
                     t.settings_config_dir,
                     paths.config_dir.display().to_string(),
@@ -1097,8 +1116,9 @@ impl Page<'_> {
                 .child(diag_item(
                     t.settings_data_dir,
                     paths.data_dir.display().to_string(),
-                )),
-        );
+                ))
+        };
+        rows.push(details);
         setting_card(t.settings_about, rows, p)
     }
 

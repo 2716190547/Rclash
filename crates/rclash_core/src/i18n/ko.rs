@@ -191,6 +191,8 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     update_install: "업데이트 설치",
     update_busy: "프록시와 설정이 준비될 때까지 기다려 주세요.",
     update_download: "다운로드 보기",
+    update_download_package: "업데이트 다운로드",
+    update_notes: "릴리스 노트",
     update_installing: "업데이트 준비 중…",
     settings_app_version: "Rclash 버전",
     settings_core_version: "코어 버전",

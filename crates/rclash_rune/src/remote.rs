@@ -204,6 +204,7 @@ impl Remote {
                 color(p.text_primary),
             ))
             .child(hint("Mihomo / Concord"))
+            .child(hint(&crate::build_label()).wrap())
             .child(
                 row().w_full().child(
                     ui::input(&self.url, "url", "https://host:port", tk::HEADER_H, p)

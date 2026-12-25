@@ -82,10 +82,9 @@ impl Client {
         } else {
             theme.light = value
         }
-        if self.commit_settings(prefs) {
-            self.theme_drafts.fields[dark as usize] =
-                ThemeDrafts::fields(self.preferences.custom_theme.variant(dark));
-        }
+        self.commit_settings(prefs);
+        self.theme_drafts.fields[dark as usize] =
+            ThemeDrafts::fields(self.preferences.custom_theme.variant(dark));
     }
 }
 

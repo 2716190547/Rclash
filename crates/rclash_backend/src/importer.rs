@@ -601,7 +601,7 @@ fn parse_verge_settings(doc: &serde_yaml_ng::Value, report: &mut ImportReport) {
     if has_non_empty("hotkeys") || get_bool("enable_global_hotkey") == Some(true) {
         report.skipped_items.push(SkippedImportItem {
             feature: "Global OS Hotkeys".into(),
-            reason: "Global OS hotkeys are excluded in Rclash v1.0; use in-app shortcuts".into(),
+            reason: "Verge hotkeys are not imported. Set them in Settings → Global Hotkeys.".into(),
         });
     }
     if let Some(theme_val) = map.get(serde_yaml_ng::Value::String("theme_setting".into())) {
@@ -613,7 +613,7 @@ fn parse_verge_settings(doc: &serde_yaml_ng::Value, report: &mut ImportReport) {
             {
                 report.skipped_items.push(SkippedImportItem {
                     feature: "Verge CSS Injection".into(),
-                    reason: "Rclash uses native GPUI themes instead of WebView CSS".into(),
+                    reason: "WebView CSS cannot be applied to native Rune themes.".into(),
                 });
             }
         }

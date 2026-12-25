@@ -191,6 +191,8 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     update_install: "Pasang pembaruan",
     update_busy: "Tunggu hingga proksi dan konfigurasi siap.",
     update_download: "Lihat unduhan",
+    update_download_package: "Unduh pembaruan",
+    update_notes: "Catatan rilis",
     update_installing: "Menyiapkan pembaruan…",
     settings_app_version: "Versi RClash",
     settings_core_version: "Versi Inti",

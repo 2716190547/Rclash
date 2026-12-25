@@ -23,6 +23,15 @@ pub const WEBSITE_EN: &str = "https://2716190547.github.io/Rclash/";
 pub const WEBSITE_ZH_CN: &str = "https://2716190547.github.io/Rclash/zh-cn/";
 pub const RELEASES: &str = "https://github.com/2716190547/Rclash/releases";
 
+/// Link to the verified candidate when available, otherwise follow the selected channel.
+pub fn releases_url(candidate: Option<&str>, include_beta: bool) -> String {
+    match candidate {
+        Some(version) => format!("{RELEASES}/tag/v{version}"),
+        None if include_beta => RELEASES.to_owned(),
+        None => format!("{RELEASES}/latest"),
+    }
+}
+
 pub fn website_url(locale: rclash_core::config::SupportedLocale) -> &'static str {
     match locale {
         rclash_core::config::SupportedLocale::ZhCn => WEBSITE_ZH_CN,
@@ -416,6 +425,16 @@ impl Release {
 mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    #[test]
+    fn manual_download_follows_the_verified_version_or_channel() {
+        assert_eq!(releases_url(None, false), format!("{RELEASES}/latest"));
+        assert_eq!(releases_url(None, true), RELEASES);
+        assert_eq!(
+            releases_url(Some("0.2.8-beta.7"), true),
+            format!("{RELEASES}/tag/v0.2.8-beta.7")
+        );
+    }
 
     #[test]
     fn mirror_only_supplies_a_canonical_stable_tag() {

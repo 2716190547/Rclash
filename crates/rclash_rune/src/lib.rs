@@ -3,6 +3,23 @@ mod icons;
 pub mod secrets;
 mod ui;
 
+fn build_label() -> String {
+    let platform = match std::env::consts::OS {
+        "macos" => "macOS",
+        "windows" => "Windows",
+        "linux" => "Linux",
+        "android" => "Android",
+        "ios" => "iOS",
+        _ if cfg!(target_arch = "wasm32") => "Web",
+        other => other,
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        other => other,
+    };
+    format!("v{} · Rune · {platform} {arch}", env!("CARGO_PKG_VERSION"))
+}
+
 // Shared scalar design tokens (migrated from Mark UI).
 #[allow(dead_code)]
 pub(crate) mod tk {

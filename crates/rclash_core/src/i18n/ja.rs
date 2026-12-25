@@ -191,6 +191,8 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     update_install: "更新をインストール",
     update_busy: "プロキシと設定の準備が完了するまでお待ちください。",
     update_download: "ダウンロード一覧",
+    update_download_package: "更新をダウンロード",
+    update_notes: "リリースノート",
     update_installing: "更新の準備中…",
     settings_app_version: "Rclash のバージョン",
     settings_core_version: "コアのバージョン",

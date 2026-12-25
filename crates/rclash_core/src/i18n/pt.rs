@@ -191,6 +191,8 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     update_install: "Instalar atualização",
     update_busy: "Aguarde até que o proxy e a configuração estejam prontos.",
     update_download: "Ver downloads",
+    update_download_package: "Baixar atualização",
+    update_notes: "Notas de versão",
     update_installing: "Preparando atualização…",
     settings_app_version: "Versão Rclash",
     settings_core_version: "Versão do núcleo",

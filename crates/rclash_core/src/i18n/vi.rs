@@ -191,6 +191,8 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     update_install: "Cài đặt bản cập nhật",
     update_busy: "Vui lòng đợi proxy và cấu hình sẵn sàng.",
     update_download: "Xem bản tải xuống",
+    update_download_package: "Tải bản cập nhật",
+    update_notes: "Ghi chú phát hành",
     update_installing: "Đang chuẩn bị…",
     settings_app_version: "Phiên bản Rclash",
     settings_core_version: "Phiên bản cốt lõi",
