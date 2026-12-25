@@ -371,9 +371,6 @@ impl Client {
                 self.profiles.trim_editor_if_clean();
                 self.diff_preview = None;
             }
-            if page == NavPage::Profiles {
-                self.profiles.ensure_editor_loaded();
-            }
             self.data.confirm_close_all = false;
             self.chart_hover.age = None;
             self.page = page;
@@ -482,6 +479,7 @@ impl Client {
 
     pub(super) fn sync_page(&mut self) {
         self.stop_page();
+        self.ensure_editor_loaded();
         #[cfg(rclash_desktop)]
         if self.visible && self.page == NavPage::Settings {
             self.refresh_core_source_async();

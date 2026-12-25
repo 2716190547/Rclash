@@ -144,7 +144,7 @@ pub(super) struct Library {
     pub(super) pipeline_notice: Option<(bool, String)>,
     confirm: Option<ConfirmDelete>,
     selected_profile_id: Option<String>,
-    show_diff: bool,
+    pub(super) show_diff: bool,
     add_advanced: bool,
     add_mode: Option<SubscriptionProxyMode>,
     add_agent: AgentDraft,
@@ -154,6 +154,7 @@ pub(super) struct Library {
     url: TextEdit,
     yaml: TextEdit,
     yaml_dirty: bool,
+    yaml_conflict: bool,
     pub(super) chain: Option<ChainDraft>,
     #[cfg(rclash_desktop)]
     pub(super) import_report: Option<rclash_backend::ImportReport>,
@@ -186,10 +187,7 @@ impl Library {
         let locked = result.is_err();
         let error = result.as_ref().err().map(ToString::to_string);
         let index = result.unwrap_or_default();
-        let initial_profile = index.active_profile_or_first().cloned();
-        // Defer reading the profile YAML until the user opens the Profiles page
-        // so silent-start and background sessions do not retain multi-MB editor buffers.
-        let selected_profile_id = initial_profile.map(|profile| profile.id);
+        let selected_profile_id = index.active_profile_or_first().map(|profile| profile.id.clone());
         let editing = None;
         let yaml = TextEdit::default();
         Self {
@@ -214,6 +212,7 @@ impl Library {
             url: TextEdit::default().secure(),
             yaml,
             yaml_dirty: false,
+            yaml_conflict: false,
             chain: None,
             #[cfg(rclash_desktop)]
             import_report: None,
@@ -295,13 +294,17 @@ impl Library {
         self.trim_editor_if_clean();
     }
 
-    pub(super) fn ensure_editor_loaded(&mut self) {
-        if self.editing.is_none() {
-            self.sync_editor_after_index_change();
+    fn sync_editor_after_index_change(&mut self, changed: Option<&str>) {
+        if let Some(EditTarget::Profile(id)) = &self.editing {
+            if changed == Some(id.as_str()) {
+                if self.yaml_dirty {
+                    self.yaml_conflict = true;
+                    self.error = Some(DRAFT_CONFLICT.into());
+                    return;
+                }
+                self.trim_editor_if_clean();
+            }
         }
-    }
-
-    fn sync_editor_after_index_change(&mut self) {
         let keep = match &self.editing {
             Some(EditTarget::Profile(id)) => self.index.profiles.iter().any(|p| &p.id == id),
             Some(EditTarget::Override(Some(pid), id)) => self
@@ -316,20 +319,39 @@ impl Library {
             None => false,
         };
         if !keep {
-            if let Some(profile) = self.index.active_profile_or_first().cloned() {
-                self.selected_profile_id = Some(profile.id.clone());
-                let content = self.store.read_profile_yaml(&profile).unwrap_or_default();
-                self.yaml = TextEdit::new(&content);
-                self.yaml_dirty = false;
-                self.editing = Some(EditTarget::Profile(profile.id));
-            } else {
-                self.selected_profile_id = None;
-                self.editing = None;
-                self.yaml = TextEdit::default();
-                self.yaml_dirty = false;
-            }
+            self.selected_profile_id = self.selected_profile().map(|profile| profile.id.clone());
+            self.yaml_dirty = false;
+            self.yaml_conflict = false;
+            self.trim_editor_if_clean();
         }
     }
+}
+
+const DRAFT_CONFLICT: &str = "订阅文件已更新。请复制草稿后重新打开配置，再合并修改。";
+
+#[cfg(all(test, rclash_desktop))]
+#[test]
+fn refresh_invalidates_only_clean_editors_and_never_loads_yaml() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = AppPaths { config_dir: temp.path().into(), data_dir: temp.path().into() };
+    let secrets = Arc::new(crate::secrets::FileSecrets::load(&paths).unwrap());
+    let mut library = Library::open(paths, secrets);
+    let profile = library.store.create_local_profile(&mut library.index, "example", DEFAULT_LOCAL_YAML).unwrap();
+    library.sync_editor_after_index_change(Some(&profile.id));
+    assert!(library.editing.is_none());
+    assert!(library.yaml.text.is_empty());
+    library.editing = Some(EditTarget::Profile(profile.id.clone()));
+    library.yaml = TextEdit::new("draft");
+    library.sync_editor_after_index_change(None);
+    assert_eq!(library.yaml.text, "draft");
+    library.yaml_dirty = true;
+    library.sync_editor_after_index_change(Some(&profile.id));
+    assert!(library.yaml_conflict);
+    assert_eq!(library.yaml.text, "draft");
+    library.yaml_dirty = false;
+    library.sync_editor_after_index_change(Some(&profile.id));
+    assert!(library.editing.is_none());
+    assert!(library.yaml.text.is_empty());
 }
 
 enum Change {
@@ -348,19 +370,21 @@ impl Change {
         index: &mut ProfileIndex,
         secrets: Arc<dyn SubscriptionSecrets>,
         host: Option<Arc<dyn rclash_state::managed::ManagedHost>>,
-    ) -> Result<(), CoreError> {
+    ) -> Result<Option<String>, CoreError> {
         match self {
             Self::Schedule(id, change) => change.save(store, index, &id)?,
             Self::Download(request) => {
+                let refresh = matches!(&request.task, SubscriptionTask::Refresh(_));
                 let reapply_unchanged = request.reapply_unchanged;
                 let download = request.download(Some(secrets)).await?;
-                if let Some(host) = host {
+                if refresh {
                     let candidate = download.candidate(store, index)?;
                     let id = candidate.id.clone();
-                    if (candidate.changed || reapply_unchanged)
+                    let changed = candidate.changed;
+                    if let Some(host) = host.filter(|_| (changed || reapply_unchanged)
                         && index
                             .active_profile_or_first()
-                            .is_some_and(|profile| profile.id == id)
+                            .is_some_and(|profile| profile.id == id))
                     {
                         if !matches!(
                             host.status().await?,
@@ -391,6 +415,7 @@ impl Change {
                     } else {
                         candidate.publish(store, index)?;
                     }
+                    return Ok(changed.then_some(id));
                 } else {
                     download.publish(store, index)?;
                 }
@@ -484,7 +509,7 @@ impl Change {
                 *index = next;
             }
         }
-        Ok(())
+        Ok(None)
     }
 }
 
@@ -531,7 +556,8 @@ impl Client {
                             match rclash_backend::profile_sync::open_library(&s.profiles.store) {
                                 Ok(index) => {
                                     s.profiles.index = index;
-                                    s.profiles.sync_editor_after_index_change();
+                                    s.profiles.sync_editor_after_index_change(None);
+                                    s.ensure_editor_loaded();
                                 }
                                 Err(error) => s.profiles.error = Some(error.to_string()),
                             }
@@ -662,7 +688,8 @@ impl Client {
         }
         self.profiles.index = index;
         self.profiles.confirm = None;
-        self.profiles.sync_editor_after_index_change();
+        self.profiles.sync_editor_after_index_change(None);
+        self.ensure_editor_loaded();
         if let Err(error) = self
             .profiles
             .store
@@ -698,6 +725,18 @@ impl Client {
         }
     }
 
+    pub(super) fn ensure_editor_loaded(&mut self) {
+        if self.visible && self.page == super::NavPage::Profiles
+            && self.profiles_tab == ProfilesTab::Managed
+            && self.profile_section == ProfileSection::File
+            && self.profiles.editing.is_none()
+        {
+            if let Some(profile) = self.profiles.selected_profile() {
+                self.begin_profile_edit(profile.id.clone());
+            }
+        }
+    }
+
     pub(super) fn begin_profile_edit(&mut self, id: String) {
         let Some(profile) = self.profiles.index.profiles.iter().find(|p| p.id == id) else {
             return;
@@ -708,6 +747,7 @@ impl Client {
             Ok(content) => {
                 self.profiles.yaml = TextEdit::new(&content);
                 self.profiles.yaml_dirty = false;
+                self.profiles.yaml_conflict = false;
                 self.profiles.editing = Some(EditTarget::Profile(id));
                 self.profiles.error = None;
             }
@@ -742,6 +782,7 @@ impl Client {
             Ok(content) => {
                 self.profiles.yaml = TextEdit::new(&content);
                 self.profiles.yaml_dirty = false;
+                self.profiles.yaml_conflict = false;
                 self.profiles.editing = Some(EditTarget::Override(profile_id, id));
                 self.profiles.error = None;
             }
@@ -750,10 +791,17 @@ impl Client {
     }
 
     pub(super) fn save_profile_edit(&mut self) {
+        if self.profiles.busy || self.profiles.locked || !self.local.can_edit() {
+            return;
+        }
+        if self.profiles.yaml_conflict {
+            self.profiles.error = Some(DRAFT_CONFLICT.into());
+            return;
+        }
         let Some(target) = self.profiles.editing.clone() else {
             return;
         };
-        let content = self.profiles.yaml.text.clone();
+        let content = &self.profiles.yaml.text;
         let affected_profile = match &target {
             EditTarget::Profile(id) => Some(id.clone()),
             EditTarget::Override(pid, _) => pid.clone(),
@@ -766,7 +814,7 @@ impl Client {
                 .iter()
                 .find(|p| p.id == id)
                 .ok_or_else(|| CoreError::NotFound(id.clone()))
-                .and_then(|p| self.profiles.store.write_profile_yaml(p, &content)),
+                .and_then(|p| self.profiles.store.write_profile_yaml(p, content)),
             EditTarget::Override(profile_id, id) => profile_id
                 .as_deref()
                 .and_then(|pid| self.profiles.index.profiles.iter().find(|p| p.id == pid))
@@ -779,7 +827,7 @@ impl Client {
                         .find(|o| o.id == id)
                 })
                 .ok_or_else(|| CoreError::NotFound(id))
-                .and_then(|o| self.profiles.store.write_override_source(o, &content)),
+                .and_then(|o| self.profiles.store.write_override_source(o, content)),
         };
         match result {
             Ok(()) => {
@@ -1217,11 +1265,12 @@ impl Client {
                     library.task = None;
                     library.index = index;
                     match result {
-                        Ok(()) => {
+                        Ok(changed) => {
                             if adding {
                                 library.clear_sub_inputs();
                             }
-                            library.sync_editor_after_index_change();
+                            library.sync_editor_after_index_change(changed.as_deref());
+                            s.ensure_editor_loaded();
                             if chaining {
                                 library.chain = None;
                                 s.error = None;
@@ -1404,7 +1453,10 @@ impl Page<'_> {
             ],
             narrow,
             p,
-            |s, tab| s.profiles_tab = tab,
+            |s, tab| {
+                s.profiles_tab = tab;
+                s.ensure_editor_loaded();
+            },
         );
         let mut actions = row()
             .flex_wrap()
@@ -1828,7 +1880,10 @@ impl Page<'_> {
             ],
             false,
             p,
-            |s, next| s.profile_section = next,
+            |s, next| {
+                s.profile_section = next;
+                s.ensure_editor_loaded();
+            },
         );
         let overrides = match section {
             ProfileSection::File => None,
@@ -2526,7 +2581,7 @@ impl Page<'_> {
             .flex_wrap()
             .items_center()
             .gap(6.0)
-            .child(if can_edit && lib.editing.is_some() {
+            .child(if can_edit && !lib.busy && !lib.locked && lib.editing.is_some() {
                 button::<Client>(
                     "save-editor-btn",
                     None,
