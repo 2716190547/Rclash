@@ -139,9 +139,17 @@ impl CoreEngine {
         }
     }
 
-    pub fn executable_name(self) -> String {
-        let suffix = if cfg!(windows) { ".exe" } else { "" };
-        format!("{}{suffix}", self.binary_stem())
+    pub fn executable_name(self) -> &'static str {
+        match (self, cfg!(windows)) {
+            (CoreEngine::Mihomo, true) => "mihomo.exe",
+            (CoreEngine::Mihomo, false) => "mihomo",
+            (CoreEngine::Meow, true) => "meow.exe",
+            (CoreEngine::Meow, false) => "meow",
+            (CoreEngine::ClashRs, true) => "clash-rs.exe",
+            (CoreEngine::ClashRs, false) => "clash-rs",
+            (CoreEngine::Concord, true) => "concord.exe",
+            (CoreEngine::Concord, false) => "concord",
+        }
     }
 
     pub fn display_name(self) -> &'static str {
@@ -658,16 +666,13 @@ pub fn write_new_secure(path: &Path, bytes: &[u8]) -> Result<(), CoreError> {
 }
 
 fn secure_temp_file(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile, CoreError> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    // `NamedTempFile::new_in` creates files with mode 0o600 on Unix.
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o600))?;
-    }
     tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
     Ok(tmp)

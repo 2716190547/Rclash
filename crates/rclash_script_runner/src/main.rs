@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 const MAX_HARD_HEAP_BYTES: usize = 256 * 1024 * 1024;
+const MAX_STDIN_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_CONSOLE_LINES: usize = 1_000;
 const MAX_CONSOLE_BYTES: usize = 256 * 1024;
 
@@ -126,11 +127,6 @@ impl CapturingLogger {
     }
 
     fn push_line(&self, level: &str, msg: String) {
-        let line = if level.is_empty() {
-            msg
-        } else {
-            format!("[{level}] {msg}")
-        };
         let mut guard = match self.logs.lock() {
             Ok(g) => g,
             Err(_) => return,
@@ -138,10 +134,16 @@ impl CapturingLogger {
         if guard.len() >= MAX_CONSOLE_LINES {
             return;
         }
+        let extra = if level.is_empty() { 0 } else { level.len() + 3 };
         let prev = self.total_bytes.load(Ordering::Relaxed);
-        if prev.saturating_add(line.len()) > MAX_CONSOLE_BYTES {
+        if prev.saturating_add(msg.len().saturating_add(extra)) > MAX_CONSOLE_BYTES {
             return;
         }
+        let line = if level.is_empty() {
+            msg
+        } else {
+            format!("[{level}] {msg}")
+        };
         self.total_bytes.fetch_add(line.len(), Ordering::Relaxed);
         guard.push(line);
     }
@@ -187,7 +189,6 @@ fn execute_script(req: RunnerRequest) -> RunnerResponse {
 
     let mut limits = RuntimeLimits::default();
     limits.set_recursion_limit(512);
-    limits.set_stack_size_limit(1024 * 10);
     limits.set_loop_iteration_limit(50_000_000);
     context.set_runtime_limits(limits);
 
@@ -209,7 +210,12 @@ fn execute_script(req: RunnerRequest) -> RunnerResponse {
         };
     }
 
-    if let Err(err) = context.eval(Source::from_bytes(req.script.as_bytes())) {
+    let RunnerRequest {
+        script,
+        config,
+        profile_name,
+    } = req;
+    if let Err(err) = context.eval(Source::from_bytes(script.as_bytes())) {
         return RunnerResponse {
             ok: false,
             config: None,
@@ -217,6 +223,7 @@ fn execute_script(req: RunnerRequest) -> RunnerResponse {
             console_logs: logger.drain(),
         };
     }
+    drop(script);
 
     let main_fn = match context
         .global_object()
@@ -243,7 +250,7 @@ fn execute_script(req: RunnerRequest) -> RunnerResponse {
         }
     };
 
-    let config_js = match JsValue::from_json(&req.config, &mut context) {
+    let config_js = match JsValue::from_json(&config, &mut context) {
         Ok(v) => v,
         Err(err) => {
             return RunnerResponse {
@@ -254,7 +261,8 @@ fn execute_script(req: RunnerRequest) -> RunnerResponse {
             };
         }
     };
-    let profile_js = JsValue::from(js_string!(req.profile_name));
+    drop(config);
+    let profile_js = JsValue::from(js_string!(profile_name));
 
     let result = match main_fn.call(
         &JsValue::undefined(),
@@ -311,11 +319,24 @@ fn main() {
     }
 
     let mut stdin_buf = String::new();
-    if let Err(err) = io::stdin().read_to_string(&mut stdin_buf) {
+    if let Err(err) = io::stdin()
+        .take(MAX_STDIN_BYTES + 1)
+        .read_to_string(&mut stdin_buf)
+    {
         let resp = RunnerResponse {
             ok: false,
             config: None,
             error: Some(format!("failed to read stdin: {err}")),
+            console_logs: Vec::new(),
+        };
+        println!("{}", serde_json::to_string(&resp).unwrap_or_default());
+        std::process::exit(1);
+    }
+    if stdin_buf.len() as u64 > MAX_STDIN_BYTES {
+        let resp = RunnerResponse {
+            ok: false,
+            config: None,
+            error: Some(format!("runner request exceeds {MAX_STDIN_BYTES} bytes")),
             console_logs: Vec::new(),
         };
         println!("{}", serde_json::to_string(&resp).unwrap_or_default());
@@ -335,6 +356,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+    drop(stdin_buf);
 
     let resp = execute_script(req);
     let ok = resp.ok;

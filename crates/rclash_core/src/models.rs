@@ -84,7 +84,14 @@ impl EndpointTransport {
                     .split_once("://")
                     .map(|(_, rest)| rest)
                     .unwrap_or(base_url);
-                let host_port = without_scheme.split('/').next().unwrap_or(without_scheme);
+                let authority = without_scheme
+                    .split(['/', '?', '#'])
+                    .next()
+                    .unwrap_or(without_scheme);
+                let host_port = authority
+                    .rsplit_once('@')
+                    .map(|(_, hp)| hp)
+                    .unwrap_or(authority);
                 let host = if let Some(rest) = host_port.strip_prefix('[') {
                     rest.split(']').next().unwrap_or(rest)
                 } else {
@@ -347,7 +354,6 @@ pub struct ProxyItem {
     pub alive: bool,
     pub udp: bool,
     pub hidden: bool,
-    pub icon: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -357,7 +363,6 @@ pub struct ProxyGroup {
     pub now: String,
     pub all: Vec<String>,
     pub hidden: bool,
-    pub icon: String,
     pub delay: Option<u32>,
 }
 
@@ -423,7 +428,6 @@ impl ProxiesSnapshot {
                         now: item.now.unwrap_or_default(),
                         all: item.all,
                         hidden: item.hidden,
-                        icon: item.icon,
                         delay: item.delay,
                     },
                 );
@@ -616,19 +620,13 @@ impl SubscriptionUserinfo {
     }
 }
 
-fn proxy_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
-    // IgnoredAny is zero-sized. Count entries without allocating their fields or a backing array.
-    let entries: Vec<serde::de::IgnoredAny> = null_as_default(deserializer)?;
-    Ok(entries.len())
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProxyProvider {
     pub name: String,
     pub vehicle_type: String,
     pub updated_at: Option<String>,
-    #[serde(rename = "proxies", deserialize_with = "proxy_count")]
+    #[serde(rename = "proxies", deserialize_with = "count_json_array")]
     pub proxy_count: usize,
     #[serde(
         alias = "subscription-info",
@@ -1087,12 +1085,6 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RuntimeConfig {
-    pub path: PathBuf,
-    pub profile_id: Option<String>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1126,7 +1118,6 @@ mod tests {
             alive: true,
             udp: true,
             hidden: false,
-            icon: String::new(),
         }
     }
 

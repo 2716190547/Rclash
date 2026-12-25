@@ -50,14 +50,6 @@ impl TrafficHistory {
         self.items.back().copied()
     }
 
-    pub fn peak_bps(&self) -> u64 {
-        self.items
-            .iter()
-            .map(|s| s.up.max(s.down))
-            .max()
-            .unwrap_or(0)
-    }
-
     pub fn clear(&mut self) {
         self.items.clear();
     }
@@ -182,24 +174,26 @@ pub fn may_contain_secret(input: &str) -> bool {
 
 /// Redacts bearer tokens, URL query secrets, basic-auth URLs, and password fields before logging or copying.
 pub fn redact_secrets(input: &str) -> String {
+    if !may_contain_secret(input) {
+        return input.to_string();
+    }
     let url_redacted = redact_url_userinfo(input);
+    let lower = url_redacted.to_ascii_lowercase();
     let mut out = String::with_capacity(url_redacted.len());
-    let mut rest = url_redacted.as_str();
-    while !rest.is_empty() {
-        let lower = rest.to_ascii_lowercase();
-        if let Some(pos) = find_next_secret_marker(&lower) {
-            let (before, after_pos) = rest.split_at(pos.start);
-            out.push_str(before);
-            let marker = &after_pos[..pos.prefix_len];
-            out.push_str(marker);
+    let mut cursor = 0usize;
+    while cursor < url_redacted.len() {
+        if let Some(pos) = find_next_secret_marker(&lower[cursor..]) {
+            let start = cursor + pos.start;
+            let marker_end = start + pos.prefix_len;
+            out.push_str(&url_redacted[cursor..marker_end]);
             out.push_str("[REDACTED]");
-            let value_start = &after_pos[pos.prefix_len..];
+            let value_start = &url_redacted[marker_end..];
             let end = value_start
                 .find(|c: char| c.is_whitespace() || matches!(c, '&' | '"' | '\'' | ',' | ';'))
                 .unwrap_or(value_start.len());
-            rest = &value_start[end..];
+            cursor = marker_end + end;
         } else {
-            out.push_str(rest);
+            out.push_str(&url_redacted[cursor..]);
             break;
         }
     }

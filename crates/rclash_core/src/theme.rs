@@ -1,4 +1,4 @@
-use crate::config::{normalize_hex_rgb, CustomThemePreferences, CUSTOM_PALETTE_ID};
+use crate::config::{CustomThemePreferences, CUSTOM_PALETTE_ID};
 use std::sync::LazyLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,8 +22,11 @@ impl RgbColor {
     }
 
     pub fn from_hex_str(s: &str) -> Option<Self> {
-        let normalized = normalize_hex_rgb(s)?;
-        let hex = u32::from_str_radix(&normalized[1..], 16).ok()?;
+        let hex_digits = s.trim().strip_prefix('#').unwrap_or(s.trim());
+        if hex_digits.len() != 6 || !hex_digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let hex = u32::from_str_radix(hex_digits, 16).ok()?;
         Some(Self::from_hex(hex))
     }
 

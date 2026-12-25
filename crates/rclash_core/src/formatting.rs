@@ -44,22 +44,8 @@ pub fn format_speed(bps: u64) -> String {
 }
 
 pub fn format_bytes(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
-    const MB: f64 = 1024.0 * 1024.0;
-    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
-    const TB: f64 = 1024.0 * 1024.0 * 1024.0 * 1024.0;
-    let v = bytes as f64;
-    if v >= TB {
-        format!("{:.2} TB", v / TB)
-    } else if v >= GB {
-        format!("{:.2} GB", v / GB)
-    } else if v >= MB {
-        format!("{:.2} MB", v / MB)
-    } else if v >= KB {
-        format!("{:.1} KB", v / KB)
-    } else {
-        format!("{bytes} B")
-    }
+    let (value, unit) = split_bytes_parts(bytes);
+    format!("{value} {unit}")
 }
 
 /// Compact human-readable byte count for status strips (e.g., `261 MB`, `8.1 MB`, `1.4 GB`).
@@ -131,7 +117,6 @@ pub fn is_info_pseudo_node(name: &str) -> bool {
     if trimmed.is_empty() {
         return true;
     }
-    let lower = trimmed.to_ascii_lowercase();
     const CN_KEYWORDS: &[&str] = &[
         "剩余流量",
         "套餐到期",
@@ -162,7 +147,9 @@ pub fn is_info_pseudo_node(name: &str) -> bool {
         "days left",
         "remaining",
     ];
-    EN_KEYWORDS.iter().any(|kw| lower.contains(kw))
+    EN_KEYWORDS
+        .iter()
+        .any(|kw| contains_ignore_ascii_case(trimmed, kw))
 }
 
 pub fn split_bytes_parts(bytes: u64) -> (String, &'static str) {
