@@ -85,21 +85,25 @@ impl ServiceIpcClient {
             return Err(CoreError::Transport("IPC request too large".into()));
         }
         let len = bytes.len() as u32;
-        self.stream.write_all(&len.to_le_bytes()).await?;
-        self.stream.write_all(&bytes).await?;
-        self.stream.flush().await?;
+        tokio::time::timeout(Duration::from_secs(30), async {
+            self.stream.write_all(&len.to_le_bytes()).await?;
+            self.stream.write_all(&bytes).await?;
+            self.stream.flush().await?;
 
-        let mut len_buf = [0u8; 4];
-        self.stream.read_exact(&mut len_buf).await?;
-        let resp_len = u32::from_le_bytes(len_buf) as usize;
-        if resp_len == 0 || resp_len > MAX_FRAME_BYTES {
-            return Err(CoreError::Transport(format!(
-                "invalid IPC response length: {resp_len}"
-            )));
-        }
-        let mut resp_buf = vec![0u8; resp_len];
-        self.stream.read_exact(&mut resp_buf).await?;
-        serde_json::from_slice(&resp_buf).map_err(|e| CoreError::Serialization(e.to_string()))
+            let mut len_buf = [0u8; 4];
+            self.stream.read_exact(&mut len_buf).await?;
+            let resp_len = u32::from_le_bytes(len_buf) as usize;
+            if resp_len == 0 || resp_len > MAX_FRAME_BYTES {
+                return Err(CoreError::Transport(format!(
+                    "invalid IPC response length: {resp_len}"
+                )));
+            }
+            let mut resp_buf = vec![0u8; resp_len];
+            self.stream.read_exact(&mut resp_buf).await?;
+            serde_json::from_slice(&resp_buf).map_err(|e| CoreError::Serialization(e.to_string()))
+        })
+        .await
+        .map_err(|_| CoreError::Transport("IPC request timed out".into()))?
     }
 
     pub async fn ping(&mut self) -> Result<(String, u32), CoreError> {
@@ -345,10 +349,6 @@ pub fn trusted_service_core_path(engine: CoreEngine) -> PathBuf {
     trusted_service_bin_dir().join(engine.executable_name())
 }
 
-pub fn trusted_service_mihomo_path() -> PathBuf {
-    trusted_service_core_path(CoreEngine::Mihomo)
-}
-
 pub fn sh_single_quote(raw: &str) -> String {
     format!("'{}'", raw.replace('\'', "'\"'\"'"))
 }
@@ -565,10 +565,6 @@ pub fn service_sync_core_slot_command(
             ),
         ]
     }
-}
-
-pub fn service_sync_mihomo_command(mihomo_bin: &Path) -> Vec<String> {
-    service_sync_core_command(CoreEngine::Mihomo, mihomo_bin)
 }
 
 pub fn service_uninstall_command() -> Vec<String> {

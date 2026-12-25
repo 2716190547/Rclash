@@ -176,7 +176,29 @@ pub fn apply_yaml_merge(base: &mut Value, patch: &Value) {
         } else if let Some(target) = ks.strip_prefix("delete-") {
             let t_key = Value::String(target.to_string());
             if let Some(Value::Sequence(seq)) = base_map.get_mut(&t_key) {
-                seq.retain(|entry| !items.iter().any(|del| entry_matches_delete(entry, del)));
+                if items.len() > 8 {
+                    let del_strings: std::collections::HashSet<&str> =
+                        items.iter().filter_map(Value::as_str).collect();
+                    let del_names: std::collections::HashSet<&str> = items
+                        .iter()
+                        .filter_map(|v| v.get("name").and_then(Value::as_str))
+                        .collect();
+                    seq.retain(|entry| {
+                        if let Some(s) = entry.as_str() {
+                            if del_strings.contains(s) {
+                                return false;
+                            }
+                        }
+                        if let Some(name) = entry.get("name").and_then(Value::as_str) {
+                            if del_names.contains(name) {
+                                return false;
+                            }
+                        }
+                        !items.iter().any(|del| entry_matches_delete(entry, del))
+                    });
+                } else {
+                    seq.retain(|entry| !items.iter().any(|del| entry_matches_delete(entry, del)));
+                }
             }
         }
     }
@@ -894,26 +916,23 @@ fn inject_runtime_params(doc: &mut Value, inj: &RuntimeInjection) -> Result<(), 
     Ok(())
 }
 
-fn normalize_meow_nameserver_entry(raw: &str) -> String {
-    let Some((base, frag)) = raw.split_once('#') else {
-        return raw.to_string();
-    };
+fn normalize_meow_nameserver_entry(raw: &str) -> Option<String> {
+    let (base, frag) = raw.split_once('#')?;
     if !frag.contains('=') {
-        return raw.to_string();
+        return None;
     }
     if base.starts_with("https://") || base.starts_with("http://") {
         let sep = if base.contains('?') { '&' } else { '?' };
-        format!("{base}{sep}{frag}")
+        Some(format!("{base}{sep}{frag}"))
     } else {
-        base.to_string()
+        Some(base.to_string())
     }
 }
 
 fn normalize_dns_value_for_meow(val: &mut Value) {
     match val {
         Value::String(s) => {
-            let normalized = normalize_meow_nameserver_entry(s);
-            if normalized != *s {
+            if let Some(normalized) = normalize_meow_nameserver_entry(s) {
                 *s = normalized;
             }
         }

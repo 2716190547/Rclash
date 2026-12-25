@@ -1,5 +1,8 @@
 //! The build fixes the trust root. Neither the feed nor redirects choose what to execute.
-use crate::{subscription::get_response, verify_sha256_file};
+use crate::{
+    subscription::{get_response, redirect_url, STALL_TIMEOUT},
+    verify_sha256_file,
+};
 use http_body_util::BodyExt;
 use rclash_core::{
     config::{ensure_secure_dir, write_atomic_secure, AppPaths},
@@ -168,106 +171,21 @@ pub fn configured() -> bool {
     KEY.is_some_and(|key| key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ParsedVersion {
-    core: [u64; 3],
-    prerelease: Option<Vec<String>>,
-}
-
-impl ParsedVersion {
-    fn is_prerelease(&self) -> bool {
-        self.prerelease.is_some()
-    }
-}
-
-impl Ord for ParsedVersion {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        use std::cmp::Ordering;
-        match self.core.cmp(&other.core) {
-            Ordering::Equal => {}
-            ord => return ord,
-        }
-        match (&self.prerelease, &other.prerelease) {
-            (None, None) => Ordering::Equal,
-            (None, Some(_)) => Ordering::Greater,
-            (Some(_), None) => Ordering::Less,
-            (Some(a), Some(b)) => {
-                for (left, right) in a.iter().zip(b.iter()) {
-                    let ord = match (left.parse::<u64>(), right.parse::<u64>()) {
-                        (Ok(l), Ok(r)) => l.cmp(&r),
-                        (Ok(_), Err(_)) => Ordering::Less,
-                        (Err(_), Ok(_)) => Ordering::Greater,
-                        (Err(_), Err(_)) => left.cmp(right),
-                    };
-                    if ord != Ordering::Equal {
-                        return ord;
-                    }
-                }
-                a.len().cmp(&b.len())
-            }
-        }
-    }
-}
-
-impl PartialOrd for ParsedVersion {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
 pub fn is_prerelease(value: &str) -> bool {
-    parse_version(value, true).is_ok_and(|v| v.is_prerelease())
+    semver::Version::parse(value).is_ok_and(|v| v.build.is_empty() && !v.pre.is_empty())
 }
 
-fn parse_version(value: &str, allow_prerelease: bool) -> Result<ParsedVersion, CoreError> {
-    let (core_str, pre_str) = match value.split_once('-') {
-        Some((c, p)) => (c, Some(p)),
-        None => (value, None),
-    };
-    let mut parts = core_str.split('.');
-    let mut core = [0; 3];
-    for item in &mut core {
-        let part = parts.next().ok_or_else(invalid)?;
-        *item = part.parse().map_err(|_| invalid())?;
-        if item.to_string() != part {
-            return Err(invalid());
-        }
-    }
-    if parts.next().is_some() {
+fn parse_version(value: &str, allow_prerelease: bool) -> Result<semver::Version, CoreError> {
+    let parsed = semver::Version::parse(value).map_err(|_| invalid())?;
+    if !parsed.build.is_empty() || (!allow_prerelease && !parsed.pre.is_empty()) {
         return Err(invalid());
     }
-    let prerelease = match pre_str {
-        None => None,
-        Some(_) if !allow_prerelease => return Err(invalid()),
-        Some(pre) => {
-            if pre.is_empty() {
-                return Err(invalid());
-            }
-            let mut idents = Vec::new();
-            for ident in pre.split('.') {
-                if ident.is_empty()
-                    || !ident
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                {
-                    return Err(invalid());
-                }
-                if ident.bytes().all(|b| b.is_ascii_digit()) {
-                    let num: u64 = ident.parse().map_err(|_| invalid())?;
-                    if num.to_string() != ident {
-                        return Err(invalid());
-                    }
-                }
-                idents.push(ident.to_owned());
-            }
-            Some(idents)
-        }
-    };
-    Ok(ParsedVersion { core, prerelease })
+    Ok(parsed)
 }
 
 fn version(value: &str) -> Result<[u64; 3], CoreError> {
-    Ok(parse_version(value, false)?.core)
+    let parsed = parse_version(value, false)?;
+    Ok([parsed.major, parsed.minor, parsed.patch])
 }
 
 fn verify(
@@ -302,13 +220,12 @@ async fn fetch<W: Write>(
             for _ in 0..=5 {
                 let response = get_response(&current, "Rclash-Updater", route).await?;
                 if response.status().is_redirection() {
-                    current = response
+                    let location = response
                         .headers()
                         .get("location")
                         .and_then(|v| v.to_str().ok())
-                        .filter(|v| v.starts_with("https://"))
-                        .ok_or_else(invalid)?
-                        .to_owned();
+                        .ok_or_else(invalid)?;
+                    current = redirect_url(&current, location)?;
                     continue;
                 }
                 if response.status() != hyper::StatusCode::OK {
@@ -320,7 +237,10 @@ async fn fetch<W: Write>(
                 let mut body = response.into_body();
                 let mut writer = open()?;
                 let mut size = 0;
-                while let Some(frame) = body.frame().await {
+                while let Some(frame) = tokio::time::timeout(STALL_TIMEOUT, body.frame())
+                    .await
+                    .map_err(|_| CoreError::InterruptedDownload("update body stalled".into()))?
+                {
                     let frame = frame.map_err(|e| CoreError::Transport(e.to_string()))?;
                     if let Some(data) = frame.data_ref() {
                         size += data.len() as u64;
@@ -364,7 +284,7 @@ fn latest_beta_tag(metadata: &[u8], installed: &str) -> Result<Option<String>, C
     }
     let items: Vec<ReleaseMeta> = serde_json::from_slice(metadata).map_err(|_| invalid())?;
     let current = parse_version(installed, true)?;
-    let mut best: Option<(ParsedVersion, String)> = None;
+    let mut best: Option<(semver::Version, String)> = None;
     for item in items {
         if item.draft {
             continue;

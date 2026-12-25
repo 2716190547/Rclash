@@ -135,28 +135,53 @@ impl SubprocessScriptEngine {
             )
         })?;
 
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(&req_bytes).await;
-            let _ = stdin.shutdown().await;
-        }
-
-        let wait_fut = child.wait_with_output();
-        let output = match tokio::time::timeout(self.timeout, wait_fut).await {
-            Ok(Ok(out)) => out,
-            Ok(Err(e)) => {
-                return Err((
-                    CoreError::ScriptSandbox(format!("script runner wait failed: {e}")),
-                    Vec::new(),
-                ));
+        let output = if let Some(mut stdin) = child.stdin.take() {
+            let written_bytes = std::mem::take(&mut req_bytes);
+            let wait_fut = async move {
+                let write_fut = async move {
+                    let _ = stdin.write_all(&written_bytes).await;
+                    let _ = stdin.shutdown().await;
+                };
+                let (_, output_res) = tokio::join!(write_fut, child.wait_with_output());
+                output_res
+            };
+            match tokio::time::timeout(self.timeout, wait_fut).await {
+                Ok(Ok(out)) => out,
+                Ok(Err(e)) => {
+                    return Err((
+                        CoreError::ScriptSandbox(format!("script runner wait failed: {e}")),
+                        Vec::new(),
+                    ));
+                }
+                Err(_) => {
+                    return Err((
+                        CoreError::ScriptSandbox(format!(
+                            "script execution timed out after {}ms and was terminated",
+                            self.timeout.as_millis()
+                        )),
+                        Vec::new(),
+                    ));
+                }
             }
-            Err(_) => {
-                return Err((
-                    CoreError::ScriptSandbox(format!(
-                        "script execution timed out after {}ms and was terminated",
-                        self.timeout.as_millis()
-                    )),
-                    Vec::new(),
-                ));
+        } else {
+            let wait_fut = child.wait_with_output();
+            match tokio::time::timeout(self.timeout, wait_fut).await {
+                Ok(Ok(out)) => out,
+                Ok(Err(e)) => {
+                    return Err((
+                        CoreError::ScriptSandbox(format!("script runner wait failed: {e}")),
+                        Vec::new(),
+                    ));
+                }
+                Err(_) => {
+                    return Err((
+                        CoreError::ScriptSandbox(format!(
+                            "script execution timed out after {}ms and was terminated",
+                            self.timeout.as_millis()
+                        )),
+                        Vec::new(),
+                    ));
+                }
             }
         };
 

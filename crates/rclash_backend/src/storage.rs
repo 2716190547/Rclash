@@ -183,7 +183,7 @@ impl ProfileStore {
             .profiles
             .iter()
             .map(|profile| format!("{}_", profile.id.to_ascii_lowercase()))
-            .chain(std::iter::once("global_".to_owned()))
+            .chain(["global_".to_owned(), "verge_".to_owned()])
             .collect::<Vec<_>>();
         for entry in fs::read_dir(self.paths.overrides_dir())? {
             let entry = entry?;
@@ -583,6 +583,15 @@ pub fn unix_timestamp_str() -> String {
 }
 
 pub fn copy_file_secure(src: &Path, dst: &Path) -> Result<(), CoreError> {
-    let bytes = fs::read(src)?;
-    write_atomic_secure(dst, &bytes)
+    let parent = dst
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    ensure_secure_dir(parent)?;
+    let mut input = fs::File::open(src)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    std::io::copy(&mut input, &mut tmp)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(dst).map_err(|e| CoreError::Io(e.error))?;
+    Ok(())
 }

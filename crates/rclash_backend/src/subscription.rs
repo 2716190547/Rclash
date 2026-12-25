@@ -20,7 +20,7 @@ use tokio_rustls::TlsConnector;
 const MAX_REDIRECTS: usize = 5;
 /// Limits both the wait for response headers and every pause between body chunks.
 /// A slow but steady download still completes; a silent server fails instead of hanging.
-const STALL_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FetchRoute {
@@ -76,10 +76,19 @@ fn failure(stage: &str, error: &(dyn std::error::Error + 'static)) -> CoreError 
 }
 
 fn proxy_host_port(addr: &str) -> &str {
-    addr.trim()
-        .trim_start_matches("http://")
-        .trim_start_matches("https://")
-        .trim_end_matches('/')
+    let trimmed = addr.trim();
+    let without_scheme = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+        .unwrap_or(trimmed);
+    let authority = without_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or(without_scheme);
+    authority
+        .rsplit_once('@')
+        .map(|(_, hp)| hp)
+        .unwrap_or(authority)
 }
 
 async fn spawn_http1<S>(io: S) -> Result<Sender, CoreError>
@@ -254,10 +263,14 @@ pub(crate) async fn get_response(
         .map_err(|_| CoreError::InterruptedDownload("HTTP request timed out".into()))?
 }
 
+pub(crate) const MAX_FETCH_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_LARGE_ASSET_BYTES: usize = 256 * 1024 * 1024;
+
 async fn send_once(
     url: &str,
     user_agent: &str,
     proxy_addr: Option<&str>,
+    max_bytes: usize,
 ) -> Result<(StatusCode, BTreeMap<String, String>, Vec<u8>), CoreError> {
     let resp = get_response(url, user_agent, proxy_addr).await?;
     let status = resp.status();
@@ -278,13 +291,18 @@ async fn send_once(
     {
         let frame = frame.map_err(|e| failure("HTTP body", &e))?;
         if let Some(data) = frame.data_ref() {
+            if bytes.len().saturating_add(data.len()) > max_bytes {
+                return Err(CoreError::Validation(format!(
+                    "HTTP response exceeds size limit ({max_bytes} bytes)"
+                )));
+            }
             bytes.extend_from_slice(data);
         }
     }
     Ok((status, headers, bytes))
 }
 
-fn redirect_url(current: &str, location: &str) -> Result<String, CoreError> {
+pub(crate) fn redirect_url(current: &str, location: &str) -> Result<String, CoreError> {
     let invalid = || CoreError::Validation("Invalid HTTP redirect".into());
     let base = url::Url::parse(current).map_err(|_| invalid())?;
     let mut next = base.join(location).map_err(|_| invalid())?;
@@ -373,10 +391,12 @@ async fn fetch_following_redirects(
     user_agent: &str,
     proxy_addr: Option<&str>,
     route: FetchRoute,
+    max_bytes: usize,
 ) -> Result<HttpFetchResponse, CoreError> {
     let mut current = url.to_string();
     for step in 0..=MAX_REDIRECTS {
-        let (status, headers, body) = send_once(&current, user_agent, proxy_addr).await?;
+        let (status, headers, body) =
+            send_once(&current, user_agent, proxy_addr, max_bytes).await?;
         if matches!(
             status,
             StatusCode::MOVED_PERMANENTLY
@@ -415,7 +435,25 @@ pub async fn fetch_url(
     proxy_mode: SubscriptionProxyMode,
     proxy_addr: Option<&str>,
 ) -> Result<HttpFetchResponse, CoreError> {
-    fetch_download(url, user_agent, proxy_mode, proxy_addr, None).await
+    fetch_download(
+        url,
+        user_agent,
+        proxy_mode,
+        proxy_addr,
+        None,
+        MAX_FETCH_BYTES,
+    )
+    .await
+}
+
+pub(crate) async fn fetch_url_limited(
+    url: &str,
+    user_agent: &str,
+    proxy_mode: SubscriptionProxyMode,
+    proxy_addr: Option<&str>,
+    max_bytes: usize,
+) -> Result<HttpFetchResponse, CoreError> {
+    fetch_download(url, user_agent, proxy_mode, proxy_addr, None, max_bytes).await
 }
 
 async fn fetch_download(
@@ -424,6 +462,7 @@ async fn fetch_download(
     proxy_mode: SubscriptionProxyMode,
     proxy_addr: Option<&str>,
     subscription: Option<SupportedLocale>,
+    max_bytes: usize,
 ) -> Result<HttpFetchResponse, CoreError> {
     let zh = subscription == Some(SupportedLocale::ZhCn);
     let ua = if user_agent.trim().is_empty() {
@@ -455,7 +494,7 @@ async fn fetch_download(
             }
         };
         loop {
-            let attempt = fetch_following_redirects(url, ua, address, route);
+            let attempt = fetch_following_redirects(url, ua, address, route, max_bytes);
             let Ok(result) = tokio::time::timeout_at(deadline, attempt).await else {
                 failures.push(format!("{route:?}: download deadline exceeded"));
                 break 'routes;

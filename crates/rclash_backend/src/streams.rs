@@ -380,8 +380,11 @@ pub(crate) fn throttle_frames<T: Send + 'static>(
 
     let interval = Duration::from_millis(CONNECTIONS_THROTTLE_MS);
     stream::unfold(
-        (upstream.fuse(), None),
-        move |(mut upstream, deadline)| async move {
+        (upstream.fuse(), None, None),
+        move |(mut upstream, deadline, mut pending_err)| async move {
+            if let Some(err) = pending_err.take() {
+                return Some((Err(err), (upstream, deadline, None)));
+            }
             let mut item = upstream.next().await?;
             if let Some(due) = deadline {
                 let timer = sleep_until(due);
@@ -391,13 +394,20 @@ pub(crate) fn throttle_frames<T: Send + 'static>(
                         biased;
                         _ = &mut timer => break,
                         next = upstream.next() => match next {
-                            Some(latest) => item = latest,
+                            Some(Ok(latest)) => item = Ok(latest),
+                            Some(Err(err)) => {
+                                pending_err = Some(err);
+                                break;
+                            }
                             None => break,
                         },
                     }
                 }
             }
-            Some((item, (upstream, Some(Instant::now() + interval))))
+            Some((
+                item,
+                (upstream, Some(Instant::now() + interval), pending_err),
+            ))
         },
     )
     .boxed()

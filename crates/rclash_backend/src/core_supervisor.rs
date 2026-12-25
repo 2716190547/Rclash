@@ -1,5 +1,5 @@
 use crate::client::MihomoClient;
-use crate::subscription::fetch_url;
+use crate::subscription::{fetch_url, fetch_url_limited, MAX_LARGE_ASSET_BYTES};
 use crate::tun_service::ServiceIpcClient;
 use flate2::read::{DeflateDecoder, GzDecoder};
 use rclash_core::config::{
@@ -726,6 +726,12 @@ pub fn select_release_asset(
     select_release_asset_for_engine(manifest_json, CoreEngine::Mihomo, channel, os, arch)
 }
 
+const MAX_EXTRACTED_BINARY_BYTES: u64 = 256 * 1024 * 1024;
+
+fn is_valid_sha256_hex(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn parse_checksum_for_asset(checksums_txt: &str, asset_name: &str) -> Option<String> {
     let lines: Vec<&str> = checksums_txt
         .lines()
@@ -735,7 +741,7 @@ fn parse_checksum_for_asset(checksums_txt: &str, asset_name: &str) -> Option<Str
     if lines.len() == 1 {
         let mut parts = lines[0].split_whitespace();
         if let Some(hash) = parts.next() {
-            if hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            if is_valid_sha256_hex(hash) {
                 if let Some(file) = parts.next() {
                     let clean = file.trim_start_matches('*');
                     if clean == asset_name || clean.ends_with(asset_name) {
@@ -756,11 +762,26 @@ fn parse_checksum_for_asset(checksums_txt: &str, asset_name: &str) -> Option<Str
             continue;
         };
         let clean = file.trim_start_matches('*');
-        if clean == asset_name && hash.len() == 64 {
+        if clean == asset_name && is_valid_sha256_hex(hash) {
             return Some(hash.to_ascii_lowercase());
         }
     }
     None
+}
+
+fn read_bounded_to_vec<R: Read>(mut reader: R, ctx: &str) -> Result<Vec<u8>, CoreError> {
+    let mut out = Vec::new();
+    reader
+        .by_ref()
+        .take(MAX_EXTRACTED_BINARY_BYTES + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| CoreError::Validation(format!("{ctx}: {e}")))?;
+    if out.len() as u64 > MAX_EXTRACTED_BINARY_BYTES {
+        return Err(CoreError::Validation(format!(
+            "{ctx}: extracted payload exceeds {MAX_EXTRACTED_BINARY_BYTES} bytes"
+        )));
+    }
+    Ok(out)
 }
 
 /// Verifies `archive_bytes` SHA-256 (when provided) and extracts the `engine` binary from `.tar.gz`, `.gz`, or `.zip`.
@@ -786,20 +807,14 @@ pub fn verify_and_extract_archive_for_engine(
     }
 
     if archive_name.ends_with(".tar.gz") || archive_name.ends_with(".tgz") {
-        let mut decoder = GzDecoder::new(archive_bytes);
-        let mut tar_bytes = Vec::new();
-        decoder
-            .read_to_end(&mut tar_bytes)
-            .map_err(|e| CoreError::Validation(format!("failed to gunzip {archive_name}: {e}")))?;
+        let decoder = GzDecoder::new(archive_bytes);
+        let tar_bytes = read_bounded_to_vec(decoder, &format!("failed to gunzip {archive_name}"))?;
         return extract_core_from_tar(&tar_bytes, engine);
     }
 
     if archive_name.ends_with(".gz") {
-        let mut decoder = GzDecoder::new(archive_bytes);
-        let mut out = Vec::new();
-        decoder
-            .read_to_end(&mut out)
-            .map_err(|e| CoreError::Validation(format!("failed to gunzip {archive_name}: {e}")))?;
+        let decoder = GzDecoder::new(archive_bytes);
+        let out = read_bounded_to_vec(decoder, &format!("failed to gunzip {archive_name}"))?;
         if out.is_empty() {
             return Err(CoreError::Validation(format!(
                 "gunzipped payload for {archive_name} is empty"
@@ -974,11 +989,8 @@ fn extract_first_exe_from_zip_for_engine(
         return match method {
             0 => Ok(compressed.to_vec()),
             8 => {
-                let mut dec = DeflateDecoder::new(compressed);
-                let mut out = Vec::new();
-                dec.read_to_end(&mut out)
-                    .map_err(|e| CoreError::Validation(format!("ZIP deflate failed: {e}")))?;
-                Ok(out)
+                let dec = DeflateDecoder::new(compressed);
+                read_bounded_to_vec(dec, "ZIP deflate failed")
             }
             other => Err(CoreError::Unsupported(format!(
                 "unsupported ZIP compression method: {other}"
@@ -1023,24 +1035,32 @@ impl CoreReleaseManager {
 
         if asset.expected_sha256.is_none() {
             if let Some(cs_url) = checksums_url {
-                if let Ok(cs_resp) = fetch_url(&cs_url, "Rclash/1.0", proxy_mode, proxy_addr).await
-                {
-                    let cs_txt = String::from_utf8_lossy(&cs_resp.body);
-                    asset.expected_sha256 = parse_checksum_for_asset(&cs_txt, &asset.asset_name);
-                }
+                let cs_resp = fetch_url_limited(
+                    &cs_url,
+                    "Rclash/1.0",
+                    proxy_mode,
+                    proxy_addr,
+                    4 * 1024 * 1024,
+                )
+                .await
+                .map_err(|e| {
+                    CoreError::Validation(format!(
+                        "failed to fetch checksums for {}: {e}",
+                        asset.asset_name
+                    ))
+                })?;
+                let cs_txt = String::from_utf8_lossy(&cs_resp.body);
+                asset.expected_sha256 = Some(
+                    parse_checksum_for_asset(&cs_txt, &asset.asset_name).ok_or_else(|| {
+                        CoreError::Validation(format!(
+                            "checksum missing or invalid for {}",
+                            asset.asset_name
+                        ))
+                    })?,
+                );
             }
         }
         Ok(asset)
-    }
-
-    pub async fn fetch_latest_asset(
-        &self,
-        channel: CoreChannel,
-        proxy_addr: Option<&str>,
-        proxy_mode: SubscriptionProxyMode,
-    ) -> Result<CoreReleaseAsset, CoreError> {
-        self.fetch_latest_asset_for_engine(CoreEngine::Mihomo, channel, proxy_addr, proxy_mode)
-            .await
     }
 
     pub async fn download_and_install_for_engine(
@@ -1054,8 +1074,14 @@ impl CoreReleaseManager {
         let asset = self
             .fetch_latest_asset_for_engine(engine, channel, proxy_addr, proxy_mode)
             .await?;
-        let archive_resp =
-            fetch_url(&asset.download_url, "Rclash/1.0", proxy_mode, proxy_addr).await?;
+        let archive_resp = fetch_url_limited(
+            &asset.download_url,
+            "Rclash/1.0",
+            proxy_mode,
+            proxy_addr,
+            MAX_LARGE_ASSET_BYTES,
+        )
+        .await?;
         let binary_bytes = verify_and_extract_archive_for_engine(
             &asset.asset_name,
             &archive_resp.body,
@@ -1065,23 +1091,6 @@ impl CoreReleaseManager {
         let installed_path =
             install_core_binary_for_engine(paths, engine, channel, &binary_bytes, None)?;
         Ok((installed_path, asset.version))
-    }
-
-    pub async fn download_and_install(
-        &self,
-        paths: &AppPaths,
-        channel: CoreChannel,
-        proxy_addr: Option<&str>,
-        proxy_mode: SubscriptionProxyMode,
-    ) -> Result<(PathBuf, String), CoreError> {
-        self.download_and_install_for_engine(
-            paths,
-            CoreEngine::Mihomo,
-            channel,
-            proxy_addr,
-            proxy_mode,
-        )
-        .await
     }
 }
 
@@ -1135,12 +1144,16 @@ pub fn managed_controller_endpoint(
 
 fn push_stderr_tail(buf: &Arc<std::sync::Mutex<VecDeque<u8>>>, chunk: &[u8]) {
     if let Ok(mut guard) = buf.lock() {
-        for &b in chunk {
-            if guard.len() >= STDERR_TAIL_LIMIT {
-                guard.pop_front();
-            }
-            guard.push_back(b);
+        if chunk.len() >= STDERR_TAIL_LIMIT {
+            guard.clear();
+            guard.extend(&chunk[chunk.len() - STDERR_TAIL_LIMIT..]);
+            return;
         }
+        let overflow = (guard.len() + chunk.len()).saturating_sub(STDERR_TAIL_LIMIT);
+        if overflow > 0 {
+            guard.drain(..overflow);
+        }
+        guard.extend(chunk);
     }
 }
 
@@ -1304,14 +1317,6 @@ impl CoreSupervisor {
 
     pub fn client(&self) -> &Arc<MihomoClient> {
         &self.client
-    }
-
-    pub fn pid(&self) -> Option<u32> {
-        self.pid
-    }
-
-    pub fn is_running(&self) -> bool {
-        self.running.load(Ordering::SeqCst)
     }
 
     pub fn subscribe_exit(&self) -> watch::Receiver<Option<String>> {

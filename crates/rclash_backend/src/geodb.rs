@@ -1,6 +1,6 @@
 use crate::core_supervisor::sha256_file;
 use crate::storage::copy_file_secure;
-use crate::subscription::fetch_url;
+use crate::subscription::{fetch_url_limited, MAX_LARGE_ASSET_BYTES};
 use rclash_core::config::{
     ensure_secure_dir, write_atomic_secure, AppPaths, SubscriptionProxyMode,
 };
@@ -149,7 +149,14 @@ impl GeoDbManager {
             .find(|s| s.name == name)
             .ok_or_else(|| CoreError::NotFound(format!("unknown GeoDB asset: {name}")))?;
 
-        let resp = fetch_url(url, "Rclash/1.0", proxy_mode, proxy_addr).await?;
+        let resp = fetch_url_limited(
+            url,
+            "Rclash/1.0",
+            proxy_mode,
+            proxy_addr,
+            MAX_LARGE_ASSET_BYTES,
+        )
+        .await?;
         if resp.body.is_empty() {
             return Err(CoreError::Validation(format!(
                 "downloaded GeoDB asset {name} is empty"
@@ -174,7 +181,8 @@ impl GeoDbManager {
         write_atomic_secure(&geodb_dst, &resp.body)?;
         write_atomic_secure(&runtime_dst, &resp.body)?;
         if spec.name == "geosite.dat" {
-            self.sync_concord_geosite(&runtime_dst)?;
+            let concord = self.paths.runtime_dir().join("GeoSite.dat");
+            write_atomic_secure(&concord, &resp.body)?;
         }
 
         Ok(GeoDbFileStatus {
@@ -188,7 +196,14 @@ impl GeoDbManager {
 
     fn sync_concord_geosite(&self, lowercase: &Path) -> Result<(), CoreError> {
         let concord = self.paths.runtime_dir().join("GeoSite.dat");
-        if sha256_file(&concord).ok() != Some(sha256_file(lowercase)?) {
+        let need_copy = match (fs::metadata(lowercase), fs::metadata(&concord)) {
+            (Ok(sm), Ok(dm)) => {
+                sm.len() != dm.len() || sha256_file(&concord).ok() != Some(sha256_file(lowercase)?)
+            }
+            (Ok(_), Err(_)) => true,
+            _ => false,
+        };
+        if need_copy {
             copy_file_secure(lowercase, &concord)?;
         }
         Ok(())

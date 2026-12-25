@@ -112,31 +112,20 @@ fn parse_loopback_proxy_port(raw: &str) -> Option<u16> {
     if trimmed.is_empty() {
         return None;
     }
-    let without_scheme = trimmed
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or(trimmed);
-    let authority = without_scheme.split('/').next().unwrap_or("");
-    let host_port = authority
-        .rsplit_once('@')
-        .map(|(_, hp)| hp)
-        .unwrap_or(authority)
-        .trim();
-
-    let (host, port_str) = if let Some(rest) = host_port.strip_prefix('[') {
-        let (h, p) = rest.split_once("]:")?;
-        (h, p)
+    let with_scheme = if trimmed.contains("://") {
+        std::borrow::Cow::Borrowed(trimmed)
     } else {
-        host_port.rsplit_once(':')?
+        std::borrow::Cow::Owned(format!("http://{trimmed}"))
     };
-
-    let is_loopback =
-        host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost") || host == "::1";
-    if !is_loopback {
+    let parsed = url::Url::parse(&with_scheme).ok()?;
+    let host = parsed.host_str()?.trim_matches(['[', ']']);
+    if !matches!(
+        host.to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "::1"
+    ) {
         return None;
     }
-    let port = port_str.trim().parse::<u16>().ok()?;
-    (port > 0).then_some(port)
+    parsed.port().filter(|&p| p > 0)
 }
 
 /// Filters `(var_name, value, source)` entries for loopback proxy vars that conflict with
@@ -283,14 +272,19 @@ impl<D: SystemProxyDriver> CrashSafeSystemProxy<D> {
         }
 
         let backup_path = self.paths.sysproxy_backup_file();
-        let interfaces_restored = if let Ok(raw) = fs::read_to_string(&backup_path) {
-            let backup: SystemProxyBackup = serde_json::from_str(&raw)
-                .map_err(|e| CoreError::Serialization(format!("invalid sysproxy backup: {e}")))?;
-            self.driver.restore_snapshot(&backup.interfaces)?;
-            backup.interfaces.len()
-        } else {
-            self.driver.restore_snapshot(&[])?;
-            0
+        let interfaces_restored = match fs::read_to_string(&backup_path) {
+            Ok(raw) => {
+                let backup: SystemProxyBackup = serde_json::from_str(&raw).map_err(|e| {
+                    CoreError::Serialization(format!("invalid sysproxy backup: {e}"))
+                })?;
+                self.driver.restore_snapshot(&backup.interfaces)?;
+                backup.interfaces.len()
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.driver.restore_snapshot(&[])?;
+                0
+            }
+            Err(e) => return Err(CoreError::Io(e)),
         };
 
         let _ = fs::remove_file(&lock_path);
@@ -392,12 +386,17 @@ impl<D: SystemProxyDriver> CrashSafeSystemProxy<D> {
         let lock_path = self.paths.sysproxy_dirty_lock_file();
         let backup_path = self.paths.sysproxy_backup_file();
 
-        if let Ok(raw) = fs::read_to_string(&backup_path) {
-            let backup: SystemProxyBackup = serde_json::from_str(&raw)
-                .map_err(|e| CoreError::Serialization(format!("invalid sysproxy backup: {e}")))?;
-            self.driver.restore_snapshot(&backup.interfaces)?;
-        } else {
-            self.driver.restore_snapshot(&[])?;
+        match fs::read_to_string(&backup_path) {
+            Ok(raw) => {
+                let backup: SystemProxyBackup = serde_json::from_str(&raw).map_err(|e| {
+                    CoreError::Serialization(format!("invalid sysproxy backup: {e}"))
+                })?;
+                self.driver.restore_snapshot(&backup.interfaces)?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.driver.restore_snapshot(&[])?;
+            }
+            Err(e) => return Err(CoreError::Io(e)),
         }
 
         let _ = fs::remove_file(&lock_path);
@@ -902,81 +901,157 @@ mod os_impl {
         fn capture_snapshot(&self) -> Result<Vec<NicProxySnapshot>, CoreError> {
             match OsSystemProxyDriver::detect_linux_desktop() {
                 LinuxDesktopProxyKind::Gnome => {
-                    let mode = Command::new("gsettings")
-                        .args(["get", "org.gnome.system.proxy", "mode"])
-                        .output()
-                        .ok()
-                        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-                        .unwrap_or_default();
+                    fn gsettings_get(schema: &str, key: &str) -> String {
+                        Command::new("gsettings")
+                            .args(["get", schema, key])
+                            .output()
+                            .ok()
+                            .filter(|o| o.status.success())
+                            .map(|o| {
+                                String::from_utf8_lossy(&o.stdout)
+                                    .trim()
+                                    .trim_matches('\'')
+                                    .to_string()
+                            })
+                            .unwrap_or_default()
+                    }
+                    let mode = gsettings_get("org.gnome.system.proxy", "mode");
                     let enabled = mode.contains("manual");
+                    let http_server = gsettings_get("org.gnome.system.proxy.http", "host");
+                    let http_port = gsettings_get("org.gnome.system.proxy.http", "port")
+                        .parse::<u16>()
+                        .unwrap_or(0);
+                    let https_server = gsettings_get("org.gnome.system.proxy.https", "host");
+                    let https_port = gsettings_get("org.gnome.system.proxy.https", "port")
+                        .parse::<u16>()
+                        .unwrap_or(0);
+                    let socks_server = gsettings_get("org.gnome.system.proxy.socks", "host");
+                    let socks_port = gsettings_get("org.gnome.system.proxy.socks", "port")
+                        .parse::<u16>()
+                        .unwrap_or(0);
+                    let raw_bypass = gsettings_get("org.gnome.system.proxy", "ignore-hosts");
+                    let bypass_domains = raw_bypass
+                        .trim_start_matches('[')
+                        .trim_end_matches(']')
+                        .split(',')
+                        .map(|s| s.trim().trim_matches('\'').replace("\\'", "'"))
+                        .filter(|s| !s.is_empty())
+                        .collect();
                     Ok(vec![NicProxySnapshot {
                         interface_name: "gnome-proxy".into(),
                         http_enabled: enabled,
-                        http_server: String::new(),
+                        http_server,
+                        http_port,
+                        https_enabled: enabled,
+                        https_server,
+                        https_port,
+                        socks_enabled: enabled,
+                        socks_server,
+                        socks_port,
+                        bypass_domains,
+                    }])
+                }
+                LinuxDesktopProxyKind::Kde => {
+                    let read_tool = if Command::new("kreadconfig6")
+                        .arg("--version")
+                        .output()
+                        .is_ok()
+                    {
+                        "kreadconfig6"
+                    } else {
+                        "kreadconfig5"
+                    };
+                    let kde_get = |key: &str| {
+                        Command::new(read_tool)
+                            .args([
+                                "--file",
+                                "kioslaverc",
+                                "--group",
+                                "Proxy Settings",
+                                "--key",
+                                key,
+                            ])
+                            .output()
+                            .ok()
+                            .filter(|o| o.status.success())
+                            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                            .unwrap_or_default()
+                    };
+                    let enabled = kde_get("ProxyType") == "1";
+                    let http_server = kde_get("httpProxy");
+                    let https_server = kde_get("httpsProxy");
+                    Ok(vec![NicProxySnapshot {
+                        interface_name: "kde-kioslaverc".into(),
+                        http_enabled: enabled,
+                        http_server,
                         http_port: 0,
                         https_enabled: enabled,
-                        https_server: String::new(),
+                        https_server,
                         https_port: 0,
-                        socks_enabled: enabled,
+                        socks_enabled: false,
                         socks_server: String::new(),
                         socks_port: 0,
                         bypass_domains: Vec::new(),
                     }])
                 }
-                LinuxDesktopProxyKind::Kde => Ok(vec![NicProxySnapshot {
-                    interface_name: "kde-kioslaverc".into(),
-                    http_enabled: false,
-                    http_server: String::new(),
-                    http_port: 0,
-                    https_enabled: false,
-                    https_server: String::new(),
-                    https_port: 0,
-                    socks_enabled: false,
-                    socks_server: String::new(),
-                    socks_port: 0,
-                    bypass_domains: Vec::new(),
-                }]),
                 LinuxDesktopProxyKind::TilingWmFallback => Ok(Vec::new()),
             }
         }
 
         fn apply_proxy(&self, host: &str, port: u16, bypass: &[String]) -> Result<(), CoreError> {
+            fn run_checked(mut cmd: Command, ctx: &str) -> Result<(), CoreError> {
+                let status = cmd.status()?;
+                if !status.success() {
+                    return Err(CoreError::Transport(format!("{ctx} exited with {status}")));
+                }
+                Ok(())
+            }
             match OsSystemProxyDriver::detect_linux_desktop() {
                 LinuxDesktopProxyKind::Gnome => {
                     let port_str = port.to_string();
-                    let _ = Command::new("gsettings")
-                        .args(["set", "org.gnome.system.proxy", "mode", "manual"])
-                        .status();
-                    let _ = Command::new("gsettings")
-                        .args(["set", "org.gnome.system.proxy.http", "host", host])
-                        .status();
-                    let _ = Command::new("gsettings")
-                        .args(["set", "org.gnome.system.proxy.http", "port", &port_str])
-                        .status();
-                    let _ = Command::new("gsettings")
-                        .args(["set", "org.gnome.system.proxy.https", "host", host])
-                        .status();
-                    let _ = Command::new("gsettings")
-                        .args(["set", "org.gnome.system.proxy.https", "port", &port_str])
-                        .status();
-                    let _ = Command::new("gsettings")
-                        .args(["set", "org.gnome.system.proxy.socks", "host", host])
-                        .status();
-                    let _ = Command::new("gsettings")
-                        .args(["set", "org.gnome.system.proxy.socks", "port", &port_str])
-                        .status();
+                    for args in [
+                        ["set", "org.gnome.system.proxy", "mode", "manual"],
+                        ["set", "org.gnome.system.proxy.http", "host", host],
+                        [
+                            "set",
+                            "org.gnome.system.proxy.http",
+                            "port",
+                            port_str.as_str(),
+                        ],
+                        ["set", "org.gnome.system.proxy.https", "host", host],
+                        [
+                            "set",
+                            "org.gnome.system.proxy.https",
+                            "port",
+                            port_str.as_str(),
+                        ],
+                        ["set", "org.gnome.system.proxy.socks", "host", host],
+                        [
+                            "set",
+                            "org.gnome.system.proxy.socks",
+                            "port",
+                            port_str.as_str(),
+                        ],
+                    ] {
+                        let mut cmd = Command::new("gsettings");
+                        cmd.args(args);
+                        run_checked(cmd, "gsettings")?;
+                    }
                     if !bypass.is_empty() {
                         let list = format!(
                             "[{}]",
                             bypass
                                 .iter()
-                                .map(|b| format!("'{b}'"))
+                                .map(|b| format!(
+                                    "'{}'",
+                                    b.replace('\\', "\\\\").replace('\'', "\\'")
+                                ))
                                 .collect::<Vec<_>>()
                                 .join(", ")
                         );
-                        let _ = Command::new("gsettings")
-                            .args(["set", "org.gnome.system.proxy", "ignore-hosts", &list])
-                            .status();
+                        let mut cmd = Command::new("gsettings");
+                        cmd.args(["set", "org.gnome.system.proxy", "ignore-hosts", &list]);
+                        run_checked(cmd, "gsettings ignore-hosts")?;
                     }
                     Ok(())
                 }
@@ -991,39 +1066,23 @@ mod os_impl {
                         "kwriteconfig5"
                     };
                     let url = format!("http://{host}:{port}");
-                    let _ = Command::new(tool)
-                        .args([
+                    for (key, val) in [
+                        ("ProxyType", "1"),
+                        ("httpProxy", url.as_str()),
+                        ("httpsProxy", url.as_str()),
+                    ] {
+                        let mut cmd = Command::new(tool);
+                        cmd.args([
                             "--file",
                             "kioslaverc",
                             "--group",
                             "Proxy Settings",
                             "--key",
-                            "ProxyType",
-                            "1",
-                        ])
-                        .status();
-                    let _ = Command::new(tool)
-                        .args([
-                            "--file",
-                            "kioslaverc",
-                            "--group",
-                            "Proxy Settings",
-                            "--key",
-                            "httpProxy",
-                            &url,
-                        ])
-                        .status();
-                    let _ = Command::new(tool)
-                        .args([
-                            "--file",
-                            "kioslaverc",
-                            "--group",
-                            "Proxy Settings",
-                            "--key",
-                            "httpsProxy",
-                            &url,
-                        ])
-                        .status();
+                            key,
+                            val,
+                        ]);
+                        run_checked(cmd, tool)?;
+                    }
                     Ok(())
                 }
                 LinuxDesktopProxyKind::TilingWmFallback => Ok(()),
@@ -1031,16 +1090,87 @@ mod os_impl {
         }
 
         fn restore_snapshot(&self, snapshot: &[NicProxySnapshot]) -> Result<(), CoreError> {
+            fn run_checked(mut cmd: Command, ctx: &str) -> Result<(), CoreError> {
+                let status = cmd.status()?;
+                if !status.success() {
+                    return Err(CoreError::Transport(format!("{ctx} exited with {status}")));
+                }
+                Ok(())
+            }
             match OsSystemProxyDriver::detect_linux_desktop() {
                 LinuxDesktopProxyKind::Gnome => {
-                    let mode = if snapshot.first().is_some_and(|n| n.http_enabled) {
+                    let prev = snapshot.first();
+                    let mode = if prev.is_some_and(|n| n.http_enabled) {
                         "manual"
                     } else {
                         "none"
                     };
-                    let _ = Command::new("gsettings")
-                        .args(["set", "org.gnome.system.proxy", "mode", mode])
-                        .status();
+                    let mut cmd = Command::new("gsettings");
+                    cmd.args(["set", "org.gnome.system.proxy", "mode", mode]);
+                    run_checked(cmd, "gsettings mode")?;
+                    if let Some(n) = prev.filter(|n| n.http_enabled) {
+                        let http_port = n.http_port.to_string();
+                        let https_port = n.https_port.to_string();
+                        let socks_port = n.socks_port.to_string();
+                        for args in [
+                            [
+                                "set",
+                                "org.gnome.system.proxy.http",
+                                "host",
+                                n.http_server.as_str(),
+                            ],
+                            [
+                                "set",
+                                "org.gnome.system.proxy.http",
+                                "port",
+                                http_port.as_str(),
+                            ],
+                            [
+                                "set",
+                                "org.gnome.system.proxy.https",
+                                "host",
+                                n.https_server.as_str(),
+                            ],
+                            [
+                                "set",
+                                "org.gnome.system.proxy.https",
+                                "port",
+                                https_port.as_str(),
+                            ],
+                            [
+                                "set",
+                                "org.gnome.system.proxy.socks",
+                                "host",
+                                n.socks_server.as_str(),
+                            ],
+                            [
+                                "set",
+                                "org.gnome.system.proxy.socks",
+                                "port",
+                                socks_port.as_str(),
+                            ],
+                        ] {
+                            let mut c = Command::new("gsettings");
+                            c.args(args);
+                            run_checked(c, "gsettings restore")?;
+                        }
+                        if !n.bypass_domains.is_empty() {
+                            let list = format!(
+                                "[{}]",
+                                n.bypass_domains
+                                    .iter()
+                                    .map(|b| format!(
+                                        "'{}'",
+                                        b.replace('\\', "\\\\").replace('\'', "\\'")
+                                    ))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            );
+                            let mut c = Command::new("gsettings");
+                            c.args(["set", "org.gnome.system.proxy", "ignore-hosts", &list]);
+                            run_checked(c, "gsettings restore ignore-hosts")?;
+                        }
+                    }
                     Ok(())
                 }
                 LinuxDesktopProxyKind::Kde => {
@@ -1053,17 +1183,41 @@ mod os_impl {
                     } else {
                         "kwriteconfig5"
                     };
-                    let _ = Command::new(tool)
-                        .args([
-                            "--file",
-                            "kioslaverc",
-                            "--group",
-                            "Proxy Settings",
-                            "--key",
-                            "ProxyType",
-                            "0",
-                        ])
-                        .status();
+                    let prev = snapshot.first();
+                    let proxy_type = if prev.is_some_and(|n| n.http_enabled) {
+                        "1"
+                    } else {
+                        "0"
+                    };
+                    let mut cmd = Command::new(tool);
+                    cmd.args([
+                        "--file",
+                        "kioslaverc",
+                        "--group",
+                        "Proxy Settings",
+                        "--key",
+                        "ProxyType",
+                        proxy_type,
+                    ]);
+                    run_checked(cmd, tool)?;
+                    if let Some(n) = prev.filter(|n| n.http_enabled) {
+                        for (key, val) in [
+                            ("httpProxy", n.http_server.as_str()),
+                            ("httpsProxy", n.https_server.as_str()),
+                        ] {
+                            let mut c = Command::new(tool);
+                            c.args([
+                                "--file",
+                                "kioslaverc",
+                                "--group",
+                                "Proxy Settings",
+                                "--key",
+                                key,
+                                val,
+                            ]);
+                            run_checked(c, tool)?;
+                        }
+                    }
                     Ok(())
                 }
                 LinuxDesktopProxyKind::TilingWmFallback => Ok(()),

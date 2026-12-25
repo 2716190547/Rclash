@@ -362,7 +362,12 @@ fn import_source(
             .flatten()
             {
                 if let Some(ov) = imported_override_by_uid.get(ov_uid) {
-                    profile_overrides.push(ov.clone());
+                    if !profile_overrides
+                        .iter()
+                        .any(|existing| existing.file_name.eq_ignore_ascii_case(&ov.file_name))
+                    {
+                        profile_overrides.push(ov.clone());
+                    }
                 } else if let Some(ov_item) = item_by_uid.get(ov_uid) {
                     report.warnings.push(format!(
                         "referenced override {} for profile {} was not imported",
@@ -498,16 +503,12 @@ fn read_verge_settings(source_dir: &Path, report: &mut ImportReport) -> Result<(
 }
 
 fn resolve_safe_child(base: &Path, rel: &str) -> Option<PathBuf> {
-    if rel.contains("..") || Path::new(rel).is_absolute() {
+    if Path::new(rel).is_absolute() {
         return None;
     }
+    let canonical_base = base.canonicalize().ok()?;
     let candidate = base.join(rel);
-    if candidate.is_file()
-        && candidate
-            .canonicalize()
-            .ok()?
-            .starts_with(base.canonicalize().ok()?)
-    {
+    if candidate.is_file() && candidate.canonicalize().ok()?.starts_with(canonical_base) {
         Some(candidate)
     } else {
         None

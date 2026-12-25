@@ -28,15 +28,19 @@ pub fn lock_runtime(paths: &AppPaths) -> Result<std::fs::File, CoreError> {
         .map_err(|err| CoreError::Transport(format!("Rclash runtime already in use: {err}")))?;
     // A pre-migration desktop build does not know about desktop.lock.
     let dirty = paths.sysproxy_dirty_lock_file();
-    if dirty.exists() {
-        let owner: crate::DirtyLockRecord = serde_json::from_slice(&std::fs::read(dirty)?)
-            .map_err(|e| CoreError::Serialization(e.to_string()))?;
-        if process_exists(owner.pid) {
-            return Err(CoreError::Collision(format!(
-                "System proxy owned by running process {}",
-                owner.pid
-            )));
+    match std::fs::read(&dirty) {
+        Ok(bytes) => {
+            let owner: crate::DirtyLockRecord = serde_json::from_slice(&bytes)
+                .map_err(|e| CoreError::Serialization(e.to_string()))?;
+            if process_exists(owner.pid) {
+                return Err(CoreError::Collision(format!(
+                    "System proxy owned by running process {}",
+                    owner.pid
+                )));
+            }
         }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err.into()),
     }
     Ok(file)
 }

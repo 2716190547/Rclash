@@ -144,8 +144,9 @@ fn is_retryable_windows_os_error(code: Option<i32>) -> bool {
 }
 
 fn is_retryable_rename_error(err: &io::Error) -> bool {
-    err.kind() == io::ErrorKind::PermissionDenied
-        || (cfg!(windows) && is_retryable_windows_os_error(err.raw_os_error()))
+    cfg!(windows)
+        && (err.kind() == io::ErrorKind::PermissionDenied
+            || is_retryable_windows_os_error(err.raw_os_error()))
 }
 
 fn rename_backoff(attempt: u32) -> Duration {

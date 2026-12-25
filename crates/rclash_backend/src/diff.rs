@@ -29,6 +29,13 @@ pub fn compute_yaml_diff(base_yaml: &str, runtime_yaml: &str) -> DiffPreview {
             }
             offset += line.len();
         }
+        if offset == 0 && !text.is_empty() {
+            let mut cut = end;
+            while !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            return &text[..cut];
+        }
         &text[..offset]
     }
     let base = preview(base_yaml);

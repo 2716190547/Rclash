@@ -8,12 +8,12 @@ use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use rclash_core::models::{CoreEndpoint, EndpointTransport, TlsMode};
 use rclash_core::CoreError;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
-use std::fs::File;
-use std::io::BufReader;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
@@ -88,42 +88,32 @@ pub(crate) struct HttpUrl {
 impl HttpUrl {
     /// Returns a plain message so each caller can pick its own `CoreError` variant.
     pub(crate) fn parse(raw: &str) -> Result<Self, &'static str> {
-        let raw = raw.trim();
-        let (is_https, rest) = if let Some(r) = raw.strip_prefix("https://") {
-            (true, r)
-        } else if let Some(r) = raw.strip_prefix("http://") {
-            (false, r)
-        } else {
-            return Err("unsupported URL scheme (expected http:// or https://)");
+        let parsed = url::Url::parse(raw.trim()).map_err(|_| "invalid URL")?;
+        let is_https = match parsed.scheme() {
+            "https" => true,
+            "http" => false,
+            _ => return Err("unsupported URL scheme (expected http:// or https://)"),
         };
-        // The authority ends at the first `/`, `?` or `#`, e.g. `https://host?token=x`.
-        let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
-        let tail = tail.split('#').next().unwrap_or_default();
-        let path_and_query = if tail.starts_with('/') {
-            tail.to_owned()
-        } else {
-            format!("/{tail}")
-        };
-
-        let default_port = if is_https { 443 } else { 80 };
-        let port = |p: &str| p.parse::<u16>().map_err(|_| "invalid port in URL");
-        let (host, port) = if let Some(v6) = authority.strip_prefix('[') {
-            let (host, after) = v6.split_once(']').ok_or("invalid IPv6 host in URL")?;
-            (
-                host,
-                after.strip_prefix(':').map_or(Ok(default_port), port)?,
-            )
-        } else if let Some((host, p)) = authority.rsplit_once(':') {
-            (host, port(p)?)
-        } else {
-            (authority, default_port)
-        };
-        if host.is_empty() {
-            return Err("missing host in URL");
+        let host = parsed
+            .host_str()
+            .filter(|h| !h.is_empty())
+            .ok_or("missing host in URL")?
+            .trim_matches(['[', ']'])
+            .to_owned();
+        let port = parsed
+            .port_or_known_default()
+            .ok_or("invalid port in URL")?;
+        let mut path_and_query = parsed.path().to_owned();
+        if !path_and_query.starts_with('/') {
+            path_and_query.insert(0, '/');
+        }
+        if let Some(q) = parsed.query() {
+            path_and_query.push('?');
+            path_and_query.push_str(q);
         }
         Ok(Self {
             is_https,
-            host: host.to_owned(),
+            host,
             port,
             path_and_query,
         })
@@ -206,9 +196,8 @@ fn build_tls_config(mode: &TlsMode) -> Result<Arc<ClientConfig>, CoreError> {
 }
 
 fn load_pem_certs(path: &Path, roots: &mut RootCertStore) -> Result<(), CoreError> {
-    let file = File::open(path)?;
-    let mut reader = BufReader::new(file);
-    let certs: Vec<CertificateDer<'static>> = rustls_pemfile::certs(&mut reader)
+    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(path)
+        .map_err(|e| CoreError::Transport(format!("failed to open CA PEM: {e}")))?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| CoreError::Transport(format!("failed to parse CA PEM: {e}")))?;
     if certs.is_empty() {
@@ -226,6 +215,7 @@ fn load_pem_certs(path: &Path, roots: &mut RootCertStore) -> Result<(), CoreErro
 }
 
 const MAX_HTTP_POOL_SIZE: usize = 6;
+const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Unified HTTP/HTTPS + WebSocket + UDS + Named Pipe Mihomo transport.
 pub struct MihomoTransport {
@@ -360,7 +350,9 @@ impl MihomoTransport {
             }
         }
 
-        let stream = self.connect_stream().await?;
+        let stream = tokio::time::timeout(HTTP_REQUEST_TIMEOUT, self.connect_stream())
+            .await
+            .map_err(|_| CoreError::Transport("ws connect timed out".into()))??;
         let io = TokioIo::new(stream);
         let (mut sender, conn) = http1::handshake(io)
             .await
@@ -386,8 +378,13 @@ impl MihomoTransport {
         let uri_path = format!("{}{path_and_query}", self.base_path);
         let secret = self.endpoint.secret.as_deref().filter(|s| !s.is_empty());
 
+        let body = body.map(Bytes::from);
+        let idempotent = matches!(method, Method::GET | Method::HEAD);
+
         for attempt in 0..2 {
-            let mut sender = self.take_sender().await?;
+            let mut sender = tokio::time::timeout(HTTP_REQUEST_TIMEOUT, self.take_sender())
+                .await
+                .map_err(|_| CoreError::Transport("http connect timed out".into()))??;
             let mut builder = Request::builder()
                 .method(method.clone())
                 .uri(&uri_path)
@@ -400,21 +397,22 @@ impl MihomoTransport {
                 builder = builder.header("content-type", "application/json");
             }
 
-            let req_body = Full::new(Bytes::from(body.clone().unwrap_or_default()));
+            let req_body = Full::new(body.clone().unwrap_or_default());
             let req = builder
                 .body(req_body)
                 .map_err(|e| CoreError::Transport(format!("failed to build request: {e}")))?;
 
-            match sender.send_request(req).await {
-                Ok(resp) => {
-                    let status = resp.status();
-                    let bytes = resp
-                        .into_body()
-                        .collect()
-                        .await
-                        .map_err(|e| CoreError::Transport(format!("failed reading body: {e}")))?
-                        .to_bytes();
+            let response_res = tokio::time::timeout(HTTP_REQUEST_TIMEOUT, async {
+                let resp = sender.send_request(req).await?;
+                let status = resp.status();
+                let bytes = resp.into_body().collect().await?.to_bytes();
+                Ok::<_, hyper::Error>((status, bytes))
+            })
+            .await
+            .map_err(|_| CoreError::Transport("http request timed out".into()))?;
 
+            match response_res {
+                Ok((status, bytes)) => {
                     {
                         let mut pool = self.pool.lock().await;
                         if pool.len() < MAX_HTTP_POOL_SIZE {
@@ -433,8 +431,7 @@ impl MihomoTransport {
                     }
                     return Ok(bytes);
                 }
-                Err(err) if attempt == 0 => {
-                    let _ = err;
+                Err(err) if attempt == 0 && (idempotent || err.is_closed()) => {
                     continue;
                 }
                 Err(err) => {
@@ -452,7 +449,9 @@ impl MihomoTransport {
         &self,
         path_and_query: &str,
     ) -> Result<BoxStream<'static, Result<Bytes, CoreError>>, CoreError> {
-        let stream = self.connect_stream().await?;
+        let stream = tokio::time::timeout(HTTP_REQUEST_TIMEOUT, self.connect_stream())
+            .await
+            .map_err(|_| CoreError::Transport("ws connect timed out".into()))??;
         let scheme = if self.tls_config.is_some() {
             "wss"
         } else {
@@ -474,25 +473,28 @@ impl MihomoTransport {
             req.headers_mut().insert(AUTHORIZATION, val);
         }
 
-        let (ws_stream, _resp) =
-            tokio_tungstenite::client_async(req, stream)
-                .await
-                .map_err(|e| match e {
-                    tokio_tungstenite::tungstenite::Error::Http(resp)
-                        if resp.status() == StatusCode::UNAUTHORIZED =>
-                    {
-                        CoreError::Unauthorized
-                    }
-                    tokio_tungstenite::tungstenite::Error::Http(resp)
-                        if resp.status().is_client_error() =>
-                    {
-                        CoreError::HttpStatus {
-                            status: resp.status().as_u16(),
-                            body: String::new(),
-                        }
-                    }
-                    other => CoreError::Transport(format!("ws handshake failed: {other}")),
-                })?;
+        let (ws_stream, _resp) = tokio::time::timeout(
+            HTTP_REQUEST_TIMEOUT,
+            tokio_tungstenite::client_async(req, stream),
+        )
+        .await
+        .map_err(|_| CoreError::Transport("ws handshake timed out".into()))?
+        .map_err(|e| match e {
+            tokio_tungstenite::tungstenite::Error::Http(resp)
+                if resp.status() == StatusCode::UNAUTHORIZED =>
+            {
+                CoreError::Unauthorized
+            }
+            tokio_tungstenite::tungstenite::Error::Http(resp)
+                if resp.status().is_client_error() =>
+            {
+                CoreError::HttpStatus {
+                    status: resp.status().as_u16(),
+                    body: String::new(),
+                }
+            }
+            other => CoreError::Transport(format!("ws handshake failed: {other}")),
+        })?;
 
         let stream = ws_stream.filter_map(|msg| async move {
             match msg {
