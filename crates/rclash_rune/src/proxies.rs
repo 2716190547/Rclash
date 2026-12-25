@@ -20,9 +20,14 @@ use rune::{col, el, row, Color, Curve, Easing, El, GrowthSpec, ScrollSpec};
 use std::sync::Arc;
 
 impl Page<'_> {
-    fn group_tab(&self, snapshot: &ProxiesSnapshot, group: &ProxyGroup, active: bool) -> El {
+    fn group_tab(
+        &self,
+        resolver: &rclash_core::models::ProxyResolver<'_>,
+        group: &ProxyGroup,
+        active: bool,
+    ) -> El {
         let p = self.palette;
-        let resolved = snapshot.resolve_proxy(&group.name);
+        let resolved = resolver.resolve(&group.name);
         let chain = resolved.chain();
         let now_label = if chain.len() > 2 {
             format!("{} › {}", chain[1], resolved.leaf())
@@ -143,10 +148,15 @@ impl Page<'_> {
         })
     }
 
-    fn group_chip(&self, snapshot: &ProxiesSnapshot, group: &ProxyGroup, active: bool) -> El {
+    fn group_chip(
+        &self,
+        resolver: &rclash_core::models::ProxyResolver<'_>,
+        group: &ProxyGroup,
+        active: bool,
+    ) -> El {
         let p = self.palette;
         let name = group.name.clone();
-        let resolved = snapshot.resolve_proxy(&group.name);
+        let resolved = resolver.resolve(&group.name);
         let delay = resolved.delay.or(group.delay);
         let testing = resolved
             .chain()
@@ -212,7 +222,7 @@ impl Page<'_> {
 
     fn group_panel(
         &self,
-        snapshot: &ProxiesSnapshot,
+        resolver: &rclash_core::models::ProxyResolver<'_>,
         groups: &[&ProxyGroup],
         active_name: &str,
         split: bool,
@@ -222,13 +232,13 @@ impl Page<'_> {
         if split {
             let mut list = col().w_full().gap(4.0);
             for group in groups {
-                list = list.child(self.group_tab(snapshot, group, group.name == active_name));
+                list = list.child(self.group_tab(resolver, group, group.name == active_name));
             }
             card(p).w_full().padding(6.0).child(list)
         } else {
             let mut chips = row().w_full().flex_wrap().gap(6.0);
             for group in groups {
-                chips = chips.child(self.group_chip(snapshot, group, group.name == active_name));
+                chips = chips.child(self.group_chip(resolver, group, group.name == active_name));
             }
             col()
                 .key("proxy-groups-scroll")
@@ -591,15 +601,20 @@ impl Page<'_> {
             )
     }
 
-    fn node_panel(&self, snapshot: &ProxiesSnapshot, group: &ProxyGroup, width: f32) -> El {
+    fn node_panel(
+        &self,
+        snapshot: &ProxiesSnapshot,
+        resolver: &rclash_core::models::ProxyResolver<'_>,
+        group: &ProxyGroup,
+        width: f32,
+    ) -> El {
         let p = self.palette;
         let prefs = &self.client.preferences;
-        let resolver = snapshot.batch_resolver();
         let indices = Arc::new(shared::indices(
             snapshot,
             group,
             self.client.search.text.trim(),
-            &resolver,
+            resolver,
             prefs,
         ));
         let count = indices.len();
@@ -795,8 +810,9 @@ impl Page<'_> {
         } else {
             width
         };
-        let group_panel = self.group_panel(snapshot, &groups, &selected.name, split, height);
-        let nodes = self.node_panel(snapshot, selected, nodes_width);
+        let resolver = snapshot.batch_resolver();
+        let group_panel = self.group_panel(&resolver, &groups, &selected.name, split, height);
+        let nodes = self.node_panel(snapshot, &resolver, selected, nodes_width);
         let providers = self.providers(ProviderKind::Proxy);
         if split {
             row()
@@ -1017,11 +1033,11 @@ impl Page<'_> {
                     s.preview_chain(false)
                 }),
             ));
-            let query = draft.input.text.to_lowercase();
+            let query = draft.input.text.trim();
             for name in draft
                 .candidates
                 .iter()
-                .filter(|name| name.to_lowercase().contains(&query))
+                .filter(|name| rclash_core::formatting::contains_ignore_ascii_case(name, query))
                 .take(4)
             {
                 editor = editor.child(

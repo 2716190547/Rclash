@@ -365,7 +365,10 @@ impl Page<'_> {
             };
             actions = actions.child(save_btn);
         }
-        let saved = choices[s.preferences.dns.strategy as usize].1;
+        let saved = choices
+            .iter()
+            .find(|(strategy, _)| *strategy == s.preferences.dns.strategy)
+            .map_or(choices[0].1, |(_, label)| *label);
         let title = if zh {
             format!("已保存 · {saved}")
         } else {

@@ -558,13 +558,6 @@ impl Client {
             return;
         };
         let store = rclash_backend::ProfileStore::new(self.profiles.paths());
-        let base = match store.read_profile_yaml(&profile) {
-            Ok(base) => base,
-            Err(error) => {
-                self.error = Some(error.to_string());
-                return;
-            }
-        };
         let Some(runtime) = store.read_runtime_config() else {
             self.error = Some("Runtime config is unavailable".into());
             return;
@@ -574,9 +567,16 @@ impl Client {
         while self.app_tasks.try_join_next().is_some() {}
         self.app_tasks.spawn_on(
             async move {
-                let diff = rclash_backend::compute_yaml_diff_async(base, runtime)
+                let base = tokio::task::spawn_blocking(move || store.read_profile_yaml(&profile))
                     .await
-                    .ok();
+                    .ok()
+                    .and_then(Result::ok);
+                let diff = match base {
+                    Some(base) => rclash_backend::compute_yaml_diff_async(base, runtime)
+                        .await
+                        .ok(),
+                    None => None,
+                };
                 app.update_if(move |state, _| {
                     state.diff_busy = false;
                     state.diff_preview = diff;
@@ -627,17 +627,21 @@ impl Client {
     }
 
     #[cfg(rclash_desktop)]
-    fn toggle_launch_at_login(&mut self) {
+    fn toggle_launch_at_login(&mut self) -> bool {
         if self.local.host.is_none() {
-            return;
+            return false;
         }
         let enabled = !self.launch_at_login;
         match set_launch_at_login(enabled) {
             Ok(()) => {
                 self.launch_at_login = enabled;
                 self.settings_error = None;
+                true
             }
-            Err(error) => self.settings_error = Some(error),
+            Err(error) => {
+                self.settings_error = Some(error);
+                false
+            }
         }
     }
 
@@ -669,7 +673,10 @@ impl Client {
                             state.app_update_package = Some(package);
                             format!("Rclash {version} 更新包已下载")
                         }
-                        Err(error) => format!("更新下载失败：{error}"),
+                        Err(error) => {
+                            state.app_update_release = Some(release);
+                            format!("更新下载失败：{error}")
+                        }
                     });
                     true
                 });
@@ -708,6 +715,8 @@ impl Client {
             self.app_update_status = Some("更新安装需要正在运行的本机托管内核".into());
             return;
         };
+        let saved_package = package.clone();
+        let saved_version = version.clone();
         let preferences = self.preferences.clone();
         let paths = self.profiles.paths();
         let app = self.app.clone();
@@ -803,15 +812,21 @@ impl Client {
                                 || state.core_download_busy
                                 || state.local.session.busy()
                             {
+                                state.app_update_package = Some(saved_package);
+                                state.app_update_version = Some(saved_version);
                                 state.app_update_status =
                                     Some("设置在更新准备期间发生变化，已取消交接".into());
                                 drop(handoff);
                             } else if let Err(error) =
                                 preferences.save_atomic(&paths.preferences_file())
                             {
+                                state.app_update_package = Some(saved_package);
+                                state.app_update_version = Some(saved_version);
                                 state.app_update_status = Some(format!("保存设置失败：{error}"));
                                 drop(handoff);
                             } else if let Err(error) = handoff.commit() {
+                                state.app_update_package = Some(saved_package);
+                                state.app_update_version = Some(saved_version);
                                 state.app_update_status = Some(format!("更新交接失败：{error}"));
                             } else {
                                 state.app_update_status =
@@ -820,6 +835,8 @@ impl Client {
                             }
                         }
                         Err(error) => {
+                            state.app_update_package = Some(saved_package);
+                            state.app_update_version = Some(saved_version);
                             state.app_update_status = Some(format!("更新安装准备失败：{error}"))
                         }
                     }
@@ -865,7 +882,7 @@ impl Client {
                     state.core_download_busy = false;
                     match result {
                         Ok((_, version)) => {
-                            state.refresh_core_source();
+                            state.refresh_core_source_async();
                             state.core_download_status = Some(version);
                         }
                         Err(error) => state.core_settings.error = Some(error.to_string()),
@@ -1263,6 +1280,13 @@ impl Client {
                         break;
                     }
                 }
+                app.update_if(move |s, _| {
+                    if s.tray_traffic_revision == revision && s.session.epoch == epoch {
+                        s.tray_traffic_active = false;
+                        s.update_tray_speed(None);
+                    }
+                    false
+                });
             },
             &self.runtime,
         );

@@ -91,10 +91,6 @@ struct ConnectionView {
 }
 
 impl Diagnostics {
-    fn ingest(&mut self, snapshot: ConnectionSnapshot, received_at: Instant) {
-        self.ingest_at(snapshot, received_at);
-    }
-
     fn ingest_at(&mut self, snapshot: ConnectionSnapshot, updated_at: Instant) {
         if self
             .last_connection_update
@@ -316,6 +312,8 @@ impl Diagnostics {
         self.rules_refreshing = false;
         self.rule_providers.clear();
         self.rule_providers.shrink_to_fit();
+        self.proxy_providers.clear();
+        self.proxy_providers.shrink_to_fit();
         self.selected_rule = None;
     }
 }
@@ -368,6 +366,9 @@ impl Client {
             }
             if self.page == NavPage::Rules && page != NavPage::Rules {
                 self.data.rules_view.get_mut().take();
+            }
+            if page == NavPage::Profiles {
+                self.profiles.ensure_editor_loaded();
             }
             self.data.confirm_close_all = false;
             self.chart_hover.age = None;
@@ -588,7 +589,7 @@ impl Client {
             self.subscribe(
                 epoch,
                 connection_samples(backend.clone(), plan),
-                |data, snapshot, at, _| data.ingest(snapshot, at),
+                |data, snapshot, at, _| data.ingest_at(snapshot, at),
             );
         }
         if plan.logs_ws && self.preferences.managed_log_level != LogLevel::Silent {

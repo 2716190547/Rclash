@@ -153,6 +153,7 @@ pub(super) struct Library {
     name: TextEdit,
     url: TextEdit,
     yaml: TextEdit,
+    yaml_dirty: bool,
     pub(super) chain: Option<ChainDraft>,
     #[cfg(rclash_desktop)]
     pub(super) import_report: Option<rclash_backend::ImportReport>,
@@ -218,6 +219,7 @@ impl Library {
             name: TextEdit::default(),
             url: TextEdit::default().secure(),
             yaml,
+            yaml_dirty: false,
             chain: None,
             #[cfg(rclash_desktop)]
             import_report: None,
@@ -289,8 +291,15 @@ impl Library {
             self.import_report = None;
         }
         self.show_diff = false;
-        if self.editing.is_none() {
+        if !self.yaml_dirty {
             self.yaml = TextEdit::default();
+            self.editing = None;
+        }
+    }
+
+    pub(super) fn ensure_editor_loaded(&mut self) {
+        if self.editing.is_none() {
+            self.sync_editor_after_index_change();
         }
     }
 
@@ -313,11 +322,13 @@ impl Library {
                 self.selected_profile_id = Some(profile.id.clone());
                 let content = self.store.read_profile_yaml(&profile).unwrap_or_default();
                 self.yaml = TextEdit::new(&content);
+                self.yaml_dirty = false;
                 self.editing = Some(EditTarget::Profile(profile.id));
             } else {
                 self.selected_profile_id = None;
                 self.editing = None;
                 self.yaml = TextEdit::default();
+                self.yaml_dirty = false;
             }
         }
     }
@@ -698,6 +709,7 @@ impl Client {
         match self.profiles.store.read_profile_yaml(profile) {
             Ok(content) => {
                 self.profiles.yaml = TextEdit::new(&content);
+                self.profiles.yaml_dirty = false;
                 self.profiles.editing = Some(EditTarget::Profile(id));
                 self.profiles.error = None;
             }
@@ -731,6 +743,7 @@ impl Client {
         match self.profiles.store.read_override_source(override_item) {
             Ok(content) => {
                 self.profiles.yaml = TextEdit::new(&content);
+                self.profiles.yaml_dirty = false;
                 self.profiles.editing = Some(EditTarget::Override(profile_id, id));
                 self.profiles.error = None;
             }
@@ -772,6 +785,7 @@ impl Client {
         };
         match result {
             Ok(()) => {
+                self.profiles.yaml_dirty = false;
                 self.profiles.error = None;
                 self.profiles.pipeline_notice = Some((
                     true,
@@ -2610,7 +2624,10 @@ impl Page<'_> {
                     .fill(color(p.surface))
                     .padding(tk::GAP_TOOLBAR)
                     .focus_border(color(p.accent))
-                    .on_edit(|s: &mut Client| &mut s.profiles.yaml),
+                    .on_edit(|s: &mut Client| {
+                        s.profiles.yaml_dirty = true;
+                        &mut s.profiles.yaml
+                    }),
             );
 
         let mut panel = col().w_full().gap(tk::GAP_CARD).child(editor_card);

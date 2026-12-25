@@ -147,7 +147,7 @@ impl Client {
 
     fn reload_core_settings(&mut self) {
         self.core_settings = CoreSettings::new(&self.preferences);
-        self.refresh_core_source();
+        self.refresh_core_source_async();
     }
 
     fn save_sysproxy_bypass(&mut self) {

@@ -44,10 +44,13 @@ fn command_geodb(s: &mut Client) {
     s.update_geodb();
 }
 fn command_diff(s: &mut Client) {
+    s.profiles.show_diff = true;
+    s.navigate(NavPage::Profiles);
     s.preview_diff();
 }
 #[cfg(rclash_desktop)]
 fn command_verge(s: &mut Client) {
+    s.navigate(NavPage::Profiles);
     s.import_clash_verge();
 }
 
@@ -1668,93 +1671,7 @@ impl<'a> Page<'a> {
             }
             return panel;
         }
-        let title = t.rules_providers_title;
-        let names: Vec<_> = self
-            .client
-            .data
-            .rule_providers
-            .iter()
-            .map(|p| &p.name)
-            .collect();
-        if names.is_empty() {
-            return el();
-        }
-        let expanded = self.client.data.rules_expanded;
-        let toggle = icon_button(
-            "rule-providers-toggle",
-            &icons::CHEVRON_DOWN,
-            title,
-            tk::CONTROL_H,
-            tk::TEXT_SECTION,
-            color(p.text_muted),
-            p,
-        )
-        .rotate(if expanded {
-            0.
-        } else {
-            -std::f32::consts::FRAC_PI_2
-        })
-        .rotate_motion(motion::slide())
-        .on_press(|s: &mut Client| s.data.rules_expanded = !s.data.rules_expanded);
-        let panel = card(p).px(tk::CARD_PX).py(tk::ROW_PY).child(section_header(
-            title,
-            Some(names.len().to_string()),
-            Some(toggle),
-            p,
-        ));
-        let mut list = col().w_full().pt(tk::GAP_COMPACT).gap(tk::TITLE_GAP);
-        for name in names {
-            let busy = self.client.data.refreshing.contains(&(kind, name.clone()));
-            let target = name.clone();
-            list = list.child(
-                row()
-                    .w_full()
-                    .items_center()
-                    .gap(tk::GAP_COMPACT)
-                    .child(
-                        label(name.clone(), 12.5, 500.0, color(p.text_primary))
-                            .shrink()
-                            .truncate_fade(),
-                    )
-                    .child(el().grow(1.))
-                    .child(if busy {
-                        el().size(tk::CONTROL_H, tk::CONTROL_H)
-                            .radius(tk::RADIUS)
-                            .fill(p.control_bg())
-                            .center()
-                            .child(ui::spinning_icon(
-                                format!("provider-spin-{name}"),
-                                &icons::REFRESH,
-                                tk::TEXT_SECTION,
-                                color(p.accent),
-                            ))
-                    } else {
-                        icon_button(
-                            format!("update-{name}"),
-                            &icons::REFRESH,
-                            t.proxies_refresh,
-                            tk::CONTROL_H,
-                            tk::TEXT_SECTION,
-                            color(p.text_primary),
-                            p,
-                        )
-                        .fill(p.control_bg())
-                        .on_press(move |s: &mut Client| s.refresh_provider(kind, target.clone()))
-                    }),
-            );
-        }
-        panel.child(
-            col()
-                .key("rules-provider-list")
-                .w_full()
-                .animated_height_auto(expanded, motion::REFLOW)
-                .child(
-                    list.max_h(4. * (tk::CONTROL_H + tk::TITLE_GAP))
-                        .scroll(ScrollSpec {
-                            stick_bottom: false,
-                        }),
-                ),
-        )
+        el()
     }
 
     fn command_palette(&self) -> El {
@@ -1763,7 +1680,7 @@ impl<'a> Page<'a> {
         }
         let t = self.strings;
         let p = self.palette;
-        let query = self.client.command_query.text.trim().to_ascii_lowercase();
+        let query = self.client.command_query.text.trim();
         let commands: Vec<(String, &'static rune::Icon, fn(&mut Client))> = vec![
             (t.nav_home.into(), &icons::HOUSE, command_home),
             (t.nav_proxies.into(), &icons::GLOBE, command_proxies),
@@ -1791,8 +1708,7 @@ impl<'a> Page<'a> {
         let mut rows = col().w_full().gap(4.0);
         let mut matched = 0usize;
         for (title, ic, action) in commands {
-            let title = title.clone();
-            if !query.is_empty() && !title.to_ascii_lowercase().contains(&query) {
+            if !rclash_core::formatting::contains_ignore_ascii_case(&title, query) {
                 continue;
             }
             matched += 1;

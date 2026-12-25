@@ -429,8 +429,8 @@ pub(super) fn build_app_menu_items(snapshot: &AppMenuSnapshot) -> Vec<MenuItem<C
 
     // Help menu
     items.push(
-        MenuItem::new(i18n.menu_help_open_website, |s: &mut Client, _| {
-            open_url(rclash_backend::app_update::website_url(
+        MenuItem::new(i18n.menu_help_open_website, |s: &mut Client, tx: &mut Tx| {
+            let _ = tx.open_url(rclash_backend::app_update::website_url(
                 s.preferences.effective_locale(),
             ));
         })
@@ -438,8 +438,8 @@ pub(super) fn build_app_menu_items(snapshot: &AppMenuSnapshot) -> Vec<MenuItem<C
         .menu(i18n.menu_help),
     );
     items.push(
-        MenuItem::new(i18n.menu_help_open_github, |_: &mut Client, _| {
-            open_url(rclash_backend::app_update::GITHUB_REPO);
+        MenuItem::new(i18n.menu_help_open_github, |_: &mut Client, tx: &mut Tx| {
+            let _ = tx.open_url(rclash_backend::app_update::GITHUB_REPO);
         })
         .id("help-github")
         .menu(i18n.menu_help),
@@ -514,15 +514,4 @@ pub(super) fn open_path_in_file_manager(path: &Path) {
     let _ = std::process::Command::new("explorer").arg(path).spawn();
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     let _ = std::process::Command::new("xdg-open").arg(path).spawn();
-}
-
-pub(super) fn open_url(url: &str) {
-    #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(url).spawn();
-    #[cfg(target_os = "windows")]
-    let _ = std::process::Command::new("cmd")
-        .args(["/C", "start", "", url])
-        .spawn();
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }

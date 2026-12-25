@@ -81,9 +81,7 @@ impl Page<'_> {
             );
         }
         if let Some(entry) = &s.data.selected_log {
-            if entries.iter().any(|e| Arc::ptr_eq(e, entry)) {
-                body = body.child(self.log_detail(entry));
-            }
+            body = body.child(self.log_detail(entry));
         }
         let mut table = card(p)
             .padding(tk::GAP_COMPACT)

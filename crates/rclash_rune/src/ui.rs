@@ -38,7 +38,6 @@ pub struct Palette {
     pub text_muted: RgbColor,
     pub accent: RgbColor,
     pub code_bg: RgbColor,
-    pub preview_color: RgbColor,
     pub colors: NetworkSemanticColors,
 }
 
@@ -55,18 +54,12 @@ impl From<PaletteSpec> for Palette {
             text_muted: spec.text_muted,
             accent: spec.accent,
             code_bg: spec.code_bg,
-            preview_color: spec.preview_color,
             colors: spec.network_colors(),
         }
     }
 }
 
 impl Palette {
-    pub fn pill_bg(&self) -> RgbColor {
-        self.text_primary
-            .over(self.surface, if self.is_dark { 0.08 } else { 0.06 })
-    }
-
     pub fn sidebar_bg(&self) -> RgbColor {
         if matches!(self.id, "default" | "moss-sage") {
             RgbColor::from_hex(if self.is_dark { 0x161615 } else { 0xEFECE5 })
@@ -125,10 +118,6 @@ impl Palette {
 
     pub fn hairline(&self) -> Color {
         alpha(self.border, if self.is_dark { 0.85 } else { 0.75 })
-    }
-
-    pub fn text_subtle(&self) -> Color {
-        alpha(self.text_muted, if self.is_dark { 0.80 } else { 0.78 })
     }
 
     pub fn destructive_text(&self) -> Color {
@@ -249,7 +238,7 @@ fn node_emoji(text: &str) -> Option<(&'static Icon, &str)> {
     static ICONS: OnceLock<HashMap<&str, Icon>> = OnceLock::new();
     let mut chars = text.chars();
     let first = chars.next()?;
-    if first < '\u{2000}' {
+    if !matches!(first, '\u{2600}'..='\u{2BFF}' | '\u{1F000}'..='\u{1FAFF}') {
         return None;
     }
     if ('🇦'..='🇿').contains(&first) && !('🇦'..='🇿').contains(&chars.next()?) {

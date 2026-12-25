@@ -104,13 +104,11 @@ impl Client {
         let prev = self.config.allow_lan;
         let next = !prev;
         self.config.allow_lan = next;
-        if self.session.capabilities.is_managed {
-            self.change_appearance(|prefs| prefs.managed_allow_lan = next);
-        }
         let Some(backend) = self.session.backend.clone() else {
             return;
         };
         let epoch = self.session.epoch;
+        let is_managed = self.session.capabilities.is_managed;
         let app = self.app.clone();
         self.runtime.spawn(async move {
             let res = backend
@@ -119,17 +117,24 @@ impl Client {
                     ..Default::default()
                 })
                 .await;
-            if let Err(err) = res {
-                let msg = err.to_string();
-                app.update_if(move |s, _| {
-                    if s.session.epoch != epoch {
-                        return false;
+            app.update_if(move |s, _| {
+                if s.session.epoch != epoch {
+                    return false;
+                }
+                match res {
+                    Ok(()) => {
+                        if is_managed && s.preferences.managed_allow_lan != next {
+                            s.preferences.managed_allow_lan = next;
+                            s.save_preferences();
+                        }
                     }
-                    s.config.allow_lan = prev;
-                    s.settings_error = Some(msg);
-                    true
-                });
-            }
+                    Err(err) => {
+                        s.config.allow_lan = prev;
+                        s.settings_error = Some(err.to_string());
+                    }
+                }
+                true
+            });
         });
     }
 
@@ -455,11 +460,10 @@ impl Page<'_> {
         let t = self.strings;
         let p = self.palette;
         let s = self.client;
-        let prefs = &s.preferences;
         let desktop = s.local.host.is_some();
         let login = ui::toggle_track(
             "settings-launch-at-login",
-            s.launch_at_login || prefs.launch_at_login,
+            s.launch_at_login,
             t.settings_launch_at_login,
             p,
             false,
@@ -467,9 +471,10 @@ impl Page<'_> {
         );
         let login = if desktop {
             login.on_press(|s: &mut Client| {
-                s.toggle_launch_at_login();
-                let next = s.launch_at_login;
-                s.change_appearance(|prefs| prefs.launch_at_login = next);
+                if s.toggle_launch_at_login() {
+                    let next = s.launch_at_login;
+                    s.change_appearance(|prefs| prefs.launch_at_login = next);
+                }
             })
         } else {
             login.disabled(true)

@@ -71,6 +71,7 @@ struct Asset {
     sha256: String,
 }
 
+#[derive(Clone)]
 pub struct Package {
     path: PathBuf,
     hash: String,
