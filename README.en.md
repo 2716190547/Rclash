@@ -62,6 +62,13 @@ Mobile builds do not run JavaScript overrides. A connected remote endpoint does 
 
 ### App updates
 
+**Mobile**  If you use beta.7 or earlier, install the first update-capable build manually. Then open **Settings → About & Diagnostics** to check for updates, see the download size and read release notes. Mobile beta builds receive beta updates by default. Automatic checks fetch metadata only. Returning to the app also checks for overdue subscriptions, independently of app updates.
+
+- On Android, select **Download update** to download and verify the APK. Select **Install update**, allow installation from this source if prompted and confirm in Android. If you cancel, you can retry or delete the cached package. The VPN may disconnect when Android replaces the app. Check the connection after reopening it.
+- On an iOS device, select **View downloads** to open the release page. Download and sign the IPA yourself before installation.
+
+**Desktop**
+
 Desktop builds with an update verification key check for updates 30 seconds after launch and every six hours thereafter by default. Use **Settings → About & Diagnostics** to turn off automatic updates or check manually.
 
 With automatic updates enabled, supported macOS and Windows installations download and verify updates in the background. Rclash rechecks the saved package offline on launch and skips further checks and downloads while a verified package is ready. Select **Install update** under **Settings → About & Diagnostics** to install and restart Rclash. The managed proxy restarts briefly. If recovery fails, Rclash attempts to restore the previous version.

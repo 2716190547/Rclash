@@ -41,6 +41,21 @@ Android 工作流并行构建 Rune 客户端和锁定版本的 Concord。内核�
 - iOS 真机和模拟器共用相同的页面及沙盒配置存储。锁定的内核提供 Android 描述符接口，iOS 仍需对接 packetFlow、Packet Tunnel 扩展和相应签名。当前请验证远程端点和配置管理，发布说明保留本机 VPN 限制。
 - 检查小屏竖屏、横屏、软键盘与安全区。桌面检查 Windows 标题栏按钮、macOS 红绿灯和 Linux 窗口按钮，确认拖动空白区域和点击工具栏互不干扰。
 
+### 移动端应用更新
+
+beta.7 及更早的移动客户端需要手动升级一次。新客户端与桌面共用 Ed25519 公钥，Android CI 读取仓库变量，iOS 本地构建通过 `gh variable get` 获取。每次发布移动包都要同时提升 SemVer 和 `versionCode`。Android APK 继续使用同一应用 ID 和签名证书。不要变更已发布版本的附件或复用构建号。
+
+- 客户端在启动约 30 秒后、前台运行期间及回到前台时判断是否到期。自动检查距上次请求至少 6 小时，手动检查不受该间隔限制。关闭自动检查不影响到期订阅刷新。系统暂停或终止进程期间不保证执行定时任务。
+- 从 GitHub 最近 10 个发布中筛选对应通道、架构和真机文件。移动测试版默认接收预发布，关闭后不降级。当前只有 Beta 带移动附件。验证固定仓库中的签名清单、版本、构建号、文件名、大小和摘要格式后才提示下载。检查失败、没有对应包和已是最新版分别显示。
+- Android 经用户点击才下载到私有目录。离线恢复时重验清单与 APK。安装时核对包名、签名证书、版本名和构建号，在写入 `PackageInstaller` 会话时复核大小及 SHA-256。系统授权和安装确认都由用户完成。这个流程用于 GitHub 分发，若将来上架 Google Play，需按商店政策使用商店更新机制。
+- iOS 真机只打开对应发布页。用户下载 IPA 后自行重签安装。模拟器不接收真机安装包。
+
+**升级验收**
+
+1. 用递增的两个测试构建验证手动检查、自动检查节流、离线恢复和切换 Beta 通道。确认仅桌面包的更高版本不挡住可用移动包。断网、清单签名错误、包被替换、错误证书和旧构建号均不能触发安装。
+2. Android 在 API 26–27 和 35 及以上覆盖未知来源授权拒绝和授权后继续、取消、重试、缓存删除、存储不足及进程重建。分别在 VPN 开启和关闭时升级。下载和确认阶段不主动停止 VPN，系统覆盖安装可能断开。重开后核对配置、偏好和 VPN 提醒，确认没有自动建立隧道。
+3. iOS 真机检查发布链接与重签说明。两端用远程端点和未启动内核的状态检查版本。将到期订阅带回前台，核对只刷新一次、失败退避及手动编辑期间的冲突保护。
+
 ### 构建和签名
 
 Beta 需要安装 wasm-bindgen-cli 0.2.130、JDK、Android Build Tools 的 apksigner，以及 wasm32-unknown-unknown、aarch64-apple-ios 和 aarch64-apple-ios-sim Rust 目标。可用 WASM_BINDGEN 指定可执行文件、APKSIGNER_JAR 指定签名工具。妥善离线备份 `~/.config/rclash-release/` 中的 `android-beta.p12` 和 `android-beta.pass`，私钥仅在本机使用。脚本固定了证书 SHA-256，换证会影响覆盖升级。
@@ -65,7 +80,7 @@ gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
 
 1. 本机从仓库变量读取更新公钥，依次运行 Apple Silicon（`arm64`）与 Intel（`x86_64`）的完整 macOS release 构建，检查应用签名与对应架构。脚本不安装、不重启，不采用个人 GeoDB 目录或自定义内核路径。DMG 供手动安装，ZIP 供应用内更新。
 2. 脚本将四份 macOS 安装包和本次所需的预览包上传到以提交 SHA 为目标的 GitHub 草稿，草稿正文暂存公钥和所有本机文件的 SHA-256。随后触发 `main` 上的 Rune release。Windows 和 Linux 各用独立的 runner 并行编译客户端与 Concord，按平台汇合打包。Linux 一完成，[发行版工作流](../.github/workflows/linux-packages.yml)就用同一份 DEB 并行构建 Arch 和 Nix，无需等待 Windows。
-3. 发布任务核对草稿状态、提交、公钥及下载摘要。[签名脚本](../scripts/sign-update.py)只在 GitHub 的签名步骤读取私钥，为八份安装包签署更新清单。从 beta.6 起，[三份发行版附件](../packaging/linux/README.md)计入 `SHA256SUMS`，客户端更新清单仍仅含原八份桌面包。发布前逐项比对附件（beta 十七份，正式版十三份），含 `Rclash-update.json` 和 `SHA256SUMS`。发布时用对应版本的变更记录替换草稿正文。
+3. 发布任务核对草稿状态、提交、公钥及下载摘要。[签名脚本](../scripts/sign-update.py)只在 GitHub 的签名步骤读取私钥，为八份桌面包签署更新清单。Beta 额外签入最终签名后的 Android APK 和 iOS 真机 IPA，以及整数 `mobile_build`。Web、模拟器和[三份发行版附件](../packaging/linux/README.md)仅计入 `SHA256SUMS`。发布前逐项比对附件（beta 十七份，正式版十三份），含 `Rclash-update.json` 和 `SHA256SUMS`。发布时用对应版本的变更记录替换草稿正文。
 4. 含预发布标识的版本仅发布为 Pre-release。正式版同步 Gitee，并从 `website` 分支部署官网。只有开启 Beta 通道的客户端接收测试版。
 
 ### 独立 `macos-x86_64`（Intel Mac）包
