@@ -172,9 +172,13 @@ fn cached_package(
     if !meta.is_file() || meta.len() > MAX_MANIFEST {
         return Err(invalid());
     }
-    let Some(release) = verify(&fs::read(path)?, key, installed, include_beta)? else {
+    let Some(release) = verify(&fs::read(path)?, key, installed, true)? else {
         return Ok(None);
     };
+    // Switching to stable invalidates a genuine beta cache without reporting corruption.
+    if !include_beta && is_prerelease(&release.version) {
+        return Ok(None);
+    }
     let (_, package) = release.package(dir, suffix)?;
     package.verify_file(&package.path)?;
     Ok(Some((release.version, package)))
@@ -377,7 +381,9 @@ pub async fn check_mobile(
     proxy: Option<&str>,
     include_beta: bool,
 ) -> Result<MobileUpdate, CoreError> {
-    let suffix = platform_suffix()?;
+    let Ok(suffix @ (ANDROID | IOS)) = platform_suffix() else {
+        return Ok(MobileUpdate::NoPackage);
+    };
     let installed = env!("CARGO_PKG_VERSION");
     let (metadata, _) = fetch(GITHUB_RELEASES_API, proxy, MAX_API_METADATA, || {
         Ok(Vec::new())
@@ -499,6 +505,7 @@ impl Release {
         };
         let (file, _) = match download(first).await {
             Ok(result) => result,
+            Err(error) if cfg!(target_os = "android") => return Err(error),
             Err(_) => download(fallback).await?,
         };
         let signed_manifest = self.signed_manifest.clone();
@@ -549,6 +556,39 @@ mod tests {
         release.mobile_build = Some(code + 1);
         assert!(release.package(dir, ANDROID).is_ok());
         assert!(release.package(dir, IOS).is_err());
+    }
+
+    #[test]
+    fn cached_apk_requires_its_signed_digest_and_the_selected_channel() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(PACKAGE_NAME);
+        fs::write(&path, b"apk").unwrap();
+        let key = Ed25519KeyPair::from_seed_unchecked(&[12; 32]).unwrap();
+        let payload = serde_json::json!({
+            "version": "1.0.0-beta.4",
+            "mobile_build": installed_mobile_build().unwrap() + 1,
+            "assets": {"Rclash-v1.0.0-beta.4-android-arm64-v8a-test.apk": {
+                "size": 3, "sha256": crate::sha256_file(&path).unwrap()
+            }}
+        })
+        .to_string();
+        let envelope = serde_json::json!({
+            "payload": payload, "signature": hex::encode(key.sign(payload.as_bytes()).as_ref())
+        });
+        fs::write(dir.path().join(MANIFEST), envelope.to_string()).unwrap();
+        let load = |beta| {
+            cached_package(
+                dir.path(),
+                key.public_key().as_ref(),
+                "1.0.0-beta.3",
+                ANDROID,
+                beta,
+            )
+        };
+        assert!(load(false).unwrap().is_none());
+        assert!(load(true).unwrap().is_some());
+        fs::write(path, b"bad").unwrap();
+        assert!(matches!(load(true), Err(CoreError::InvalidUpdatePackage)));
     }
 
     #[test]

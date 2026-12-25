@@ -20,6 +20,8 @@ class RclashActivity : RuneActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == VPN_REQUEST) {
             VpnBridge.grant(this, resultCode == RESULT_OK)
+        } else if (requestCode == UpdateInstaller.PERMISSION_REQUEST) {
+            UpdateInstaller.resume(this)
         } else super.onActivityResult(requestCode, resultCode, data)
     }
 }
@@ -33,6 +35,13 @@ object VpnBridge {
     private external fun register(sdk: Int)
     external fun ready(id: Long, fd: Int): Boolean
     external fun revoked(id: Long)
+    external fun installFinished(id: Long, status: Int)
+
+    fun installUpdate(id: Long, version: String, build: Int, size: Long, digest: String): Boolean = main.post {
+        UpdateInstaller.request(activity.get(), id, version, build, size, digest)
+    }
+
+    fun cancelInstall(id: Long): Boolean = main.post { UpdateInstaller.cancel(id) }
 
     fun attach(owner: RclashActivity) {
         activity = WeakReference(owner)

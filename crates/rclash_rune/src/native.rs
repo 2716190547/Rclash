@@ -96,6 +96,8 @@ struct Client {
     runtime: Handle,
     tasks: JoinSet<()>,
     app_tasks: JoinSet<()>,
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    updates: mobile::Updates,
     endpoints: Vec<Arc<dyn CoreBackend>>,
     active: usize,
     page: NavPage,
@@ -1585,6 +1587,8 @@ pub fn run(
         s.visible = visible;
         if visible {
             s.sync_local();
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            s.resume_updates();
             if s.session.backend.is_some() {
                 s.refresh_snapshot();
             }
@@ -1759,6 +1763,8 @@ pub fn run(
         route_revision: 0,
         tasks: JoinSet::new(),
         app_tasks: JoinSet::new(),
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        updates: Default::default(),
         #[cfg(rclash_desktop)]
         geodb_statuses,
         #[cfg(rclash_desktop)]
@@ -1816,6 +1822,8 @@ pub fn run(
             #[cfg(rclash_desktop)]
             s.refresh_service_status_async();
             s.start_subscription_updates();
+            #[cfg(target_os = "android")]
+            s.restore_apk();
             #[cfg(rclash_desktop)]
             s.start_app_updates();
             if !s.endpoints.is_empty()

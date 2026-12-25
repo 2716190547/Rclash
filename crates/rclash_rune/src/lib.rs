@@ -43,3 +43,6 @@ pub use mobile::run_mobile;
 mod remote;
 #[cfg(target_arch = "wasm32")]
 pub use remote::run_remote;
+
+#[cfg(target_os = "android")]
+pub use mobile::{InstallResult, INSTALL_APK};

@@ -1546,13 +1546,13 @@ impl<'a> Page<'a> {
         };
         // Give spare height to the plot. Short windows keep the cards' intrinsic
         // minimums and scroll the dashboard below the fixed header.
-        col()
+        let home = col()
             .w_full()
             .min_h(available_height.max(0.))
-            .gap(tk::GAP_CARD)
-            .child(hero)
-            .child(traffic.grow(1.))
-            .child(lower)
+            .gap(tk::GAP_CARD);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let home = home.children(self.mobile_update_notice());
+        home.child(hero).child(traffic.grow(1.)).child(lower)
     }
 
     fn profiles(&self, width: f32, narrow: bool) -> El {
@@ -2331,6 +2331,8 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                 s.foreground = focused;
                 if focused && s.visible {
                     s.sync_local();
+                    #[cfg(any(target_os = "android", target_os = "ios"))]
+                    s.resume_updates();
                     if s.session.backend.is_some() {
                         s.refresh_snapshot();
                     }

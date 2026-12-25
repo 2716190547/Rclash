@@ -1113,6 +1113,20 @@ impl Client {
         }
     }
 
+    pub(super) fn refresh_due_subscription(&mut self) -> bool {
+        let library = &self.profiles;
+        if library.locked || library.busy || !self.local.can_activate() {
+            return false;
+        }
+        let Some(request) = schedule::due(&library.index, schedule::now(), None)
+            .and_then(|id| SubscriptionRequest::refresh(&library.index, id, &self.preferences))
+        else {
+            return false;
+        };
+        self.begin_change(Change::Download(request), true);
+        true
+    }
+
     pub(super) fn start_subscription_updates(&mut self) {
         let app = self.app.clone();
         self.profiles.tasks.spawn_on(
@@ -1120,22 +1134,18 @@ impl Client {
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(30)).await;
                     app.update_if(|client, _| {
-                        let library = &client.profiles;
-                        if library.locked || library.busy || !client.local.can_activate() {
-                            return false;
-                        }
-                        if let Some(id) = schedule::due(&library.index, schedule::now(), None) {
-                            if let Some(request) = SubscriptionRequest::refresh(
-                                &library.index,
-                                id,
-                                &client.preferences,
-                            ) {
-                                client.begin_change(Change::Download(request), true);
-                                return true;
-                            }
-                        }
-                        client.visible && client.foreground
-                            && client.page == rclash_core::navigation::NavPage::Profiles
+                        #[cfg(any(target_os = "android", target_os = "ios"))]
+                        let checking = {
+                            client.updates.started = true;
+                            client.auto_check_mobile()
+                        };
+                        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                        let checking = false;
+                        client.refresh_due_subscription()
+                            || checking
+                            || (client.visible
+                                && client.foreground
+                                && client.page == rclash_core::navigation::NavPage::Profiles)
                     });
                 }
             },

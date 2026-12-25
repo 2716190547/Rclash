@@ -103,3 +103,80 @@ pub async fn establish() -> Result<(i64, OwnedFd), CoreError> {
     finish(id);
     Err(denied())
 }
+
+// Installation and VPN grants can overlap. Keep their waiters independent.
+use rclash_rune::InstallResult;
+static INSTALL: Mutex<Option<(i64, oneshot::Sender<InstallResult>)>> = Mutex::new(None);
+
+#[no_mangle]
+pub extern "system" fn Java_com_rclash_remote_VpnBridge_installFinished(
+    _: JNIEnv,
+    _: JObject,
+    id: jlong,
+    status: jint,
+) {
+    let mut slot = INSTALL.lock().unwrap();
+    if slot.as_ref().is_some_and(|(current, _)| *current == id) {
+        let (_, tx) = slot.take().unwrap();
+        let _ = tx.send(match status {
+            0 => InstallResult::Installed,
+            3 => InstallResult::Cancelled, // PackageInstaller.STATUS_FAILURE_ABORTED
+            _ => InstallResult::Failed,
+        });
+    }
+}
+
+fn request_install(id: i64, version: &str, package: &rclash_backend::app_update::Package) -> bool {
+    let Some(b) = BRIDGE.get() else { return false };
+    let Ok(mut env) = b.vm.attach_current_thread() else {
+        return false;
+    };
+    let (build, size, hash) = package.android_metadata();
+    let result: jni::errors::Result<bool> = env.with_local_frame(4, |env| {
+        let name = env.new_string(version)?;
+        let digest = env.new_string(hash)?;
+        env.call_method(
+            &b.instance,
+            "installUpdate",
+            "(JLjava/lang/String;IJLjava/lang/String;)Z",
+            &[
+                JValue::Long(id),
+                JValue::Object(&name),
+                JValue::Int(build as i32),
+                JValue::Long(size as i64),
+                JValue::Object(&digest),
+            ],
+        )?
+        .z()
+    });
+    if result.is_err() {
+        let _ = env.exception_clear();
+    }
+    result.unwrap_or(false)
+}
+
+pub async fn install_update(
+    version: String,
+    package: rclash_backend::app_update::Package,
+) -> InstallResult {
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let (tx, rx) = oneshot::channel();
+    {
+        let mut slot = INSTALL.lock().unwrap();
+        if slot.is_some() {
+            return InstallResult::Failed;
+        }
+        *slot = Some((id, tx));
+    }
+    if request_install(id, &version, &package) {
+        if let Ok(Ok(result)) = tokio::time::timeout(Duration::from_secs(600), rx).await {
+            return result;
+        }
+    }
+    let mut slot = INSTALL.lock().unwrap();
+    if slot.as_ref().is_some_and(|(current, _)| *current == id) {
+        slot.take();
+        invoke("cancelInstall", "(J)Z", JValue::Long(id));
+    }
+    InstallResult::Failed
+}

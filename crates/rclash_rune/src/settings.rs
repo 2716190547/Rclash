@@ -1,4 +1,3 @@
-#[cfg(rclash_desktop)]
 use crate::ui::{press_feel, switch};
 use crate::{
     icons,
@@ -10,7 +9,6 @@ use crate::{
     },
     Client,
 };
-#[cfg(rclash_desktop)]
 use rclash_core::formatting::format_bytes;
 use rclash_core::{
     config::Preferences, hotkeys::HotkeyAction, models::CoreConfigPatch, navigation::NavPage,
@@ -1046,6 +1044,168 @@ impl Page<'_> {
         rows
     }
 
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub(super) fn mobile_update_notice(&self) -> Option<El> {
+        let t = self.strings;
+        let p = self.palette;
+        #[cfg(target_os = "android")]
+        if self.client.preferences.android_vpn_reminder.as_deref()
+            == Some(env!("CARGO_PKG_VERSION"))
+        {
+            return Some(setting_row(
+                "VPN",
+                t.update_vpn,
+                button(
+                    "update-vpn-ack",
+                    Some(&icons::CHECK),
+                    "OK",
+                    tk::CONTROL_H,
+                    ButtonKind::Secondary,
+                    p,
+                    |s: &mut Client| {
+                        s.preferences.android_vpn_reminder = None;
+                        s.save_preferences();
+                    },
+                ),
+                p,
+            ));
+        }
+        let (version, size) = self.client.updates.candidate()?;
+        Some(setting_row(
+            format!("Rclash v{version}"),
+            format_bytes(size),
+            button(
+                "update-settings",
+                Some(&icons::DOWNLOAD),
+                t.nav_settings,
+                tk::CONTROL_H,
+                ButtonKind::Secondary,
+                p,
+                |s: &mut Client| s.navigate(NavPage::Settings),
+            ),
+            p,
+        ))
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    fn mobile_about_rows(&self) -> Vec<El> {
+        use rclash_backend::app_update;
+        let t = self.strings;
+        let p = self.palette;
+        let s = self.client;
+        let update = &s.updates;
+        let candidate = update.candidate();
+        let mut version = crate::build_label();
+        let check = if update.busy {
+            self.settings_loading(
+                "settings-update-busy",
+                update.message.unwrap_or(t.update_checking),
+            )
+        } else {
+            if let Some(message) = update.message {
+                version.push('\n');
+                version.push_str(message);
+            }
+            button(
+                "settings-check-app-update",
+                Some(&icons::REFRESH),
+                t.update_check,
+                tk::CONTROL_H,
+                ButtonKind::Secondary,
+                p,
+                |s: &mut Client| {
+                    s.check_mobile();
+                },
+            )
+            .disabled(!app_update::configured())
+        };
+        #[cfg(target_os = "android")]
+        let check =
+            if !update.busy && matches!(update.candidate, crate::mobile::Candidate::Ready(..)) {
+                button(
+                    "settings-discard-apk",
+                    None,
+                    t.profiles_delete,
+                    tk::CONTROL_H,
+                    ButtonKind::Secondary,
+                    p,
+                    Client::discard_apk,
+                )
+            } else {
+                check
+            };
+        let mut rows = vec![setting_row(t.settings_app_version, version, check, p)];
+        #[cfg(target_os = "android")]
+        if let Some((version, size)) = candidate {
+            let (title, action): (_, fn(&mut Client)) = match update.candidate {
+                crate::mobile::Candidate::Ready(..) => (t.update_install, Client::install_apk),
+                _ => (t.update_download_package, Client::download_apk),
+            };
+            rows.push(setting_row(
+                format!("Rclash v{version} · {}", format_bytes(size)),
+                t.update_apk,
+                button(
+                    "settings-apk-action",
+                    Some(&icons::DOWNLOAD),
+                    title,
+                    tk::CONTROL_H,
+                    ButtonKind::Secondary,
+                    p,
+                    action,
+                )
+                .disabled(update.busy),
+                p,
+            ));
+        }
+        rows.push(setting_row(
+            t.update_auto_check,
+            "",
+            switch::<Client>(
+                "toggle-auto-updates",
+                s.preferences.auto_update,
+                t.update_auto_check,
+                p,
+                |s| s.change_appearance(|prefs| prefs.auto_update = !prefs.auto_update),
+            ),
+            p,
+        ));
+        rows.push(setting_row(
+            t.update_beta_channel,
+            "",
+            switch::<Client>(
+                "toggle-beta-updates",
+                s.mobile_beta(),
+                t.update_beta_channel,
+                p,
+                Client::change_mobile_channel,
+            )
+            .disabled(update.busy),
+            p,
+        ));
+        let url = app_update::releases_url(candidate.map(|(v, _)| v), s.mobile_beta());
+        let mut details = candidate.map_or_else(
+            || "GitHub Releases".to_owned(),
+            |(v, bytes)| format!("Rclash v{v} · {}", format_bytes(bytes)),
+        );
+        if cfg!(target_os = "ios") {
+            details.push('\n');
+            details.push_str(t.update_ios);
+        }
+        let link = press_feel(button_base(
+            "app-update-manual",
+            Some(&icons::ARROW_UP_RIGHT),
+            t.update_download,
+            tk::CONTROL_H,
+            ButtonKind::Secondary,
+            p,
+        ))
+        .on_press(move |_: &mut Client, tx: &mut rune::Tx| {
+            let _ = tx.open_url(&url);
+        });
+        rows.push(setting_row(t.update_notes, details, link, p));
+        rows
+    }
+
     fn about_settings(&self, width: f32) -> El {
         let t = self.strings;
         let p = self.palette;
@@ -1082,18 +1242,12 @@ impl Page<'_> {
                 )
         };
         #[cfg(rclash_desktop)]
-        let mut rows = {
-            let mut rows = self.desktop_about_rows();
-            rows.push(setting_row(t.nav_logs, "", logs, p));
-            rows
-        };
-        #[cfg(not(rclash_desktop))]
-        let mut rows = vec![setting_row(
-            t.settings_app_version,
-            crate::build_label(),
-            logs,
-            p,
-        )];
+        let mut rows = self.desktop_about_rows();
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let mut rows = self.mobile_about_rows();
+        #[cfg(not(any(rclash_desktop, target_os = "android", target_os = "ios")))]
+        let mut rows = vec![];
+        rows.push(setting_row(t.nav_logs, "", logs, p));
         let details = el()
             .w_full()
             .px(tk::GAP_CARD)
