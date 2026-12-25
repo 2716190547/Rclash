@@ -13,7 +13,7 @@ pub use session::{EndpointSession, HostCapabilities, RestoredSnapshot, Snapshot}
 
 use rclash_core::buffers::redact_secrets;
 use rclash_core::config::Preferences;
-use rclash_core::models::{ProxiesSnapshot, RoutingMode};
+use rclash_core::models::ProxiesSnapshot;
 use rclash_core::traits::CoreBackend;
 use rclash_core::CoreError;
 use std::collections::HashMap;
@@ -118,33 +118,6 @@ impl Selections {
 }
 
 impl Selection {
-    pub fn affects_exit(
-        &self,
-        proxies: &ProxiesSnapshot,
-        mode: RoutingMode,
-        primary: Option<&str>,
-        home: Option<&str>,
-    ) -> bool {
-        if proxies
-            .groups
-            .iter()
-            .any(|g| g.name == self.group && g.now == self.node)
-        {
-            return false;
-        }
-        let uses_group = |name: &str| {
-            proxies
-                .resolve_proxy(name)
-                .chain()
-                .contains(&self.group.as_str())
-        };
-        match mode {
-            RoutingMode::Direct => false,
-            RoutingMode::Global => uses_group("GLOBAL"),
-            RoutingMode::Rule => primary.is_some_and(uses_group) || home.is_some_and(uses_group),
-        }
-    }
-
     pub async fn execute(&self, backend: &dyn CoreBackend) -> Result<(), SelectionFailure> {
         if let Err(error) = backend
             .select_proxy(self.group.clone(), self.node.clone())

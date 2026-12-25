@@ -3,10 +3,10 @@ mod icons;
 pub mod secrets;
 mod ui;
 
-// Mark UI's scalar tokens are independent of GPUI.
-#[allow(dead_code, unexpected_cfgs)]
+// Shared scalar design tokens (migrated from Mark UI).
+#[allow(dead_code)]
 pub(crate) mod tk {
-    include!("../../../vendor/mark-ui/src/tokens.rs");
+    include!("tokens.rs");
     pub use rclash_core::layout::*;
     pub const PROFILES_SPLIT_W: f32 = 780.0;
     pub const PROFILE_LIST_MIN_W: f32 = 272.0;

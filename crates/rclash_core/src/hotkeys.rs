@@ -1,9 +1,6 @@
-//! Shared global hotkey configuration and atomic registration helper.
-//! Reused by desktop hosts (GPUI `rclash_app` and Rune `rclash_rune`).
+//! Shared global hotkey configuration.
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
-use std::fmt::Display;
-use std::hash::Hash;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -93,62 +90,6 @@ impl HotkeyPreferences {
     }
 }
 
-/// Applies a desired set of global shortcuts atomically (adapted from Rplayer's `hotkeys.rs`).
-///
-/// New chords are registered before old ones are removed. On any registration failure, only the
-/// newly added chords are rolled back so existing bindings remain intact. Any chord whose
-/// unregistration fails stays in `ids` so the next update can retry removing it.
-pub fn update_bindings<K, Id, E>(
-    ids: &mut HashMap<K, Id>,
-    wanted: &[K],
-    mut register: impl FnMut(K) -> Result<Id, E>,
-    mut unregister: impl FnMut(Id) -> Result<(), E>,
-    mut is_unknown_id: impl FnMut(&E) -> bool,
-    mut format_error: impl FnMut(&K, &E) -> String,
-) -> Result<(), String>
-where
-    K: Clone + Eq + Hash + Display,
-    Id: Copy,
-{
-    let mut added = Vec::new();
-    let mut failure = None;
-    for key in wanted {
-        if ids.contains_key(key) {
-            continue;
-        }
-        match register(key.clone()) {
-            Ok(id) => {
-                ids.insert(key.clone(), id);
-                added.push(key);
-            }
-            Err(err) => {
-                failure = Some(format_error(key, &err));
-                break;
-            }
-        }
-    }
-    let rollback = failure.is_some();
-    ids.retain(|key, id| {
-        let keep = if rollback {
-            !added.contains(&key)
-        } else {
-            wanted.contains(key)
-        };
-        if keep {
-            return true;
-        }
-        match unregister(*id) {
-            Ok(()) => false,
-            Err(err) if is_unknown_id(&err) => false,
-            Err(err) => {
-                failure = Some(format_error(key, &err));
-                true
-            }
-        }
-    });
-    failure.map_or(Ok(()), Err)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,65 +111,5 @@ mod tests {
         );
         prefs.set_binding(HotkeyAction::TogglePanel, None);
         assert!(!prefs.has_bindings());
-    }
-
-    #[test]
-    fn update_bindings_rolls_back_partial_registration_and_retries_unregister() {
-        #[derive(Debug)]
-        enum ErrKind {
-            Conflict,
-            Unknown,
-            Busy,
-        }
-        let mut ids: HashMap<&'static str, u32> = HashMap::new();
-        let mut next = 0;
-        let err = update_bindings(
-            &mut ids,
-            &["ctrl+alt+1", "ctrl+alt+2", "ctrl+alt+3"],
-            |_| {
-                next += 1;
-                if next == 3 {
-                    Err(ErrKind::Conflict)
-                } else {
-                    Ok(next)
-                }
-            },
-            |_| Ok(()),
-            |e| matches!(e, ErrKind::Unknown),
-            |k, e| format!("{k}:{e:?}"),
-        )
-        .unwrap_err();
-        assert!(err.contains("ctrl+alt+3"));
-        assert!(ids.is_empty());
-
-        update_bindings(
-            &mut ids,
-            &["ctrl+alt+1"],
-            |_| Ok::<_, ErrKind>(10),
-            |_| Ok(()),
-            |e| matches!(e, ErrKind::Unknown),
-            |k, e| format!("{k}:{e:?}"),
-        )
-        .unwrap();
-        assert!(update_bindings(
-            &mut ids,
-            &[],
-            |_| unreachable!(),
-            |_| Err(ErrKind::Busy),
-            |e| matches!(e, ErrKind::Unknown),
-            |k, e| format!("{k}:{e:?}"),
-        )
-        .is_err());
-        assert_eq!(ids.len(), 1);
-        update_bindings(
-            &mut ids,
-            &[],
-            |_| unreachable!(),
-            |_| Ok(()),
-            |e| matches!(e, ErrKind::Unknown),
-            |k, e| format!("{k}:{e:?}"),
-        )
-        .unwrap();
-        assert!(ids.is_empty());
     }
 }

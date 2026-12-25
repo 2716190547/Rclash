@@ -17,26 +17,12 @@ fn compact_rate(bps: u64) -> (String, &'static str) {
     (value, unit)
 }
 
-fn format_rate_slot(bps: u64) -> String {
-    let (value, unit) = compact_rate(bps);
-    format!("{value:>5}{}", &unit[..1])
-}
-
 /// Nine monospaced cells per row keep the status item steady across unit changes.
 pub fn format_speed_rows(up: u64, down: u64) -> [String; 2] {
     [('↑', up), ('↓', down)].map(|(arrow, rate)| {
         let (value, unit) = compact_rate(rate);
         format!("{arrow}{value:>4}{unit:>2}/s")
     })
-}
-
-/// Fixed-width speed string for macOS menu bar (`"↑  12.4K ↓  1.82M"` style, constant char width).
-pub fn format_speed_fixed(up_bps: u64, down_bps: u64) -> String {
-    format!(
-        "↑{} ↓{}",
-        format_rate_slot(up_bps),
-        format_rate_slot(down_bps)
-    )
 }
 
 pub fn format_speed(bps: u64) -> String {
@@ -183,21 +169,6 @@ mod tests {
                 assert_eq!(row.chars().count(), 9);
             }
         }
-    }
-
-    #[test]
-    fn fixed_speed_has_constant_character_count() {
-        let samples = [
-            (0, 0),
-            (512, 1024),
-            (12_700, 1_850_000),
-            (999_999_999, 2_500_000_000),
-        ];
-        let widths: Vec<usize> = samples
-            .iter()
-            .map(|&(u, d)| format_speed_fixed(u, d).chars().count())
-            .collect();
-        assert!(widths.windows(2).all(|w| w[0] == w[1]));
     }
 
     #[test]

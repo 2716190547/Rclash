@@ -19,7 +19,6 @@ pub const SIDEBAR_COLLAPSED_W_MACOS: f32 = 80.0;
 pub const HOME_TITLE_SIZE: f32 = 18.0;
 pub const HOME_IP_SIZE: f32 = 26.0;
 pub const HOME_STAT_SIZE: f32 = 21.0;
-pub const HOME_LINE_HEIGHT: f32 = 1.3;
 pub const HOME_HERO_PAD_Y: f32 = 27.0;
 pub const HOME_SERVICE_ROW_H: f32 = 38.0;
 pub const HOME_MODE_W: f32 = 252.0;
