@@ -1556,6 +1556,17 @@ pub fn run(
     }
     spec.on_key = Some(on_key);
     spec.poll = Some(Client::poll_log_feedback);
+    // Rune's CJK coverage preloader asks CoreText for system CJK fonts before
+    // consulting `script_fallback` families. CoreText resolves Chinese to the
+    // `hvgl`-only `.PingFang UI` (`PrivateFrameworks/.../PingFangUI.ttc`), which is
+    // outside Rune's mmap allowlist and gets copied whole into a 61 MB heap blob
+    // retained by the shared font collection. Listing `PingFang SC` (a CFF
+    // MobileAsset inside the mmap allowlist) at the end of both slots satisfies
+    // coverage checks locally while keeping Inter/mono ahead for Latin text.
+    #[cfg(target_vendor = "apple")]
+    {
+        spec.families = ("Inter, PingFang SC", "ui-monospace, PingFang SC");
+    }
     #[cfg(all(debug_assertions, rclash_desktop))]
     if host.is_none() {
         // Rune preview scenes only change the isolated fixture state.
@@ -1624,7 +1635,10 @@ pub fn run(
         ];
     }
     #[cfg(rclash_desktop)]
-    let silent_start = host.is_some() && preferences.silent_start;
+    let launched_via_autostart =
+        host.is_some() && std::env::args_os().any(|arg| arg == "--autostart");
+    #[cfg(rclash_desktop)]
+    let silent_start = launched_via_autostart && preferences.silent_start;
     #[cfg(rclash_desktop)]
     if host.is_some() {
         sync_launch_at_login_if_enabled(preferences.launch_at_login);
