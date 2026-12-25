@@ -100,7 +100,7 @@ gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
 
 ### 构建耗时与缓存
 
-Rclash 的桌面和 Android 包均不附带 Tailscale 节点动态库。当前锁定的 Concord 没有关闭该构建的选项，`scripts/release-core.py` 在准备源码时给 `crates/tsnet/build.rs` 加入条件，默认跳过可选库的 Go 编译。升级 Concord 时若上游提供了关闭选项，优先改用该选项。
+Rclash 的桌面和 Android 包均不附带 Tailscale 节点动态库。当前锁定的 Concord 没有关闭该构建的选项，`scripts/release-core.py` 在准备源码时给 `crates/tsnet/build.rs` 加入条件，默认跳过可选库的 Go 编译。升级 Concord 时若上游提供了关闭选项，优先改用该选项。Concord 预编译缓存的身份记录在 `scripts/concord-build-cache-key`，同时包含上游 revision 和构建版本。只有上游 revision 或会改变二进制内容的编译选项、补丁变化时才更新它，单纯修改收包和校验代码不会再触发完整重编译。
 
 | 场景 | 如何减少重复工作 |
 | --- | --- |

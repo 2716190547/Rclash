@@ -16,10 +16,19 @@ REV = "fcd534e14290150415c52bff02509ad330499105"
 SHA256 = "a4b03af317486fc7207457485af77f7c50283320442dbc74a9a990dbf48cffc1"
 CA_DIGEST = "a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505"
 ROOT = Path(__file__).resolve().parents[1]
+CACHE_KEY_FILE = ROOT / "scripts" / "concord-build-cache-key"
 SOURCE = ROOT / ".cache" / (f"concord-{REV[:12]}" if os.name == "nt" else f"concord-{REV}")
 PREBUILT_DIR = ROOT / ".cache" / "concord-prebuilt" / REV[:12]
 EXE = "concord.exe" if os.name == "nt" else "concord"
 LICENSE_FILES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
+
+
+def validate_cache_key() -> None:
+    value = CACHE_KEY_FILE.read_text(encoding="ascii").strip()
+    revision, separator, version = value.partition("-v")
+    if (revision != REV or not separator or not version.isascii() or not version.isdecimal()
+            or version.startswith("0")):
+        raise SystemExit(f"Invalid Concord build cache key in {CACHE_KEY_FILE}")
 
 
 def _download_bytes(url: str) -> bytes:
@@ -241,6 +250,7 @@ def stage(dest: Path, rebuild: bool = False, target: str | None = None) -> None:
 
 
 def main(argv: list[str]) -> None:
+    validate_cache_key()
     usage = "Usage: release-core.py [--target <triple>] [--check-prebuilt | --prepare [--force] | [--rebuild] <dest>]"
     args = argv[1:]
     target: str | None = None

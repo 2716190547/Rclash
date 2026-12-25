@@ -60,7 +60,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache/concord-prebuilt
-          key: concord-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/release-core.py') }}
+          # Keep packaging and validation edits from invalidating a reusable Concord binary.
+          key: concord-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/concord-build-cache-key') }}
       - if: steps.concord-cache.outputs.cache-hit != 'true'
         run: |
           rustup show active-toolchain
