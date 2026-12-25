@@ -377,7 +377,6 @@ impl Page<'_> {
                 .role("button")
                 .label(format!("{title} · {details}"))
                 .focusable(true)
-                .radius(tk::RADIUS_CARD)
                 .hover_fill(p.control_hover_bg())
                 .on_press(move |s: &mut Client| s.open_settings(section))
         };
@@ -428,6 +427,8 @@ impl Page<'_> {
             ],
             p,
         )
+        .clip_soft(0.)
+        .clip_rounded(tk::RADIUS_CARD)
     }
 
     fn delay_settings(&self, width: f32) -> El {
