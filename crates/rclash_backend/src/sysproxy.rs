@@ -662,6 +662,30 @@ mod os_impl {
             }
             Ok(false)
         }
+
+        fn matches_proxy(&self, host: &str, port: u16) -> Result<bool, CoreError> {
+            for svc in list_active_services()? {
+                let http = run_ns(&["-getwebproxy", &svc])
+                    .map(|raw| parse_kv_proxy(&raw))
+                    .unwrap_or((false, String::new(), 0));
+                if !(http.0 && http.1.eq_ignore_ascii_case(host) && http.2 == port) {
+                    continue;
+                }
+                let https = run_ns(&["-getsecurewebproxy", &svc])
+                    .map(|raw| parse_kv_proxy(&raw))
+                    .unwrap_or((false, String::new(), 0));
+                if !(https.0 && https.1.eq_ignore_ascii_case(host) && https.2 == port) {
+                    continue;
+                }
+                let socks = run_ns(&["-getsocksfirewallproxy", &svc])
+                    .map(|raw| parse_kv_proxy(&raw))
+                    .unwrap_or((false, String::new(), 0));
+                if socks.0 && socks.1.eq_ignore_ascii_case(host) && socks.2 == port {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
     }
 }
 
@@ -1243,6 +1267,31 @@ mod os_impl {
                 .capture_snapshot()?
                 .first()
                 .is_some_and(|n| n.http_enabled))
+        }
+
+        fn matches_proxy(&self, host: &str, port: u16) -> Result<bool, CoreError> {
+            let Some(n) = self.capture_snapshot()?.into_iter().next() else {
+                return Ok(false);
+            };
+            if !n.http_enabled {
+                return Ok(false);
+            }
+            Ok(match OsSystemProxyDriver::detect_linux_desktop() {
+                LinuxDesktopProxyKind::Gnome => {
+                    n.http_server.eq_ignore_ascii_case(host)
+                        && n.http_port == port
+                        && n.https_server.eq_ignore_ascii_case(host)
+                        && n.https_port == port
+                        && n.socks_server.eq_ignore_ascii_case(host)
+                        && n.socks_port == port
+                }
+                LinuxDesktopProxyKind::Kde => {
+                    let expected = format!("http://{host}:{port}");
+                    n.http_server.eq_ignore_ascii_case(&expected)
+                        && n.https_server.eq_ignore_ascii_case(&expected)
+                }
+                LinuxDesktopProxyKind::TilingWmFallback => false,
+            })
         }
     }
 }

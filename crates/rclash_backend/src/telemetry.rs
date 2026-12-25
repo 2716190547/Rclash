@@ -192,7 +192,7 @@ pub fn current_process_rss_bytes() -> u64 {
             0
         }
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         std::fs::read_to_string("/proc/self/status")
             .ok()
@@ -227,7 +227,12 @@ pub fn current_process_rss_bytes() -> u64 {
             }
         }
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android",
+        target_os = "windows"
+    )))]
     {
         0
     }
@@ -243,6 +248,13 @@ pub fn trim_process_working_set() {
         }
         unsafe {
             let _ = malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+        }
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        // SAFETY: `malloc_trim` takes no pointers and returns unused heap arenas to the OS.
+        unsafe {
+            let _ = libc::malloc_trim(0);
         }
     }
     #[cfg(target_os = "windows")]

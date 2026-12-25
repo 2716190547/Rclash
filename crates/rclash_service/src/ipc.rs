@@ -308,7 +308,19 @@ fn reclaim_memory() {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn reclaim_memory() {
+    // SAFETY: `malloc_trim` takes no pointers and returns unused heap arenas to the OS.
+    unsafe {
+        let _ = libc::malloc_trim(0);
+    }
+}
+
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "windows",
+    all(target_os = "linux", target_env = "gnu")
+)))]
 fn reclaim_memory() {}
 
 /// Cross-platform privileged service daemon supervising `mihomo` for authenticated peers.

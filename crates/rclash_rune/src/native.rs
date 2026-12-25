@@ -1481,7 +1481,15 @@ pub fn run(
         } else {
             // The VPN service lives independently of the visible page.
             s.stop_page();
+            s.diff_preview = None;
+            s.profiles.trim_editor_if_clean();
+            if s.page != NavPage::Connections {
+                s.data.connections.release_active();
+            }
             s.data.trim_caches();
+            if let Some(backend) = &s.session.backend {
+                backend.clear_idle_connections();
+            }
         }
     });
     #[cfg(target_os = "windows")]
