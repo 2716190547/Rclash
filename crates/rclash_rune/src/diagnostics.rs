@@ -149,6 +149,7 @@ impl Diagnostics {
     }
 
     pub fn connection_rows(&self, query: &str) -> (Arc<Vec<Arc<ConnectionRow>>>, u64) {
+        let query = query.trim();
         let mut cache = self.cache.borrow_mut();
         if let Some(view) = cache.as_ref() {
             if view.query == query && view.filter == self.filter && view.sort == self.sort {

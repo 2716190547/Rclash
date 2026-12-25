@@ -249,14 +249,20 @@ impl ConnectionsTracker {
         ConnectionChanges::ActiveAndClosed
     }
 
+    fn rows(&self, status: ConnectionStatusFilter) -> impl Iterator<Item = &Arc<ConnectionRow>> {
+        let mut active = self.active.values();
+        let mut closed = self.closed.iter();
+        match status {
+            ConnectionStatusFilter::Active => closed = Default::default(),
+            ConnectionStatusFilter::Closed => active = Default::default(),
+            ConnectionStatusFilter::All => {}
+        }
+        active.map(|entry| &entry.row).chain(closed)
+    }
+
     /// Snapshot only row handles. The tracker remains free to process the next sample.
     pub fn rows_for_status(&self, status: ConnectionStatusFilter) -> Vec<Arc<ConnectionRow>> {
-        let active = self.active.values().map(|entry| &entry.row);
-        match status {
-            ConnectionStatusFilter::Active => active.cloned().collect(),
-            ConnectionStatusFilter::Closed => self.closed.iter().cloned().collect(),
-            ConnectionStatusFilter::All => active.chain(&self.closed).cloned().collect(),
-        }
+        self.rows(status).cloned().collect()
     }
 
     pub fn filter_and_sort(
@@ -265,7 +271,16 @@ impl ConnectionsTracker {
         query: &str,
         sort: &[(ConnectionSortColumn, SortDirection)],
     ) -> Vec<Arc<ConnectionRow>> {
-        filter_and_sort_rows(self.rows_for_status(status), query, sort)
+        let query = query.trim();
+        let rows = if query.is_empty() {
+            self.rows_for_status(status)
+        } else {
+            self.rows(status)
+                .filter(|row| matches_connection(row, query))
+                .cloned()
+                .collect()
+        };
+        sort_rows(rows, sort)
     }
 }
 
@@ -284,28 +299,36 @@ fn active_row(
     })
 }
 
+fn matches_connection(row: &ConnectionRow, query: &str) -> bool {
+    let matches = |text: &str| contains_ignore_ascii_case(text, query);
+    let record = &row.record;
+    matches(row.display_host())
+        || matches(&record.metadata.process)
+        || matches(record.metadata.process_path())
+        || matches(record.metadata.source_ip())
+        || matches(record.metadata.destination_ip())
+        || matches(&record.rule)
+        || matches(&record.rule_payload)
+        || record.chains.iter().any(|c| matches(c))
+        || matches(&record.metadata.network)
+}
+
 pub fn filter_and_sort_rows(
     mut rows: Vec<Arc<ConnectionRow>>,
     query: &str,
     sort: &[(ConnectionSortColumn, SortDirection)],
 ) -> Vec<Arc<ConnectionRow>> {
     let query = query.trim();
-    let matches = |text: &str| contains_ignore_ascii_case(text, query);
     if !query.is_empty() {
-        rows.retain(|row| {
-            let record = &row.record;
-            matches(row.display_host())
-                || matches(&record.metadata.process)
-                || matches(record.metadata.process_path())
-                || matches(record.metadata.source_ip())
-                || matches(record.metadata.destination_ip())
-                || matches(&record.rule)
-                || matches(&record.rule_payload)
-                || record.chains.iter().any(|c| matches(c))
-                || matches(&record.metadata.network)
-        });
+        rows.retain(|row| matches_connection(row, query));
     }
+    sort_rows(rows, sort)
+}
 
+fn sort_rows(
+    mut rows: Vec<Arc<ConnectionRow>>,
+    sort: &[(ConnectionSortColumn, SortDirection)],
+) -> Vec<Arc<ConnectionRow>> {
     if sort.is_empty() {
         rows.sort_unstable_by(|a, b| {
             b.active

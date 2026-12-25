@@ -72,6 +72,16 @@ fn connections_tracker_1000_connections_sort_filter_and_closed_transition() {
     let closed_rows = tracker.filter_and_sort(ConnectionStatusFilter::Closed, "", &[]);
     assert_eq!(closed_rows.len(), 100);
     assert!(closed_rows.iter().all(|r| !r.active));
+
+    use ConnectionStatusFilter::{Active, All, Closed};
+    let sort = [(ConnectionSortColumn::Upload, SortDirection::Ascending)];
+    for status in [Active, Closed, All] {
+        let snapshot = tracker.rows_for_status(status);
+        let expected = rclash_backend::streams::filter_and_sort_rows(snapshot, "curl", &sort);
+        assert_eq!(tracker.filter_and_sort(status, " CuRL ", &sort), expected);
+    }
+    assert_eq!(tracker.filter_and_sort(All, "  ", &[]).len(), 1_000);
+    assert_eq!(tracker.filter_and_sort(All, "no-match", &[]).capacity(), 0);
 }
 
 #[test]
