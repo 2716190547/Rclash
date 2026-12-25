@@ -926,7 +926,9 @@ impl Page<'_> {
                         } else {
                             tk::TABLE_ROW_H
                         },
-                        move |_: &Client, index, emit| emit_prefixed_hex_key('r', keys.source(index), emit),
+                        move |_: &Client, index, emit| {
+                            emit_prefixed_hex_key('r', keys.source(index), emit)
+                        },
                         move |s: &Client, i| {
                             let source = indices.source(i);
                             let Some(rule) = s.data.visible_rules().get(source) else {
@@ -985,48 +987,41 @@ impl Page<'_> {
         if let Some(extra) = extra {
             body = body.child(extra);
         }
-        let mut table = card(p)
+        let table = card(p)
             .flex_basis(0.0)
             .grow(1.0)
             .min_h(0.0)
             .clip_rounded(tk::RADIUS_CARD)
             .children(header);
-        table = if count == 0 {
-            table.child(
-                el().key(if s.page == NavPage::Connections {
-                    format!("empty-Connections-{:?}", s.data.filter)
-                } else {
-                    format!("empty-{:?}", s.page)
-                })
-                .transition(crate::ui::content_fade_transition())
-                .transition_motion(motion::content_enter(), Curve::Instant)
-                .grow(1.)
-                .center()
-                .child(label(empty, tk::TEXT_LABEL, 400., color(p.text_muted))),
-            )
+        let rows = if count == 0 {
+            el().key(if s.page == NavPage::Connections {
+                format!("empty-Connections-{:?}", s.data.filter)
+            } else {
+                format!("empty-{:?}", s.page)
+            })
+            .grow(1.)
+            .center()
+            .child(label(empty, tk::TEXT_LABEL, 400., color(p.text_muted)))
         } else {
-            table.child(
-                col()
-                    .key(if s.page == NavPage::Connections {
-                        format!("scroll-Connections-{:?}", s.data.filter)
-                    } else if let Some(view) = &s.data.provider_view {
-                        format!("scroll-provider-{}", view.name)
-                    } else {
-                        format!("scroll-{:?}", s.page)
-                    })
-                    .transition(crate::ui::content_fade_transition())
-                    .transition_motion(motion::content_enter(), Curve::Instant)
-                    .w_full()
-                    .flex_basis(0.)
-                    .grow(1.)
-                    .min_h(0.)
-                    .shrink()
-                    .scroll(ScrollSpec {
-                        stick_bottom: false,
-                    })
-                    .child(content),
-            )
+            col()
+                .key(if s.page == NavPage::Connections {
+                    format!("scroll-Connections-{:?}", s.data.filter)
+                } else if let Some(view) = &s.data.provider_view {
+                    format!("scroll-provider-{}", view.name)
+                } else {
+                    format!("scroll-{:?}", s.page)
+                })
+                .w_full()
+                .flex_basis(0.)
+                .grow(1.)
+                .min_h(0.)
+                .shrink()
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(content)
         };
+        let table = table.child(crate::ui::tab_body(rows));
         if s.page != NavPage::Connections {
             if let Some(panel) = detail {
                 body = body.child(panel.key("row-detail").transition(Transition::asymmetric(

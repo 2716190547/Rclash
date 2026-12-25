@@ -83,21 +83,17 @@ impl Page<'_> {
         if let Some(entry) = &s.data.selected_log {
             body = body.child(self.log_detail(entry));
         }
-        let mut table = card(p)
+        let table = card(p)
             .padding(tk::GAP_COMPACT)
             .clip_rounded(tk::RADIUS_CARD)
             .flex_basis(0.)
             .grow(1.)
             .min_h(tk::TABLE_ROW_H * 3.);
-        if entries.is_empty() {
-            table = table.child(
-                el().key(format!("logs-empty-{level:?}"))
-                    .transition(ui::content_fade_transition())
-                    .transition_motion(motion::content_enter(), rune::Curve::Instant)
-                    .grow(1.)
-                    .center()
-                    .child(ui::empty_state(&icons::TERMINAL, t.logs_empty, "", None, p)),
-            );
+        let rows = if entries.is_empty() {
+            el().key(format!("logs-empty-{level:?}"))
+                .grow(1.)
+                .center()
+                .child(ui::empty_state(&icons::TERMINAL, t.logs_empty, "", None, p))
         } else {
             let keys = entries.clone();
             let list = col()
@@ -114,22 +110,19 @@ impl Page<'_> {
                 )
                 .virtual_rows_version(rows_version)
                 .virtual_overscan(0.5, 0.25);
-            table = table.child(
-                col()
-                    .key(format!("scroll-Logs-{level:?}"))
-                    .transition(ui::content_fade_transition())
-                    .transition_motion(motion::content_enter(), rune::Curve::Instant)
-                    .w_full()
-                    .flex_basis(0.)
-                    .grow(1.)
-                    .min_h(0.)
-                    .shrink()
-                    .scroll(ScrollSpec {
-                        stick_bottom: s.data.paused.is_none(),
-                    })
-                    .child(list),
-            );
-        }
+            col()
+                .key(format!("scroll-Logs-{level:?}"))
+                .w_full()
+                .flex_basis(0.)
+                .grow(1.)
+                .min_h(0.)
+                .shrink()
+                .scroll(ScrollSpec {
+                    stick_bottom: s.data.paused.is_none(),
+                })
+                .child(list)
+        };
+        let table = table.child(ui::tab_body(rows));
         (body.child(table), actions)
     }
 

@@ -709,7 +709,6 @@ impl Page<'_> {
                 stick_bottom: false,
             })
             .child(list);
-        let list = ui::tab_body(list);
 
         let mut panel = col()
             .w_full()
@@ -724,27 +723,23 @@ impl Page<'_> {
         if self.client.chain_manager_open {
             panel = panel.child(self.chain_manager_panel());
         }
-        if count == 0 {
-            panel = panel.child(
-                card(p)
-                    .key(format!("proxies-empty-{}", group.name))
-                    .transition(ui::content_fade_transition())
-                    .transition_motion(motion::content_enter(), Curve::Instant)
-                    .flex_basis(0.0)
-                    .grow(1.0)
-                    .center()
-                    .child(ui::empty_state(
-                        &icons::GLOBE,
-                        self.strings.proxies_empty,
-                        self.strings.home_no_proxy_groups,
-                        None,
-                        p,
-                    )),
-            );
+        let list = if count == 0 {
+            card(p)
+                .key(format!("proxies-empty-{}", group.name))
+                .flex_basis(0.0)
+                .grow(1.0)
+                .center()
+                .child(ui::empty_state(
+                    &icons::GLOBE,
+                    self.strings.proxies_empty,
+                    self.strings.home_no_proxy_groups,
+                    None,
+                    p,
+                ))
         } else {
-            panel = panel.child(list);
-        }
-        panel
+            list
+        };
+        panel.child(ui::tab_body(list))
     }
 
     pub(super) fn proxies(&self, width: f32, height: f32) -> El {

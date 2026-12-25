@@ -1248,14 +1248,14 @@ impl<'a> Page<'a> {
         if !two_columns {
             toolbar = toolbar.flex_wrap();
         }
-        card(p)
-            .padding(inset)
-            .gap(inset)
-            .child(toolbar.child(group_title).child(actions))
-            .child(grid)
-            .key(format!("home-quick-{group_name}"))
-            .transition(ui::content_fade_transition())
-            .transition_motion(motion::content_enter(), Curve::Instant)
+        ui::tab_body(
+            card(p)
+                .padding(inset)
+                .gap(inset)
+                .child(toolbar.child(group_title).child(actions))
+                .child(grid)
+                .key(format!("home-quick-{group_name}")),
+        )
     }
 
     fn runtime_metric(&self, title: &'static str, value: String, divider: bool) -> El {
@@ -2223,7 +2223,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         .min_h(0.)
         .shrink();
     let content = col().w_full().px(pad).pb(pad);
-    #[cfg(not(any(target_os = "android", windows)))]
+    #[cfg(not(any(target_os = "android", rclash_desktop)))]
     let content = content
         .transition(ui::page_enter_transition(true))
         .transition_motion(motion::page_enter(), Curve::Instant);
@@ -2269,7 +2269,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         .child(shell_region(header))
         .child(main_body);
     // Retire the header and both virtual and regular scroll trees together.
-    #[cfg(windows)]
+    #[cfg(rclash_desktop)]
     let main = ui::mount_page(main.key(format!("main-{:?}", client.page)));
     #[cfg(target_os = "android")]
     let main = main
