@@ -304,23 +304,26 @@ impl Client {
 
 impl Page<'_> {
     pub(super) fn settings(&self, width: f32) -> El {
-        let page = col()
-            .w_full()
-            .gap(tk::SECTION_GAP)
-            .children(
-                self.client
-                    .settings_error
-                    .as_ref()
-                    .map(|err| self.settings_message(err)),
-            );
+        let page = col().w_full().gap(tk::SECTION_GAP).children(
+            self.client
+                .settings_error
+                .as_ref()
+                .map(|err| self.settings_message(err)),
+        );
         match self.client.settings_section {
             None => page.child(self.settings_index()),
-            Some(Section::Appearance) => page.child(self.appearance(width)).child(self.palette_section(width)),
+            Some(Section::Appearance) => page
+                .child(self.appearance(width))
+                .child(self.palette_section(width)),
             #[cfg(rclash_desktop)]
-            Some(Section::Tray) => page.child(self.tray_settings()).child(self.hotkeys_settings()),
+            Some(Section::Tray) => page
+                .child(self.tray_settings())
+                .child(self.hotkeys_settings()),
             Some(Section::Network) => page.child(self.delay_settings(width)),
             #[cfg(rclash_desktop)]
-            Some(Section::Core) => page.child(self.core_settings(width)).child(self.geodb_settings(width)),
+            Some(Section::Core) => page
+                .child(self.core_settings(width))
+                .child(self.geodb_settings(width)),
             #[cfg(rclash_desktop)]
             Some(Section::Service) => page.child(self.service_settings()),
             Some(Section::Dns) => page.child(self.dns_settings(width)),
@@ -330,17 +333,30 @@ impl Page<'_> {
 
     pub(super) fn section_title(&self, section: Section) -> &'static str {
         let t = self.strings;
-        let zh = self.client.preferences.effective_locale() == rclash_core::config::SupportedLocale::ZhCn;
+        let zh = self.client.preferences.effective_locale()
+            == rclash_core::config::SupportedLocale::ZhCn;
         match section {
             Section::Appearance => t.settings_appearance,
             #[cfg(rclash_desktop)]
             Section::Tray => t.settings_tray_section,
-            Section::Network => if zh { "网络与测速" } else { t.settings_delay_test },
+            Section::Network => {
+                if zh {
+                    "网络与测速"
+                } else {
+                    t.settings_delay_test
+                }
+            }
             #[cfg(rclash_desktop)]
             Section::Core => t.home_local_core,
             #[cfg(rclash_desktop)]
             Section::Service => t.settings_service_section,
-            Section::Dns => if zh { "DNS 与防泄漏" } else { "DNS & privacy" },
+            Section::Dns => {
+                if zh {
+                    "DNS 与防泄漏"
+                } else {
+                    "DNS & privacy"
+                }
+            }
             Section::About => t.settings_about,
         }
     }
@@ -351,28 +367,69 @@ impl Page<'_> {
         let link = |section, description: &[&str]| {
             let title = self.section_title(section);
             let details = description.join(" · ");
-            let arrow = ui::icon_el(&icons::CHEVRON_RIGHT, tk::SIDEBAR_NAV_ICON, color(p.text_muted));
-            press_feel(setting_row(title, &details, arrow, p)
-                .key(format!("settings-{section:?}"))
-                .role("button")
-                .label(format!("{title} · {details}"))
-                .focusable(true)
-                .radius(tk::RADIUS_CARD)
-                .hover_fill(p.control_hover_bg()))
-                .on_press(move |s: &mut Client| s.open_settings(section))
+            let arrow = ui::icon_el(
+                &icons::CHEVRON_RIGHT,
+                tk::SIDEBAR_NAV_ICON,
+                color(p.text_muted),
+            );
+            press_feel(
+                setting_row(title, &details, arrow, p)
+                    .key(format!("settings-{section:?}"))
+                    .role("button")
+                    .label(format!("{title} · {details}"))
+                    .focusable(true)
+                    .radius(tk::RADIUS_CARD)
+                    .hover_fill(p.control_hover_bg()),
+            )
+            .on_press(move |s: &mut Client| s.open_settings(section))
         };
-        ui::setting_group(vec![
-            link(Section::Appearance, &[t.settings_theme_mode, t.settings_palette, t.settings_ui_zoom, t.settings_language]),
-            #[cfg(rclash_desktop)]
-            link(Section::Tray, &[t.settings_launch_at_login, t.settings_silent_start, t.settings_hotkeys_section]),
-            link(Section::Network, &[t.settings_delay_url, t.home_lan_proxy, t.settings_manage_endpoints]),
-            #[cfg(rclash_desktop)]
-            link(Section::Core, &[t.settings_core_engine, t.settings_core_channel, t.settings_geodb_section]),
-            #[cfg(rclash_desktop)]
-            link(Section::Service, &[t.settings_service_install, t.home_tun]),
-            link(Section::Dns, &["DNS", "DoH", "DoT", "TUN"]),
-            link(Section::About, &[t.settings_app_version, t.update_check, t.nav_logs]),
-        ], p)
+        ui::setting_group(
+            vec![
+                link(
+                    Section::Appearance,
+                    &[
+                        t.settings_theme_mode,
+                        t.settings_palette,
+                        t.settings_ui_zoom,
+                        t.settings_language,
+                    ],
+                ),
+                #[cfg(rclash_desktop)]
+                link(
+                    Section::Tray,
+                    &[
+                        t.settings_launch_at_login,
+                        t.settings_silent_start,
+                        t.settings_hotkeys_section,
+                    ],
+                ),
+                link(
+                    Section::Network,
+                    &[
+                        t.settings_delay_url,
+                        t.home_lan_proxy,
+                        t.settings_manage_endpoints,
+                    ],
+                ),
+                #[cfg(rclash_desktop)]
+                link(
+                    Section::Core,
+                    &[
+                        t.settings_core_engine,
+                        t.settings_core_channel,
+                        t.settings_geodb_section,
+                    ],
+                ),
+                #[cfg(rclash_desktop)]
+                link(Section::Service, &[t.settings_service_install, t.home_tun]),
+                link(Section::Dns, &["DNS", "DoH", "DoT", "TUN"]),
+                link(
+                    Section::About,
+                    &[t.settings_app_version, t.update_check, t.nav_logs],
+                ),
+            ],
+            p,
+        )
     }
 
     fn delay_settings(&self, width: f32) -> El {

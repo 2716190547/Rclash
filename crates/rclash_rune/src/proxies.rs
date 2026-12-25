@@ -421,7 +421,7 @@ impl Page<'_> {
             .h(if grid {
                 tk::PROXY_CARD_H
             } else {
-                tk::PROXY_ROW_H
+                tk::PROXY_ROW_H.max(tk::CONTROL_H)
             })
             .radius(if grid { tk::RADIUS_CARD } else { tk::RADIUS })
             .continuous_corners()
@@ -640,7 +640,7 @@ impl Page<'_> {
         let row_height = if grid {
             tk::PROXY_CARD_H
         } else {
-            tk::PROXY_ROW_H
+            tk::PROXY_ROW_H.max(tk::CONTROL_H)
         };
         let rows = count.div_ceil(columns);
         let strings = self.strings;

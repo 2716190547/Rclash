@@ -735,7 +735,7 @@ impl<'a> Page<'a> {
             p,
             |s, mode| s.change_mode(mode),
         )
-        .h(tk::HOME_MODE_H)
+        .h(tk::HOME_MODE_H.max(tk::CONTROL_H))
         .opacity(if s.session.capabilities.allow_runtime_config_patch {
             1.0
         } else {
@@ -2244,9 +2244,34 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         tk::TEXT_TITLE
     };
     let heading = if let Some(section) = client.settings_section {
-        row().w_full().min_h(bar.height).items_center().gap(tk::GAP_COMPACT)
-            .child(icon_button("settings-back", &icons::CHEVRON_LEFT, page.strings.nav_settings, tk::CONTROL_H, tk::SIDEBAR_NAV_ICON, color(palette.text_primary), palette).on_press(command_settings))
-            .child(label(page.section_title(section), title_size, 600., color(palette.text_primary)).min_w(0.).shrink().truncate_fade())
+        row()
+            .w_full()
+            .min_h(bar.height)
+            .items_center()
+            .gap(tk::GAP_COMPACT)
+            .child(
+                icon_button(
+                    "settings-back",
+                    &icons::CHEVRON_LEFT,
+                    page.strings.nav_settings,
+                    tk::CONTROL_H,
+                    tk::SIDEBAR_NAV_ICON,
+                    color(palette.text_primary),
+                    palette,
+                )
+                .on_press(command_settings),
+            )
+            .child(
+                label(
+                    page.section_title(section),
+                    title_size,
+                    600.,
+                    color(palette.text_primary),
+                )
+                .min_w(0.)
+                .shrink()
+                .truncate_fade(),
+            )
     } else {
         page_header(title, actions, palette, title_size, bar.height)
     };

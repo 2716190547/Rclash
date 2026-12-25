@@ -788,9 +788,17 @@ pub fn setting_row(
         .grow(1.0)
         .min_w(120.0)
         .gap(3.0)
-        .child(label(title, 13.0, 500.0, color(palette.text_primary)).wrap());
+        .child(label(title, tk::TEXT_LABEL, 500.0, color(palette.text_primary)).wrap());
     if !description.is_empty() {
-        copy = copy.child(label(description, 11.5, 400.0, color(palette.text_muted)).wrap());
+        copy = copy.child(
+            label(
+                description,
+                tk::TEXT_DESCRIPTION,
+                400.0,
+                color(palette.text_muted),
+            )
+            .wrap(),
+        );
     }
     row()
         .w_full()
@@ -823,13 +831,15 @@ pub fn toggle_track(
     enabled: bool,
 ) -> El {
     let key = key.into();
+    let diameter = tk::SWITCH_THUMB;
+    let height = diameter + 2. * tk::TRACK_INSET;
     let mut thumb = el()
         .key(format!("{key}-thumb"))
         .absolute(tk::TRACK_INSET, tk::TRACK_INSET)
-        .offset(if on { 16. } else { 0. }, 0.)
+        .offset(if on { tk::SWITCH_TRAVEL } else { 0. }, 0.)
         .offset_motion(motion::slide())
-        .size(16., 16.)
-        .radius(8.)
+        .size(diameter, diameter)
+        .radius(diameter / 2.)
         .fill(Color::srgb(0xffffff))
         .shadow(1., 2.5, palette.thumb_shadow())
         .center();
@@ -848,22 +858,30 @@ pub fn toggle_track(
             color(palette.accent),
         ));
     }
-    el().key(key)
+    let target = el()
+        .key(key)
         .transition(Transition::none())
         .role("switch")
         .checked(on)
         .label(aria.to_owned())
         .focusable(enabled && !busy)
-        .size(36., 20.)
-        .radius(10.)
-        .motion(rune::Spring::new(0.20, 0.))
-        .fill(if on {
-            color(palette.accent)
-        } else {
-            palette.control_hover_bg()
-        })
-        .opacity(if enabled { 1. } else { 0.45 })
-        .child(thumb)
+        .opacity(if enabled { 1. } else { 0.45 });
+    let track = |node: El| {
+        node.size(height + tk::SWITCH_TRAVEL, height)
+            .radius(height / 2.)
+            .motion(rune::Spring::new(0.20, 0.))
+            .fill(if on {
+                color(palette.accent)
+            } else {
+                palette.control_hover_bg()
+            })
+            .child(thumb)
+    };
+    if tk::MOBILE {
+        target.min_h(tk::TOUCH_TARGET).center().child(track(el()))
+    } else {
+        track(target)
+    }
 }
 
 pub fn fade_value(value: El, key: String, rise: f32) -> El {

@@ -1,7 +1,8 @@
 use crate::{
     shell::{tk, Page},
     ui::{
-        button, button_base, color, label, segmented, setting_group, setting_row, switch, ButtonKind,
+        button, button_base, color, label, segmented, setting_group, setting_row, switch,
+        ButtonKind,
     },
     Client,
 };

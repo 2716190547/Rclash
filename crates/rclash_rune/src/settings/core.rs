@@ -2,8 +2,8 @@ use crate::{
     icons,
     shell::{tk, Page},
     ui::{
-        badge, button, color, icon_button, label, mono_label, segmented, setting_group, setting_row,
-        ButtonKind,
+        badge, button, color, icon_button, label, mono_label, segmented, setting_group,
+        setting_row, ButtonKind,
     },
     Client,
 };
