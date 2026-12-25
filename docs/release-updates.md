@@ -33,7 +33,9 @@ echo
 
 ### 移动端发布前验证
 
-Android 工作流并行构建 Rune 客户端和锁定版本的 Concord。内核缓存键包含源码锁定脚本、NDK 版本、工具链和编译脚本。合包任务加入 arm64 内核与许可文件，完成 16 KB 对齐并输出 unsigned.apk。本地签名阶段复核原生库、许可文件、版本和提交。单机从干净的 beta 提交运行 `bash scripts/build-android.sh` 可重现完整构建。
+Android 工作流并行构建 Rune 客户端和锁定版本的 Concord。内核缓存键包含源码锁定脚本、NDK 版本、工具链和编译脚本。Rune 通过 `--compress-native-libs` 压缩客户端原生库和 DEX，并在打包用的 Manifest 中设置 `android:extractNativeLibs="true"`。合包任务以相同的 Deflate 级别压缩 arm64 内核，加入许可文件，经 `zipalign -P 16` 对齐后输出 `unsigned.apk` 并打印包体大小。这样可减小下载体积，安装时系统会将两个原生库解压到设备存储。
+
+本地签名阶段复核原生库、许可文件、版本和提交。单机从干净的 beta 提交运行 `bash scripts/build-android.sh` 可重现完整构建。
 
 - Android 首次进入概览，添加订阅或新建本地 YAML 后启动。测试拒绝授权、再次授权、节点切换、后台运行、从系统设置断开、重新启动和主动停止。分别检查实际出口、DNS、前台通知及控制器状态。当前支持 IPv4 隧道，应用自身绕过 VPN，订阅、节点和配置复用桌面逻辑。移动端不执行 JS 覆写。
 - iOS 真机和模拟器共用相同的页面及沙盒配置存储。锁定的内核提供 Android 描述符接口，iOS 仍需对接 packetFlow、Packet Tunnel 扩展和相应签名。当前请验证远程端点和配置管理，发布说明保留本机 VPN 限制。
