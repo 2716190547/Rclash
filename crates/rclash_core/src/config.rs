@@ -380,7 +380,7 @@ impl Default for Preferences {
             mobile_last_check: None,
             android_vpn_reminder: None,
             launch_at_login: false,
-            silent_start: false,
+            silent_start: true,
             routing_mode: RoutingMode::Rule,
             selected_proxy_group: None,
             selected_proxies: BTreeMap::new(),

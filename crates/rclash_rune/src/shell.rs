@@ -2047,8 +2047,15 @@ fn header_layout(
             sidebar_left: 0.,
         };
     }
+    // Trailing-only controls (e.g. Windows caption buttons) sit at y = 0 in the corner.
+    // Keep the top page padding while still reserving trailing space for the buttons.
+    let top = if chrome.leading == 0. && chrome.trailing > 0. {
+        tk::PAGE_TOP_PAD
+    } else {
+        0.
+    };
     HeaderLayout {
-        top: 0.,
+        top,
         height: chrome.height,
         left: pad + leading,
         right: if chrome.trailing > 0. {
@@ -2365,12 +2372,16 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         .on_window_focus(|s: &mut Client, focused, _| {
             if s.foreground != focused {
                 s.foreground = focused;
-                if focused && s.visible {
-                    s.sync_local();
-                    #[cfg(any(target_os = "android", target_os = "ios"))]
-                    s.resume_updates();
-                    if s.session.backend.is_some() {
-                        s.refresh_snapshot();
+                if focused {
+                    if !s.visible && s.app.is_visible() {
+                        s.set_window_visible(true);
+                    } else if s.visible {
+                        s.sync_local();
+                        #[cfg(any(target_os = "android", target_os = "ios"))]
+                        s.resume_updates();
+                        if s.session.backend.is_some() {
+                            s.refresh_snapshot();
+                        }
                     }
                 } else {
                     s.data.trim_caches();
@@ -2406,7 +2417,7 @@ mod header_tests {
             let height = tk::HEADER_H * zoom.max(1.);
             let chrome = ChromeInsets::new(0., 138., height).zoomed(zoom);
             let bar = header_layout(chrome, tk::SIDEBAR_W, 900., tk::CONTENT_PAD);
-            assert_eq!(bar.top, 0.);
+            assert_eq!(bar.top, tk::PAGE_TOP_PAD);
             assert_eq!(bar.right, chrome.trailing + tk::GAP_TOOLBAR);
             let mut rt = Runtime::new(
                 bar,
@@ -2438,7 +2449,10 @@ mod header_tests {
             );
             rt.frame(0.);
             let (x, y) = rt.find("action").unwrap();
-            assert!((y * zoom - height / 2.).abs() < 0.01, "zoom={zoom}, y={y}");
+            assert!(
+                ((y - bar.top) * zoom - height / 2.).abs() < 0.01,
+                "zoom={zoom}, y={y}"
+            );
             for key in ["sidebar-brand-static", "sidebar-collapse"] {
                 assert_eq!(rt.find(key).unwrap().1, y, "{key} zoom={zoom}");
             }

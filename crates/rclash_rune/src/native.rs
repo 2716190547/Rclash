@@ -208,6 +208,28 @@ struct Client {
 }
 
 impl Client {
+    pub(crate) fn set_window_visible(&mut self, visible: bool) {
+        if self.visible == visible {
+            return;
+        }
+        self.visible = visible;
+        if visible {
+            self.app_memory_bytes = rclash_backend::current_process_rss_bytes();
+            self.sync_local();
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            self.resume_updates();
+            if self.session.backend.is_some() {
+                self.refresh_snapshot();
+            }
+            self.sync_page();
+        } else {
+            self.stop_page();
+            self.trim_inactive_content();
+        }
+        #[cfg(rclash_desktop)]
+        self.sync_tray_traffic();
+    }
+
     fn trim_inactive_content(&mut self) {
         if !self.visible || self.page != NavPage::Profiles {
             self.diff_preview = None;
@@ -1622,24 +1644,7 @@ pub fn run(
         true
     });
     let app = app.on_visibility(|s, visible, _| {
-        if s.visible == visible {
-            return;
-        }
-        s.visible = visible;
-        if visible {
-            s.sync_local();
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            s.resume_updates();
-            if s.session.backend.is_some() {
-                s.refresh_snapshot();
-            }
-            s.sync_page();
-        } else {
-            s.stop_page();
-            s.trim_inactive_content();
-        }
-        #[cfg(rclash_desktop)]
-        s.sync_tray_traffic();
+        s.set_window_visible(visible);
     });
     #[cfg(target_os = "windows")]
     rune::set_app_icon_resource(1);
@@ -1727,6 +1732,11 @@ pub fn run(
         let tray_available = tray.is_some();
         if silent_start && tray_available {
             app = app.windowless();
+            #[cfg(target_os = "macos")]
+            if preferences.macos_hide_dock_when_closed {
+                app = app.accessory();
+            }
+            #[cfg(not(target_os = "macos"))]
             if preferences.macos_hide_dock_when_closed {
                 handle.set_dock_icon(false);
             }
@@ -1978,8 +1988,33 @@ fn show_window(state: &mut Client, _tx: &mut Tx) {
     if state.preferences.macos_hide_dock_when_closed {
         state.app.set_dock_icon(true);
     }
-    // Opening is asynchronous. Visibility and focus hooks resume the actual page.
+    // Opening is asynchronous. Visibility and focus hooks resume the actual page;
+    // reconcile below as well because Rune skips on_visibility on the very first
+    // windowless -> shown transition (commits == 0 during create).
     state.app.open();
+    if !state.visible {
+        let app = state.app.clone();
+        state.runtime.spawn(async move {
+            for delay_ms in [50_u64, 250] {
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+                app.update_if(move |s, _| {
+                    let visible = s.app.is_visible() && s.app.is_minimized() != Some(true);
+                    let changed = if visible && !s.visible {
+                        s.set_window_visible(true);
+                        true
+                    } else {
+                        false
+                    };
+                    let _ = done_tx.send(s.visible || visible);
+                    changed
+                });
+                if done_rx.await.unwrap_or(true) {
+                    break;
+                }
+            }
+        });
+    }
 }
 
 #[cfg(rclash_desktop)]

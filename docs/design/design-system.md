@@ -34,7 +34,7 @@ iOS 和 Android 使用独立的共享尺寸，单位为逻辑点。正文、标�
 | `CONTROL_PX` | `12px` | 按钮与胶囊左右内边距 |
 | `CHECK_SIZE` | `16px` | 复选框尺寸 |
 | `HEADER_H` | `40px` | 页头基准高度。与系统窗口按钮同行时，页头与侧栏品牌行使用 Rune 返回的 `chrome.height`，标题和操作控件垂直居中。页头操作区与右侧系统按钮之间保留 `GAP_TOOLBAR`（12px） |
-| `PAGE_TOP_PAD` | `16px` | 无窗口按钮时在安全区下方留白。共享标题栏不叠加留白，窗口按钮独占一行时预留该行高度。若左侧窗口按钮挤占侧栏品牌区，品牌和页头一起移至按钮下方 |
+| `PAGE_TOP_PAD` | `16px` | 无窗口按钮或仅右侧有窗口按钮（如 Windows）时在安全区下方留白；右侧按钮仍预留 `chrome.trailing + GAP_TOOLBAR`。窗口按钮独占一行时预留该行高度。若左侧窗口按钮挤占侧栏品牌区，品牌和页头一起移至按钮下方 |
 | `HERO_ACTION_SIZE` | `64px` | `render_play_pause_button` 主操作按钮边长 |
 | `HERO_ACTION_RADIUS` | `15px` | `render_play_pause_button` 静止态圆角 |
 | `HERO_ACTION_ICON` | `28px` | `render_play_pause_button` 中心实心图标边长 |
