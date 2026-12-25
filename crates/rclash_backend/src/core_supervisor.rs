@@ -2,6 +2,7 @@ use crate::client::MihomoClient;
 use crate::subscription::{fetch_url, fetch_url_limited, MAX_LARGE_ASSET_BYTES};
 use crate::tun_service::ServiceIpcClient;
 use flate2::read::{DeflateDecoder, GzDecoder};
+use rclash_core::buffers::StderrTail;
 use rclash_core::config::{
     write_atomic_secure, AppPaths, CoreChannel, CoreEngine, SubscriptionProxyMode,
 };
@@ -10,7 +11,6 @@ use rclash_core::traits::CoreBackend;
 use rclash_core::{BackendCapabilities, CoreError};
 use ring::digest;
 use ring::rand::{SecureRandom, SystemRandom};
-use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -477,8 +477,6 @@ pub fn install_core_binary(
 ) -> Result<PathBuf, CoreError> {
     install_core_binary_for_engine(paths, CoreEngine::Mihomo, channel, bytes, expected_sha256)
 }
-
-const STDERR_TAIL_LIMIT: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoreReleaseAsset {
@@ -1142,29 +1140,6 @@ pub fn managed_controller_endpoint(
     })
 }
 
-fn push_stderr_tail(buf: &Arc<std::sync::Mutex<VecDeque<u8>>>, chunk: &[u8]) {
-    if let Ok(mut guard) = buf.lock() {
-        if chunk.len() >= STDERR_TAIL_LIMIT {
-            guard.clear();
-            guard.extend(&chunk[chunk.len() - STDERR_TAIL_LIMIT..]);
-            return;
-        }
-        let overflow = (guard.len() + chunk.len()).saturating_sub(STDERR_TAIL_LIMIT);
-        if overflow > 0 {
-            guard.drain(..overflow);
-        }
-        guard.extend(chunk);
-    }
-}
-
-fn read_stderr_tail(buf: &Arc<std::sync::Mutex<VecDeque<u8>>>) -> String {
-    let Ok(guard) = buf.lock() else {
-        return String::new();
-    };
-    let bytes: Vec<u8> = guard.iter().copied().collect();
-    String::from_utf8_lossy(&bytes).trim().to_string()
-}
-
 /// Supervises a local core child process owned by Rclash.
 pub struct CoreSupervisor {
     config: ManagedCoreConfig,
@@ -1217,9 +1192,7 @@ impl CoreSupervisor {
             ))
         })?;
 
-        let stderr_tail = Arc::new(std::sync::Mutex::new(VecDeque::with_capacity(
-            STDERR_TAIL_LIMIT,
-        )));
+        let stderr_tail = StderrTail::default();
         let stderr_drain_task = child.stderr.take().map(|mut stderr| {
             let tail = stderr_tail.clone();
             tokio::spawn(async move {
@@ -1227,7 +1200,7 @@ impl CoreSupervisor {
                 loop {
                     match stderr.read(&mut chunk).await {
                         Ok(0) | Err(_) => break,
-                        Ok(n) => push_stderr_tail(&tail, &chunk[..n]),
+                        Ok(n) => tail.push(&chunk[..n]),
                     }
                 }
             })
@@ -1239,7 +1212,7 @@ impl CoreSupervisor {
                 if let Some(t) = stderr_drain_task {
                     let _ = tokio::time::timeout(Duration::from_millis(150), t).await;
                 }
-                let tail = read_stderr_tail(&stderr_tail);
+                let tail = stderr_tail.read();
                 let detail = if tail.is_empty() {
                     format!("{engine_name} exited prematurely with {status}")
                 } else {
@@ -1256,7 +1229,7 @@ impl CoreSupervisor {
                 if let Some(t) = stderr_drain_task {
                     let _ = tokio::time::timeout(Duration::from_millis(150), t).await;
                 }
-                let tail = read_stderr_tail(&stderr_tail);
+                let tail = stderr_tail.read();
                 let detail = if tail.is_empty() {
                     format!("timed out waiting for managed {engine_name} controller readiness")
                 } else {
@@ -1283,7 +1256,7 @@ impl CoreSupervisor {
                     if let Some(t) = stderr_drain_task {
                         let _ = tokio::time::timeout(Duration::from_millis(150), t).await;
                     }
-                    let tail = read_stderr_tail(&stderr_tail);
+                    let tail = stderr_tail.read();
                     let msg = match res {
                         Ok(st) if tail.is_empty() => format!("{engine_name} exited unexpectedly ({st})"),
                         Ok(st) => format!("{engine_name} exited unexpectedly ({st}): {tail}"),

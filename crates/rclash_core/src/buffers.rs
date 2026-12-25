@@ -1,10 +1,34 @@
 use crate::formatting::contains_ignore_ascii_case;
 use crate::models::{LogEntry, LogLevel, TrafficSample};
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 pub const TRAFFIC_HISTORY_CAP: usize = 60;
 pub const LOG_BUFFER_CAP: usize = 5_000;
+
+const STDERR_TAIL_LIMIT: usize = 4096;
+
+#[derive(Clone, Default)]
+pub struct StderrTail(Arc<Mutex<VecDeque<u8>>>);
+
+impl StderrTail {
+    pub fn push(&self, chunk: &[u8]) {
+        let Ok(mut bytes) = self.0.lock() else { return };
+        let chunk = &chunk[chunk.len().saturating_sub(STDERR_TAIL_LIMIT)..];
+        let overflow = (bytes.len() + chunk.len()).saturating_sub(STDERR_TAIL_LIMIT);
+        bytes.drain(..overflow);
+        bytes.extend(chunk);
+    }
+
+    pub fn read(&self) -> String {
+        let Ok(mut bytes) = self.0.lock() else {
+            return String::new();
+        };
+        String::from_utf8_lossy(bytes.make_contiguous())
+            .trim()
+            .to_string()
+    }
+}
 
 /// Fixed-capacity 60-second ring buffer for traffic chart samples.
 #[derive(Debug, Clone)]
@@ -239,6 +263,20 @@ fn find_next_secret_marker(lower: &str) -> Option<MarkerMatch> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stderr_tail_retains_the_last_bytes_across_chunks() {
+        let tail = StderrTail::default();
+        let writer = tail.clone();
+        writer.push(&[b'x'; STDERR_TAIL_LIMIT + 10]);
+        writer.push(b"end");
+        assert_eq!(
+            tail.read(),
+            format!("{}end", "x".repeat(STDERR_TAIL_LIMIT - 3))
+        );
+        writer.push(&[b' '; STDERR_TAIL_LIMIT]);
+        assert!(tail.read().is_empty());
+    }
 
     #[test]
     fn ring_buffers_enforce_capacity() {

@@ -1872,7 +1872,7 @@ fn on_close_request(state: &mut Client, _tx: &mut Tx) -> CloseResponse {
                     if hide_dock && s.preferences.macos_hide_dock_when_closed {
                         s.app.set_dock_icon(false);
                     }
-                    reclaim_memory();
+                    rclash_core::trim_process_working_set();
                 }
                 false
             });
@@ -1923,17 +1923,13 @@ fn on_memory_warning(state: &mut Client, _tx: &mut Tx) -> bool {
     if let Some(backend) = &state.session.backend {
         backend.clear_idle_connections();
     }
-    reclaim_memory();
+    rclash_core::trim_process_working_set();
     false
 }
 
 fn on_active_trim(state: &mut Client, _tx: &mut Tx) -> bool {
     state.data.trim_inactive_caches(state.page);
     false
-}
-
-fn reclaim_memory() {
-    rclash_backend::trim_process_working_set();
 }
 
 #[cfg(rclash_desktop)]

@@ -5,8 +5,8 @@ use crate::security::{
 };
 use rclash_core::config::{write_atomic_secure, CoreEngine, CONCORD_TUN_SERVICE_PROTOCOL};
 use rclash_core::CoreError;
+use rclash_core::{buffers::StderrTail, trim_process_working_set};
 use ring::rand::{SecureRandom, SystemRandom};
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -56,34 +56,8 @@ pub async fn read_frame<R: AsyncRead + Unpin>(
     Ok(Some(buf))
 }
 
-const STDERR_TAIL_LIMIT: usize = 4096;
 #[cfg(windows)]
 const WINDOWS_FORCED_TUN_COOLDOWN: Duration = Duration::from_millis(500);
-
-type StderrTail = Arc<std::sync::Mutex<VecDeque<u8>>>;
-
-fn push_stderr_tail(buf: &StderrTail, chunk: &[u8]) {
-    if let Ok(mut guard) = buf.lock() {
-        if chunk.len() >= STDERR_TAIL_LIMIT {
-            guard.clear();
-            guard.extend(&chunk[chunk.len() - STDERR_TAIL_LIMIT..]);
-            return;
-        }
-        let overflow = (guard.len() + chunk.len()).saturating_sub(STDERR_TAIL_LIMIT);
-        if overflow > 0 {
-            guard.drain(..overflow);
-        }
-        guard.extend(chunk);
-    }
-}
-
-fn read_stderr_tail(buf: &StderrTail) -> String {
-    let Ok(guard) = buf.lock() else {
-        return String::new();
-    };
-    let bytes: Vec<u8> = guard.iter().copied().collect();
-    String::from_utf8_lossy(&bytes).trim().to_string()
-}
 
 fn parse_loopback_controller_addr(raw: &str) -> Result<String, CoreError> {
     let trimmed = raw.trim();
@@ -158,7 +132,7 @@ async fn drain_exit_error(
     if let Some(task) = stderr_drain_task {
         let _ = tokio::time::timeout(Duration::from_millis(150), task).await;
     }
-    let tail = read_stderr_tail(stderr_tail);
+    let tail = stderr_tail.read();
     if tail.is_empty() {
         format!("{} exited prematurely with {status}", engine.display_name())
     } else {
@@ -289,40 +263,6 @@ async fn send_controller_reload(
     .await
 }
 
-#[cfg(target_os = "macos")]
-fn reclaim_memory() {
-    extern "C" {
-        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
-    }
-    unsafe {
-        let _ = malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn reclaim_memory() {
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
-    // Passing (SIZE_T)-1 for both bounds trims the working set without imposing a hard cap.
-    unsafe {
-        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
-    }
-}
-
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn reclaim_memory() {
-    // SAFETY: `malloc_trim` takes no pointers and returns unused heap arenas to the OS.
-    unsafe {
-        let _ = libc::malloc_trim(0);
-    }
-}
-
-#[cfg(not(any(
-    target_os = "macos",
-    target_os = "windows",
-    all(target_os = "linux", target_env = "gnu")
-)))]
-fn reclaim_memory() {}
-
 /// Cross-platform privileged service daemon supervising `mihomo` for authenticated peers.
 pub struct ServiceDaemon {
     policy: BinaryPolicy,
@@ -436,7 +376,7 @@ impl ServiceDaemon {
             let write_res = write_frame(&mut stream, &bytes).await;
             drop(bytes);
             if should_reclaim {
-                reclaim_memory();
+                trim_process_working_set();
             }
             if write_res.is_err() {
                 break;
@@ -642,9 +582,7 @@ impl ServiceDaemon {
                     }
                 };
 
-                let stderr_tail: StderrTail = Arc::new(std::sync::Mutex::new(
-                    VecDeque::with_capacity(STDERR_TAIL_LIMIT),
-                ));
+                let stderr_tail = StderrTail::default();
                 let stderr_drain_task = child.stderr.take().map(|mut stderr| {
                     let tail = stderr_tail.clone();
                     tokio::spawn(async move {
@@ -653,7 +591,7 @@ impl ServiceDaemon {
                             if n == 0 {
                                 break;
                             }
-                            push_stderr_tail(&tail, &buf[..n]);
+                            tail.push(&buf[..n]);
                             let text = String::from_utf8_lossy(&buf[..n]);
                             for line in text.lines() {
                                 if !line.trim().is_empty() {
@@ -810,7 +748,7 @@ impl ServiceDaemon {
             }
         };
         if cleaned {
-            reclaim_memory();
+            trim_process_working_set();
         }
     }
 

@@ -238,35 +238,7 @@ pub fn current_process_rss_bytes() -> u64 {
     }
 }
 
-/// Hints the OS allocator / memory manager to release unused physical pages.
-/// Intended for idle, tray, and memory-warning transitions rather than hot ticks.
-pub fn trim_process_working_set() {
-    #[cfg(target_os = "macos")]
-    {
-        extern "C" {
-            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
-        }
-        unsafe {
-            let _ = malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
-        }
-    }
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        // SAFETY: `malloc_trim` takes no pointers and returns unused heap arenas to the OS.
-        unsafe {
-            let _ = libc::malloc_trim(0);
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
-        // Passing (SIZE_T)-1 for both bounds trims the current working set
-        // without imposing a hard minimum or maximum cap.
-        unsafe {
-            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
-        }
-    }
-}
+pub use rclash_core::trim_process_working_set;
 
 /// Stream samples take precedence over the slower connections snapshot.
 /// A zero frame is a chart origin or an unavailable counter, never a live RSS.

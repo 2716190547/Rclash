@@ -1773,6 +1773,7 @@ version = "0.2.8-beta.6"
 dependencies = [
  "dirs",
  "futures",
+ "libc",
  "percent-encoding",
  "serde",
  "smol_str",
@@ -1780,6 +1781,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml 0.8.23",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
