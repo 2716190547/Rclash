@@ -688,8 +688,10 @@ mod tests {
             assert!(!is_retryable_windows_os_error(Some(code)));
         }
         assert!(!is_retryable_windows_os_error(None));
-        assert!(is_retryable_rename_error(&io::Error::from(
-            io::ErrorKind::PermissionDenied
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        assert_eq!(is_retryable_rename_error(&denied), cfg!(windows));
+        assert!(!is_retryable_rename_error(&io::Error::from(
+            io::ErrorKind::NotFound
         )));
     }
 
