@@ -204,7 +204,7 @@ impl Client {
         prefs.core_engine = draft.engine;
         prefs.core_channel = draft.channel;
         prefs.managed_mixed_port = port;
-        if let Err(error) = prefs.save_atomic(&self.preferences_path) {
+        if let Err(error) = self.prefs_writer.save_now(&prefs) {
             self.core_settings.error = Some(error.to_string());
             return;
         }

@@ -47,6 +47,44 @@ enum Sidebar {
     Desktop,
 }
 
+#[derive(Default)]
+struct PreferenceWriter {
+    path: PathBuf,
+    pending: std::sync::Mutex<Option<Preferences>>,
+    writing: std::sync::Mutex<()>,
+}
+
+impl PreferenceWriter {
+    fn flush(&self) -> Result<(), rclash_core::CoreError> {
+        let _guard = self.writing.lock().unwrap();
+        let pending = self.pending.lock().unwrap().take();
+        if let Some(prefs) = pending {
+            prefs.save_atomic(&self.path)?;
+        }
+        Ok(())
+    }
+
+    fn save_now(&self, prefs: &Preferences) -> Result<(), rclash_core::CoreError> {
+        let _guard = self.writing.lock().unwrap();
+        prefs.save_atomic(&self.path)?;
+        self.pending.lock().unwrap().take();
+        Ok(())
+    }
+}
+
+#[cfg(all(test, rclash_desktop))]
+#[test]
+fn late_preferences_flush_cannot_overwrite_direct_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let writer = PreferenceWriter { path: dir.path().join("prefs.toml"), ..Default::default() };
+    let mut prefs = Preferences::default();
+    writer.pending.lock().unwrap().replace(prefs.clone());
+    prefs.managed_mixed_port = 12345;
+    writer.save_now(&prefs).unwrap();
+    writer.flush().unwrap();
+    assert_eq!(Preferences::load_or_default(&writer.path).managed_mixed_port, 12345);
+}
+
 struct Client {
     app: AppHandle<Self>,
     runtime: Handle,
@@ -90,8 +128,7 @@ struct Client {
     connected_at: Option<Instant>,
     route_revision: u64,
     preferences: Preferences,
-    preferences_path: PathBuf,
-    prefs_tx: tokio::sync::mpsc::UnboundedSender<(PathBuf, Preferences)>,
+    prefs_writer: Arc<PreferenceWriter>,
     lan_ip: Option<String>,
     lan_ip_copied_until: Option<f64>,
     shell_export_copied_until: Option<f64>,
@@ -429,9 +466,16 @@ impl Client {
     }
 
     fn save_preferences(&mut self) {
-        let _ = self
-            .prefs_tx
-            .send((self.preferences_path.clone(), self.preferences.clone()));
+        let writer = self.prefs_writer.clone();
+        if writer.pending.lock().unwrap().replace(self.preferences.clone()).is_some() {
+            return;
+        }
+        let app = self.app.clone();
+        self.runtime.spawn_blocking(move || {
+            if let Err(error) = writer.flush() {
+                app.update(move |state, _| state.settings_error = Some(error.to_string()));
+            }
+        });
     }
 
     fn toggle_sidebar(&mut self) {
@@ -818,7 +862,7 @@ impl Client {
                                     Some("设置在更新准备期间发生变化，已取消交接".into());
                                 drop(handoff);
                             } else if let Err(error) =
-                                preferences.save_atomic(&paths.preferences_file())
+                                state.prefs_writer.save_now(&preferences)
                             {
                                 state.app_update_package = Some(saved_package);
                                 state.app_update_version = Some(saved_version);
@@ -1509,26 +1553,6 @@ pub fn run(
         .on_quit_cleanup(std::time::Duration::from_secs(10), on_quit_cleanup);
     let handle = app.handle();
     let init = handle.clone();
-    let (prefs_tx, mut prefs_rx) = tokio::sync::mpsc::unbounded_channel::<(PathBuf, Preferences)>();
-    {
-        let err_handle = handle.clone();
-        runtime.spawn(async move {
-            while let Some(mut latest) = prefs_rx.recv().await {
-                while let Ok(next) = prefs_rx.try_recv() {
-                    latest = next;
-                }
-                let (path, prefs) = latest;
-                let res = tokio::task::spawn_blocking(move || prefs.save_atomic(&path)).await;
-                if let Ok(Err(err)) = res {
-                    let message = err.to_string();
-                    err_handle.update_if(move |s, _| {
-                        s.settings_error = Some(message);
-                        true
-                    });
-                }
-            }
-        });
-    }
     #[cfg(rclash_desktop)]
     let (
         geodb_statuses,
@@ -1649,8 +1673,7 @@ pub fn run(
         profiles: profiles::Library::open(paths, secrets),
         local: local::Local::new(host),
         session: Default::default(),
-        preferences_path,
-        prefs_tx,
+        prefs_writer: Arc::new(PreferenceWriter { path: preferences_path, ..Default::default() }),
         lan_ip: None,
         lan_ip_copied_until: None,
         shell_export_copied_until: None,
@@ -1895,11 +1918,13 @@ fn reclaim_memory() {
 
 #[cfg(rclash_desktop)]
 fn on_quit_cleanup(state: &mut Client, cleanup: QuitCleanup, _tx: &mut Tx) {
-    let path = state.preferences_path.clone();
+    let writer = state.prefs_writer.clone();
     let prefs = state.preferences.clone();
     let host = state.local.host.clone();
     state.runtime.spawn(async move {
-        let _ = tokio::task::spawn_blocking(move || prefs.save_atomic(&path)).await;
+        if let Ok(Err(error)) = tokio::task::spawn_blocking(move || writer.save_now(&prefs)).await {
+            eprintln!("Could not save preferences on quit: {error}");
+        }
         if let Some(host) = host {
             let _ = host.stop().await;
         }

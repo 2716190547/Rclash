@@ -122,7 +122,7 @@ impl Client {
             next.endpoints.push(persisted);
         }
         next.active_endpoint_id = Some(id.clone());
-        if let Err(save) = next.save_atomic(&self.preferences_path) {
+        if let Err(save) = self.prefs_writer.save_now(&next) {
             if let Some(reference) = &new_reference {
                 if let Err(cleanup) = remove_secret_reference(self.secrets.as_ref(), reference) {
                     return Err(CoreError::Validation(format!(
@@ -187,7 +187,7 @@ impl Client {
         };
         let mut next = self.preferences.clone();
         let removed = next.endpoints.remove(saved_index);
-        if let Err(err) = next.save_atomic(&self.preferences_path) {
+        if let Err(err) = self.prefs_writer.save_now(&next) {
             self.error = Some(redact_secrets(&err.to_string()));
             return;
         }
