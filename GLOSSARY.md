@@ -1,17 +1,17 @@
 # Rclash
 
-Rclash is a cross-platform native desktop proxy client and Mihomo core controller built with Rust and GPUI. This glossary defines the canonical domain language shared across the core model, backend services, UI, and documentation.
+Rclash is a cross-platform proxy client built with Rust and Rune. The native desktop and mobile apps share screens. The Web client controls an existing core. This glossary defines the canonical domain language shared across the core model, backend services, UI, and documentation.
 
 ## Language
 
 ### Core & Connection
 
 **Core Endpoint**:
-A target Mihomo control endpoint that Rclash connects to via HTTP/HTTPS, Unix Domain Socket, or Windows Named Pipe.
+A target Concord or Mihomo-compatible control endpoint that Rclash connects to via HTTP/HTTPS, Unix Domain Socket, or Windows Named Pipe.
 _Avoid_: Server, host, backend URL
 
 **Managed Core**:
-A local Mihomo process whose lifecycle, runtime directory, and configuration reload are owned directly by Rclash (Phase 2).
+A local core whose lifecycle and runtime configuration are managed by Rclash. Desktop builds use a process or privileged service. Android runs Concord through VpnService.
 _Avoid_: Built-in kernel, sidecar service
 
 ### Configuration
@@ -29,7 +29,7 @@ A transformation layer applied on top of a Profile—either a YAML Merge or a Ja
 _Avoid_: Patch, hook, enhancement profile
 
 **Runtime Config**:
-The final validated Mihomo YAML file produced by applying the Override pipeline and Rclash runtime settings to the Active Profile, handed to the core.
+The final validated YAML file produced by applying the Override pipeline and Rclash runtime settings to the Active Profile, handed to the core.
 _Avoid_: Effective config, merged YAML
 
 ### Routing & Traffic
@@ -39,7 +39,7 @@ The Mihomo core's packet-matching strategy: `Rule`, `Global`, or `Direct`.
 _Avoid_: Proxy mode, system mode
 
 **Traffic Takeover**:
-The OS-level mechanism that directs host network traffic into Mihomo—specifically System Proxy and TUN, which can be enabled independently.
+An OS mechanism that directs local traffic to a proxy. Desktop System Proxy and TUN can be enabled independently. The Android beta supports IPv4 through VpnService. A connection to a remote controller alone leaves local routing unchanged.
 _Avoid_: Proxy mode, capture mode
 
 **System Proxy**:

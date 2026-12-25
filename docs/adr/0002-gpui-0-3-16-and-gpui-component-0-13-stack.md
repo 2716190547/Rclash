@@ -1,8 +1,10 @@
 ---
-Status: accepted
+Status: superseded
 ---
 
 # GPUI 0.3.16 and gpui-component 0.13.0 Stack
+
+> Historical desktop baseline. The beta packages have used Rune since beta.5. Commit `72ae3ed` removed the GPUI crate and the vendored Mark UI tree. See the [current architecture](../specs/rust-rune.md).
 
 Rclash pins `gpui-pre = 0.3.16`, `gpui-pre-platform = 0.3.16`, `gpui-component = 0.13.0` (`default-features = false`, `features = ["gpui-pre", "tree-sitter-yaml", "tree-sitter-javascript", "tree-sitter-diff"]`), `gpui-base = 0.13.0` (`gpui-pre`), and `gpui-kit-assets = 0.13.0` (`gpui-pre`) in a repository completely independent from ZMark, directly reusing ZMark's upgraded baseline (commit `4a62b35`, including `rust-toolchain.toml` channel `1.100.0`, `[profile.*]` settings, and `test-support` dev-dependency matrix). Adopting `0.13.0` delivers `DataTable` multi-column sorting and frozen rows, `0.10–0.11` long-list scroll optimizations, the virtualized `Diff` component, `tree-sitter 0.27` low-allocation highlighting, `DialogId`, and cross-platform fixes.
 

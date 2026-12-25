@@ -2,7 +2,7 @@
 
 仓库内两份 x86_64 配方使用同一份 [v0.2.8-beta.5](https://github.com/2716190547/Rclash/releases/tag/v0.2.8-beta.5) DEB 和同一个 SHA-256，保留 Concord、GeoDB 目录、脚本运行器、桌面入口和 systemd 单元。两者都可用 `rclash` 启动。请使用包管理器升级，不要在 Nix store 中手动替换内核。
 
-从下一次发布起，在 GitHub Release 下载与版本匹配的附件，用该版本的 `SHA256SUMS` 核对摘要。以下文件名省略了 `Rclash-<tag>-` 前缀。
+从 v0.2.8-beta.6 起，在 GitHub Release 下载与版本匹配的附件，用该版本的 `SHA256SUMS` 核对摘要。以下文件名省略了 `Rclash-<tag>-` 前缀。
 
 | 文件 | 用法 |
 | --- | --- |

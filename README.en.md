@@ -7,7 +7,7 @@
 
 # Rclash
 
-**A lightweight desktop proxy client built with Rust and Rune.**
+**A lightweight cross-platform proxy client built with Rust and Rune.**
 
 [![Release](https://img.shields.io/github/v/release/2716190547/Rclash?label=Release&color=3D6599&style=flat-square)](https://github.com/2716190547/Rclash/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-1.100.0-AD583B?logo=rust&logoColor=white&style=flat-square)](rust-toolchain.toml)
@@ -19,9 +19,7 @@
 
 </div>
 
-[v0.2.8-beta.5](https://github.com/2716190547/Rclash/releases/tag/v0.2.8-beta.5) uses Rune across all platforms. The Web, Android and iOS [previews](docs/plans/v0.2.8-beta.5.md) control an existing remote core. Local VPN support is limited to desktop.
-
-On the development branch, Android and iOS share the desktop Rune screens. In the Android arm64 test build, add a subscription or paste YAML into a new local profile in Profiles, then start the VPN from Overview and grant permission. iOS supports profile management and remote endpoints. Local VPN support on iOS is pending.
+**Desktop beta** · The [v0.2.8-beta.7 upgrade checklist](docs/plans/v0.2.8-beta.7.md) covers compatibility, platform limits and migration plans. Find published test builds on [GitHub Releases](https://github.com/2716190547/Rclash/releases). Stable and beta desktop builds share storage. Save drafts and back up both configuration and data before upgrading.
 
 Check your outbound IP, measure latency, and switch nodes from Home. To see why a request took a particular route, look up its domain in Connections and inspect the matched rule and proxy chain. Close the main window and Rclash keeps running in the system tray.
 
@@ -38,17 +36,29 @@ Get the package for your platform from [GitHub Releases](https://github.com/2716
 | Platform | File ending | Installation |
 | --- | --- | --- |
 | macOS · Apple Silicon | `macos-arm64.dmg`, `macos-arm64.zip` | Open the DMG or extract the ZIP and drag `Rclash.app` into Applications. The app has an ad-hoc signature and has not been notarized. |
-| macOS · Intel x86_64 | v0.2.8-beta.5 · [DMG](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.5/Rclash-v0.2.8-beta.5-macos-x86_64.dmg) · [ZIP](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.5/Rclash-v0.2.8-beta.5-macos-x86_64.zip) · [SHA256SUMS](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.5/SHA256SUMS) | macOS 13 or later. Choose the `macos-x86_64` beta package and install as above. |
+| macOS · Intel x86_64 | v0.2.8-beta.6 · [DMG](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.6/Rclash-v0.2.8-beta.6-macos-x86_64.dmg) · [ZIP](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.6/Rclash-v0.2.8-beta.6-macos-x86_64.zip) · [SHA256SUMS](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.6/SHA256SUMS) | macOS 13 or later. These links point to the published beta.6 build. Install as above. |
 | Windows · x86_64 | `windows-x86_64-setup.exe`, `windows-x86_64.zip` | Run the installer and launch Rclash from Start, or extract the entire ZIP and run `rclash_app.exe`. The app is unsigned. Enabling TUN installs the bundled Windows service via UAC. |
 | Linux · x86_64 | `linux-x86_64.deb`, `linux-x86_64.tar.gz` | On Debian or Ubuntu, run `sudo apt install ./Rclash-*.deb`. Alternatively, extract the tar.gz and run `Rclash.AppDir/usr/bin/rclash_app`. |
 | Arch Linux · x86_64 | [rclash-bin PKGBUILD](packaging/aur/rclash-bin) | From the repository, run `cd packaging/aur/rclash-bin && makepkg -si`. |
 | Nix / NixOS · x86_64 | [nixpkgs expression](packaging/nix/package.nix) | From the repository root, run `nix-build && ./result/bin/rclash`. |
 
-The in-tree Arch and Nix recipes pin the beta.5 DEB. Future releases include a matching Arch package, AUR source files and a nixpkgs expression. See the [packaging guide](packaging/linux/README.md).
+The in-tree Arch and Nix recipes pin the beta.5 DEB. Starting with beta.6, use the matching Arch package, AUR files or nixpkgs expression attached to the selected release. See the [packaging guide](packaging/linux/README.md).
 
 Available formats vary by release. On Windows and Linux, use v0.2.2 or later to avoid the startup crash in v0.2.0.
 
-Rclash follows your system language by default. Choose any of the 12 languages under **Settings → Language**. Appearance can follow the system or stay in light or dark mode.
+The desktop app follows your system language by default. Choose any of the 12 languages under **Settings → Language**. Appearance can follow the system or stay in light or dark mode.
+
+### Android, iOS and Web previews
+
+Choose a [beta release](https://github.com/2716190547/Rclash/releases) and check its `SHA256SUMS`. File names below omit the `Rclash-<tag>-` prefix.
+
+| Platform | File ending | Scope |
+| --- | --- | --- |
+| Android arm64 | `android-arm64-v8a-test.apk` | Bundles Concord since beta.6. Add a subscription or paste YAML into a new local profile in Profiles, then start the VPN from Home and grant permission. Only IPv4 is routed through the VPN. Rclash itself bypasses the tunnel. |
+| iOS | `ios-arm64-unsigned.ipa`, `ios-simulator-arm64.zip` | Manage profiles and remote endpoints. Local VPN support is pending. Sign the IPA yourself for a device. The simulator ZIP requires Apple Silicon. |
+| Web | `web-wasm.zip` | Serve over HTTP with the `application/wasm` MIME type. Prefer same-origin HTTPS. Connect to an existing controller to refresh status manually, change modes or nodes, and inspect connections and rules. |
+
+Mobile builds do not run JavaScript overrides. A connected remote endpoint does not indicate that a VPN is active on your device. The following instructions cover desktop builds.
 
 ### App updates
 
@@ -56,7 +66,7 @@ Desktop builds with an update verification key check for updates 30 seconds afte
 
 With automatic updates enabled, supported macOS and Windows installations download and verify updates in the background. Rclash rechecks the saved package offline on launch and skips further checks and downloads while a verified package is ready. Select **Install update** under **Settings → About & Diagnostics** to install and restart Rclash. The managed proxy restarts briefly. If recovery fails, Rclash attempts to restore the previous version.
 
-Portable Windows and Linux builds show a download link under **About & Diagnostics**.
+Enable **Receive beta updates** under **Settings → About & Diagnostics** to opt in. Disabling it does not downgrade the app. From beta.7, **Release notes → View downloads** is always available and opens the matching release when an update is found. Use a manual download or your package manager for remote-only setups, portable Windows builds and Linux.
 
 ## Quick start
 
@@ -73,7 +83,7 @@ Rclash copies subscriptions and local YAML files while the other client keeps ru
 - **Clash Verge / Rev** also imports Merge, JavaScript and rule overrides. If both versions are installed, automatic discovery prefers Rev. Choose the older folder manually to import from it.
 - **FlClash** imports standard subscription URLs and local profiles. Custom profiles, encrypted subscriptions, extra scripts and app-specific rules are skipped.
 
-**Already running a core?** Add its HTTP or HTTPS controller under **Profiles → Core Endpoints**. Releases ship with [Concord 0b9ec3d](https://github.com/concord-net/concord/tree/0b9ec3d6200428f03647bda4de7a534878021aa7). Use Settings to download Mihomo, meow-rs, or clash-rs, or select a local executable. Supply any GeoDB files required by your routing rules separately.
+**Already running a core?** Add its HTTP or HTTPS controller under **Profiles → Core Endpoints**. The beta.7 desktop packages bundle [Concord fcd534e](https://github.com/concord-net/concord/tree/fcd534e14290150415c52bff02509ad330499105). Use Settings to download Mihomo, meow-rs, or clash-rs, or select a local executable. Supply any GeoDB files required by your routing rules separately.
 
 ## Everyday use
 
@@ -88,7 +98,7 @@ Rust and Rune draw a GPU-accelerated desktop interface without bundling Chromium
 | View | Resource use |
 | --- | --- |
 | Home | Uses cumulative counters from `/traffic` when available. Requests `/connections` immediately and reads the full response without building individual records. Waits eight seconds between polls after a failure or a snapshot with at least 1,000 active connections, otherwise three seconds. Only Connections subscribes to the live connection stream. |
-| Proxies and Rules | Unfiltered lists in default order use row numbers directly. Leaving Rules releases the table but keeps the default outbound name. |
+| Proxies and Rules | Proxy provider details load on the Proxies page. Unfiltered lists in default order use row numbers directly. Leaving Rules releases the table but keeps the default outbound name. |
 | Profiles | Background refreshes sync the index. Opening the file editor loads the YAML. Unsaved drafts survive navigation. |
 | Logs | Subscribes to core logs only while the page is open and processes entries in batches. The default buffers hold 5,000 log entries and 60 traffic samples. |
 | Main window hidden or closed | Pauses page streams and releases active connection rows, rules, and diff previews. Menu bar traffic on macOS, scheduled subscription refreshes and automatic update checks continue when enabled. |
@@ -97,7 +107,7 @@ Home shows app and core memory separately. Actual usage depends on the rule set,
 
 ## Development and releases
 
-The [toolchain](rust-toolchain.toml) pins Rust 1.100.0. The UI uses [shared Rune components](crates/rclash_rune/src/ui.rs) and follows the [design system](docs/design/design-system.md). The first build uses [release-core.py](scripts/release-core.py) to download and verify the pinned Concord source archive. The [release workflow](.github/workflows/release.yml) lists platform dependencies.
+The [toolchain](rust-toolchain.toml) pins Rust 1.100.0. The UI uses [shared Rune components](crates/rclash_rune/src/ui.rs) and follows the [design system](docs/design/design-system.md). The first build uses [release-core.py](scripts/release-core.py) to download and verify the pinned Concord source archive. The [desktop workflow](.github/workflows/desktop-package.yml) lists platform dependencies.
 
 | macOS | Windows (PowerShell) | Linux |
 | --- | --- | --- |
@@ -105,11 +115,11 @@ The [toolchain](rust-toolchain.toml) pins Rust 1.100.0. The UI uses [shared Rune
 
 The Windows installer requires NSIS 3. The Linux DEB requires `dpkg-dev`. For archive-only builds, use `--no-dmg` on macOS, `-ZipOnly` on Windows, or `--tar-only` on Linux.
 
-For local macOS updates, run `./packaging/build-macos.sh --install --no-dmg`. [Configure the update signing keys](docs/release-updates.md) before the first release. Before publishing, sync the workspace version in `Cargo.toml`, `Cargo.lock`, and [CHANGELOG.md](CHANGELOG.md). For a beta, stage all four preview packages first. After pushing the release commit to `main`, run `./scripts/release-macos.sh` from a clean checkout on an Apple Silicon Mac. It builds the DMG and ZIP locally, uploads them to a draft, and starts Rune release to build Windows and Linux packages, sign the update manifest and publish. Stable releases sync to Gitee automatically. Never reuse a published tag.
+For local macOS updates, run `./packaging/build-macos.sh --install --no-dmg`. [Configure the update signing keys](docs/release-updates.md) before the first release. Sync the workspace version, lockfile, Android version and build number, and [CHANGELOG.md](CHANGELOG.md). Push the release commit to `main`, then stage all four preview packages for a beta. Run `./scripts/release-macos.sh` from a clean checkout on an Apple Silicon Mac. It builds the DMG and ZIP locally, uploads them to a draft, and starts Rune release to build Windows and Linux packages, sign the update manifest and publish. Stable releases sync to Gitee automatically. Never reuse a published tag.
 
 ## License and community
 
-Rclash source is available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). The bundled Concord core has a separate [GPL-3.0 license](https://github.com/concord-net/concord/blob/0b9ec3d6200428f03647bda4de7a534878021aa7/LICENSE).
+Rclash source is available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE). The bundled Concord core has a separate [GPL-3.0 license](https://github.com/concord-net/concord/blob/fcd534e14290150415c52bff02509ad330499105/LICENSE).
 
 QQ Group: **547372391** (Chinese) — for discussion, troubleshooting, and release updates. For bug reports and feature requests, please use [GitHub Issues](https://github.com/2716190547/Rclash/issues).
 

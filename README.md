@@ -7,7 +7,7 @@
 
 # Rclash
 
-**用 Rust 和 Rune 构建的轻量桌面代理客户端**
+**用 Rust 和 Rune 构建的轻量跨平台代理客户端**
 
 [![Release](https://img.shields.io/github/v/release/2716190547/Rclash?label=Release&color=3D6599&style=flat-square)](https://github.com/2716190547/Rclash/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-1.100.0-AD583B?logo=rust&logoColor=white&style=flat-square)](rust-toolchain.toml)
@@ -19,9 +19,7 @@
 
 </div>
 
-[v0.2.8-beta.5](https://github.com/2716190547/Rclash/releases/tag/v0.2.8-beta.5) 统一使用 Rune。Web、Android 和 iOS 可作为[远程控制器](docs/plans/v0.2.8-beta.5.md)连接已有内核，不提供本机 VPN。
-
-开发分支的 Android 和 iOS 已与桌面共用 Rune 页面。Android arm64 测试版可在「配置」里添加订阅或新建本地配置并粘贴 YAML，回到「概览」启动并授权 VPN。iOS 目前可管理配置和连接远程端点，尚未接入本机 VPN。
+**桌面测试版**　[v0.2.8-beta.7 升级清单](docs/plans/v0.2.8-beta.7.md)介绍新版的配置兼容性、各端限制和后续迁移方向。已发布的测试包见 [GitHub Releases](https://github.com/2716190547/Rclash/releases)。正式版和测试版共用桌面数据目录，升级前请保存草稿并备份配置和数据。
 
 在概览页看出口、测延迟、换节点。想知道某个请求为什么走了这条线路？在「连接」里搜索域名，就能查看命中的规则和实际代理链路。关闭主窗口后，Rclash 继续在托盘运行。
 
@@ -38,17 +36,29 @@
 | 平台 | 安装包 | 使用方法 |
 | --- | --- | --- |
 | macOS · Apple Silicon | `macos-arm64.dmg`、`macos-arm64.zip` | 打开 DMG 或解压 ZIP，将 `Rclash.app` 拖入「应用程序」。应用使用 ad-hoc 签名，尚未公证。 |
-| macOS · Intel x86_64 | v0.2.8-beta.5 · [DMG](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.5/Rclash-v0.2.8-beta.5-macos-x86_64.dmg) · [ZIP](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.5/Rclash-v0.2.8-beta.5-macos-x86_64.zip) · [SHA256SUMS](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.5/SHA256SUMS) | macOS 13 及以上，当前可下载测试版。请选 `macos-x86_64`，安装步骤同上。 |
+| macOS · Intel x86_64 | v0.2.8-beta.6 · [DMG](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.6/Rclash-v0.2.8-beta.6-macos-x86_64.dmg) · [ZIP](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.6/Rclash-v0.2.8-beta.6-macos-x86_64.zip) · [SHA256SUMS](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.6/SHA256SUMS) | macOS 13 及以上，此处直链已发布的 beta.6。请选 `macos-x86_64`，安装步骤同上。 |
 | Windows · x86_64 | `windows-x86_64-setup.exe`、`windows-x86_64.zip` | 运行安装器后从开始菜单启动，或完整解压 ZIP 后运行 `rclash_app.exe`。程序未签名；开启 TUN 时按提示通过 UAC 安装内置系统服务。 |
 | Linux · x86_64 | `linux-x86_64.deb`、`linux-x86_64.tar.gz` | Debian / Ubuntu 可用 `sudo apt install ./Rclash-*.deb` 安装。也可解压 tar.gz 后运行 `Rclash.AppDir/usr/bin/rclash_app`。 |
 | Arch Linux · x86_64 | [rclash-bin 的 PKGBUILD](packaging/aur/rclash-bin) | 在源码目录执行 `cd packaging/aur/rclash-bin && makepkg -si`。 |
 | Nix / NixOS · x86_64 | [nixpkgs 包定义](packaging/nix/package.nix) | 在源码根目录执行 `nix-build && ./result/bin/rclash`。 |
 
-仓库中的 Arch 和 Nix 配方固定使用 beta.5 的 DEB。后续发布会附上同版本的 Arch 安装包、AUR 和 nixpkgs 配方，详见[打包说明](packaging/linux/README.md)。
+仓库内的 Arch 和 Nix 配方固定使用 beta.5 的 DEB。从 beta.6 起，请优先使用所选版本附件中的 Arch 安装包、AUR 或 nixpkgs 配方，详见[打包说明](packaging/linux/README.md)。
 
 可用格式以所选版本的附件为准。Windows 和 Linux 用户请使用 v0.2.2 或更新版本，避免 v0.2.0 的启动闪退问题。
 
-App 默认跟随系统语言，支持 12 种界面语言，也可以在「设置 → 界面语言」中单独选择。外观可跟随系统或固定为浅色、深色。
+桌面版默认跟随系统语言，支持 12 种界面语言，也可以在「设置 → 界面语言」中单独选择。外观可跟随系统或固定为浅色、深色。
+
+### Android、iOS 与 Web 预览
+
+从[测试版附件](https://github.com/2716190547/Rclash/releases)选择对应文件，核对同一版本的 `SHA256SUMS`。以下文件名省略 `Rclash-<tag>-` 前缀。
+
+| 平台 | 文件 | 使用范围 |
+| --- | --- | --- |
+| Android arm64 | `android-arm64-v8a-test.apk` | 从 beta.6 起内置 Concord。在「配置」添加订阅或新建本地配置并粘贴 YAML，在「概览」启动和授权 VPN。只接管 IPv4，应用自身绕过隧道。 |
+| iOS | `ios-arm64-unsigned.ipa`、`ios-simulator-arm64.zip` | 管理配置和远程端点，暂无本机 VPN。真机 IPA 需自行签名，模拟器包仅供 Apple Silicon 使用。 |
+| Web | `web-wasm.zip` | 用支持 `application/wasm` 的 HTTP 服务托管，建议 HTTPS 同源部署。连接已有控制器，手动刷新状态、切换模式和节点、查看连接与规则。 |
+
+移动端暂不执行 JavaScript 覆写。远程端点在线不代表当前设备流量已由 VPN 接管。下文以桌面版为例。
 
 ### 应用更新
 
@@ -56,7 +66,7 @@ App 默认跟随系统语言，支持 12 种界面语言，也可以在「设置
 
 启用自动更新后，支持应用内安装的 macOS 和 Windows 版本会在后台下载并校验更新。下次启动时会离线重新验证已下载的包；有可用安装包时不再重复检查或下载。请在「设置 → 关于与诊断」点击「安装更新」确认安装并重启。托管代理会短暂重启，恢复失败时会尝试回滚。
 
-Windows 便携版和 Linux 可在「关于与诊断」查看新版下载入口。
+要接收测试版，请在「设置 → 关于与诊断」打开「接收 Beta 测试版更新」。关闭此选项不会降级。从 beta.7 起，「更新说明 → 查看下载」始终可用，检测到新版后会打开该版本的发布页。仅使用远程端点、Windows 便携版或 Linux 时，请手动下载安装包或通过包管理器升级。
 
 ## 快速上手
 
@@ -73,7 +83,7 @@ Windows 便携版和 Linux 可在「关于与诊断」查看新版下载入口�
 - **Clash Verge / Rev** 支持迁移 Merge、JavaScript 和规则等覆写。新旧版并存时优先检测 Rev，也可手动选择旧版目录。
 - **FlClash** 保留普通订阅地址和本地配置。自定义配置、加密订阅、额外脚本及应用内附加规则不随配置迁移。
 
-**已有自己的内核？** 在「配置与端点」中添加 HTTP/HTTPS 控制端点即可。安装包仅附带 [Concord 0b9ec3d](https://github.com/concord-net/concord/tree/0b9ec3d6200428f03647bda4de7a534878021aa7)，也可在设置中下载 Mihomo、meow-rs、clash-rs 或指定本地可执行文件。发布包不含 GeoDB，使用地理分流规则时请按配置补齐数据文件。
+**已有自己的内核？** 在「配置与端点」中添加 HTTP/HTTPS 控制端点即可。beta.7 桌面包仅附带 [Concord fcd534e](https://github.com/concord-net/concord/tree/fcd534e14290150415c52bff02509ad330499105)，也可在设置中下载 Mihomo、meow-rs、clash-rs 或指定本地可执行文件。发布包不含 GeoDB，使用地理分流规则时请按配置补齐数据文件。
 
 ## 日常使用
 
@@ -111,7 +121,7 @@ Rust 和 Rune 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 | 使用场景 | 客户端做了什么 |
 | --- | --- |
 | 查看概览 | 优先从 `/traffic` 读取累计流量。进入概览时立即请求 `/connections`，接收完整响应但只解析统计值。上次有至少 1,000 条活跃连接或请求失败时，等 8 秒再请求，否则等 3 秒。只有「连接」页订阅实时连接流。 |
-| 查看节点和规则 | 默认排序且无筛选时直接使用原始行号。离开规则页时释放规则明细，保留默认出口名。 |
+| 查看节点和规则 | 进入代理页才请求代理集合。默认排序且无筛选时直接使用原始行号。离开规则页时释放规则明细，保留默认出口名。 |
 | 编辑配置 | 后台刷新同步配置索引，打开文件编辑器时再加载 YAML。离开页面时保留未保存的草稿。 |
 | 查看日志 | 仅在日志页订阅内核日志，按批处理。默认保留最近 5,000 条，流量图保留 60 个采样点，避免历史数据无限增长。 |
 | 隐藏或关闭主窗口 | 暂停页面采集，释放活动连接、规则明细和差异预览。开启 macOS 菜单栏网速时保留流量订阅。定时订阅刷新和启用的更新检查继续运行。 |
@@ -128,7 +138,7 @@ Rust 和 Rune 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 
 Windows 安装器需要 NSIS 3，Linux DEB 需要 `dpkg-dev`。仅生成压缩包时，三个平台分别传入 `--no-dmg`、`-ZipOnly`、`--tar-only`。
 
-本机 macOS 更新使用 `./packaging/build-macos.sh --install --no-dmg`。首次发布前需[配置更新签名密钥](docs/release-updates.md)。发布前同步 `Cargo.toml` 的工作区版本、`Cargo.lock` 和 [CHANGELOG.md](CHANGELOG.md)。将待发布提交推送到 `main` 后，beta 还需先按发布计划备齐四个预览包。在 Apple Silicon Mac 的干净工作区执行 `./scripts/release-macos.sh`。它会在本机打包 DMG 与 ZIP，上传到草稿，并触发 Rune release 构建 Windows 和 Linux 版本、签署更新清单并发布。仅正式版同步到 Gitee。已发布标签不重用。
+本机 macOS 更新使用 `./packaging/build-macos.sh --install --no-dmg`。请按[发布与签名流程](docs/release-updates.md)同步工作区版本、锁文件、Android 版本与构建号和 [CHANGELOG.md](CHANGELOG.md)。将待发布提交推送到 `main` 后，beta 还需先按发布计划备齐四个预览包。在 Apple Silicon Mac 的干净工作区执行 `./scripts/release-macos.sh`。它会在本机打包 DMG 与 ZIP，上传到草稿，并触发 Rune release 构建 Windows 和 Linux 版本、签署更新清单并发布。仅正式版同步到 Gitee。已发布标签不重用。
 
 ## 交流群
 
@@ -142,6 +152,6 @@ Windows 安装器需要 NSIS 3，Linux DEB 需要 `dpkg-dev`。仅生成压缩�
 
 ## 许可与友链
 
-Rclash 源码可选用 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 许可。随包分发的 Concord 使用独立的 [GPL-3.0 许可](https://github.com/concord-net/concord/blob/0b9ec3d6200428f03647bda4de7a534878021aa7/LICENSE)。
+Rclash 源码可选用 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 许可。随包分发的 Concord 使用独立的 [GPL-3.0 许可](https://github.com/concord-net/concord/blob/fcd534e14290150415c52bff02509ad330499105/LICENSE)。
 
 友情链接　[LINUX DO](https://linux.do/) · 技术交流社区

@@ -1,5 +1,7 @@
 # 节点选择回放
 
+> 旧版对照记录。`72ae3ed` 已移除 GPUI 入口及旧回放目录。下方命令用于复现历史版本，当前选择逻辑见 [rclash_state](../../crates/rclash_state/src/lib.rs)。
+
 以 `d5fd62b` 的 `AppStore::select_proxy` 为基线。下表旧行为来自代码路径，未在正式代理上重放。每个场景从新启动的 A 开始，初始「常用代理」为香港 01，B 为东京 02。比较窗口选中项、脚本输出的 PUT 与 GET、临时目录中 preferences.toml 的 selected_proxies。退出即删除目录。
 
 | 操作 | 旧版可见结果和偏好 | 内核结果 |

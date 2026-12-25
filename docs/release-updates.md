@@ -29,7 +29,7 @@ echo
 
 ## 发布流程
 
-从 v0.2.8-beta.5 开始，桌面脚本统一构建 `rclash_rune`，在包内保留 `rclash_app` 文件名。带 `-beta.N` 的发布还需同一提交的 Web、Android 和两份 iOS 包。收包前请参阅[六端计划与归档结构](plans/v0.2.8-beta.5.md)。预览包复用 Cargo.lock 锁定的 Rune CLI、Android Activity 和 iOS 模板。每版同步 AndroidManifest.xml 的 versionName 并递增 versionCode，iOS 沿用相同的构建号。
+从 v0.2.8-beta.5 开始，桌面脚本统一构建 `rclash_rune`，在包内保留 `rclash_app` 文件名。带 `-beta.N` 的发布还需同一提交的 Web、Android 和两份 iOS 包。收包前参阅[beta.7 升级与发布清单](plans/v0.2.8-beta.7.md)和[归档校验脚本](../scripts/release_assets.py)。预览包复用 Cargo.lock 锁定的 Rune CLI、Android Activity 和 iOS 模板。每版将 [AndroidManifest.xml](../packaging/android/AndroidManifest.xml) 的 `versionName` 与工作区版本同步，并递增 `versionCode`。iOS 的 `CFBundleShortVersionString` 取去掉预发布后缀的版本号，`CFBundleVersion` 复用 `versionCode`。打包与收包共用同一个 Manifest 读取函数。
 
 ### 移动端发布前验证
 
@@ -55,7 +55,7 @@ gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
 ./scripts/package-previews.sh android "$RUN_ID"
 ```
 
-脚本核对工作流、提交、分支和归档元数据后才签署 APK。四包和摘要暂存于 target/packages/<提交 SHA>/。
+脚本核对工作流、提交、分支和归档元数据后才签署 APK。四包和摘要暂存于 `target/packages/<提交 SHA>/`。每包的 `rclash-build.json` 同目录必须含 `Twemoji-NOTICE.txt` 与 `Anton-OFL.txt`。收包时还会核对两份 iOS 包内的短版本、构建号与目标平台，以及 Android 的两个原生库和 Concord 许可文件。
 
 在 Apple Silicon Mac 上安装项目工具链与 Xcode，使用 `gh auth login` 登录有发布权限的 GitHub 账号。同步 `Cargo.toml`、`Cargo.lock` 与 `CHANGELOG.md` 后，将待发布提交推到 `main`。在与远端 `main` 一致的干净工作区执行
 
@@ -65,7 +65,7 @@ gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
 
 1. 本机从仓库变量读取更新公钥，依次运行 Apple Silicon（`arm64`）与 Intel（`x86_64`）的完整 macOS release 构建，检查应用签名与对应架构。脚本不安装、不重启，不采用个人 GeoDB 目录或自定义内核路径。DMG 供手动安装，ZIP 供应用内更新。
 2. 脚本将四份 macOS 安装包和本次所需的预览包上传到以提交 SHA 为目标的 GitHub 草稿，草稿正文暂存公钥和所有本机文件的 SHA-256。随后触发 `main` 上的 Rune release。Windows 和 Linux 各用独立的 runner 并行编译客户端与 Concord，按平台汇合打包。Linux 一完成，[发行版工作流](../.github/workflows/linux-packages.yml)就用同一份 DEB 并行构建 Arch 和 Nix，无需等待 Windows。
-3. 发布任务核对草稿状态、提交、公钥及下载摘要。[签名脚本](../scripts/sign-update.py)只在 GitHub 的签名步骤读取私钥，为八份安装包签署更新清单。从下一版起，[三份发行版附件](../packaging/linux/README.md)计入 `SHA256SUMS`，客户端更新清单仍仅含原八份桌面包。发布前逐项比对附件（beta 十七份，正式版十三份），含 `Rclash-update.json` 和 `SHA256SUMS`。发布时用对应版本的变更记录替换草稿正文。
+3. 发布任务核对草稿状态、提交、公钥及下载摘要。[签名脚本](../scripts/sign-update.py)只在 GitHub 的签名步骤读取私钥，为八份安装包签署更新清单。从 beta.6 起，[三份发行版附件](../packaging/linux/README.md)计入 `SHA256SUMS`，客户端更新清单仍仅含原八份桌面包。发布前逐项比对附件（beta 十七份，正式版十三份），含 `Rclash-update.json` 和 `SHA256SUMS`。发布时用对应版本的变更记录替换草稿正文。
 4. 含预发布标识的版本仅发布为 Pre-release。正式版同步 Gitee，并从 `website` 分支部署官网。只有开启 Beta 通道的客户端接收测试版。
 
 ### 独立 `macos-x86_64`（Intel Mac）包
@@ -88,7 +88,7 @@ gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
 | 场景 | 如何减少重复工作 |
 | --- | --- |
 | 本机 macOS 安装 | `./packaging/build-macos.sh --install --no-dmg` 使用开启增量编译的 `release-local`，跳过 DMG 和 ZIP。资源准备与编译并行。已有归档不会刷新。需要分发时运行不带参数的脚本，签名后同时生成 ZIP 与 DMG。 |
-| 日常 CI | 仅改网站、文档或根目录 Markdown 时跳过 Rust CI。其余变更在三平台执行工作区测试，一次 Cargo 调用构建桌面入口、GPUI 示例和集成测试使用的独立脚本运行器。 |
+| 日常 CI | 仅改网站、文档或根目录 Markdown 时跳过 Rust CI。其余变更运行预览包校验用例、共享库测试和移动端库构建。三桌面平台先构建 Rune 客户端与独立脚本运行器，再执行工作区测试。Web 与移动应用打包见上方发布步骤。 |
 | 正式发布 | macOS 保留原生和 Intel 交叉编译缓存。云端优先从 `main` 触发。客户端恢复 Rust 依赖缓存，Concord 命中预编译缓存时跳过 Go 与源码构建。正式包保留 ThinLTO。 |
 | 打包与签名 | 每个平台只下载本次工作流中对应的两个二进制归档。`--package-only` 和 `-PackageOnly` 跳过客户端编译，仅供已有匹配产物的打包任务使用。发布任务只收集 `desktop-*` 最终产物和本机草稿。 |
 
@@ -133,13 +133,15 @@ RCLASH_GEODB_DIR="$PWD/.cache/core-assets/arm64/geodb" ./packaging/build-macos.s
 
 ## 下载与提示
 
-支持自动安装的正式版默认在启动 30 秒后和此后每 6 小时检查一次。自动检查与下载不显示进度，失败只记日志，等待下次检查。手动检查会在「设置 → 关于与诊断」显示结果。关闭「自动下载更新」会停止后台检查，已就绪的安装包会保留。
+配置了验证公钥的桌面版默认在启动 30 秒后检查更新，之后每 6 小时一次。关闭「自动更新」会停止定时检查，仍可手动检查或安装已验证的包。「接收 Beta 测试版更新」单独控制是否接受预发布清单。切换通道后，按新通道重新验证缓存。
 
-客户端在数据目录的 `updates/` 保存已校验的安装包和签名清单 `release.json`。启动时在后台重新验证签名、版本、平台、文件大小和 SHA-256。验证通过后，即使离线也能显示「安装更新」。安装时会再次验证独立副本。应用更新或回滚后会清理缓存，回滚当次会话暂停自动检查。
+「关于与诊断」中的「下载更新」在应用内下载并校验安装包。「更新说明 → 查看下载」打开已验证候选版本的发布页。未发现候选版本时，正式通道打开最新正式版，Beta 通道打开版本列表。此入口也适用于没有验证公钥、仅使用远程端点或不支持应用内安装的环境。
+
+客户端在数据目录的 `updates/` 保存已校验的安装包和签名清单 `release.json`。启动时在后台重新验证签名、版本、平台、文件大小和 SHA-256。验证通过后，即使离线也能显示「安装更新」，此时跳过重复检查。安装时会再次验证独立副本。包丢失或校验失败时允许重新检查更新。
 
 ## 切换与恢复
 
-macOS 需要可写的 `Rclash.app` 所在目录。Windows 需要安装版目录及卸载器（支持自定义安装路径）。用户点击「安装更新」后，客户端将安装包展开到同卷临时目录。Windows 使用 NSIS 的 `/S /RCLASHSTAGE` 模式，暂不改动快捷方式和卸载信息。启用 TUN 时，在旧代理运行期间预先同步受信任内核。取消授权或准备失败会终止更新。
+macOS 需要可写的 `Rclash.app` 所在目录。Windows 需要安装版目录及卸载器（支持自定义安装路径）。用户点击「安装更新」后，客户端先核对本机托管状态、系统代理、TUN 和 mixed port，再将安装包展开到同卷临时目录。交接前再次核对代理状态和端口。Windows 使用 NSIS 的 `/S /RCLASHSTAGE` 模式，暂不改动快捷方式和卸载信息。启用 TUN 时，在旧代理运行期间预先同步受信任内核。取消授权或准备失败会终止更新。
 
 更新助手收到回滚配置和明确的安装信号后，等待原进程退出，再将原安装移入备份目录。切换会短暂重启托管内核。新应用确认配置匹配、托管内核运行、端口可连、系统代理与 TUN 状态恢复后，助手才清理备份。外部内核由用户自行管理。
 
