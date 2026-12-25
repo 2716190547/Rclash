@@ -29,7 +29,7 @@ echo
 
 ## 发布流程
 
-从 v0.2.8-beta.5 开始，桌面脚本统一构建 `rclash_rune`，在包内保留 `rclash_app` 文件名。带 `-beta.N` 的发布还需同一提交的 Web、Android 和两份 iOS 包。收包前参阅[beta.7 升级与发布清单](plans/v0.2.8-beta.7.md)和[归档校验脚本](../scripts/release_assets.py)。预览包复用 Cargo.lock 锁定的 Rune CLI、Android Activity 和 iOS 模板。每版将 [AndroidManifest.xml](../packaging/android/AndroidManifest.xml) 的 `versionName` 与工作区版本同步，并递增 `versionCode`。iOS 的 `CFBundleShortVersionString` 取去掉预发布后缀的版本号，`CFBundleVersion` 复用 `versionCode`。打包与收包共用同一个 Manifest 读取函数。
+从 v0.2.8-beta.5 开始，桌面脚本统一构建 `rclash_rune`，在包内保留 `rclash_app` 文件名。带 `-beta.N` 的发布还需同一提交的 Web、Android 和两份 iOS 包。收包前参阅[beta.8 升级与发布清单](plans/v0.2.8-beta.8.md)和[归档校验脚本](../scripts/release_assets.py)。预览包复用 Cargo.lock 锁定的 Rune CLI、Android Activity 和 iOS 模板。每版将 [AndroidManifest.xml](../packaging/android/AndroidManifest.xml) 的 `versionName` 与工作区版本同步，并递增 `versionCode`。iOS 的 `CFBundleShortVersionString` 取去掉预发布后缀的版本号，`CFBundleVersion` 复用 `versionCode`。打包与收包共用同一个 Manifest 读取函数。
 
 ### 移动端发布前验证
 
