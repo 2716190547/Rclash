@@ -1249,7 +1249,7 @@ pub(crate) fn group_key_hash(name: &str) -> u64 {
 }
 
 pub(crate) fn emit_connection_row_key(
-    row: &rclash_core::models::ConnectionRow,
+    row: &rclash_core::models::ConnectionKey,
     emit: &mut dyn FnMut(&str),
 ) {
     use std::fmt::Write;
@@ -1259,7 +1259,7 @@ pub(crate) fn emit_connection_row_key(
         emit(buf.as_str());
         return;
     }
-    let id = row.record.id.as_ref();
+    let id = row.id.as_ref();
     if id.len() <= 21 && write!(&mut buf, "a{id}").is_ok() {
         emit(buf.as_str());
         return;

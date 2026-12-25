@@ -8,7 +8,7 @@ use rclash_backend::{
 use rclash_core::{
     buffers::{redact_secrets, redact_secrets_cow, LogBuffer, TrafficHistory},
     models::{
-        ConnectionKey, ConnectionRow, ConnectionSnapshot, ConnectionSortColumn,
+        ConnectionKey, ConnectionSnapshot, ConnectionSortColumn,
         ConnectionStatusFilter, ConnectionTotals, LogEntry, LogLevel, MemorySample, ProxyProvider,
         RuleEntry, RuleProvider, SortDirection, TrafficSample,
     },
@@ -87,7 +87,7 @@ struct ConnectionView {
     query: String,
     filter: ConnectionStatusFilter,
     sort: Option<(ConnectionSortColumn, SortDirection)>,
-    rows: Arc<Vec<Arc<ConnectionRow>>>,
+    keys: Arc<Vec<ConnectionKey>>,
     version: u64,
 }
 
@@ -111,9 +111,9 @@ impl Diagnostics {
             self.memory = Some(MemorySample { inuse, oslimit: 0 });
         }
         let changes = self.connections.ingest(snapshot, now);
-        if changes.affects(self.filter) {
-            self.cache.get_mut().take();
-        }
+        self.cache.get_mut().take_if(|view| {
+            changes.invalidates_order(view.filter, view.sort.map(|(column, _)| column))
+        });
     }
 
     fn push_traffic(&mut self, sample: TrafficSample, received_at: Instant) {
@@ -148,29 +148,31 @@ impl Diagnostics {
             .map_or(true, |updated_at| updated_at <= completed_at)
     }
 
-    pub fn connection_rows(&self, query: &str) -> (Arc<Vec<Arc<ConnectionRow>>>, u64) {
+    pub fn connection_keys(&self, query: &str) -> (Arc<Vec<ConnectionKey>>, u64) {
         let query = query.trim();
         let mut cache = self.cache.borrow_mut();
         if let Some(view) = cache.as_ref() {
             if view.query == query && view.filter == self.filter && view.sort == self.sort {
-                return (view.rows.clone(), view.version);
+                return (view.keys.clone(), view.version);
             }
         }
-        let rows = Arc::new(self.connections.filter_and_sort(
-            self.filter,
-            query,
-            self.sort.as_slice(),
-        ));
+        let keys = Arc::new(
+            self.connections
+                .sorted_rows(self.filter, query, self.sort.as_slice())
+                .into_iter()
+                .map(|row| row.key())
+                .collect::<Vec<_>>(),
+        );
         let version = self.connection_view_version.get().wrapping_add(1);
         self.connection_view_version.set(version);
         *cache = Some(ConnectionView {
             query: query.into(),
             filter: self.filter,
             sort: self.sort,
-            rows: rows.clone(),
+            keys: keys.clone(),
             version,
         });
-        (rows, version)
+        (keys, version)
     }
 
     pub fn set_filter(&mut self, filter: ConnectionStatusFilter) {
@@ -829,6 +831,39 @@ mod tests {
         data.push_traffic(legacy, start + Duration::from_secs(5));
         data.apply_connection_totals(snapshot, start + Duration::from_secs(5));
         assert_eq!(data.connections.totals(), (42, 5, 8));
+    }
+
+    #[test]
+    fn connection_keys_reuse_stable_order_and_resolve_live_counters() {
+        let mut data = Diagnostics::default();
+        let at = Instant::now();
+        let frame = |upload, rule: &str| ConnectionSnapshot {
+            connections: [("a", upload, rule), ("b", 5, "proxy")]
+                .map(|(id, upload, rule)| rclash_core::models::ConnectionRecord {
+                    id: id.into(),
+                    rule: rule.into(),
+                    upload,
+                    ..Default::default()
+                })
+                .into(),
+            ..Default::default()
+        };
+        data.ingest_at(frame(1, "proxy"), at);
+        let (keys, version) = data.connection_keys("proxy");
+        data.ingest_at(frame(2, "proxy"), at);
+        let (next, next_version) = data.connection_keys(" proxy ");
+        assert!(Arc::ptr_eq(&keys, &next));
+        assert_eq!(version, next_version);
+        assert_eq!(data.connections.row_for_key(&keys[0]).unwrap().record.upload, 2);
+
+        data.sort = Some((ConnectionSortColumn::Upload, SortDirection::Descending));
+        assert_eq!(data.connection_keys("proxy").0[0].id.as_ref(), "b");
+        data.ingest_at(frame(8, "proxy"), at);
+        assert_eq!(data.connection_keys("proxy").0[0].id.as_ref(), "a");
+        data.sort = None;
+        assert_eq!(data.connection_keys("proxy").0.len(), 2);
+        data.ingest_at(frame(9, "direct"), at);
+        assert_eq!(data.connection_keys("proxy").0.as_slice(), &[ConnectionKey::from("b")]);
     }
 
     #[test]

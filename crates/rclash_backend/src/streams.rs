@@ -55,10 +55,11 @@ struct ActiveConnection {
     seen: bool,
 }
 
-/// Only changes to displayed rows require another filter and sort pass.
+/// Counter updates change visible values but not search results or metadata order.
 #[derive(Debug, Clone, Copy)]
 pub enum ConnectionChanges {
     Unchanged,
+    TrafficOnly,
     ActiveOnly,
     ActiveAndClosed,
 }
@@ -67,9 +68,20 @@ impl ConnectionChanges {
     pub fn affects(self, status: ConnectionStatusFilter) -> bool {
         match self {
             Self::Unchanged => false,
-            Self::ActiveOnly => status != ConnectionStatusFilter::Closed,
+            Self::TrafficOnly | Self::ActiveOnly => status != ConnectionStatusFilter::Closed,
             Self::ActiveAndClosed => true,
         }
+    }
+
+    pub fn invalidates_order(
+        self,
+        status: ConnectionStatusFilter,
+        sort: Option<ConnectionSortColumn>,
+    ) -> bool {
+        use ConnectionSortColumn::{Download, Speed, Upload};
+        self.affects(status)
+            && (!matches!(self, Self::TrafficOnly)
+                || matches!(sort, Some(Upload | Download | Speed)))
     }
 }
 
@@ -95,20 +107,28 @@ impl ConnectionsTracker {
         self.active.get(id).map(|entry| entry.row.as_ref())
     }
 
+    pub fn row_for_key(&self, key: &ConnectionKey) -> Option<&ConnectionRow> {
+        let Some(seq) = key.closed_sequence else {
+            return self.active_row(&key.id);
+        };
+        // Only the front is evicted, so sequences are consecutive even across wraparound.
+        let age = usize::try_from(self.closed_sequence.wrapping_sub(seq)).ok()?;
+        let row = self.closed.iter().rev().nth(age)?;
+        (row.record.id == key.id).then_some(row.as_ref())
+    }
+
     pub fn selected_row(&self, key: &ConnectionKey) -> Option<&ConnectionRow> {
-        if key.closed_sequence.is_none() {
-            if let Some(row) = self.active_row(&key.id) {
-                return Some(row);
+        self.row_for_key(key).or_else(|| {
+            // Only the detail pane follows a live selection into history.
+            if key.closed_sequence.is_some() {
+                return None;
             }
-        }
-        self.closed
-            .iter()
-            .rev()
-            .find(|row| {
-                row.record.id == key.id
-                    && (key.closed_sequence.is_none() || key.closed_sequence == row.closed_sequence)
-            })
-            .map(Arc::as_ref)
+            self.closed
+                .iter()
+                .rev()
+                .find(|row| row.record.id == key.id)
+                .map(Arc::as_ref)
+        })
     }
 
     pub fn active_count(&self) -> usize {
@@ -208,20 +228,34 @@ impl ConnectionsTracker {
                     rate(record.download.saturating_sub(previous.record.download)),
                 )
             };
-            if previous.upload_speed == up
-                && previous.download_speed == down
-                && previous.record == record
+            let old = &previous.record;
+            if old.metadata == record.metadata
+                && old.start == record.start
+                && old.chains == record.chains
+                && old.rule == record.rule
+                && old.rule_payload == record.rule_payload
             {
-                continue;
-            }
-            changes = ConnectionChanges::ActiveOnly;
-            if let Some(row) = Arc::get_mut(previous) {
-                row.record = record;
-                row.upload_speed = up;
-                row.download_speed = down;
+                if previous.upload_speed == up
+                    && previous.download_speed == down
+                    && old.upload == record.upload
+                    && old.download == record.download
+                {
+                    continue;
+                }
+                if matches!(changes, ConnectionChanges::Unchanged) {
+                    changes = ConnectionChanges::TrafficOnly;
+                }
+                if let Some(row) = Arc::get_mut(previous) {
+                    row.record.upload = record.upload;
+                    row.record.download = record.download;
+                    row.upload_speed = up;
+                    row.download_speed = down;
+                    continue;
+                }
             } else {
-                *previous = active_row(record, up, down);
+                changes = ConnectionChanges::ActiveOnly;
             }
+            *previous = active_row(record, up, down);
         }
 
         if missing == 0 {
@@ -271,13 +305,25 @@ impl ConnectionsTracker {
         query: &str,
         sort: &[(ConnectionSortColumn, SortDirection)],
     ) -> Vec<Arc<ConnectionRow>> {
+        self.sorted_rows(status, query, sort)
+            .into_iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Sort borrowed rows so a virtual list can keep only their keys between samples.
+    pub fn sorted_rows(
+        &self,
+        status: ConnectionStatusFilter,
+        query: &str,
+        sort: &[(ConnectionSortColumn, SortDirection)],
+    ) -> Vec<&Arc<ConnectionRow>> {
         let query = query.trim();
         let rows = if query.is_empty() {
-            self.rows_for_status(status)
+            self.rows(status).collect()
         } else {
             self.rows(status)
                 .filter(|row| matches_connection(row, query))
-                .cloned()
                 .collect()
         };
         sort_rows(rows, sort)
@@ -325,19 +371,20 @@ pub fn filter_and_sort_rows(
     sort_rows(rows, sort)
 }
 
-fn sort_rows(
-    mut rows: Vec<Arc<ConnectionRow>>,
+fn sort_rows<T: AsRef<ConnectionRow>>(
+    mut rows: Vec<T>,
     sort: &[(ConnectionSortColumn, SortDirection)],
-) -> Vec<Arc<ConnectionRow>> {
+) -> Vec<T> {
     if sort.is_empty() {
         rows.sort_unstable_by(|a, b| {
+            let (a, b) = (a.as_ref(), b.as_ref());
             b.active
                 .cmp(&a.active)
                 .then_with(|| b.record.start.cmp(&a.record.start))
                 .then_with(|| compare_connection_ties(a, b))
         });
     } else {
-        rows.sort_unstable_by(|a, b| compare_connection_rows(a, b, sort));
+        rows.sort_unstable_by(|a, b| compare_connection_rows(a.as_ref(), b.as_ref(), sort));
     }
 
     rows
@@ -588,6 +635,10 @@ mod tests {
         let traffic = sample(2, 10, 20);
         assert!(traffic.affects(Active));
         assert!(!traffic.affects(Closed));
+        assert!(!traffic.invalidates_order(All, None));
+        assert!(!traffic.invalidates_order(Active, Some(ConnectionSortColumn::Host)));
+        assert!(traffic.invalidates_order(All, Some(ConnectionSortColumn::Speed)));
+        assert!(traffic.invalidates_order(Active, Some(ConnectionSortColumn::Download)));
         assert!(sample(3, 10, 20).affects(All)); // speed returns to zero
         assert!(!sample(4, 10, 20).affects(All));
         let closed = tracker.ingest(ConnectionSnapshot::default(), 5);
@@ -636,6 +687,7 @@ mod tests {
         tracker.ingest(frame(5), 1);
         let live = tracker.active_row("one").unwrap().key();
         tracker.ingest(ConnectionSnapshot::default(), 2);
+        assert!(tracker.row_for_key(&live).is_none());
         let closed = tracker.selected_row(&live).unwrap().key();
         assert_ne!(live, closed);
         tracker.ingest(frame(9), 2);
@@ -679,6 +731,7 @@ mod tests {
     #[test]
     fn mass_close_caps_history_and_releases_the_active_table() {
         let mut tracker = ConnectionsTracker::new();
+        tracker.closed_sequence = u64::MAX - 1;
         tracker.ingest(
             ConnectionSnapshot {
                 connections: (0..MAX_CLOSED_CONNECTIONS + 100)
@@ -696,6 +749,9 @@ mod tests {
         assert_eq!(tracker.closed_count(), MAX_CLOSED_CONNECTIONS);
         assert_eq!(tracker.active.capacity(), 0);
         assert!(snapshot.iter().all(|row| row.active));
+        for row in &tracker.closed {
+            assert_eq!(tracker.row_for_key(&row.key()), Some(row.as_ref()));
+        }
     }
 
     #[test]

@@ -635,18 +635,20 @@ impl Page<'_> {
                             .unwrap_or_else(|| self.missing_connection_detail(selected)),
                     );
                 }
-                let (records, rows_version) = s.data.connection_rows(&s.connection_query.text);
-                let count = records.len();
-                let keys = records.clone();
+                let (keys, rows_version) = s.data.connection_keys(&s.connection_query.text);
+                let count = keys.len();
+                let row_keys = keys.clone();
                 let list = rows
                     .virtual_rows_key_with(
                         count,
                         tk::TABLE_ROW_H,
-                        move |_: &Client, i, emit| emit_connection_row_key(&keys[i], emit),
+                        move |_: &Client, i, emit| emit_connection_row_key(&row_keys[i], emit),
                         move |s: &Client, i| {
-                            let record = &records[i];
-                            let key = record.key();
-                            let selected = s.data.selected_connection.as_ref() == Some(&key);
+                            let key = &keys[i];
+                            let Some(record) = s.data.connections.row_for_key(key) else {
+                                return el();
+                            };
+                            let selected = s.data.selected_connection.as_ref() == Some(key);
                             let next = (!selected).then(|| key.clone());
                             let ink = if selected {
                                 p.selection_bg()
