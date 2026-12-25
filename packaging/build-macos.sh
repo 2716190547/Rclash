@@ -179,25 +179,66 @@ fi
 
 if [[ "$DRY_RUN" == "false" && "$INSTALL" == "true" ]]; then
   TARGET_APP="/Applications/Rclash.app"
+  APP_DISPLAY_NAME="Rclash"
+  APP_PROCESS="rclash_app"
+  RUNE_APP="/Applications/Rclash Rune.app"
+  LAUNCH_AGENT="${HOME}/Library/LaunchAgents/dev.rclash.app.plist"
+  if [[ -d "$RUNE_APP" && -x "$RUNE_APP/Contents/MacOS/rclash_rune" ]] && {
+    pgrep -x rclash_rune >/dev/null 2>&1 ||
+      { [[ -r "$LAUNCH_AGENT" ]] && grep -Fq "$RUNE_APP/Contents/MacOS/rclash_rune" "$LAUNCH_AGENT"; }
+  }; then
+    TARGET_APP="$RUNE_APP"
+    APP_DISPLAY_NAME="Rclash Rune"
+    APP_PROCESS="rclash_rune"
+  fi
+  TARGET_NAME="$(basename "$TARGET_APP")"
   PREFS_FILE="${HOME}/Library/Application Support/Rclash/preferences.toml"
   ACTIVE_PORT=""
-  if [[ -r "$PREFS_FILE" ]] && pgrep -x rclash_app >/dev/null && grep -q '^managed_mode_enabled = true$' "$PREFS_FILE"; then
+  if [[ -r "$PREFS_FILE" ]] && pgrep -x "$APP_PROCESS" >/dev/null && grep -q '^managed_mode_enabled = true$' "$PREFS_FILE"; then
     port="$(awk '$1 == "managed_mixed_port" {print $3; exit}' "$PREFS_FILE")"
     if [[ "$port" =~ ^[0-9]+$ ]] && nc -z -w 1 127.0.0.1 "$port" 2>/dev/null; then
       ACTIVE_PORT="$port"
     fi
   fi
-  osascript -e 'quit app "Rclash"' 2>/dev/null || true
+
+  INSTALL_WORK="$(mktemp -d /Applications/.rclash-install.XXXXXX)"
+  INSTALL_STAGE="${INSTALL_WORK}/${TARGET_NAME}"
+  trap 'rm -rf "$INSTALL_WORK"' EXIT
+  ditto "${APP_BUNDLE}" "${INSTALL_STAGE}"
+  if [[ "$APP_PROCESS" == "rclash_rune" ]]; then
+    mv "${INSTALL_STAGE}/Contents/MacOS/rclash_app" "${INSTALL_STAGE}/Contents/MacOS/rclash_rune"
+    for pair in \
+      'CFBundleExecutable:rclash_rune' \
+      'CFBundleIdentifier:com.rclash.Rune' \
+      'CFBundleName:Rclash Rune' \
+      'CFBundleDisplayName:Rclash Rune'; do
+      key="${pair%%:*}"
+      value="${pair#*:}"
+      /usr/libexec/PlistBuddy -c "Set :${key} \"${value}\"" "${INSTALL_STAGE}/Contents/Info.plist"
+    done
+    codesign --force --deep --sign - "${INSTALL_STAGE}"
+  fi
+  codesign --verify --deep --strict "${INSTALL_STAGE}"
+
+  osascript -e "quit app \"${APP_DISPLAY_NAME}\"" 2>/dev/null || true
   for _ in $(seq 1 10); do
-    pgrep -x rclash_app >/dev/null 2>&1 || break
+    pgrep -x "$APP_PROCESS" >/dev/null 2>&1 || break
     sleep 0.2
   done
-  if pgrep -x rclash_app >/dev/null 2>&1; then
-    pkill -x rclash_app 2>/dev/null || true
+  if pgrep -x "$APP_PROCESS" >/dev/null 2>&1; then
+    pkill -x "$APP_PROCESS" 2>/dev/null || true
     sleep 0.3
   fi
-  rm -rf "${TARGET_APP}"
-  ditto "${APP_BUNDLE}" "${TARGET_APP}"
+
+  BACKUP_APP="${TARGET_APP}.previous.$$"
+  if [[ -e "$TARGET_APP" ]]; then
+    mv "$TARGET_APP" "$BACKUP_APP"
+  fi
+  if ! mv "$INSTALL_STAGE" "$TARGET_APP"; then
+    [[ ! -e "$BACKUP_APP" ]] || mv "$BACKUP_APP" "$TARGET_APP"
+    echo "[Rclash macOS] Could not place staged bundle at ${TARGET_APP}" >&2
+    exit 1
+  fi
   xattr -cr "${TARGET_APP}" 2>/dev/null || true
   LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
   if [[ -x "${LSREGISTER}" ]]; then
@@ -214,7 +255,7 @@ if [[ "$DRY_RUN" == "false" && "$INSTALL" == "true" ]]; then
       sleep 0.3
     done
     for attempt in $(seq 1 80); do
-      if pgrep -x rclash_app >/dev/null; then
+      if pgrep -x "$APP_PROCESS" >/dev/null; then
         if [[ -z "$ACTIVE_PORT" ]] || nc -z -w 1 127.0.0.1 "$ACTIVE_PORT" 2>/dev/null; then
           echo "[Rclash macOS] Relaunched ${TARGET_APP}${ACTIVE_PORT:+ on 127.0.0.1:$ACTIVE_PORT}"
           break
@@ -224,10 +265,31 @@ if [[ "$DRY_RUN" == "false" && "$INSTALL" == "true" ]]; then
       fi
       if [[ "$attempt" == 80 ]]; then
         echo "[Rclash macOS] Relaunch check failed${ACTIVE_PORT:+ on 127.0.0.1:$ACTIVE_PORT}" >&2
+        if [[ -e "$BACKUP_APP" ]]; then
+          osascript -e "quit app \"${APP_DISPLAY_NAME}\"" 2>/dev/null || true
+          pkill -x "$APP_PROCESS" 2>/dev/null || true
+          for _ in $(seq 1 10); do
+            pgrep -x "$APP_PROCESS" >/dev/null 2>&1 || break
+            sleep 0.2
+          done
+          rm -rf "${TARGET_APP}"
+          mv "$BACKUP_APP" "$TARGET_APP"
+          open -a "${TARGET_APP}" || true
+          for _ in $(seq 1 80); do
+            if pgrep -x "$APP_PROCESS" >/dev/null && { [[ -z "$ACTIVE_PORT" ]] || nc -z -w 1 127.0.0.1 "$ACTIVE_PORT" 2>/dev/null; }; then
+              echo "[Rclash macOS] Restored previous bundle and proxy" >&2
+              break
+            fi
+            sleep 0.2
+          done
+        fi
         exit 1
       fi
       sleep 0.2
     done
+  fi
+  if [[ -e "$BACKUP_APP" ]]; then
+    rm -rf "$BACKUP_APP"
   fi
 fi
 
