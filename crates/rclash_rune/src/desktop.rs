@@ -10,8 +10,8 @@ use rclash_backend::{
     OsSystemProxyDriver, OverridePipeline, ProfileStore, RuntimeInjection,
 };
 use rclash_core::{
-    config::{AppPaths, DnsPreferences, Preferences},
-    models::{CoreEndpoint, TrafficTakeover},
+    config::{AppPaths, CoreEngine, DnsPreferences, Preferences},
+    models::TrafficTakeover,
     traits::CoreBackend,
     CoreError,
 };
@@ -40,8 +40,29 @@ pub struct DesktopHost {
     events: Mutex<Option<mpsc::UnboundedReceiver<HostEvent>>>,
 }
 
-fn injection(p: &Preferences, controller: Option<&CoreEndpoint>, tun: bool) -> RuntimeInjection {
-    RuntimeInjection::managed(p, tun).with_controller(if tun { None } else { controller })
+// On macOS a new user process can fail to bind the service's mixed port
+// while connections from the old UID are still closing. Concord can change
+// TUN without replacing the listener or the service's controller.
+fn can_reload_tunnel(engine: CoreEngine, elevated: bool) -> bool {
+    cfg!(target_os = "macos") && elevated && engine == CoreEngine::Concord
+}
+
+async fn reload_runtime(
+    core: &ManagedCoreBackend,
+    path: &std::path::Path,
+    expected: Option<(bool, u16)>,
+) -> Result<(), CoreError> {
+    core.reload_runtime_config(path).await?;
+    if let Some((enabled, port)) = expected {
+        let config = core.get_configs().await?;
+        if config.tun.map(|tun| tun.enable) != Some(enabled) {
+            return Err(CoreError::Transport(format!(
+                "Concord did not confirm tun.enable={enabled}"
+            )));
+        }
+        core.wait_for_mixed_port(port).await?;
+    }
+    Ok(())
 }
 
 impl DesktopHost {
@@ -160,13 +181,20 @@ impl DesktopHost {
         if tunnel.is_some() && current.is_none() {
             return Err(CoreError::NotFound("Running managed core".into()));
         }
-        if current
-            .as_ref()
-            .is_some_and(|b| tunnel.is_none_or(|tun| b.is_service_elevated() == tun))
-        {
-            return Ok(());
-        }
         let p = self.prefs();
+        if let Some(core) = current.as_ref() {
+            let Some(enabled) = tunnel else {
+                return Ok(());
+            };
+            if can_reload_tunnel(p.core_engine, core.is_service_elevated()) {
+                return self
+                    .reload_locked(core, &p, "", None, None, None, Some(enabled))
+                    .await;
+            }
+            if enabled == core.is_service_elevated() {
+                return Ok(());
+            }
+        }
         let tun = tunnel.unwrap_or(p.tun_enabled);
         let port = p.managed_mixed_port;
         if current.is_none() && !is_port_available(port, p.managed_allow_lan, tun) {
@@ -196,7 +224,7 @@ impl DesktopHost {
             &pipeline,
             &index,
             profile,
-            &injection(&p, Some(&controller), tun),
+            &RuntimeInjection::managed(&p, tun).with_controller((!tun).then_some(&controller)),
             Some(&binary),
             None,
         )
@@ -284,6 +312,40 @@ impl DesktopHost {
             .current()
             .ok_or_else(|| CoreError::NotFound("Running managed core".into()))?;
         let p = self.prefs();
+        self.reload_locked(&core, &p, id, candidate, raw, dns, None)
+            .await
+    }
+
+    async fn reload_locked(
+        &self,
+        core: &Backend,
+        p: &Preferences,
+        id: &str,
+        candidate: Option<String>,
+        raw: Option<String>,
+        dns: Option<DnsPreferences>,
+        tunnel: Option<bool>,
+    ) -> Result<(), CoreError> {
+        let elevated = core.is_service_elevated();
+        // Once TUN has been disabled in place, a profile or DNS reload must
+        // preserve the live switch, even before preferences reach disk.
+        let active_tun = if can_reload_tunnel(p.core_engine, elevated) {
+            core.get_configs()
+                .await?
+                .tun
+                .ok_or_else(|| CoreError::Transport("Missing Concord TUN state".into()))?
+                .enable
+        } else {
+            elevated
+        };
+        if tunnel == Some(active_tun) {
+            return Ok(());
+        }
+        if tunnel == Some(true) {
+            if let Some(device) = detect_active_tun_collision() {
+                return Err(CoreError::Collision(device));
+            }
+        }
         let store = ProfileStore::new(self.paths.clone());
         let index = rclash_backend::profile_sync::open_library(&store)?;
         let profile = index
@@ -291,7 +353,10 @@ impl DesktopHost {
             .filter(|profile| id.is_empty() || profile.id == id)
             .ok_or_else(|| CoreError::Validation("Active profile changed".into()))?;
         let pipeline = OverridePipeline::new(store);
-        let mut injection = injection(&p, core.endpoint(), core.is_service_elevated());
+        let mut injection = RuntimeInjection::managed(p, tunnel.unwrap_or(active_tun));
+        if !elevated {
+            injection = injection.with_controller(core.endpoint());
+        }
         if let Some(dns) = dns {
             injection.dns = dns;
         }
@@ -320,8 +385,18 @@ impl DesktopHost {
             .await
         };
         let path = self.paths.runtime_config_file();
+        let mut expected = tunnel;
         pipeline
-            .reload(&mut outcome, || core.reload_runtime_config(&path), None)
+            .reload(
+                &mut outcome,
+                || {
+                    // The pipeline invokes this again with the previous YAML on failure.
+                    let check = expected.map(|enabled| (enabled, p.managed_mixed_port));
+                    expected = tunnel.map(|_| active_tun);
+                    reload_runtime(core, &path, check)
+                },
+                None,
+            )
             .await?;
         restore_selector_selections(core.as_ref(), &p.selected_proxies, None).await;
         Ok(())
@@ -355,7 +430,11 @@ impl ManagedHost for DesktopHost {
             self.set_proxy(&p, enabled)
         })
     }
-    fn apply(&self, id: String, dns: Option<DnsPreferences>) -> BoxFuture<'_, Result<(), CoreError>> {
+    fn apply(
+        &self,
+        id: String,
+        dns: Option<DnsPreferences>,
+    ) -> BoxFuture<'_, Result<(), CoreError>> {
         Box::pin(async move { self.reload(&id, None, None, dns).await })
     }
     fn apply_candidate(&self, id: String, yaml: String) -> BoxFuture<'_, Result<(), CoreError>> {

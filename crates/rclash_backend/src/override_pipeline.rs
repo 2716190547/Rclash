@@ -371,11 +371,11 @@ impl OverridePipeline {
     pub async fn reload<F, Fut>(
         &self,
         outcome: &mut PipelineOutcome,
-        apply: F,
+        mut apply: F,
         selection: Option<&ProfileIndex>,
     ) -> Result<(), CoreError>
     where
-        F: Fn() -> Fut,
+        F: FnMut() -> Fut,
         Fut: std::future::Future<Output = Result<(), CoreError>>,
     {
         let refresh = if let Some(candidate) = &self.candidate {
