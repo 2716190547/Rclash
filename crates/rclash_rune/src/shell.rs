@@ -22,6 +22,7 @@ use rclash_state::{
     ProviderKind,
 };
 use rune::{col, el, row, AnimExt, Color, Curve, Cx, Easing, El, GrowthSpec, ScrollSpec};
+use rune_kit_core::{ScrollBar, ScrollBarStyle};
 
 fn command_home(s: &mut Client) {
     s.navigate(NavPage::Home);
@@ -2306,14 +2307,6 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         .min_h(0.)
         .shrink();
     let content = col().w_full().px(pad).pb(pad);
-    // The keyed viewport owns the entire Android page swap. Retire the old
-    // scroll tree immediately and keep nested cards, rows and drawers from
-    // replaying their own entrances or lingering over replacement content.
-    #[cfg(target_os = "android")]
-    let viewport = viewport
-        .instant_changes()
-        .transition(ui::page_enter_transition(false))
-        .transition_motion(motion::page_enter(), Curve::Instant);
     #[cfg(not(target_os = "android"))]
     let content = content
         .transition(ui::page_enter_transition(true))
@@ -2333,6 +2326,21 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
             })
             .child(content.child(body))
     };
+    let main_body = if client.page == NavPage::Settings {
+        main_body.scroll_bar_styled(ScrollBarStyle::menu_scroll(
+            color(palette.text_muted),
+            color(palette.text_primary),
+        ))
+    } else {
+        main_body
+    };
+    // Keep the whole Android page, including its optional scroll bar, on
+    // one entrance curve and retire the previous scroll tree immediately.
+    #[cfg(target_os = "android")]
+    let main_body = main_body
+        .instant_changes()
+        .transition(ui::page_enter_transition(false))
+        .transition_motion(motion::page_enter(), Curve::Instant);
     let main = col()
         .w_full()
         .h_full()
