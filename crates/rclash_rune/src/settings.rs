@@ -28,16 +28,9 @@ pub(super) use core::CoreSettings;
 
 #[cfg(rclash_desktop)]
 fn format_hotkey_display(spec: &str) -> String {
-    spec.split('+')
-        .map(|part| match part {
-            "ctrl" => "⌃",
-            "alt" => "⌥",
-            "shift" => "⇧",
-            "super" | "cmd" | "meta" => "⌘",
-            other => other,
-        })
-        .collect::<Vec<_>>()
-        .join(if cfg!(target_os = "macos") { "" } else { "+" })
+    rune::Chord::parse(spec)
+        .map(|chord| chord.label())
+        .unwrap_or_else(|_| spec.to_owned())
 }
 
 impl Client {
@@ -519,6 +512,7 @@ impl Page<'_> {
                     ),
                     p,
                 ),
+                #[cfg(target_os = "macos")]
                 setting_row(
                     t.settings_hide_dock_when_closed,
                     "",
@@ -586,7 +580,16 @@ impl Page<'_> {
             } else {
                 t.settings_hotkeys_unbound.to_owned()
             };
-            let mut ctrl = row().items_center().gap(tk::TITLE_GAP).child(
+            let mut ctrl = row().items_center().gap(tk::TITLE_GAP);
+            if has_binding && !recording {
+                ctrl = ctrl.child(ui::text_action::<Client>(
+                    format!("hotkey-clear-{}", action.id()),
+                    t.settings_hotkeys_clear,
+                    p,
+                    move |s| s.set_hotkey_binding(action, None),
+                ));
+            }
+            let ctrl = ctrl.child(
                 press_feel(
                     row()
                         .key(format!("hotkey-btn-{}", action.id()))
@@ -626,14 +629,6 @@ impl Page<'_> {
                     };
                 }),
             );
-            if has_binding && !recording {
-                ctrl = ctrl.child(ui::text_action::<Client>(
-                    format!("hotkey-clear-{}", action.id()),
-                    t.settings_hotkeys_clear,
-                    p,
-                    move |s| s.set_hotkey_binding(action, None),
-                ));
-            }
             let mut item = col()
                 .w_full()
                 .child(setting_row(action.label(t), "", ctrl, p));

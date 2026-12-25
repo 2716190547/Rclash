@@ -1953,7 +1953,8 @@ fn record_hotkey_spec(event: &KeyEvent) -> Option<String> {
         _ => return None,
     };
     let mut parts = Vec::new();
-    if event.mods.ctrl {
+    // Rune mirrors Ctrl into cmd on Windows and Linux. Only logo is the Win key.
+    if event.mods.ctrl || (!cfg!(target_os = "macos") && event.mods.cmd) {
         parts.push("ctrl".to_owned());
     }
     if event.mods.alt {
@@ -1962,7 +1963,7 @@ fn record_hotkey_spec(event: &KeyEvent) -> Option<String> {
     if event.mods.shift {
         parts.push("shift".to_owned());
     }
-    if event.mods.cmd {
+    if event.mods.logo || (cfg!(target_os = "macos") && event.mods.cmd) {
         parts.push("super".to_owned());
     }
     if parts.is_empty() && !matches!(event.key, Key::Function(_)) {
@@ -1970,4 +1971,24 @@ fn record_hotkey_spec(event: &KeyEvent) -> Option<String> {
     }
     parts.push(key_part);
     Some(parts.join("+"))
+}
+
+#[cfg(all(test, rclash_desktop, not(target_os = "macos")))]
+#[test]
+fn recording_ctrl_does_not_also_record_the_logo_key() {
+    let mut event = KeyEvent {
+        key: Key::Command('e'),
+        mods: rune::Mods {
+            ctrl: true,
+            cmd: true,
+            alt: true,
+            ..rune::Mods::NONE
+        },
+    };
+    assert_eq!(record_hotkey_spec(&event).as_deref(), Some("ctrl+alt+e"));
+    event.mods.logo = true;
+    assert_eq!(
+        record_hotkey_spec(&event).as_deref(),
+        Some("ctrl+alt+super+e")
+    );
 }
