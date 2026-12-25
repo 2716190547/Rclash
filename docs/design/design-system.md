@@ -1,12 +1,10 @@
 # Rclash 设计规范
 
-适用于 `crates/rclash_app` 全界面与品牌视觉表达。本规范基于 **暖纸霁蓝（Warm Paper × Calm Cerulean）** 品牌体系与 **纸面抬升（Paper Elevation）** 原则构建，针对代理客户端**高密度实时监控、高频节点切换、多维表格检索**的特性设计。
+适用于 `crates/rclash_rune` 的界面与品牌视觉表达。本规范基于 **暖纸霁蓝（Warm Paper × Calm Cerulean）** 品牌体系与 **纸面抬升（Paper Elevation）** 原则，面向高密度实时监控、高频节点切换与多维表格检索。
 
-界面实现采用双层共享结构：
-- **共享基座（`mark-ui`）**：位于上游 `MarkUI` 仓库，随仓同步于 `vendor/mark-ui/`，经 `views::{motion, slide_thumb, tooltip}` 与 `views::components` 重导出；提供基础 Tokens、`Theme` trait、通用设置与按钮控件、滑块、悬浮提示与共享动效。
-- **应用层（`rclash_app`）**：位于 `tokens.rs`、`theme.rs`、`views/components.rs` 及各页面视图；提供网络工具专属 Tokens、9 套内置 + 自定义调色板、WCAG 对比度求解、地区标志与星门轨道动效。
-
-新增或修改任何页面组件时，统一引用 `tokens`、`views::card`、`views::components` 与 `ThemeColors` 语义角色，禁止手写尺寸、圆角或硬编码色值；所有布局尺寸必须使用 `ui_rem(...)`（极细 `1px` 边框或 `2.5px` 指示条除外）。改动 `vendor/mark-ui/` 共享组件或 Token 时，须同步维护上游 `MarkUI` 仓库。
+新增或修改页面时，优先使用以下共享实现，不在页面内重复定义尺寸、色值或动效：
+- **布局与主题**：`crates/rclash_core/src/layout.rs` 和 `theme.rs` 提供跨端布局与配色。`crates/rclash_rune/src/tokens.rs` 提供界面尺寸和字阶，页面通过 `tk` 引用。
+- **控件与动效**：`crates/rclash_rune/src/ui.rs` 提供 `Palette`、卡片、按钮、表单与交互反馈。旧版组件名仅用于描述设计意图，接口以 Rune 实现为准。
 
 ---
 
@@ -23,7 +21,7 @@
 
 ## 2. 尺寸与排版 Tokens
 
-### 2.1 共享基础 Tokens（`vendor/mark-ui/src/tokens.rs`）
+### 2.1 共享基础 Tokens（`crates/rclash_rune/src/tokens.rs`）
 
 | Token | 值 | 用途 |
 |---|---|---|
@@ -63,7 +61,7 @@
 | `SIDEBAR_TOGGLE_ICON` | `16.5px` | 侧栏折叠切换按钮图标尺寸 |
 | `TABLE_ROW_H` | `32px` | Connections / Rules 虚拟化表格行高 |
 
-### 2.2 应用扩展 Tokens（`crates/rclash_app/src/tokens.rs`）
+### 2.2 应用扩展 Tokens（`crates/rclash_rune/src/tokens.rs`）
 
 #### 窗口与平台壳层
 
@@ -204,30 +202,20 @@
 
 ## 4. 共享组件与动效规范
 
-### 4.1 `mark-ui` 共享控件（`vendor/mark-ui/src/controls.rs`）
+### 4.1 Rune 共享控件（`crates/rclash_rune/src/ui.rs`）
 
-| 组件 | 公开接口 | 说明 |
-|---|---|---|
-| 分区标题 / 帮助文字 / 分区 | `render_section_title` / `render_help_text` / `render_section` | 对齐基线，标题距卡片 `TITLE_GAP`（`6px`） |
-| 设置行与设置卡片 | `render_setting_row` / `render_setting_group` / `render_setting_group_with_padding` | 一层纸面卡片，`hairline()` 分隔多行 |
-| 基础按钮 | `render_primary_button` / `render_secondary_button` / `render_outline_button` / `render_destructive_button` / `render_text_button` | 固定高度 `CONTROL_H`（`28px`） |
-| 主操作播放/暂停方钮 | `render_play_pause_button` | `64px` 方形、`15px` 静止圆角、`28px` 中心形变图标，接受 `roundness` 与 `pause` 进度 |
-| 分段控件 | `render_control_track` / `render_segmented` / `render_segment` / `render_icon_segment` | 基于 `SlideThumb` 的等分滑动选择器 |
-| 开关与等待态 | `render_ios_toggle` / `render_pending_toggle` | `36×20` 胶囊开关；`pending` 保持挂载并显示旋转加载态 |
-| 单选 / 进度 / 空状态 / 卡片 / 标签 / 表单 | `render_radio_list` / `render_progress_bar` / `render_empty_state` / `card` / `pill` / `checkbox` / `shortcut` / `field` | 统一纸面风格与 `ui_rem()` 缩放 |
+| 组件 | 共享接口 |
+|---|---|
+| 页头与分区 | `page_header`、`page_header_sized`、`section_header`、`card` |
+| 设置与表单 | `setting_row`、`setting_card`、`switch`、`segmented`、`input` |
+| 操作与等待态 | `button`、`ButtonKind`、`icon_button`、`loading_button`、`play_pause_button` |
+| 状态与内容 | `label`、`mono_label`、`metric_digits`、`badge`、`empty_state` |
+| 节点与选择 | `node_label`、`selection_bar` |
 
-### 4.2 Rclash 应用层共享组件（`crates/rclash_app/src/views/components.rs`）
+### 4.2 动效与无障碍规范
 
-- **页头与操作钮**：`render_page_header`、`render_page_header_sized`（含可拖拽空白区）、`render_header_refresh_button`（`28px` 旋转刷新钮）、`render_test_icon_button`、`render_icon_button`、`render_icon_button_sized`。
-- **带加载态按钮**：`render_loading_primary_button`、`render_loading_secondary_button`。
-- **代理与节点辅助**：`render_delay_value`、`render_delay_label`、`render_selection_bar`（`2.5px` 圆角指示条）、`split_node_emoji_icon`、`render_node_label`、`proxy_group_grip`、`reorderable_proxy_group`。
-- **品牌与设置扩展**：`render_brand_symbol`、`render_palette_card`、`palette_preview_theme`、`render_zoom_stepper`。
-
-### 4.3 动效与无障碍规范（`mark_ui::motion` & `views/connection_orbit.rs`）
-
-- **减弱动态效果**：所有动效均响应用户偏好与系统 `cx.reduce_motion()`；启用后立即切换至目标状态，等待圆弧与加载图标保持静止。
-- **临界阻尼形变弹簧（`mark_ui::motion::Morph`）**：刚度 `144`、阻尼 `24`、质量 `1`，用于 `render_play_pause_button` 底板/图标以及 `ConnectionMark` 地区标志展开与收回；中途反向时保留当前速度，后台遮挡恢复时自动补全状态。
-- **布局与容器过渡**：`FolderSpring`、`FolderReveal`、`SmoothHeight`（`smooth_height`）、`CollapsibleSection`（`collapsible`，收起时不留幽灵间距，展开后不裁切卡片阴影）、`SmoothWidth`（`smooth_width`，侧滑详情抽屉）、`AnimatedBg`（`animated_bg`，200ms 颜色平滑插值）、`spinning_icon`、`pulsing_bar`、`pulsing_dot`、`fade_in_value`。
+- **减弱动态效果**：响应用户偏好与系统设置；启用后立即切换至目标状态，等待圆弧与加载图标保持静止。
+- **布局与容器过渡**：复用 `ui::motion`、`press_feel`、`mount_page` 与 `tab_body`。收起时不留多余间距，展开后不裁切卡片阴影。
 - **主操作按钮与轨道动效（`render_play_pause_button` + `ConnectionOrbit`）**：
   - 底板启动时先轻收再随圆角增大加速旋转至圆形，停止时反向还原；中心图标始终正向实心，在弹簧进度 `10%–90%` 之间通过锚点插值完成三角与双竖条形变；等待间隙显示每 `1.05s` 旋转一圈的细圆弧。
   - 十二瓣背景图形（`assets/brand/home-petals.svg`）按 `HOME_ORBIT_*` 定位并由卡片裁切，转速采用五次缓入缓出曲线：启动 `520ms` 加速至 `48°/s`，连接后 `1.35s` 过渡至 `45s` 一圈并叠加 `6s` ±`1.6%` 呼吸缩放，停止或失败用 `1.5s` 减速至静止并保留停止角度。

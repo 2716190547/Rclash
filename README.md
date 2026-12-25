@@ -52,9 +52,9 @@ App 默认跟随系统语言，支持 12 种界面语言，也可以在「设置
 
 ### 应用更新
 
-旧版用户请先手动升级。自 v0.2.2 起，正式版默认在启动 30 秒后检查更新，之后每 6 小时检查一次。可在「设置 → 关于与诊断」关闭自动更新或手动检查。
+已配置更新验证密钥的桌面版默认在启动 30 秒后检查更新，之后每 6 小时检查一次。可在「设置 → 关于与诊断」关闭自动更新或手动检查。
 
-macOS Apple Silicon 和 Windows 默认安装版会在后台下载并校验更新。准备好后，概览右上角和设置页的版本旁会出现「安装更新」。窄窗口中，概览只显示下载图标。点击后，Rclash 会安装更新并自动重启。托管代理会短暂重启，恢复失败时会尝试回滚。暂时不安装也可以，下次启动会重新验证已下载的更新。
+启用自动更新后，支持应用内安装的 macOS 和 Windows 版本会在后台下载并校验更新。下次启动时会离线重新验证已下载的包；有可用安装包时不再重复检查或下载。请在「设置 → 关于与诊断」点击「安装更新」确认安装并重启。托管代理会短暂重启，恢复失败时会尝试回滚。
 
 Windows 便携版和 Linux 可在「关于与诊断」查看新版下载入口。
 
@@ -110,15 +110,17 @@ Rust 和 Rune 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 
 | 使用场景 | 客户端做了什么 |
 | --- | --- |
-| 查看概览 | 每隔约 3 秒获取一次连接快照，进入「连接」页才订阅实时连接流。 |
+| 查看概览 | 约每 3 秒请求一次 `/connections`，只解析统计值，不构建逐条连接记录。进入「连接」页才订阅实时连接流。 |
+| 查看节点和规则 | 默认排序且无筛选时直接使用原始行号。离开规则页时释放规则明细，保留默认出口名。 |
+| 编辑配置 | 后台刷新同步配置索引，打开文件编辑器时再加载 YAML。离开页面时保留未保存的草稿。 |
 | 查看日志 | 仅在日志页订阅内核日志，按批处理。默认保留最近 5,000 条，流量图保留 60 个采样点，避免历史数据无限增长。 |
-| 关闭主窗口 | 停止连接、日志和内存采集，释放连接列表、规则和差异预览等缓存。开启 macOS 菜单栏网速时，仅保留流量订阅。 |
+| 隐藏或关闭主窗口 | 暂停页面采集，释放活动连接、规则明细和差异预览。开启 macOS 菜单栏网速时保留流量订阅。定时订阅刷新和启用的更新检查继续运行。 |
 
 在「概览」中可以分别查看应用和内核的内存占用。Windows 的应用内存取进程工作集。内核内存优先取自 `/memory`，必要时使用 `/connections` 快照。没有有效读数时显示「—」。实现细节见[数据订阅策略](crates/rclash_backend/src/external_backend.rs)、[定长缓冲区](crates/rclash_core/src/buffers.rs)和[窗口缓存管理](crates/rclash_rune/src/diagnostics.rs)。
 
 ## 开发与发布
 
-[工具链](rust-toolchain.toml)固定为 Rust 1.100.0。界面复用 [Mark UI](vendor/mark-ui) 控件，配色与尺寸见[设计规范](docs/design/design-system.md)。首次打包会通过 [release-core.py](scripts/release-core.py) 下载并校验固定版本的 Concord 源码。Windows 和 Linux 构建依赖见[桌面打包工作流](.github/workflows/desktop-package.yml)。
+[工具链](rust-toolchain.toml)固定为 Rust 1.100.0。界面复用 [Rune 共享控件](crates/rclash_rune/src/ui.rs)，配色与尺寸见[设计规范](docs/design/design-system.md)。首次打包会通过 [release-core.py](scripts/release-core.py) 下载并校验固定版本的 Concord 源码。Windows 和 Linux 构建依赖见[桌面打包工作流](.github/workflows/desktop-package.yml)。
 
 | macOS | Windows (PowerShell) | Linux |
 | --- | --- | --- |

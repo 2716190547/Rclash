@@ -52,9 +52,9 @@ Rclash follows your system language by default. Choose any of the 12 languages u
 
 ### App updates
 
-If you use an older version, upgrade manually first. Starting with v0.2.2, official builds check for updates 30 seconds after launch and every six hours thereafter. Use **Settings → About & Diagnostics** to turn off automatic updates or check manually.
+Desktop builds with an update verification key check for updates 30 seconds after launch and every six hours thereafter by default. Use **Settings → About & Diagnostics** to turn off automatic updates or check manually.
 
-On Apple Silicon Macs and default Windows installations, Rclash downloads and verifies updates in the background. Once ready, **Install update** appears at the top right of Home and next to the app version in Settings. In narrow windows, Home shows only the download icon. Select it to install and restart Rclash. The managed proxy restarts briefly. If recovery fails, Rclash attempts to restore the previous version. You can wait to install. Rclash rechecks the saved package on the next launch.
+With automatic updates enabled, supported macOS and Windows installations download and verify updates in the background. Rclash rechecks the saved package offline on launch and skips further checks and downloads while a verified package is ready. Select **Install update** under **Settings → About & Diagnostics** to install and restart Rclash. The managed proxy restarts briefly. If recovery fails, Rclash attempts to restore the previous version.
 
 Portable Windows and Linux builds show a download link under **About & Diagnostics**.
 
@@ -87,15 +87,17 @@ Rust and Rune draw a GPU-accelerated desktop interface without bundling Chromium
 
 | View | Resource use |
 | --- | --- |
-| Home | Fetches a connection snapshot about every three seconds. Only the Connections page subscribes to the live connection stream. |
+| Home | Requests `/connections` about every three seconds and parses totals without building individual records. Only Connections subscribes to the live connection stream. |
+| Proxies and Rules | Unfiltered lists in default order use row numbers directly. Leaving Rules releases the table but keeps the default outbound name. |
+| Profiles | Background refreshes sync the index. Opening the file editor loads the YAML. Unsaved drafts survive navigation. |
 | Logs | Subscribes to core logs only while the page is open and processes entries in batches. The default buffers hold 5,000 log entries and 60 traffic samples. |
-| Main window closed | Stops collecting connections, logs, and memory readings. Releases cached connection rows, rules, and diff previews. If the macOS menu bar shows network speeds, only the traffic stream stays active. |
+| Main window hidden or closed | Pauses page streams and releases active connection rows, rules, and diff previews. Menu bar traffic on macOS, scheduled subscription refreshes and automatic update checks continue when enabled. |
 
 Home shows app and core memory separately. Actual usage depends on the rule set, connection count, and core. See the [stream plan](crates/rclash_backend/src/external_backend.rs), [bounded buffers](crates/rclash_core/src/buffers.rs), and [window cache management](crates/rclash_rune/src/diagnostics.rs).
 
 ## Development and releases
 
-The [toolchain](rust-toolchain.toml) pins Rust 1.100.0. The UI uses [Mark UI](vendor/mark-ui) components and follows the [design system](docs/design/design-system.md). The first build uses [release-core.py](scripts/release-core.py) to download and verify the pinned Concord source archive. The [release workflow](.github/workflows/release.yml) lists platform dependencies.
+The [toolchain](rust-toolchain.toml) pins Rust 1.100.0. The UI uses [shared Rune components](crates/rclash_rune/src/ui.rs) and follows the [design system](docs/design/design-system.md). The first build uses [release-core.py](scripts/release-core.py) to download and verify the pinned Concord source archive. The [release workflow](.github/workflows/release.yml) lists platform dependencies.
 
 | macOS | Windows (PowerShell) | Linux |
 | --- | --- | --- |
