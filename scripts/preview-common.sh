@@ -9,9 +9,7 @@ import json, pathlib, sys
 print(next(pathlib.Path(p["manifest_path"]).parents[2] for p in json.load(sys.stdin)["packages"] if p["name"] == "rune"))'
 }
 manifest=packaging/android/AndroidManifest.xml
-grep -Fq "android:versionName=\"$version\"" "$manifest"
-build_number="$(awk -F'"' '/android:versionCode=/ {print $2}' "$manifest")"
-[[ "$build_number" =~ ^[1-9][0-9]*$ ]]
+build_number="$(python3 -B -c 'import sys; from scripts.release_assets import mobile_build_number; print(mobile_build_number(sys.argv[1]))' "$tag")"
 preview_metadata() {
   mkdir -p "$1"
   printf '{"tag":"%s","commit":"%s","ui":"rune"}\n' "$tag" "$sha" > "$1/rclash-build.json"

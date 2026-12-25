@@ -4,6 +4,7 @@ import json
 from pathlib import Path, PurePosixPath
 import plistlib
 import sys
+import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 
@@ -21,6 +22,17 @@ DISTRIBUTIONS = ("arch-x86_64.pkg.tar.zst", "aur.tar.gz", "nixpkgs.tar.gz")
 
 def previews(tag):
     return PREVIEWS if "-beta." in tag else ()
+
+
+def mobile_build_number(tag):
+    manifest = Path(__file__).resolve().parents[1] / "packaging/android/AndroidManifest.xml"
+    root = ET.parse(manifest).getroot()
+    android = "{http://schemas.android.com/apk/res/android}"
+    number = root.get(android + "versionCode", "")
+    if (root.get(android + "versionName") != tag[1:]
+            or not number.isascii() or not number.isdecimal() or number.startswith("0")):
+        raise SystemExit(f"Invalid mobile version for {tag} in {manifest}")
+    return number
 
 
 def digest(path):
@@ -58,9 +70,12 @@ def verify_preview(path, tag, sha):
             info = plistlib.loads(archive.read(plist))
             platform = "iPhoneOS" if path.suffix == ".ipa" else "iPhoneSimulator"
             if (info.get("CFBundleShortVersionString") != tag[1:].split("-")[0]
+                    or info.get("CFBundleVersion") != mobile_build_number(tag)
                     or platform not in info.get("CFBundleSupportedPlatforms", [])):
-                raise SystemExit(f"Wrong iOS version or platform in {path.name}")
+                raise SystemExit(f"Wrong iOS version, build number or platform in {path.name}")
             required = {root + info["CFBundleExecutable"]}
+        required.update(str(PurePosixPath(metadata).with_name(notice))
+                        for notice in ("Anton-OFL.txt", "Twemoji-NOTICE.txt"))
         if metadata not in names or archive.getinfo(metadata).file_size > 4096:
             raise SystemExit(f"Missing or oversized build metadata in {path.name}")
         build = json.loads(archive.read(metadata))
