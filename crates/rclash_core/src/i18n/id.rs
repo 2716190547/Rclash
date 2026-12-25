@@ -322,7 +322,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_launch_at_login: "Luncurkan saat Login",
     settings_launch_at_login_desc: "Secara otomatis memulai Rclash saat Anda masuk",
     settings_silent_start: "Mulai Senyap (Hanya Baki)",
-    settings_silent_start_desc: "Sembunyikan jendela utama setiap kali aplikasi dimulai",
+    settings_silent_start_desc: "Sembunyikan jendela utama saat diluncurkan secara otomatis saat login",
     home_sysproxy_tip: "Konfigurasikan proksi OS HTTP/HTTPS/SOCKS",
     home_tun_tip: "Tangkap semua lalu lintas sistem TCP/UDP melalui NIC virtual",
     home_service_test_all_tip: "Secara bersamaan selidiki keterjangkauan melalui aturan saat ini",

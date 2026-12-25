@@ -322,7 +322,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_launch_at_login: "ログイン時に起動",
     settings_launch_at_login_desc: "ログイン時に Rclash を自動的に起動",
     settings_silent_start: "非表示で起動（トレイのみ）",
-    settings_silent_start_desc: "起動時は常にメインウインドウを隠す",
+    settings_silent_start_desc: "ログイン時の自動起動でメインウインドウを隠す",
     home_sysproxy_tip: "システムの HTTP/HTTPS/SOCKS プロキシを設定",
     home_tun_tip: "仮想 NIC でシステムの全 TCP/UDP 通信を処理",
     home_service_test_all_tip: "現在のルールで到達性を並行テスト",

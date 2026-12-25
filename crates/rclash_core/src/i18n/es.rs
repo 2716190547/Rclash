@@ -322,7 +322,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_launch_at_login: "Abrir al iniciar sesión",
     settings_launch_at_login_desc: "Iniciar Rclash automáticamente al iniciar sesión",
     settings_silent_start: "Inicio silencioso (solo bandeja)",
-    settings_silent_start_desc: "Ocultar la ventana principal en cada inicio",
+    settings_silent_start_desc: "Ocultar la ventana principal en el inicio automático",
     home_sysproxy_tip: "Configurar el proxy HTTP/HTTPS/SOCKS del sistema",
     home_tun_tip: "Capturar todo el tráfico TCP/UDP mediante el adaptador virtual",
     home_service_test_all_tip: "Comprobar en paralelo el acceso con las reglas actuales",

@@ -322,7 +322,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_launch_at_login: "Apri al login",
     settings_launch_at_login_desc: "Avvia Rclash automaticamente al login",
     settings_silent_start: "Avvio silenzioso (solo icona)",
-    settings_silent_start_desc: "Nascondi la finestra principale a ogni avvio",
+    settings_silent_start_desc: "Nascondi la finestra principale all’avvio automatico",
     home_sysproxy_tip: "Configura il proxy HTTP/HTTPS/SOCKS di sistema",
     home_tun_tip: "Intercetta tutto il traffico TCP/UDP tramite la scheda virtuale",
     home_service_test_all_tip: "Verifica in parallelo la raggiungibilità con le regole attuali",

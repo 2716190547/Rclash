@@ -182,10 +182,12 @@ if [[ "$DRY_RUN" == "false" && "$INSTALL" == "true" ]]; then
   APP_DISPLAY_NAME="Rclash"
   APP_PROCESS="rclash_app"
   RUNE_APP="/Applications/Rclash Rune.app"
-  LAUNCH_AGENT="${HOME}/Library/LaunchAgents/dev.rclash.app.plist"
+  LAUNCH_AGENT="${HOME}/Library/LaunchAgents/io.rclash.desktop.plist"
+  LEGACY_LAUNCH_AGENT="${HOME}/Library/LaunchAgents/dev.rclash.app.plist"
   if [[ -d "$RUNE_APP" && -x "$RUNE_APP/Contents/MacOS/rclash_rune" ]] && {
     pgrep -x rclash_rune >/dev/null 2>&1 ||
-      { [[ -r "$LAUNCH_AGENT" ]] && grep -Fq "$RUNE_APP/Contents/MacOS/rclash_rune" "$LAUNCH_AGENT"; }
+      { [[ -r "$LAUNCH_AGENT" ]] && grep -Fq "$RUNE_APP/Contents/MacOS/rclash_rune" "$LAUNCH_AGENT"; } ||
+      { [[ -r "$LEGACY_LAUNCH_AGENT" ]] && grep -Fq "$RUNE_APP/Contents/MacOS/rclash_rune" "$LEGACY_LAUNCH_AGENT"; }
   }; then
     TARGET_APP="$RUNE_APP"
     APP_DISPLAY_NAME="Rclash Rune"

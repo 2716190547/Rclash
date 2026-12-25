@@ -7,6 +7,32 @@ fn macos_launch_agent_path() -> Option<std::path::PathBuf> {
     })
 }
 
+#[cfg(target_os = "macos")]
+fn legacy_macos_launch_agent_path() -> Option<std::path::PathBuf> {
+    dirs::home_dir().map(|home| {
+        home.join("Library")
+            .join("LaunchAgents")
+            .join("dev.rclash.app.plist")
+    })
+}
+
+/// Removes the pre-`io.rclash.desktop` LaunchAgent left behind by older builds so a
+/// login cannot launch two instances (and disabling autostart actually disables it).
+#[cfg(target_os = "macos")]
+fn remove_legacy_macos_launch_agent() {
+    if let Some(path) = legacy_macos_launch_agent_path().filter(|path| path.exists()) {
+        let _ = std::fs::remove_file(path);
+        // Unload the label from the current launchd session as well, since it was
+        // registered from the plist we just removed.
+        let domain = format!("gui/{}/dev.rclash.app", unsafe { libc::getuid() });
+        let _ = std::process::Command::new("/bin/launchctl")
+            .args(["bootout", &domain])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn xml_escape(input: &str) -> String {
     input
@@ -95,6 +121,7 @@ pub fn is_launch_at_login_enabled() -> bool {
 pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
+        remove_legacy_macos_launch_agent();
         let path = macos_launch_agent_path()
             .ok_or_else(|| "Unable to resolve user LaunchAgents directory".to_string())?;
         if enabled {
@@ -137,6 +164,8 @@ pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
 /// Refreshes the OS autostart entry on launch if Launch at Login is enabled,
 /// keeping the target binary path accurate across app upgrades/moves.
 pub fn sync_launch_at_login_if_enabled(enabled: bool) {
+    #[cfg(target_os = "macos")]
+    remove_legacy_macos_launch_agent();
     if enabled {
         #[cfg(target_os = "windows")]
         windows_autostart::sync_on_startup();

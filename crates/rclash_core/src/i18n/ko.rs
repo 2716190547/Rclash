@@ -322,7 +322,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_launch_at_login: "로그인 시 실행",
     settings_launch_at_login_desc: "로그인하면 Rclash 자동 실행",
     settings_silent_start: "조용히 실행(트레이만)",
-    settings_silent_start_desc: "실행할 때마다 기본 창 숨기기",
+    settings_silent_start_desc: "로그인 시 자동 실행할 때 기본 창 숨기기",
     home_sysproxy_tip: "시스템 HTTP/HTTPS/SOCKS 프록시 설정",
     home_tun_tip: "가상 NIC로 시스템의 모든 TCP/UDP 트래픽 처리",
     home_service_test_all_tip: "현재 규칙에 따라 연결 가능 여부를 동시에 확인",

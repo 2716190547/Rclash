@@ -322,7 +322,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_launch_at_login: "Khởi chạy lúc đăng nhập",
     settings_launch_at_login_desc: "Tự động khởi động Rclash khi bạn đăng nhập",
     settings_silent_start: "Khởi động im lặng (Chỉ khay)",
-    settings_silent_start_desc: "Ẩn cửa sổ chính mỗi khi khởi chạy",
+    settings_silent_start_desc: "Ẩn cửa sổ chính khi tự động khởi chạy khi đăng nhập",
     home_sysproxy_tip: "Định cấu hình proxy HTTP/HTTPS/SOCKS của hệ điều hành",
     home_tun_tip: "Nắm bắt tất cả lưu lượng TCP/UDP của hệ thống thông qua NIC ảo",
     home_service_test_all_tip: "Đồng thời thăm dò khả năng tiếp cận thông qua các quy tắc hiện hành",

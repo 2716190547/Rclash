@@ -322,7 +322,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_launch_at_login: "Запуск при входе в систему",
     settings_launch_at_login_desc: "Автоматически запускать Rclash при входе в систему",
     settings_silent_start: "Тихий старт (только лоток)",
-    settings_silent_start_desc: "Скрывать главное окно при каждом запуске",
+    settings_silent_start_desc: "Скрыть главное окно при автоматическом запуске при входе в систему",
     home_sysproxy_tip: "Настройка прокси-сервера HTTP/HTTPS/SOCKS ОС",
     home_tun_tip: "Захват всего системного трафика TCP/UDP через виртуальный сетевой адаптер",
     home_service_test_all_tip: "Одновременно проверяйте доступность с помощью текущих правил.",
