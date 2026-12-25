@@ -169,7 +169,7 @@ if [[ "$DRY_RUN" == "false" ]]; then
     zip_pid=$!
     trap 'wait' EXIT
     if [[ "$NO_DMG" == "false" ]] && command -v hdiutil >/dev/null 2>&1; then
-      hdiutil create -volname "Rclash" -srcfolder "${APP_BUNDLE}" -ov -format UDZO "${ARCHIVE_PREFIX}.dmg"
+      hdiutil create -volname "Rclash" -srcfolder "${APP_BUNDLE}" -ov -format ULMO "${ARCHIVE_PREFIX}.dmg"
     fi
     wait "$zip_pid"
     trap - EXIT
