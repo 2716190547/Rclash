@@ -497,7 +497,7 @@ impl Page<'_> {
                     t.settings_silent_start_desc,
                     switch::<Client>(
                         "settings-silent-start",
-                        prefs.silent_start,
+                        s.preferences.silent_start,
                         t.settings_silent_start,
                         p,
                         |s| s.change_appearance(|p| p.silent_start = !p.silent_start),
@@ -510,7 +510,7 @@ impl Page<'_> {
                     format!("↑ {}   ↓ {}", t.home_upload, t.home_download),
                     switch::<Client>(
                         "settings-menubar-speed",
-                        prefs.macos_menubar_speed,
+                        s.preferences.macos_menubar_speed,
                         t.settings_menubar_speed,
                         p,
                         |s| s.change_appearance(|p| p.macos_menubar_speed = !p.macos_menubar_speed),
@@ -523,7 +523,7 @@ impl Page<'_> {
                     "",
                     switch::<Client>(
                         "settings-hide-dock",
-                        prefs.macos_hide_dock_when_closed,
+                        s.preferences.macos_hide_dock_when_closed,
                         t.settings_hide_dock_when_closed,
                         p,
                         |s| {

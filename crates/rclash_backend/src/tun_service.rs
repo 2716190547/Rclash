@@ -6,6 +6,7 @@ use rclash_core::service_ipc::{
 };
 use rclash_core::CoreError;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const LINUX_MIHOMO_CAPS: &str = "cap_net_admin,cap_net_bind_service,cap_net_raw=+ep";

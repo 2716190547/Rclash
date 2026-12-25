@@ -1271,12 +1271,12 @@ impl Client {
                                 library.clear_sub_inputs();
                             }
                             library.sync_editor_after_index_change(changed.as_deref());
-                            s.ensure_editor_loaded();
                             if chaining {
                                 library.chain = None;
                                 s.error = None;
                                 s.refresh_snapshot();
                             }
+                            s.ensure_editor_loaded();
                             if let Some(id) = &activating {
                                 let host_running = s.local.host.is_some()
                                     && matches!(

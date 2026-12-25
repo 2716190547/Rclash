@@ -594,7 +594,15 @@ impl SubscriptionFetcher {
         proxy_addr: Option<&str>,
         locale: SupportedLocale,
     ) -> Result<SubscriptionFetchResult, CoreError> {
-        let resp = fetch_download(url, user_agent, proxy_mode, proxy_addr, Some(locale)).await?;
+        let resp = fetch_download(
+            url,
+            user_agent,
+            proxy_mode,
+            proxy_addr,
+            Some(locale),
+            MAX_FETCH_BYTES,
+        )
+        .await?;
         let yaml = String::from_utf8(resp.body)
             .map_err(|_| CoreError::Validation("Subscription body is not UTF-8".into()))?;
         let parsed = crate::override_pipeline::parse_profile(&yaml)
@@ -833,6 +841,7 @@ mod tests {
                 mode,
                 Some(&addr),
                 subscription.then_some(SupportedLocale::ZhCn),
+                MAX_FETCH_BYTES,
             )
             .await;
             server.await.unwrap();
