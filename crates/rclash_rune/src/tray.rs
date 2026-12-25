@@ -5,6 +5,9 @@ use rclash_core::{
 use rune::{MenuItem, TrayIcon, TrayItem, Tx};
 use std::path::Path;
 
+#[cfg(target_os = "macos")]
+mod speed;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum TrayIconMode {
     #[default]
@@ -14,7 +17,7 @@ pub(super) enum TrayIconMode {
 }
 
 /// Official Rclash small-companion tray icon (44×44 @2x template mask on macOS, 32×32 RGBA elsewhere).
-pub(super) fn tray_icon_for_mode(mode: TrayIconMode) -> TrayIcon {
+pub(super) fn tray_icon_for_mode(mode: TrayIconMode, speed: Option<&[String; 2]>) -> TrayIcon {
     #[cfg(target_os = "macos")]
     {
         const OFF: &[u8] = include_bytes!("../assets/tray-template-off-44.alpha");
@@ -25,6 +28,9 @@ pub(super) fn tray_icon_for_mode(mode: TrayIconMode) -> TrayIcon {
             TrayIconMode::SystemProxy => SYS,
             TrayIconMode::Tun => TUN,
         };
+        if let Some(icon) = speed.and_then(|rows| speed::render(alpha, rows)) {
+            return icon;
+        }
         let mut rgba = Vec::with_capacity(alpha.len() * 4);
         for &a in alpha {
             rgba.extend_from_slice(&[0, 0, 0, a]);
@@ -33,6 +39,7 @@ pub(super) fn tray_icon_for_mode(mode: TrayIconMode) -> TrayIcon {
     }
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = speed;
         const OFF: &[u8] = include_bytes!("../assets/tray-color-off-32.rgba");
         const SYS: &[u8] = include_bytes!("../assets/tray-color-32.rgba");
         const TUN: &[u8] = include_bytes!("../assets/tray-color-tun-32.rgba");
@@ -58,7 +65,6 @@ pub(super) struct TraySnapshot {
     /// `(group_name, current_now, candidate_nodes)`.
     pub selector_groups: Vec<(String, String, Vec<String>)>,
     pub locale: SupportedLocale,
-    pub menubar_speed_enabled: bool,
 }
 
 impl TraySnapshot {

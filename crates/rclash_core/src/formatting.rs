@@ -1,24 +1,33 @@
-/// Formats a single speed component into fixed 6-character width (e.g. `" 12.4K"` or `"  0.0B"`).
+fn compact_rate(bps: u64) -> (String, &'static str) {
+    let mut num = bps as f64;
+    let mut unit = "B";
+    for next in ["KB", "MB", "GB", "TB", "PB", "EB"] {
+        if num < 1024. {
+            break;
+        }
+        num /= 1024.;
+        unit = next;
+    }
+    // Leave room for the carry when rounding 99.95 to 100.
+    let value = if num >= 99.95 {
+        format!("{num:.0}")
+    } else {
+        format!("{num:.1}")
+    };
+    (value, unit)
+}
+
 fn format_rate_slot(bps: u64) -> String {
-    const KB: f64 = 1024.0;
-    const MB: f64 = 1024.0 * 1024.0;
-    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
-    let v = bps as f64;
-    let (num, unit) = if v >= GB {
-        (v / GB, 'G')
-    } else if v >= MB {
-        (v / MB, 'M')
-    } else if v >= KB {
-        (v / KB, 'K')
-    } else {
-        (v, 'B')
-    };
-    let s = if num >= 100.0 {
-        format!("{:>4.0}{unit}", num.min(999.0))
-    } else {
-        format!("{num:>4.1}{unit}")
-    };
-    format!("{s:>6}")
+    let (value, unit) = compact_rate(bps);
+    format!("{value:>5}{}", &unit[..1])
+}
+
+/// Nine monospaced cells per row keep the status item steady across unit changes.
+pub fn format_speed_rows(up: u64, down: u64) -> [String; 2] {
+    [('↑', up), ('↓', down)].map(|(arrow, rate)| {
+        let (value, unit) = compact_rate(rate);
+        format!("{arrow}{value:>4}{unit:>2}/s")
+    })
 }
 
 /// Fixed-width speed string for macOS menu bar (`"↑  12.4K ↓  1.82M"` style, constant char width).
@@ -178,6 +187,16 @@ pub fn split_bytes_parts(bytes: u64) -> (String, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speed_rows_keep_direction_and_width() {
+        assert_eq!(format_speed_rows(0, 1536), ["↑ 0.0 B/s", "↓ 1.5KB/s"]);
+        for rate in [1023, 1024, 102_399, 1_048_575, 1_048_576, u64::MAX] {
+            for row in format_speed_rows(rate, rate) {
+                assert_eq!(row.chars().count(), 9);
+            }
+        }
+    }
 
     #[test]
     fn fixed_speed_has_constant_character_count() {

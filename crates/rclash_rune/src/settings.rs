@@ -506,9 +506,10 @@ impl Page<'_> {
                     ),
                     p,
                 ),
+                #[cfg(target_os = "macos")]
                 setting_row(
                     t.settings_menubar_speed,
-                    "",
+                    format!("↑ {}   ↓ {}", t.home_upload, t.home_download),
                     switch::<Client>(
                         "settings-menubar-speed",
                         prefs.macos_menubar_speed,

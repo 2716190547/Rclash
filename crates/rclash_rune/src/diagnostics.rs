@@ -543,9 +543,13 @@ impl Client {
                                 Ok(sample) => {
                                     s.data.traffic.push(sample);
                                     #[cfg(rclash_desktop)]
-                                    s.update_tray_speed(sample);
+                                    s.update_tray_speed(Some(sample));
                                 }
-                                Err(err) => s.data.error = Some(redact_secrets(&err.to_string())),
+                                Err(err) => {
+                                    #[cfg(rclash_desktop)]
+                                    s.update_tray_speed(None);
+                                    s.data.error = Some(redact_secrets(&err.to_string()));
+                                }
                             }
                             let _ = sent.send(());
                             true

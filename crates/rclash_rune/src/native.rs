@@ -144,7 +144,7 @@ struct Client {
     #[cfg(rclash_desktop)]
     tray_traffic_active: bool,
     #[cfg(rclash_desktop)]
-    last_speed_title: Option<String>,
+    last_speed_rows: Option<[String; 2]>,
     sidebar: std::cell::Cell<Sidebar>,
     command_palette_open: bool,
     command_query: rune::TextEdit,
@@ -1129,7 +1129,6 @@ impl Client {
             active_outbound,
             selector_groups,
             locale: self.preferences.effective_locale(),
-            menubar_speed_enabled: self.preferences.macos_menubar_speed,
         }
     }
 
@@ -1162,7 +1161,10 @@ impl Client {
             .map(tray::TraySnapshot::icon_mode);
         let next_mode = next.icon_mode();
         if prev_mode != Some(next_mode) {
-            let _ = tray.set_icon(tray::tray_icon_for_mode(next_mode));
+            let _ = tray.set_icon(tray::tray_icon_for_mode(
+                next_mode,
+                self.last_speed_rows.as_ref(),
+            ));
         }
         tray.set_tooltip(tray::build_tray_tooltip(&next));
         tray.set_menu(tray::build_tray_menu(&next));
@@ -1178,40 +1180,49 @@ impl Client {
         self.menu_snapshot = Some(next);
     }
 
-    fn update_tray_speed(&mut self, sample: rclash_core::models::TrafficSample) {
+    fn tray_speed_enabled(&self) -> bool {
+        cfg!(target_os = "macos")
+            && self.preferences.macos_menubar_speed
+            && self.tray_available
+            && self.session.backend.is_some()
+    }
+
+    fn update_tray_speed(&mut self, sample: Option<rclash_core::models::TrafficSample>) {
+        let rows = sample
+            .filter(|_| self.tray_speed_enabled())
+            .map(|sample| rclash_core::formatting::format_speed_rows(sample.up, sample.down));
+        if self.last_speed_rows == rows {
+            return;
+        }
         let Some(tray) = self.tray.as_ref() else {
             return;
         };
-        if !cfg!(target_os = "macos") || !self.preferences.macos_menubar_speed {
-            if self.last_speed_title.take().is_some() {
-                tray.set_title("");
+        let mode = self
+            .tray_snapshot
+            .as_ref()
+            .map(tray::TraySnapshot::icon_mode)
+            .unwrap_or_default();
+        if tray
+            .set_icon(tray::tray_icon_for_mode(mode, rows.as_ref()))
+            .is_ok()
+        {
+            match &rows {
+                Some([up, down]) => tray.set_accessibility_label(format!("Rclash {up} {down}")),
+                None => tray.set_accessibility_label("Rclash"),
             }
-            return;
-        }
-        let title = rclash_core::formatting::format_speed_fixed(sample.up, sample.down);
-        if self.last_speed_title.as_deref() != Some(title.as_str()) {
-            tray.set_title(&title);
-            self.last_speed_title = Some(title);
+            self.last_speed_rows = rows;
         }
     }
 
     fn sync_tray_traffic(&mut self) {
-        let want_bg = cfg!(target_os = "macos")
-            && self.preferences.macos_menubar_speed
-            && self.tray_available
-            && self.session.backend.is_some();
-        if !want_bg {
+        if !self.tray_speed_enabled() {
             if self.tray_traffic_active {
                 self.tray_traffic_revision = self.tray_traffic_revision.wrapping_add(1);
                 self.tray_traffic_task.abort_all();
                 while self.tray_traffic_task.try_join_next().is_some() {}
                 self.tray_traffic_active = false;
             }
-            if let Some(tray) = self.tray.as_ref() {
-                if self.last_speed_title.take().is_some() {
-                    tray.set_title("");
-                }
-            }
+            self.update_tray_speed(None);
             return;
         }
         // Reuse Home's active `/traffic` WebSocket instead of opening a second stream.
@@ -1238,9 +1249,7 @@ impl Client {
         self.tray_traffic_task.spawn_on(
             async move {
                 while let Some(item) = stream.next().await {
-                    let Ok(sample) = item else {
-                        continue;
-                    };
+                    let sample = item.ok();
                     let (sent, received) = tokio::sync::oneshot::channel();
                     app.update_if(move |s, _| {
                         if s.tray_traffic_revision != revision || s.session.epoch != epoch {
@@ -1511,7 +1520,6 @@ pub fn run(
             tun_enabled: preferences.tun_enabled,
             mixed_port: preferences.managed_mixed_port,
             locale: preferences.effective_locale(),
-            menubar_speed_enabled: preferences.macos_menubar_speed,
             ..Default::default()
         };
         let tray_handle = handle.clone();
@@ -1519,7 +1527,7 @@ pub fn run(
             TraySpec::new(
                 "dev.rclash.app",
                 "Rclash",
-                tray::tray_icon_for_mode(initial_tray_snapshot.icon_mode()),
+                tray::tray_icon_for_mode(initial_tray_snapshot.icon_mode(), None),
             )
             .tooltip(tray::build_tray_tooltip(&initial_tray_snapshot))
             .menu(tray::build_tray_menu(&initial_tray_snapshot))
@@ -1670,7 +1678,7 @@ pub fn run(
         #[cfg(rclash_desktop)]
         tray_traffic_active: false,
         #[cfg(rclash_desktop)]
-        last_speed_title: None,
+        last_speed_rows: None,
         sidebar: std::cell::Cell::new(Sidebar::BottomNav),
         command_palette_open: false,
         command_query: Default::default(),

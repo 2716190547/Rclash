@@ -6227,6 +6227,9 @@ dependencies = [
 name = "rclash_rune"
 version = "0.2.8-beta.6"
 dependencies = [
+ "core-foundation 0.10.1",
+ "core-graphics 0.24.0",
+ "core-text",
  "embed-resource",
  "futures",
  "rclash_backend",
