@@ -925,6 +925,11 @@ impl Client {
                                 state.app.request_quit();
                             }
                         }
+                        Err(rclash_core::CoreError::InvalidUpdatePackage) => {
+                            state.app_update_package = None;
+                            state.app_update_status =
+                                Some("更新包校验失败，请重新检查更新并下载".into());
+                        }
                         Err(error) => {
                             state.app_update_status = Some(format!("更新安装准备失败：{error}"))
                         }

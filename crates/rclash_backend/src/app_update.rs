@@ -79,22 +79,27 @@ pub struct Package {
 }
 
 impl Package {
-    fn verify_file(&self, path: &Path) -> Result<(), CoreError> {
-        let metadata = fs::symlink_metadata(path)?;
-        if !metadata.is_file() || metadata.len() != self.size {
-            return Err(invalid());
+    fn check_size(&self, path: &Path) -> Result<(), CoreError> {
+        match fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.is_file() && metadata.len() == self.size => Ok(()),
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            _ => Err(CoreError::InvalidUpdatePackage),
         }
-        verify_sha256_file(path, &self.hash)
+    }
+
+    fn verify_file(&self, path: &Path) -> Result<(), CoreError> {
+        self.check_size(path)?;
+        match verify_sha256_file(path, &self.hash) {
+            Err(CoreError::Validation(_)) => Err(CoreError::InvalidUpdatePackage),
+            result => result,
+        }
     }
 
     // Launch only a private copy checked against the digest held in memory.
     // A concurrent cache replacement cannot change what the installer runs.
     pub fn verified_copy(&self, directory: &Path) -> Result<PathBuf, CoreError> {
         let path = directory.join(PACKAGE_NAME);
-        let source = fs::symlink_metadata(&self.path)?;
-        if !source.is_file() || source.len() != self.size {
-            return Err(invalid());
-        }
+        self.check_size(&self.path)?;
         fs::copy(&self.path, &path)?;
         self.verify_file(&path)?;
         Ok(path)
@@ -444,12 +449,28 @@ mod tests {
         let (version, package) = load("0.2.2", suffix).unwrap().unwrap();
         assert_eq!(version, "0.2.3");
         let stage = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            package.verified_copy(&stage.path().join("missing-directory")),
+            Err(CoreError::Io(_))
+        ));
         let copy = package.verified_copy(stage.path()).unwrap();
         fs::write(&path, b"changed").unwrap();
         assert_eq!(fs::read(copy).unwrap(), b"package");
         assert!(load("0.2.2", suffix).is_err());
-        assert!(package.verified_copy(stage.path()).is_err());
+        assert!(matches!(
+            package.verified_copy(stage.path()),
+            Err(CoreError::InvalidUpdatePackage)
+        ));
+        fs::write(&path, b"short").unwrap();
+        assert!(matches!(
+            package.verified_copy(stage.path()),
+            Err(CoreError::InvalidUpdatePackage)
+        ));
         fs::remove_file(&path).unwrap();
+        assert!(matches!(
+            package.verified_copy(stage.path()),
+            Err(CoreError::InvalidUpdatePackage)
+        ));
         assert!(load("0.2.2", suffix).is_err());
     }
 

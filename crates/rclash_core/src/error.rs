@@ -30,6 +30,9 @@ pub enum CoreError {
     #[error("validation error: {0}")]
     Validation(String),
 
+    #[error("Rclash update package is missing or corrupt")]
+    InvalidUpdatePackage,
+
     #[error("script sandbox error: {0}")]
     ScriptSandbox(String),
 
