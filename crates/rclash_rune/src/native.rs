@@ -297,6 +297,7 @@ impl Client {
             return;
         };
         self.refreshing = true;
+        let page_revision = self.page_revision;
         while self.tasks.try_join_next().is_some() {}
         let app = self.app.clone();
         self.tasks.spawn_on(
@@ -319,26 +320,18 @@ impl Client {
                         }
                         state.snapshot = Some(proxies);
                     }
-                    if let Some(providers) = update.providers.filter(|_| state.visible) {
-                        state.data.proxy_providers = providers;
-                    }
                     if let Some(config) = update.config {
                         state.config = config;
                     }
-                    if initial && state.snapshot.is_some() {
+                    let refresh_providers = state.visible
+                        && state.page == NavPage::Proxies
+                        && state.page_revision == page_revision;
+                    if state.snapshot.is_some() && (initial || refresh_providers) {
                         state.sync_page();
+                    } else if state.stream_plan().home {
+                        state.ensure_home_probes();
                     }
                     if matches!(state.session.health, EndpointHealth::Connected) {
-                        if state.exit_ip.is_none() && !state.exit_ip_failed {
-                            state.refresh_exit_ip();
-                        }
-                        if state
-                            .service_probes
-                            .iter()
-                            .all(|probe| probe.status == ServiceProbeStatus::Idle)
-                        {
-                            state.probe_services(None);
-                        }
                         state.connected_at.get_or_insert_with(Instant::now);
                     }
                     if std::mem::take(&mut state.followup) || update.retry {
@@ -350,6 +343,16 @@ impl Client {
             },
             &self.runtime,
         );
+    }
+
+    fn ensure_home_probes(&mut self) {
+        if !matches!(self.session.health, EndpointHealth::Connected) {
+            return;
+        }
+        if self.exit_ip.is_none() && !self.exit_ip_failed {
+            self.refresh_exit_ip();
+        }
+        self.probe_services(|probe| probe.status == ServiceProbeStatus::Idle);
     }
 
     fn refresh_exit_ip(&mut self) {
@@ -364,8 +367,8 @@ impl Client {
         let app = self.app.clone();
         self.exit_ip_loading = true;
         self.exit_ip_failed = false;
-        while self.tasks.try_join_next().is_some() {}
-        self.tasks.spawn_on(
+        while self.page_tasks.try_join_next().is_some() {}
+        self.page_tasks.spawn_on(
             async move {
                 let info =
                     rclash_backend::fetch_exit_ip(proxy.as_deref(), Duration::from_secs(4)).await;
@@ -393,15 +396,13 @@ impl Client {
         )
     }
 
-    fn probe_services(&mut self, only_id: Option<&'static str>) {
+    fn probe_services(&mut self, include: impl Fn(&ServiceProbeEntry) -> bool) {
         let Some(backend) = self.session.backend.clone() else {
             return;
         };
         let mut targets = Vec::new();
         for probe in &mut self.service_probes {
-            if only_id.is_none_or(|id| id == probe.id)
-                && probe.status != ServiceProbeStatus::Probing
-            {
+            if include(probe) && probe.status != ServiceProbeStatus::Probing {
                 probe.status = ServiceProbeStatus::Probing;
                 targets.push((probe.id, probe.url));
             }
@@ -429,13 +430,13 @@ impl Client {
         let timeout = self.preferences.delay_test_timeout_ms.clamp(1000, 8000);
         let epoch = self.session.epoch;
         let route = self.route_revision;
-        while self.tasks.try_join_next().is_some() {}
+        while self.page_tasks.try_join_next().is_some() {}
         for (id, url) in targets {
             let backend = backend.clone();
             let proxy = local_proxy.clone();
             let target_node = target_node.clone();
             let app = self.app.clone();
-            self.tasks.spawn_on(
+            self.page_tasks.spawn_on(
                 async move {
                     let status = rclash_backend::probe_service_url(
                         backend.as_ref(),
@@ -478,12 +479,12 @@ impl Client {
         for probe in &mut self.service_probes {
             probe.status = ServiceProbeStatus::Idle;
         }
-        if !matches!(self.session.health, EndpointHealth::Connected) {
+        if !self.stream_plan().home || !matches!(self.session.health, EndpointHealth::Connected) {
             self.exit_ip = None;
             return;
         }
         self.refresh_exit_ip();
-        self.probe_services(None);
+        self.probe_services(|_| true);
     }
 
     fn save_preferences(&mut self) {

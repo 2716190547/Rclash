@@ -328,8 +328,6 @@ impl Diagnostics {
         self.provider_view = None;
         self.release_rules();
         self.rules_refreshing = false;
-        self.proxy_providers.clear();
-        self.proxy_providers.shrink_to_fit();
     }
 }
 
@@ -489,6 +487,19 @@ impl Client {
             self.profiles.show_diff = false;
         }
         self.close_rule_provider();
+        if !self.visible || self.page != NavPage::Proxies {
+            self.data.proxy_providers = Vec::new();
+        }
+        self.route_revision = self.route_revision.wrapping_add(1);
+        if self.exit_ip_loading {
+            self.exit_ip_loading = false;
+            self.exit_ip = None;
+        }
+        for probe in &mut self.service_probes {
+            if probe.status == super::ServiceProbeStatus::Probing {
+                probe.status = super::ServiceProbeStatus::Idle;
+            }
+        }
         self.data.live_totals_at = None;
         self.page_revision = self.page_revision.wrapping_add(1);
         self.page_tasks.abort_all();
@@ -532,6 +543,7 @@ impl Client {
         let plan = self.stream_plan();
         // Keep the uptime display ticking only while the dashboard is visible.
         if plan.home {
+            self.ensure_home_probes();
             let revision = self.page_revision;
             let app = self.app.clone();
             self.page_tasks.spawn_on(
@@ -637,7 +649,21 @@ impl Client {
                 },
             );
         }
-        if self.page == NavPage::Rules {
+        if self.page == NavPage::Proxies {
+            let revision = self.page_revision;
+            let app = self.app.clone();
+            self.page_tasks.spawn_on(async move {
+                if let Ok(providers) = backend.get_proxy_providers().await {
+                    app.update_if(move |state, _| {
+                        if state.page_revision != revision || state.session.epoch != epoch {
+                            return false;
+                        }
+                        state.data.proxy_providers = providers;
+                        true
+                    });
+                }
+            }, &self.runtime);
+        } else if self.page == NavPage::Rules {
             let app = self.app.clone();
             let revision = self.page_revision;
             let epoch = self.session.epoch;

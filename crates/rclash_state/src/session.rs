@@ -2,9 +2,7 @@
 use crate::Selections;
 use rclash_core::{
     buffers::redact_secrets,
-    models::{
-        CoreConfig, CoreEndpoint, CoreVersion, EndpointHealth, ProxiesSnapshot, ProxyProvider,
-    },
+    models::{CoreConfig, CoreEndpoint, CoreVersion, EndpointHealth, ProxiesSnapshot},
     traits::CoreBackend,
     BackendCapabilities, CoreError,
 };
@@ -54,13 +52,11 @@ pub struct Snapshot {
     version: Result<CoreVersion, CoreError>,
     config: Result<CoreConfig, CoreError>,
     proxies: Result<ProxiesSnapshot, CoreError>,
-    providers: Result<Vec<ProxyProvider>, CoreError>,
 }
 
 pub struct RestoredSnapshot {
     pub config: Option<CoreConfig>,
     pub proxies: Option<ProxiesSnapshot>,
-    pub providers: Option<Vec<ProxyProvider>>,
     pub error: Option<String>,
     pub retry: bool,
 }
@@ -111,11 +107,10 @@ impl EndpointSession {
         let mode_revision = self.modes.revision;
         let selection_revision = self.selections.revision();
         Some(async move {
-            let (version, config, proxies, providers) = futures::join!(
+            let (version, config, proxies) = futures::join!(
                 backend.get_version(),
                 backend.get_configs(),
                 backend.get_proxies(),
-                backend.get_proxy_providers(),
             );
             Snapshot {
                 epoch,
@@ -125,7 +120,6 @@ impl EndpointSession {
                 version,
                 config,
                 proxies,
-                providers,
             }
         })
     }
@@ -163,7 +157,6 @@ impl EndpointSession {
                 .ok()
                 .filter(|_| !stale_mode && self.pending_mode().is_none()),
             proxies: snapshot.proxies.ok().filter(|_| !stale),
-            providers: snapshot.providers.ok(),
             error,
             retry,
         })
@@ -183,7 +176,6 @@ mod tests {
             version: Ok(CoreVersion::default()),
             config: Ok(CoreConfig::default()),
             proxies: Ok(ProxiesSnapshot::default()),
-            providers: Ok(vec![]),
         }
     }
 

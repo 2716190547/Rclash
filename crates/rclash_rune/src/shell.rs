@@ -174,9 +174,9 @@ impl<'a> Page<'a> {
             )
             .on_press(|s: &mut Client| {
                 s.sync_local();
-                s.refresh_exit_ip();
                 s.refresh_snapshot();
                 s.sync_page();
+                s.refresh_exit_ip();
             })
         };
         let actions = row().gap(tk::GAP_COMPACT).items_center();
@@ -1418,7 +1418,7 @@ impl<'a> Page<'a> {
                 .child(name)
                 .child(status),
         )
-        .on_press(move |s: &mut Client| s.probe_services(Some(id)))
+        .on_press(move |s: &mut Client| s.probe_services(|probe| probe.id == id))
     }
 
     fn home_service_probes(&self, stacked: bool) -> El {
@@ -1451,7 +1451,7 @@ impl<'a> Page<'a> {
                 500.0,
                 p.selection_text(),
             ))
-            .on_press(|s: &mut Client| s.probe_services(None));
+            .on_press(|s: &mut Client| s.probe_services(|_| true));
         let mut grid = col().w_full().gap(tk::GAP_COMPACT);
         let columns = if stacked { 1 } else { 2 };
         for chunk in self.client.service_probes.chunks(columns) {
