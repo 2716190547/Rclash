@@ -512,28 +512,13 @@ impl OverridePipeline {
                     );
                 }
             };
-            let config_json = match serde_json::to_string(&doc) {
-                Ok(j) => j,
-                Err(e) => {
-                    return rejected(e.to_string(), console_logs, base_yaml);
-                }
-            };
             match script_engine
-                .execute_with_logs(&script, &config_json, &profile.name)
+                .execute_with_logs(&script, &doc, &profile.name)
                 .await
             {
-                Ok(out) => {
-                    console_logs.extend(out.console_logs);
-                    match serde_json::from_str::<Value>(&out.config_json) {
-                        Ok(next_doc) => doc = next_doc,
-                        Err(e) => {
-                            return rejected(
-                                format!("invalid JSON returned by {}: {e}", ov.name),
-                                console_logs,
-                                base_yaml,
-                            );
-                        }
-                    }
+                Ok((next, logs)) => {
+                    console_logs.extend(logs);
+                    doc = next;
                 }
                 Err((err, logs)) => {
                     console_logs.extend(logs);

@@ -1,6 +1,6 @@
-use rclash_core::traits::ScriptExecutionOutput;
 use rclash_core::CoreError;
 use serde::{Deserialize, Serialize};
+use serde_yaml_ng::Value;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -12,14 +12,14 @@ pub const DEFAULT_SCRIPT_TIMEOUT_SECS: u64 = 5;
 #[derive(Debug, Serialize)]
 struct RunnerRequest<'a> {
     script: &'a str,
-    config: serde_json::Value,
+    config: &'a Value,
     profile_name: &'a str,
 }
 
 #[derive(Debug, Deserialize)]
 struct RunnerResponse {
     ok: bool,
-    config: Option<serde_json::Value>,
+    config: Option<Value>,
     error: Option<String>,
     #[serde(default)]
     console_logs: Vec<String>,
@@ -92,18 +92,12 @@ impl SubprocessScriptEngine {
     pub async fn execute_with_logs(
         &self,
         script: &str,
-        config_json: &str,
+        config: &Value,
         profile_name: &str,
-    ) -> Result<ScriptExecutionOutput, (CoreError, Vec<String>)> {
-        let config_val: serde_json::Value = serde_json::from_str(config_json).map_err(|e| {
-            (
-                CoreError::Serialization(format!("invalid config JSON for script: {e}")),
-                Vec::new(),
-            )
-        })?;
+    ) -> Result<(Value, Vec<String>), (CoreError, Vec<String>)> {
         let req_bytes = serde_json::to_vec(&RunnerRequest {
             script,
-            config: config_val,
+            config,
             profile_name,
         })
         .map_err(|e| (CoreError::Serialization(e.to_string()), Vec::new()))?;
@@ -135,77 +129,43 @@ impl SubprocessScriptEngine {
             )
         })?;
 
-        let output = if let Some(mut stdin) = child.stdin.take() {
-            let written_bytes = std::mem::take(&mut req_bytes);
-            let wait_fut = async move {
-                let write_fut = async move {
-                    let _ = stdin.write_all(&written_bytes).await;
-                    let _ = stdin.shutdown().await;
-                };
-                let (_, output_res) = tokio::join!(write_fut, child.wait_with_output());
-                output_res
+        let stdin = child.stdin.take();
+        let wait = async move {
+            let write = async move {
+                if let Some(mut stdin) = stdin {
+                    let _ = stdin.write_all(&req_bytes).await;
+                }
             };
-            match tokio::time::timeout(self.timeout, wait_fut).await {
-                Ok(Ok(out)) => out,
-                Ok(Err(e)) => {
-                    return Err((
-                        CoreError::ScriptSandbox(format!("script runner wait failed: {e}")),
-                        Vec::new(),
-                    ));
-                }
-                Err(_) => {
-                    return Err((
-                        CoreError::ScriptSandbox(format!(
-                            "script execution timed out after {}ms and was terminated",
-                            self.timeout.as_millis()
-                        )),
-                        Vec::new(),
-                    ));
-                }
-            }
-        } else {
-            let wait_fut = child.wait_with_output();
-            match tokio::time::timeout(self.timeout, wait_fut).await {
-                Ok(Ok(out)) => out,
-                Ok(Err(e)) => {
-                    return Err((
-                        CoreError::ScriptSandbox(format!("script runner wait failed: {e}")),
-                        Vec::new(),
-                    ));
-                }
-                Err(_) => {
-                    return Err((
-                        CoreError::ScriptSandbox(format!(
-                            "script execution timed out after {}ms and was terminated",
-                            self.timeout.as_millis()
-                        )),
-                        Vec::new(),
-                    ));
-                }
-            }
+            tokio::join!(write, child.wait_with_output()).1
         };
-
-        let stdout_str = String::from_utf8_lossy(&output.stdout);
+        let output = tokio::time::timeout(self.timeout, wait)
+            .await
+            .map_err(|_| {
+                (
+                    CoreError::ScriptSandbox(format!(
+                        "script execution timed out after {}ms and was terminated",
+                        self.timeout.as_millis()
+                    )),
+                    Vec::new(),
+                )
+            })?
+            .map_err(|error| {
+                (
+                    CoreError::ScriptSandbox(format!("script runner wait failed: {error}")),
+                    Vec::new(),
+                )
+            })?;
         let stderr_str = String::from_utf8_lossy(&output.stderr);
 
-        if let Ok(resp) = serde_json::from_str::<RunnerResponse>(stdout_str.trim()) {
+        if let Ok(resp) = serde_json::from_slice::<RunnerResponse>(&output.stdout) {
             if resp.ok {
-                let cfg = resp.config.ok_or_else(|| {
-                    (
+                return match resp.config {
+                    Some(config) => Ok((config, resp.console_logs)),
+                    None => Err((
                         CoreError::ScriptSandbox("runner returned ok=true without config".into()),
-                        resp.console_logs.clone(),
-                    )
-                })?;
-                let out_json = serde_json::to_string(&cfg).map_err(|e| {
-                    (
-                        CoreError::Serialization(e.to_string()),
-                        resp.console_logs.clone(),
-                    )
-                })?;
-                return Ok(ScriptExecutionOutput {
-                    config_json: out_json,
-                    console_logs: resp.console_logs,
-                });
+                        resp.console_logs,
+                    )),
+                };
             }
             let err_msg = resp
                 .error

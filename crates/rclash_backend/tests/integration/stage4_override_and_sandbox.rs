@@ -139,7 +139,8 @@ async fn sandbox_rejects_io_kills_infinite_loop_and_blocks_256mb_bomb() {
     let engine = runner_engine();
 
     // 1. Zero I/O surface check
-    let io_check = engine
+    let empty = serde_yaml_ng::Value::Mapping(Default::default());
+    let (parsed, _) = engine
         .execute_with_logs(
             r#"
 function main(config, name) {
@@ -149,15 +150,14 @@ function main(config, name) {
   return config;
 }
 "#,
-            "{}",
+            &empty,
             "test",
         )
         .await
         .unwrap();
-    let parsed: serde_json::Value = serde_json::from_str(&io_check.config_json).unwrap();
-    assert_eq!(parsed["__has_fetch"], false);
-    assert_eq!(parsed["__has_process"], false);
-    assert_eq!(parsed["__has_require"], false);
+    assert_eq!(parsed["__has_fetch"].as_bool(), Some(false));
+    assert_eq!(parsed["__has_process"].as_bool(), Some(false));
+    assert_eq!(parsed["__has_require"].as_bool(), Some(false));
 
     // 2. Infinite loop killed within <= 5s (using 1s timeout in test for fast CI)
     let short_engine = runner_engine().with_timeout(Duration::from_millis(800));
@@ -165,7 +165,7 @@ function main(config, name) {
     let loop_res = short_engine
         .execute_with_logs(
             "function main(config) { while (true) {} return config; }",
-            "{}",
+            &empty,
             "loop",
         )
         .await;
@@ -183,7 +183,7 @@ function main(config) {
   return config;
 }
 "#,
-            "{}",
+            &empty,
             "bomb",
         )
         .await;

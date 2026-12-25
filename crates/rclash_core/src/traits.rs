@@ -61,9 +61,3 @@ pub trait CoreBackend: Send + Sync {
     fn subscribe_logs(&self, level: LogLevel) -> BoxStream<'static, Result<LogEntry, CoreError>>;
     fn clear_idle_connections(&self) {}
 }
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScriptExecutionOutput {
-    pub config_json: String,
-    pub console_logs: Vec<String>,
-}
