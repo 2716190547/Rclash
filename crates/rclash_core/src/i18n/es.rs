@@ -192,7 +192,6 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     update_ios: "Descarga y firma el IPA antes de instalarlo.",
     update_apk: "Android pide confirmación. La VPN puede desconectarse.",
     update_vpn: "La VPN estaba activa antes de actualizar. Revisa la conexión.",
-    update_automatic: "Actualizaciones automáticas",
     update_beta_channel: "Recibir actualizaciones beta",
     update_check: "Buscar actualizaciones",
     update_checking: "Buscando…",

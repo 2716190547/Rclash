@@ -691,10 +691,25 @@ impl Client {
             async move {
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 loop {
-                    app.update_if(|state, _| {
-                        state.preferences.auto_update && state.request_app_update(true)
+                    let retry_pending = app.update_if(|state, _| {
+                        if state.app_update_package.is_some() {
+                            state.install_app_update();
+                            true
+                        } else if state.app_update_busy {
+                            true
+                        } else if state.app_update_status.is_some() {
+                            false
+                        } else {
+                            state.request_app_update(true);
+                            true
+                        }
                     });
-                    tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
+                    tokio::time::sleep(if retry_pending {
+                        Duration::from_secs(5 * 60)
+                    } else {
+                        Duration::from_secs(6 * 3600)
+                    })
+                    .await;
                 }
             },
             &self.runtime,
@@ -769,12 +784,8 @@ impl Client {
                         }
                         Err(error) => format!("更新检查失败：{error}"),
                     });
-                    if automatic
-                        && found
-                        && state.preferences.auto_update
-                        && rclash_backend::app_updater::can_install()
-                    {
-                        state.download_app_update();
+                    if automatic && found && rclash_backend::app_updater::can_install() {
+                        state.download_app_update_inner(true);
                     }
                     true
                 });
@@ -805,6 +816,11 @@ impl Client {
 
     #[cfg(rclash_desktop)]
     fn download_app_update(&mut self) {
+        self.download_app_update_inner(false);
+    }
+
+    #[cfg(rclash_desktop)]
+    fn download_app_update_inner(&mut self, install_after_download: bool) {
         if self.app_update_busy {
             return;
         }
@@ -835,6 +851,9 @@ impl Client {
                             format!("更新下载失败：{error}")
                         }
                     });
+                    if install_after_download && state.app_update_package.is_some() {
+                        state.install_app_update();
+                    }
                     true
                 });
             },

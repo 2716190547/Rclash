@@ -25,6 +25,8 @@ const EXE: &str = if cfg!(windows) {
 } else {
     "Contents/MacOS/rclash_app"
 };
+#[cfg(target_os = "macos")]
+const RUNE_EXE: &str = "Contents/MacOS/rclash_rune";
 const HELPER: &str = if cfg!(windows) {
     "helper.exe"
 } else {
@@ -43,19 +45,40 @@ fn valid_root_name(name: &str) -> bool {
         && !name.contains(['/', '\\'])
 }
 
-fn installation() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    if cfg!(all(
+#[cfg(target_os = "macos")]
+fn valid_executable(executable: &str) -> bool {
+    executable == EXE || executable == RUNE_EXE
+}
+
+#[cfg(not(target_os = "macos"))]
+fn valid_executable(executable: &str) -> bool {
+    executable == EXE
+}
+
+#[cfg(target_os = "macos")]
+fn macos_executable(root: &Path, executable: &Path) -> Option<&'static str> {
+    if root.ends_with("Rclash.app") && executable == root.join(EXE) {
+        Some(EXE)
+    } else if root.ends_with("Rclash Rune.app") && executable == root.join(RUNE_EXE) {
+        Some(RUNE_EXE)
+    } else {
+        None
+    }
+}
+
+fn installation() -> Option<(PathBuf, &'static str)> {
+    #[cfg(all(
         target_os = "macos",
         any(target_arch = "aarch64", target_arch = "x86_64")
-    )) {
+    ))]
+    let result = {
+        let exe = std::env::current_exe().ok()?;
         let root = exe.ancestors().nth(EXE.split('/').count())?;
-        if root.ends_with("Rclash.app") && exe == root.join(EXE) {
-            return Some(root.to_owned());
-        }
-        return None;
-    }
-    if cfg!(all(windows, target_arch = "x86_64")) {
+        macos_executable(root, &exe).map(|executable| (root.to_owned(), executable))
+    };
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    let result = {
+        let exe = std::env::current_exe().ok()?;
         let root = exe.parent()?;
         if exe == root.join(EXE)
             && root.join("Uninstall.exe").is_file()
@@ -65,16 +88,27 @@ fn installation() -> Option<PathBuf> {
                 .and_then(|n| n.to_str())
                 .is_some_and(valid_root_name)
         {
-            return Some(root.to_owned());
+            Some((root.to_owned(), EXE))
+        } else {
+            None
         }
-    }
-    None
+    };
+    #[cfg(not(any(
+        all(
+            target_os = "macos",
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ),
+        all(windows, target_arch = "x86_64")
+    )))]
+    let result = None;
+    result
 }
 
 pub struct Stage {
     dir: tempfile::TempDir,
     pub bundle: PathBuf,
     pub live: PathBuf,
+    executable: &'static str,
 }
 
 pub struct Handoff {
@@ -154,7 +188,8 @@ fn rename_backoff(attempt: u32) -> Duration {
 }
 
 pub fn prepare(package: Package) -> Result<Stage, CoreError> {
-    let live = installation().ok_or_else(|| CoreError::Unsupported("Manual install".into()))?;
+    let (live, executable) =
+        installation().ok_or_else(|| CoreError::Unsupported("Manual install".into()))?;
     let root_name = live
         .file_name()
         .and_then(|n| n.to_str())
@@ -190,6 +225,31 @@ pub fn prepare(package: Package) -> Result<Stage, CoreError> {
             .arg(dir.path())
             .status()?;
         ensure(status.success(), "Bundle extraction failed")?;
+        #[cfg(target_os = "macos")]
+        if executable == RUNE_EXE {
+            let archive_bundle = dir.path().join("Rclash.app");
+            fs::rename(&archive_bundle, &bundle)?;
+            fs::rename(bundle.join(EXE), bundle.join(RUNE_EXE))?;
+            let plist = bundle.join("Contents/Info.plist");
+            for (key, value) in [
+                ("CFBundleExecutable", "rclash_rune"),
+                ("CFBundleIdentifier", "com.rclash.Rune"),
+                ("CFBundleName", "Rclash Rune"),
+                ("CFBundleDisplayName", "Rclash Rune"),
+            ] {
+                let status = Command::new("/usr/libexec/PlistBuddy")
+                    .arg("-c")
+                    .arg(format!("Set :{key} \"{value}\""))
+                    .arg(&plist)
+                    .status()?;
+                ensure(status.success(), "Bundle metadata migration failed")?;
+            }
+            let status = Command::new("/usr/bin/codesign")
+                .args(["--force", "--deep", "--sign", "-"])
+                .arg(&bundle)
+                .status()?;
+            ensure(status.success(), "Migrated bundle signing failed")?;
+        }
         let status = Command::new("/usr/bin/codesign")
             .args(["--verify", "--deep", "--strict"])
             .arg(&bundle)
@@ -197,8 +257,16 @@ pub fn prepare(package: Package) -> Result<Stage, CoreError> {
         ensure(status.success(), "Bundle verification failed")?;
     }
     fs::remove_file(archive)?;
-    ensure(bundle.join(EXE).is_file(), "Missing staged application")?;
-    Ok(Stage { dir, bundle, live })
+    ensure(
+        bundle.join(executable).is_file(),
+        "Missing staged application",
+    )?;
+    Ok(Stage {
+        dir,
+        bundle,
+        live,
+        executable,
+    })
 }
 
 impl Stage {
@@ -246,7 +314,8 @@ impl Stage {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
-        let data = serde_json::to_vec(&(version, prefs, live_name)).map_err(io::Error::other)?;
+        let data = serde_json::to_vec(&(version, prefs, live_name, self.executable))
+            .map_err(io::Error::other)?;
         child.stdin.as_mut().unwrap().write_all(&data)?;
         child.stdin.as_mut().unwrap().write_all(b"\n")?;
         let mut ready = [0];
@@ -276,9 +345,13 @@ pub fn run_helper() -> io::Result<()> {
     )?;
     let mut data = String::new();
     io::stdin().read_line(&mut data)?;
-    let (version, prefs, live_name): (String, Preferences, String) =
+    let (version, prefs, live_name, executable): (String, Preferences, String, String) =
         serde_json::from_str(&data).map_err(io::Error::other)?;
     ensure(valid_root_name(&live_name), "Invalid install directory")?;
+    ensure(
+        valid_executable(&executable),
+        "Invalid application executable",
+    )?;
     log_event(
         "helper",
         format!(
@@ -293,7 +366,7 @@ pub fn run_helper() -> io::Result<()> {
         .write(true)
         .open(dir.join("parent"))?;
     ensure(
-        live.join(EXE).is_file() && staged.join(EXE).is_file(),
+        live.join(&executable).is_file() && staged.join(&executable).is_file(),
         "Missing executable",
     )?;
     std::io::stdout().write_all(&[1])?;
@@ -311,7 +384,7 @@ pub fn run_helper() -> io::Result<()> {
     let backup = dir.join("previous");
     let swap_start = Instant::now();
     let result = swap(&live, &staged, &backup, || {
-        launch(&live, dir, &version, &prefs, false)
+        launch(&live, dir, &version, &prefs, &executable, false)
     });
     if let Err(err) = result {
         let detail = format_io_error(&err);
@@ -324,7 +397,7 @@ pub fn run_helper() -> io::Result<()> {
             ),
         );
         // Keep the backup if the OS refused to restore its original name.
-        let fallback = if backup.join(EXE).is_file() {
+        let fallback = if backup.join(&executable).is_file() {
             &backup
         } else {
             &live
@@ -334,7 +407,14 @@ pub fn run_helper() -> io::Result<()> {
             "rollback",
             format!("launching fallback={}", fallback.display()),
         );
-        launch(fallback, dir, env!("CARGO_PKG_VERSION"), &prefs, true)?;
+        launch(
+            fallback,
+            dir,
+            env!("CARGO_PKG_VERSION"),
+            &prefs,
+            &executable,
+            true,
+        )?;
         log_event("rollback", "fallback acknowledged ready");
         if fallback == &backup {
             return Err(err);
@@ -531,11 +611,12 @@ fn launch(
     dir: &Path,
     version: &str,
     prefs: &Preferences,
+    executable: &str,
     rollback: bool,
 ) -> io::Result<()> {
     let ready = dir.join("ready");
     let _ = fs::remove_file(&ready);
-    let mut command = Command::new(root.join(EXE));
+    let mut command = Command::new(root.join(executable));
     command
         .arg("--update-resume")
         .arg(dir)
@@ -550,7 +631,7 @@ fn launch(
         format!(
             "spawned pid={} target=v{version} rollback={rollback} exe={}",
             child.id(),
-            root.join(EXE).display()
+            root.join(executable).display()
         ),
     );
     loop {
@@ -677,6 +758,35 @@ mod tests {
         assert!(!valid_root_name("."));
         assert!(!valid_root_name("a/b"));
         assert!(!valid_root_name(r"a\b"));
+    }
+
+    #[test]
+    fn helper_accepts_only_supported_bundle_entry_points() {
+        assert!(valid_executable(EXE));
+        #[cfg(target_os = "macos")]
+        assert!(valid_executable(RUNE_EXE));
+        assert!(!valid_executable("Contents/MacOS/other"));
+        assert!(!valid_executable("../rclash_app"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_installs_only_recognize_matching_bundle_and_executable_names() {
+        let standard = Path::new("/Applications/Rclash.app");
+        let preview = Path::new("/Applications/Rclash Rune.app");
+        assert_eq!(macos_executable(standard, &standard.join(EXE)), Some(EXE));
+        assert_eq!(
+            macos_executable(preview, &preview.join(RUNE_EXE)),
+            Some(RUNE_EXE)
+        );
+        assert_eq!(macos_executable(preview, &preview.join(EXE)), None);
+        assert_eq!(
+            macos_executable(
+                Path::new("/Applications/Other.app"),
+                &preview.join(RUNE_EXE)
+            ),
+            None
+        );
     }
 
     #[test]

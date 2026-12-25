@@ -1116,20 +1116,6 @@ impl Page<'_> {
         let mut rows = vec![setting_row(t.settings_app_version, version, update, p)];
         if enabled {
             rows.push(setting_row(
-                t.update_automatic,
-                "",
-                switch::<Client>(
-                    "toggle-auto-updates",
-                    s.preferences.auto_update,
-                    t.update_automatic,
-                    p,
-                    |client| {
-                        client.change_appearance(|prefs| prefs.auto_update = !prefs.auto_update)
-                    },
-                ),
-                p,
-            ));
-            rows.push(setting_row(
                 t.update_beta_channel,
                 "",
                 switch::<Client>(

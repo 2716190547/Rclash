@@ -192,7 +192,6 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     update_ios: "IPA をダウンロードし、自分で署名してからインストールしてください。",
     update_apk: "Android での確認が必要です。更新時に VPN が切断される場合があります。",
     update_vpn: "更新前は VPN が有効でした。接続を確認してください。",
-    update_automatic: "自動アップデート",
     update_beta_channel: "ベータ版アップデートを受け取る",
     update_check: "更新を確認",
     update_checking: "確認中…",

@@ -192,7 +192,6 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     update_ios: "Unduh dan tanda tangani sendiri IPA sebelum memasang.",
     update_apk: "Android memerlukan konfirmasi. VPN dapat terputus.",
     update_vpn: "VPN aktif sebelum pembaruan. Periksa koneksi.",
-    update_automatic: "Pembaruan otomatis",
     update_beta_channel: "Terima pembaruan beta",
     update_check: "Periksa pembaruan",
     update_checking: "Memeriksa…",

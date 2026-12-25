@@ -192,7 +192,6 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     update_ios: "Tải IPA và tự ký trước khi cài đặt.",
     update_apk: "Android yêu cầu xác nhận. VPN có thể bị ngắt khi cài đặt.",
     update_vpn: "VPN đã bật trước khi cập nhật. Hãy kiểm tra kết nối.",
-    update_automatic: "Tự động cập nhật",
     update_beta_channel: "Nhận bản cập nhật beta",
     update_check: "Kiểm tra cập nhật",
     update_checking: "Đang kiểm tra…",

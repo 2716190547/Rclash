@@ -19,7 +19,7 @@
 
 </div>
 
-**Desktop beta** · The [v0.2.8-beta.8 upgrade checklist](docs/plans/v0.2.8-beta.8.md) covers compatibility, platform limits and migration plans. Find published test builds on [GitHub Releases](https://github.com/2716190547/Rclash/releases). Stable and beta desktop builds share storage. Save drafts and back up both configuration and data before upgrading.
+**Desktop beta** · The [v0.2.8-beta.9 upgrade checklist](docs/plans/v0.2.8-beta.9.md) covers compatibility, platform limits and migration plans. Find published test builds on [GitHub Releases](https://github.com/2716190547/Rclash/releases). Stable and beta desktop builds share storage. Save drafts and back up both configuration and data before upgrading.
 
 Check your outbound IP, measure latency, and switch nodes from Home. To see why a request took a particular route, look up its domain in Connections and inspect the matched rule and proxy chain. Close the main window and Rclash keeps running in the system tray.
 

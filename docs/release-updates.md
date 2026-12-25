@@ -29,7 +29,7 @@ echo
 
 ## 发布流程
 
-从 v0.2.8-beta.5 开始，桌面脚本统一构建 `rclash_rune`，在包内保留 `rclash_app` 文件名。带 `-beta.N` 的发布还需同一提交的 Web、Android 和两份 iOS 包。收包前参阅[beta.8 升级与发布清单](plans/v0.2.8-beta.8.md)和[归档校验脚本](../scripts/release_assets.py)。预览包复用 Cargo.lock 锁定的 Rune CLI、Android Activity 和 iOS 模板。每版将 [AndroidManifest.xml](../packaging/android/AndroidManifest.xml) 的 `versionName` 与工作区版本同步，并递增 `versionCode`。iOS 的 `CFBundleShortVersionString` 取去掉预发布后缀的版本号，`CFBundleVersion` 复用 `versionCode`。打包与收包共用同一个 Manifest 读取函数。
+从 v0.2.8-beta.5 开始，桌面脚本统一构建 `rclash_rune`，在标准包内保留 `rclash_app` 文件名。带 `-beta.N` 的发布还需同一提交的 Web、Android 和两份 iOS 包。收包前参阅[beta.9 升级与发布清单](plans/v0.2.8-beta.9.md)和[归档校验脚本](../scripts/release_assets.py)。预览包复用 Cargo.lock 锁定的 Rune CLI、Android Activity 和 iOS 模板。每版将 [AndroidManifest.xml](../packaging/android/AndroidManifest.xml) 的 `versionName` 与工作区版本同步，并递增 `versionCode`。iOS 的 `CFBundleShortVersionString` 取去掉预发布后缀的版本号，`CFBundleVersion` 复用 `versionCode`。打包与收包共用同一个 Manifest 读取函数。
 
 ### 移动端发布前验证
 
@@ -150,7 +150,7 @@ RCLASH_GEODB_DIR="$PWD/.cache/core-assets/arm64/geodb" ./packaging/build-macos.s
 
 ## 下载与提示
 
-配置了验证公钥的桌面版默认在启动 30 秒后检查更新，之后每 6 小时一次。关闭「自动更新」会停止定时检查，仍可手动检查或安装已验证的包。「接收 Beta 测试版更新」单独控制是否接受预发布清单。切换通道后，按新通道重新验证缓存。
+配置了验证公钥且使用受支持安装目录的桌面版会在启动 30 秒后检查更新，之后每 6 小时一次。发现新版后自动下载、验签并交给更新助手安装和重启。「接收 Beta 测试版更新」控制是否接受预发布清单。切换通道后，按新通道重新验证缓存。仅远程端点、Windows 便携版、Linux 及不支持的安装位置继续手动下载或通过包管理器升级。
 
 「关于与诊断」中的「下载更新」在应用内下载并校验安装包。「更新说明 → 查看下载」打开已验证候选版本的发布页。未发现候选版本时，正式通道打开最新正式版，Beta 通道打开版本列表。此入口也适用于没有验证公钥、仅使用远程端点或不支持应用内安装的环境。
 
@@ -158,7 +158,7 @@ RCLASH_GEODB_DIR="$PWD/.cache/core-assets/arm64/geodb" ./packaging/build-macos.s
 
 ## 切换与恢复
 
-macOS 需要可写的 `Rclash.app` 所在目录。Windows 需要安装版目录及卸载器（支持自定义安装路径）。用户点击「安装更新」后，客户端先核对本机托管状态、系统代理、TUN 和 mixed port，再将安装包展开到同卷临时目录。交接前再次核对代理状态和端口。Windows 使用 NSIS 的 `/S /RCLASHSTAGE` 模式，暂不改动快捷方式和卸载信息。启用 TUN 时，在旧代理运行期间预先同步受信任内核。取消授权或准备失败会终止更新。
+macOS 支持 `Rclash.app` 以及兼容的 `Rclash Rune.app`，后者会保留原启动项路径和可执行文件名。Windows 需要安装版目录及卸载器（支持自定义安装路径）。手动点击「安装更新」或后台自动更新都会先核对本机托管状态、系统代理、TUN 和 mixed port，再将安装包展开到同卷临时目录。交接前再次核对代理状态和端口。Windows 使用 NSIS 的 `/S /RCLASHSTAGE` 模式，暂不改动快捷方式和卸载信息。启用 TUN 时，在旧代理运行期间预先同步受信任内核。取消授权或准备失败会终止更新。
 
 更新助手收到回滚配置和明确的安装信号后，等待原进程退出，再将原安装移入备份目录。切换会短暂重启托管内核。新应用确认配置匹配、托管内核运行、端口可连、系统代理与 TUN 状态恢复后，助手才清理备份。外部内核由用户自行管理。
 
