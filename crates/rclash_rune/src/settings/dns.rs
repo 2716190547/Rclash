@@ -1,7 +1,7 @@
 use crate::{
     shell::{tk, Page},
     ui::{
-        button, button_base, color, label, segmented, setting_card, setting_row, switch, ButtonKind,
+        button, button_base, color, label, segmented, setting_group, setting_row, switch, ButtonKind,
     },
     Client,
 };
@@ -379,14 +379,6 @@ impl Page<'_> {
             .as_ref()
             .map_or_else(|| scope.to_owned(), |report| format!("{scope}\n{report}"));
         rows.push(setting_row(title, detail, actions, p));
-        setting_card(
-            if zh {
-                "DNS 与防泄漏"
-            } else {
-                "DNS & privacy"
-            },
-            rows,
-            p,
-        )
+        setting_group(rows, p)
     }
 }

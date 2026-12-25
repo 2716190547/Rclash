@@ -3,7 +3,7 @@ use crate::{
     shell::{tk, Page},
     ui::{
         button, card, color, icon_button, label, mono_label, motion, press_feel, segmented,
-        setting_card, setting_row, switch, text_action_base, ButtonKind, Palette,
+        setting_group, setting_row, switch, text_action_base, ButtonKind, Palette,
     },
     Client,
 };
@@ -145,8 +145,7 @@ impl Page<'_> {
                 s.change_appearance(|prefs| prefs.locale = Some(locale));
             },
         );
-        setting_card(
-            t.settings_appearance,
+        setting_group(
             vec![
                 setting_row(t.settings_theme_mode, "", themes, p),
                 setting_row(t.settings_ui_zoom, "", self.zoom_control(), p),

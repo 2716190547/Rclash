@@ -2211,7 +2211,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         let subpage = match client.page {
             NavPage::Home => Some(NavPage::Connections),
             NavPage::Profiles => Some(NavPage::Rules),
-            NavPage::Settings => Some(NavPage::Logs),
+            NavPage::Settings if client.settings_section.is_none() => Some(NavPage::Logs),
             _ => None,
         };
         if let Some(target) = subpage {
@@ -2243,16 +2243,27 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     } else {
         tk::TEXT_TITLE
     };
+    let heading = if let Some(section) = client.settings_section {
+        row().w_full().min_h(bar.height).items_center().gap(tk::GAP_COMPACT)
+            .child(icon_button("settings-back", &icons::CHEVRON_LEFT, page.strings.nav_settings, tk::CONTROL_H, tk::SIDEBAR_NAV_ICON, color(palette.text_primary), palette).on_press(command_settings))
+            .child(label(page.section_title(section), title_size, 600., color(palette.text_primary)).min_w(0.).shrink().truncate_fade())
+    } else {
+        page_header(title, actions, palette, title_size, bar.height)
+    };
     let header = col()
         .w_full()
         .pt(top_pad)
         .pl(bar.left)
         .pr(bar.right)
         .window_drag()
-        .child(page_header(title, actions, palette, title_size, bar.height));
+        .child(heading);
+    let page_key = match client.settings_section {
+        Some(section) => format!("Settings-{section:?}"),
+        None => format!("{:?}", client.page),
+    };
     // Scroll only the page. Window controls and the drag region stay above it.
     let viewport = col()
-        .key(format!("main-page-{:?}", client.page))
+        .key(format!("main-page-{page_key}"))
         .w_full()
         .flex_basis(0.)
         .grow(1.)
@@ -2285,7 +2296,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     // Only the keyed parent rises. Suppress nested entrances on this mount,
     // including the settings scrollbar, without muting later interactions.
     let main = col()
-        .key(format!("main-{:?}", client.page))
+        .key(format!("main-{page_key}"))
         .w_full()
         .h_full()
         .grow(1.)

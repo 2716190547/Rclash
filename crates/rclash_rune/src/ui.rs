@@ -751,7 +751,7 @@ pub fn segmented<S: 'static, T: Copy + Eq + 'static>(
     }))
 }
 
-pub fn setting_card(title: impl Into<String>, rows: Vec<El>, palette: Palette) -> El {
+pub fn setting_group(rows: Vec<El>, palette: Palette) -> El {
     let mut card = card(palette);
     for (index, item) in rows.into_iter().enumerate() {
         let item = if index > 0 {
@@ -761,11 +761,20 @@ pub fn setting_card(title: impl Into<String>, rows: Vec<El>, palette: Palette) -
         };
         card = card.child(item);
     }
+    card
+}
+
+pub fn setting_card(title: impl Into<String>, rows: Vec<El>, palette: Palette) -> El {
     col()
         .w_full()
-        .gap(8.0)
-        .child(label(title, 12.0, 600.0, color(palette.text_muted)))
-        .child(card)
+        .gap(tk::GAP_COMPACT)
+        .child(label(
+            title,
+            tk::TEXT_BODY,
+            600.0,
+            color(palette.text_muted),
+        ))
+        .child(setting_group(rows, palette))
 }
 
 pub fn setting_row(

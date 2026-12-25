@@ -2,7 +2,7 @@ use crate::{
     icons,
     shell::{tk, Page},
     ui::{
-        badge, button, color, icon_button, label, mono_label, segmented, setting_card, setting_row,
+        badge, button, color, icon_button, label, mono_label, segmented, setting_group, setting_row,
         ButtonKind,
     },
     Client,
@@ -425,7 +425,7 @@ impl Page<'_> {
             bypass_controls,
             p,
         ));
-        setting_card(t.home_local_core, rows, p)
+        setting_group(rows, p)
     }
 
     fn core_choice<T: Copy + Eq + 'static, const N: usize>(

@@ -397,6 +397,11 @@ impl Client {
     }
 
     pub(super) fn navigate(&mut self, page: NavPage) {
+        // Re-selecting Settings also returns to its index.
+        if self.settings_section.take().is_some() {
+            self.hotkey_recording = None;
+            self.hotkey_conflict = None;
+        }
         if self.page != page {
             if self.page == NavPage::Connections {
                 self.data.cache.get_mut().take();
@@ -549,7 +554,7 @@ impl Client {
         self.stop_page();
         self.ensure_editor_loaded();
         #[cfg(rclash_desktop)]
-        if self.visible && self.page == NavPage::Settings {
+        if self.visible && self.settings_section == Some(crate::settings::Section::Core) {
             self.refresh_core_source_async();
         }
         if !self.visible || self.snapshot.is_none() {

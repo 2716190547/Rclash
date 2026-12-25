@@ -268,7 +268,7 @@ pub(super) fn build_app_menu_items(snapshot: &AppMenuSnapshot) -> Vec<MenuItem<C
             false,
         ),
         MenuItem::new(i18n.update_check, |s: &mut Client, tx: &mut Tx| {
-            s.navigate(NavPage::Settings);
+            s.open_settings(crate::settings::Section::About);
             super::show_window(s, tx);
             s.check_app_update();
         })

@@ -101,6 +101,7 @@ struct Client {
     endpoints: Vec<Arc<dyn CoreBackend>>,
     active: usize,
     page: NavPage,
+    settings_section: Option<settings::Section>,
     page_revision: u64,
     page_tasks: JoinSet<()>,
     data: diagnostics::Diagnostics,
@@ -1539,33 +1540,33 @@ pub fn run(
                 s.preferences.locale = Some(rclash_core::config::SupportedLocale::De);
                 s.delay_timeout = rune::TextEdit::new("499");
                 s.core_settings.preview_custom();
-                s.navigate(NavPage::Settings);
+                s.open_settings(settings::Section::Appearance);
             }),
             ("settings-light", |s: &mut Client| {
                 s.preferences.theme_mode = rclash_core::config::ThemeMode::Light;
-                s.navigate(NavPage::Settings);
+                s.open_settings(settings::Section::Appearance);
             }),
             ("settings-core", |s: &mut Client| {
                 s.preferences.theme_mode = rclash_core::config::ThemeMode::Light;
                 s.core_settings.preview_custom();
-                s.navigate(NavPage::Settings);
+                s.open_settings(settings::Section::Core);
             }),
             ("settings-custom", |s: &mut Client| {
                 s.preferences.theme_mode = rclash_core::config::ThemeMode::Dark;
                 s.preferences.palette = rclash_core::config::CUSTOM_PALETTE_ID.into();
                 s.preferences.sidebar_collapsed = false;
-                s.navigate(NavPage::Settings);
+                s.open_settings(settings::Section::Appearance);
             }),
             ("settings-color", |s: &mut Client| {
                 s.preferences.theme_mode = rclash_core::config::ThemeMode::Light;
                 s.preferences.palette = rclash_core::config::CUSTOM_PALETTE_ID.into();
-                s.navigate(NavPage::Settings);
+                s.open_settings(settings::Section::Appearance);
                 s.theme_drafts.selected.set(Some((false, 5)));
             }),
             ("settings-color-dark", |s: &mut Client| {
                 s.preferences.theme_mode = rclash_core::config::ThemeMode::Dark;
                 s.preferences.palette = rclash_core::config::CUSTOM_PALETTE_ID.into();
-                s.navigate(NavPage::Settings);
+                s.open_settings(settings::Section::Appearance);
                 s.theme_drafts.selected.set(Some((true, 5)));
             }),
         ];
@@ -1580,6 +1581,16 @@ pub fn run(
         .on_rest(on_rest)
         .on_memory_warning(on_memory_warning)
         .on_active_trim(on_active_trim);
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let app = app.on_back_gesture(|s, event, _| {
+        if s.settings_section.is_none() || s.command_palette_open {
+            return false;
+        }
+        if event == rune::BackGestureEvent::Committed {
+            s.navigate(NavPage::Settings);
+        }
+        true
+    });
     let app = app.on_visibility(|s, visible, _| {
         if s.visible == visible {
             return;
@@ -1723,6 +1734,7 @@ pub fn run(
         dns_report: None,
         preferences,
         page,
+        settings_section: None,
         page_revision: 0,
         page_tasks: JoinSet::new(),
         data: Default::default(),
@@ -2044,6 +2056,10 @@ fn on_key(state: &mut Client, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         (Key::Escape, _) if state.command_palette_open => {
             state.close_command_palette();
+            true
+        }
+        (Key::Escape, _) if state.settings_section.is_some() && !tx.text_focused() => {
+            state.navigate(NavPage::Settings);
             true
         }
         (Key::Text(value), false) if !state.command_palette_open && !tx.text_focused() => {
