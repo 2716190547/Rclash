@@ -11,7 +11,7 @@ use rclash_core::traits::CoreBackend;
 use rclash_core::{BackendCapabilities, CoreError};
 use ring::digest;
 use ring::rand::{SecureRandom, SystemRandom};
-use std::fs::{self, File};
+use std::fs;
 use std::io::{ErrorKind, Read};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -413,31 +413,7 @@ pub fn resolve_core_binary(
     resolve_core_binary_for_engine(paths, CoreEngine::Mihomo, channel, custom_path)
 }
 
-pub fn sha256_file(path: &Path) -> Result<String, CoreError> {
-    let mut file = File::open(path)?;
-    let mut ctx = digest::Context::new(&digest::SHA256);
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        ctx.update(&buf[..n]);
-    }
-    Ok(hex::encode(ctx.finish().as_ref()))
-}
-
-pub fn verify_sha256_file(path: &Path, expected_hex: &str) -> Result<(), CoreError> {
-    let actual = sha256_file(path)?;
-    let expected = expected_hex.trim().to_ascii_lowercase();
-    if actual != expected {
-        return Err(CoreError::Validation(format!(
-            "SHA-256 mismatch for {}: expected {expected}, got {actual}",
-            path.display()
-        )));
-    }
-    Ok(())
-}
+pub use crate::checksum::{sha256_file, verify_sha256_file};
 
 pub fn install_core_binary_for_engine(
     paths: &AppPaths,

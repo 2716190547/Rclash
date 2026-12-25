@@ -50,6 +50,8 @@ const KEY: Option<&str> = match option_env!("RCLASH_UPDATE_PUBLIC_KEY") {
 };
 const PACKAGE_NAME: &str = if cfg!(windows) {
     "setup.exe"
+} else if cfg!(target_os = "android") {
+    "Rclash.apk"
 } else {
     "Rclash.zip"
 };
@@ -67,6 +69,8 @@ struct Envelope {
 #[derive(Deserialize)]
 pub struct Release {
     pub version: String,
+    #[serde(default)]
+    mobile_build: Option<u32>,
     assets: BTreeMap<String, Asset>,
     #[serde(skip)]
     signed_manifest: Vec<u8>,
@@ -85,9 +89,16 @@ pub struct Package {
     path: PathBuf,
     hash: String,
     size: u64,
+    #[cfg(target_os = "android")]
+    build: u32,
 }
 
 impl Package {
+    #[cfg(target_os = "android")]
+    pub fn android_metadata(&self) -> (u32, u64, &str) {
+        (self.build, self.size, &self.hash)
+    }
+
     fn check_size(&self, path: &Path) -> Result<(), CoreError> {
         match fs::symlink_metadata(path) {
             Ok(metadata) if metadata.is_file() && metadata.len() == self.size => Ok(()),
@@ -131,8 +142,22 @@ fn platform_suffix() -> Result<&'static str, CoreError> {
         ("macos", "aarch64") => Ok("macos-arm64.zip"),
         ("macos", "x86_64") => Ok("macos-x86_64.zip"),
         ("windows", "x86_64") => Ok("windows-x86_64-setup.exe"),
+        ("android", "aarch64") => Ok(ANDROID),
+        ("ios", "aarch64") if !cfg!(target_abi = "sim") => Ok(IOS),
         _ => Err(CoreError::Unsupported("Manual update required".into())),
     }
+}
+
+const ANDROID: &str = "android-arm64-v8a-test.apk";
+const IOS: &str = "ios-arm64-unsigned.ipa";
+
+// The IPA's CFBundleVersion and the APK's versionCode share this source.
+fn installed_mobile_build() -> Result<u32, CoreError> {
+    include_str!("../../../packaging/android/AndroidManifest.xml")
+        .split_once("android:versionCode=\"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .and_then(|(code, _)| code.parse().ok())
+        .ok_or_else(invalid)
 }
 
 fn cached_package(
@@ -290,31 +315,89 @@ fn mirror_tag(metadata: &[u8]) -> Result<String, CoreError> {
     Ok(tag_name)
 }
 
-fn latest_beta_tag(metadata: &[u8], installed: &str) -> Result<Option<String>, CoreError> {
+fn latest_tag(
+    metadata: &[u8],
+    include_beta: bool,
+    suffix: Option<&str>,
+) -> Result<Option<String>, CoreError> {
+    #[derive(Deserialize)]
+    struct Attachment {
+        name: String,
+    }
     #[derive(Deserialize)]
     struct ReleaseMeta {
         tag_name: String,
         #[serde(default)]
         draft: bool,
+        #[serde(default)]
+        prerelease: bool,
+        #[serde(default)]
+        assets: Vec<Attachment>,
     }
     let items: Vec<ReleaseMeta> = serde_json::from_slice(metadata).map_err(|_| invalid())?;
-    let current = parse_version(installed, true)?;
     let mut best: Option<(semver::Version, String)> = None;
     for item in items {
-        if item.draft {
+        if item.draft || (!include_beta && item.prerelease) {
             continue;
         }
         let Some(ver_str) = item.tag_name.strip_prefix('v') else {
             continue;
         };
-        let Ok(parsed) = parse_version(ver_str, true) else {
+        let Ok(parsed) = parse_version(ver_str, include_beta) else {
             continue;
         };
-        if parsed > current && best.as_ref().is_none_or(|(b, _)| parsed > *b) {
+        if let Some(suffix) = suffix {
+            let name = format!("Rclash-{}-{suffix}", item.tag_name);
+            if !item.assets.iter().any(|asset| asset.name == name) {
+                continue;
+            }
+        }
+        if best.as_ref().is_none_or(|(b, _)| parsed > *b) {
             best = Some((parsed, item.tag_name));
         }
     }
     Ok(best.map(|(_, tag)| tag))
+}
+
+fn latest_beta_tag(metadata: &[u8], installed: &str) -> Result<Option<String>, CoreError> {
+    let current = parse_version(installed, true)?;
+    Ok(latest_tag(metadata, true, None)?
+        .filter(|tag| parse_version(&tag[1..], true).is_ok_and(|v| v > current)))
+}
+
+pub enum MobileUpdate {
+    NoPackage,
+    Current,
+    Available(Release, u64),
+}
+
+/// Only use the GitHub index to select a tag. The signed manifest binds its
+/// exact version, device filename, build number, size and digest.
+pub async fn check_mobile(
+    proxy: Option<&str>,
+    include_beta: bool,
+) -> Result<MobileUpdate, CoreError> {
+    let suffix = platform_suffix()?;
+    let installed = env!("CARGO_PKG_VERSION");
+    let (metadata, _) = fetch(GITHUB_RELEASES_API, proxy, MAX_API_METADATA, || {
+        Ok(Vec::new())
+    })
+    .await?;
+    let Some(tag) = latest_tag(&metadata, include_beta, Some(suffix))? else {
+        return Ok(MobileUpdate::NoPackage);
+    };
+    if parse_version(&tag[1..], include_beta)? <= parse_version(installed, true)? {
+        return Ok(MobileUpdate::Current);
+    }
+    let url = format!("{RELEASES}/download/{tag}/Rclash-update.json");
+    let (bytes, _) = fetch(&url, proxy, MAX_MANIFEST, || Ok(Vec::new())).await?;
+    let key = hex::decode(KEY.ok_or_else(invalid)?).map_err(|_| invalid())?;
+    let release = verify(&bytes, &key, installed, include_beta)?.ok_or_else(invalid)?;
+    if release.version != &tag[1..] {
+        return Err(invalid());
+    }
+    let (_, package) = release.package(Path::new(""), suffix)?;
+    Ok(MobileUpdate::Available(release, package.size))
 }
 
 pub async fn check(proxy: Option<&str>, include_beta: bool) -> Result<Option<Release>, CoreError> {
@@ -368,9 +451,18 @@ pub async fn check(proxy: Option<&str>, include_beta: bool) -> Result<Option<Rel
 
 impl Release {
     fn package(&self, dir: &Path, suffix: &str) -> Result<(String, Package), CoreError> {
+        if matches!(suffix, ANDROID | IOS) {
+            let build = self.mobile_build.ok_or_else(invalid)?;
+            if build <= installed_mobile_build()? || build > 2_100_000_000 {
+                return Err(invalid());
+            }
+        }
         let name = format!("Rclash-v{}-{suffix}", self.version);
         let asset = self.assets.get(&name).ok_or_else(invalid)?;
-        if !(1..=MAX_PACKAGE).contains(&asset.size) {
+        if !(1..=MAX_PACKAGE).contains(&asset.size)
+            || asset.sha256.len() != 64
+            || !asset.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        {
             return Err(invalid());
         }
         Ok((
@@ -379,6 +471,8 @@ impl Release {
                 path: dir.join(PACKAGE_NAME),
                 hash: asset.sha256.clone(),
                 size: asset.size,
+                #[cfg(target_os = "android")]
+                build: self.mobile_build.unwrap_or_default(),
             },
         ))
     }
@@ -425,6 +519,37 @@ impl Release {
 mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    #[test]
+    fn mobile_candidates_match_the_device_and_channel_and_must_increase_build() {
+        let api = br#"[
+            {"tag_name":"v1.0.0-beta.9","assets":[{"name":"Rclash-v1.0.0-beta.9-android-arm64-v8a-test.apk"}]},
+            {"tag_name":"v1.0.0-beta.10","assets":[{"name":"Rclash-v1.0.0-beta.10-android-arm64-v8a-test.apk"}]},
+            {"tag_name":"v1.0.0","assets":[{"name":"Rclash-v1.0.0-ios-arm64-unsigned.ipa"}]},
+            {"tag_name":"v2.0.0","assets":[{"name":"Rclash-v2.0.0-macos-arm64.zip"}]}
+        ]"#;
+        assert_eq!(
+            latest_tag(api, true, Some(ANDROID)).unwrap().as_deref(),
+            Some("v1.0.0-beta.10")
+        );
+        assert_eq!(latest_tag(api, false, Some(ANDROID)).unwrap(), None);
+        assert_eq!(
+            latest_tag(api, false, Some(IOS)).unwrap().as_deref(),
+            Some("v1.0.0")
+        );
+        let mut release: Release = serde_json::from_value(serde_json::json!({
+            "version":"1.0.0", "assets":{"Rclash-v1.0.0-android-arm64-v8a-test.apk":{"size":7,"sha256":"ab".repeat(32)}}
+        })).unwrap();
+        let dir = Path::new("");
+        let code = installed_mobile_build().unwrap();
+        for build in [None, Some(code - 1), Some(code)] {
+            release.mobile_build = build;
+            assert!(release.package(dir, ANDROID).is_err());
+        }
+        release.mobile_build = Some(code + 1);
+        assert!(release.package(dir, ANDROID).is_ok());
+        assert!(release.package(dir, IOS).is_err());
+    }
 
     #[test]
     fn manual_download_follows_the_verified_version_or_channel() {

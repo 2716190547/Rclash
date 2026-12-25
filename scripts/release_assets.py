@@ -13,10 +13,8 @@ DESKTOP = MAC + (
     "windows-x86_64-setup.exe", "windows-x86_64.zip",
     "linux-x86_64.tar.gz", "linux-x86_64.deb",
 )
-PREVIEWS = (
-    "web-wasm.zip", "android-arm64-v8a-test.apk",
-    "ios-arm64-unsigned.ipa", "ios-simulator-arm64.zip",
-)
+MOBILE = ("android-arm64-v8a-test.apk", "ios-arm64-unsigned.ipa")
+PREVIEWS = ("web-wasm.zip", *MOBILE, "ios-simulator-arm64.zip")
 DISTRIBUTIONS = ("arch-x86_64.pkg.tar.zst", "aur.tar.gz", "nixpkgs.tar.gz")
 
 
@@ -30,7 +28,8 @@ def mobile_build_number(tag):
     android = "{http://schemas.android.com/apk/res/android}"
     number = root.get(android + "versionCode", "")
     if (root.get(android + "versionName") != tag[1:]
-            or not number.isascii() or not number.isdecimal() or number.startswith("0")):
+            or not number.isascii() or not number.isdecimal() or number.startswith("0")
+            or int(number) > 2_100_000_000):
         raise SystemExit(f"Invalid mobile version for {tag} in {manifest}")
     return number
 
@@ -41,6 +40,18 @@ def digest(path):
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             sha.update(chunk)
     return sha.hexdigest()
+
+
+def update_payload(tag, directory=Path(".")):
+    assets = {}
+    payload = {"version": tag[1:], "assets": assets}
+    mobile = MOBILE if previews(tag) else ()
+    if mobile:
+        payload["mobile_build"] = int(mobile_build_number(tag))
+    for suffix in DESKTOP + mobile:
+        path = directory / f"Rclash-{tag}-{suffix}"
+        assets[path.name] = {"size": path.stat().st_size, "sha256": digest(path)}
+    return payload
 
 
 def verify_preview(path, tag, sha):

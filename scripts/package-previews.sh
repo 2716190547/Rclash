@@ -72,6 +72,9 @@ case "${1:-}" in
     web_pid=$!
     # One Cargo process owns the shared target directory and job budget.
     export IPHONEOS_DEPLOYMENT_TARGET=15.0
+    RCLASH_UPDATE_PUBLIC_KEY="$(gh variable get RCLASH_UPDATE_PUBLIC_KEY)"
+    [[ "$RCLASH_UPDATE_PUBLIC_KEY" =~ ^[0-9a-fA-F]{64}$ ]]
+    export RCLASH_UPDATE_PUBLIC_KEY
     cargo build --locked --release -p rclash_rune --bin rclash_rune \
       --target aarch64-apple-ios --target aarch64-apple-ios-sim
     wait "$web_pid"

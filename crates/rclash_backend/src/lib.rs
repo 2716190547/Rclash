@@ -1,5 +1,9 @@
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(not(target_arch = "wasm32"))]
 pub mod app_update;
+#[cfg(not(target_arch = "wasm32"))]
+mod checksum;
+#[cfg(not(target_arch = "wasm32"))]
+pub use checksum::{sha256_file, verify_sha256_file};
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod app_updater;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -59,10 +63,10 @@ pub use core_supervisor::{
     managed_controller_endpoint, parse_macos_tun_collision_from_netstat, resolve_core_binary,
     resolve_core_binary_for_engine, resolve_core_binary_with_context,
     resolve_core_binary_with_context_for_engine, rust_target_triple_for_os_arch,
-    select_release_asset, select_release_asset_for_engine, sha256_file, verify_and_extract_archive,
-    verify_and_extract_archive_for_engine, verify_sha256_file, CollisionKind, CollisionReport,
-    CoreBinarySource, CoreReleaseAsset, CoreReleaseManager, CoreSupervisor, ManagedCoreBackend,
-    ManagedCoreConfig, ManagedRuntimeHandle, ResolvedCoreBinary,
+    select_release_asset, select_release_asset_for_engine, verify_and_extract_archive,
+    verify_and_extract_archive_for_engine, CollisionKind, CollisionReport, CoreBinarySource,
+    CoreReleaseAsset, CoreReleaseManager, CoreSupervisor, ManagedCoreBackend, ManagedCoreConfig,
+    ManagedRuntimeHandle, ResolvedCoreBinary,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use diff::{

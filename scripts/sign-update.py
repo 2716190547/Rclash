@@ -1,5 +1,5 @@
-"""Sign the release metadata with the Ed25519 key matching the desktop builds."""
-from release_assets import DESKTOP, DISTRIBUTIONS, digest, previews
+"""Sign the release metadata with the Ed25519 key matching the client builds."""
+from release_assets import DISTRIBUTIONS, digest, previews, update_payload
 import json
 import os
 from pathlib import Path
@@ -15,12 +15,9 @@ def main():
         tag,
     ):
         raise SystemExit("Expected a valid release tag")
-    assets = {}
-    for suffix in DESKTOP:
-        path = Path(f"Rclash-{tag}-{suffix}")
-        assets[path.name] = {"size": path.stat().st_size, "sha256": digest(path)}
-
-    payload = json.dumps({"version": tag[1:], "assets": assets}, separators=(",", ":"))
+    metadata = update_payload(tag)
+    assets = metadata["assets"]
+    payload = json.dumps(metadata, separators=(",", ":"))
     private = os.environ.pop("RCLASH_UPDATE_PRIVATE_KEY")
     public = os.environ["RCLASH_UPDATE_PUBLIC_KEY"]
     if not private or not re.fullmatch("[0-9a-fA-F]{64}", public):
@@ -47,7 +44,8 @@ def main():
     checksums[manifest.name] = digest(manifest)
     for suffix in DISTRIBUTIONS + previews(tag):
         path = Path(f"Rclash-{tag}-{suffix}")
-        checksums[path.name] = digest(path)
+        if path.name not in checksums:
+            checksums[path.name] = digest(path)
     Path("SHA256SUMS").write_text(
         "".join(f"{digest}  {name}\n" for name, digest in sorted(checksums.items())),
         encoding="ascii",

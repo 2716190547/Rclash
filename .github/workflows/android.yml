@@ -21,7 +21,12 @@ jobs:
           echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
           echo "KOTLIN_HOME=$RUNNER_TEMP/kotlinc" >> "$GITHUB_ENV"
           test -d "$ANDROID_NDK_LATEST_HOME"
-      - run: bash scripts/build-android.sh --client-only
+      - name: Build Android client with release verification key
+        env:
+          RCLASH_UPDATE_PUBLIC_KEY: ${{ vars.RCLASH_UPDATE_PUBLIC_KEY }}
+        run: |
+          [[ "$RCLASH_UPDATE_PUBLIC_KEY" =~ ^[0-9a-fA-F]{64}$ ]]
+          bash scripts/build-android.sh --client-only
       - uses: actions/upload-artifact@v4
         with:
           name: rune-android-client
