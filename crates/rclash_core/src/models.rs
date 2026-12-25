@@ -975,6 +975,10 @@ pub struct RuleEntry {
 pub struct TrafficSample {
     pub up: u64,
     pub down: u64,
+    #[serde(rename = "upTotal", skip_serializing_if = "Option::is_none")]
+    pub upload_total: Option<u64>,
+    #[serde(rename = "downTotal", skip_serializing_if = "Option::is_none")]
+    pub download_total: Option<u64>,
     #[serde(skip_deserializing)]
     pub timestamp_secs: u64,
 }

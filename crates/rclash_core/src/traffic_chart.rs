@@ -151,7 +151,7 @@ mod tests {
             history.push(TrafficSample {
                 timestamp_secs,
                 down,
-                up: 0,
+                ..Default::default()
             });
         }
         let points = chart_samples(&history);

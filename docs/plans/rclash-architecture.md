@@ -89,7 +89,7 @@ pub struct BackendCapabilities {
 | 应用状态 | `/traffic` WS | `/memory` WS | `/connections` | `/logs` WS | UI 刷新节流 |
 |---|---|---|---|---|---|
 | **主窗口关闭（驻留托盘）** | 仅 macOS 开启菜单栏网速时保留；否则挂起 | 挂起 | 挂起 | 挂起 | 托盘仅拓扑变更 250ms 防抖重建 |
-| **Home 活跃** | 1Hz 订阅 | 1Hz 订阅 | 每 3s 轻量 `GET /connections` 后台解析总计与连接数 | 挂起 | 图表/KPI 1Hz 刷新 |
+| **Home 活跃** | 1Hz 订阅，优先使用累计值 | 1Hz 订阅 | 立即 `GET /connections`，后台只解析总计与连接数；活跃连接数 ≥ 1,000 或请求失败后间隔 8s，否则 3s | 挂起 | 图表/KPI 1Hz 刷新 |
 | **Connections 活跃** | 1Hz（底部摘要） | 挂起 | WS 订阅，Tokio 线程完成解析/过滤/排序 | 挂起 | `<= 2Hz` 合并推送；检索 120ms 防抖 |
 | **Logs 活跃** | 1Hz（底部摘要） | 挂起 | 挂起 | 订阅写入 5,000 条环形缓冲 | `<= 4Hz` 批量刷新 |
 

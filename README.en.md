@@ -87,7 +87,7 @@ Rust and Rune draw a GPU-accelerated desktop interface without bundling Chromium
 
 | View | Resource use |
 | --- | --- |
-| Home | Requests `/connections` about every three seconds and parses totals without building individual records. Only Connections subscribes to the live connection stream. |
+| Home | Uses cumulative counters from `/traffic` when available. Requests `/connections` immediately and reads the full response without building individual records. Waits eight seconds between polls after a failure or a snapshot with at least 1,000 active connections, otherwise three seconds. Only Connections subscribes to the live connection stream. |
 | Proxies and Rules | Unfiltered lists in default order use row numbers directly. Leaving Rules releases the table but keeps the default outbound name. |
 | Profiles | Background refreshes sync the index. Opening the file editor loads the YAML. Unsaved drafts survive navigation. |
 | Logs | Subscribes to core logs only while the page is open and processes entries in batches. The default buffers hold 5,000 log entries and 60 traffic samples. |

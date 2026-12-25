@@ -10,7 +10,7 @@ use rclash_core::{
     models::{
         ConnectionKey, ConnectionRow, ConnectionSnapshot, ConnectionSortColumn,
         ConnectionStatusFilter, ConnectionTotals, LogEntry, LogLevel, MemorySample, ProxyProvider,
-        RuleEntry, RuleProvider, SortDirection,
+        RuleEntry, RuleProvider, SortDirection, TrafficSample,
     },
     navigation::NavPage,
     CoreError,
@@ -20,7 +20,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashSet, VecDeque},
     sync::Arc,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 pub(super) struct ProviderView {
@@ -35,6 +35,7 @@ pub(super) struct ProviderView {
 #[derive(Default)]
 pub(super) struct Diagnostics {
     pub traffic: TrafficHistory,
+    live_totals_at: Option<Instant>,
     pub memory: Option<MemorySample>,
     memory_clock: rclash_backend::telemetry::MemoryClock,
     pub runtime_region: rune::RetainedRegion,
@@ -115,7 +116,16 @@ impl Diagnostics {
         }
     }
 
-    fn apply_connection_totals(&mut self, totals: ConnectionTotals, updated_at: Instant) {
+    fn push_traffic(&mut self, sample: TrafficSample, received_at: Instant) {
+        self.traffic.push(sample);
+        self.live_totals_at = sample.upload_total.zip(sample.download_total).map(|(upload, download)| {
+            self.connections.upload_total = upload;
+            self.connections.download_total = download;
+            received_at
+        });
+    }
+
+    fn apply_connection_totals(&mut self, mut totals: ConnectionTotals, updated_at: Instant) {
         if self
             .last_connection_update
             .is_some_and(|latest| updated_at < latest)
@@ -125,6 +135,10 @@ impl Diagnostics {
         self.last_connection_update = Some(updated_at);
         if let Some(inuse) = self.memory_clock.observe(totals.memory, false, updated_at) {
             self.memory = Some(MemorySample { inuse, oslimit: 0 });
+        }
+        if self.live_totals_at.is_some_and(|last| updated_at.saturating_duration_since(last) < Duration::from_secs(3)) {
+            totals.upload_total = self.connections.upload_total;
+            totals.download_total = self.connections.download_total;
         }
         self.connections.apply_totals(totals);
     }
@@ -475,6 +489,7 @@ impl Client {
             self.profiles.show_diff = false;
         }
         self.close_rule_provider();
+        self.data.live_totals_at = None;
         self.page_revision = self.page_revision.wrapping_add(1);
         self.page_tasks.abort_all();
         while self.page_tasks.try_join_next().is_some() {}
@@ -557,6 +572,7 @@ impl Client {
             self.page_tasks.spawn_on(
                 async move {
                     while let Some(item) = stream.next().await {
+                        let received_at = Instant::now();
                         let (sent, received) = tokio::sync::oneshot::channel();
                         app.update_if(move |s, _| {
                             if s.page_revision != revision || s.session.epoch != epoch {
@@ -564,7 +580,7 @@ impl Client {
                             }
                             match item {
                                 Ok(sample) => {
-                                    s.data.traffic.push(sample);
+                                    s.data.push_traffic(sample, received_at);
                                     #[cfg(rclash_desktop)]
                                     s.update_tray_speed(Some(sample));
                                 }
@@ -769,6 +785,24 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_totals_win_over_late_snapshots_but_not_after_a_stall() {
+        let mut data = Diagnostics::default();
+        let start = Instant::now();
+        let snapshot = ConnectionTotals { active_count: 42, upload_total: 5, download_total: 8, memory: None };
+        let sample = serde_json::from_str(r#"{"up":1,"down":2,"upTotal":9,"downTotal":12}"#).unwrap();
+        data.push_traffic(sample, start);
+        data.apply_connection_totals(snapshot, start + Duration::from_secs(1));
+        assert_eq!(data.connections.totals(), (42, 9, 12));
+        data.apply_connection_totals(snapshot, start + Duration::from_secs(3));
+        assert_eq!(data.connections.totals(), (42, 5, 8));
+        let legacy = serde_json::from_str(r#"{"up":3,"down":4}"#).unwrap();
+        data.push_traffic(sample, start + Duration::from_secs(4));
+        data.push_traffic(legacy, start + Duration::from_secs(5));
+        data.apply_connection_totals(snapshot, start + Duration::from_secs(5));
+        assert_eq!(data.connections.totals(), (42, 5, 8));
+    }
 
     #[test]
     fn older_connection_sample_does_not_overwrite_a_newer_close_result() {

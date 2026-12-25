@@ -286,6 +286,7 @@ mod tests {
                 up: i,
                 down: i * 2,
                 timestamp_secs: i,
+                ..Default::default()
             });
         }
         assert_eq!(traffic.len(), TRAFFIC_HISTORY_CAP);

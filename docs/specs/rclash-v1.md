@@ -21,7 +21,7 @@ Clash Verge Rev 当前基于 WebView + MUI 的前端在视觉与交互上存在�
 
 ### Home 与实时监控
 4. As a 日常用户，I want 在 Home 页通过 `Routing Mode` 分段控件一键切换 `Rule` / `Global` / `Direct`，并在 60 秒双线平滑面积图上观察实时上下行速率与内存占用，so that 我能一眼确认流量走向与核心健康度。
-5. As a 长时间挂机用户，I want Home 页通过 1Hz `/traffic` 与 3 秒轻量 `GET /connections` 摘要轮询获取累计流量与活跃连接数，并在关闭主窗口时挂起非必要 WebSocket，so that 后台常驻不会产生多余的网络与内存开销。
+5. As a 长时间挂机用户，I want Home 页优先从 1Hz `/traffic` 获取累计流量，轮询 `GET /connections` 获取活跃连接数及备用统计值，并在关闭主窗口时挂起非必要 WebSocket，so that 后台常驻不会产生多余的网络与内存开销。
 6. As a 高频切换用户，I want 在 Home 页置顶 1–2 个常用 `Selector` 策略组快捷卡片，so that 不必切去 Proxies 页就能完成常用节点切换。
 
 ### Proxies 与测速
@@ -81,7 +81,7 @@ Clash Verge Rev 当前基于 WebView + MUI 的前端在视觉与交互上存在�
   - 持久化与多语言：`Preferences`（`preferences.toml`）与 `ProfileIndex`（`profiles.toml`），均带 `schema_version = 1` 与前向兼容迁移器；静态枚举驱动的 `En` / `ZhCn` 双语表；8 套调色板 + WCAG ≥ 4.5:1 `readable()` 求解器 + 语义状态色；`TrafficHistory(60)` 与 `LogBuffer(5_000)` 有界环形缓冲。
 - **`rclash_backend`**（Tokio 运行时）：
   - `MihomoTransport`：`Http { base_url, secret, tls_mode }`、`UnixSocket { path }`、`NamedPipe { path }` 统一承载于 `AsyncRead + AsyncWrite + Unpin + Send`；自动探测本机端口/Socket/Pipe 并将 `401` 标记为 `RequiresSecret`；Windows Pipe 处理 `ERROR_PIPE_BUSY (231)` 退避重试与 HTTP/1.1 keep-alive 池；全动态路径段严格百分号编码。
-  - 四态流控：关窗挂起 `/connections`、`/logs`、`/memory`（仅 macOS 开启菜单栏实时速率时保留 `/traffic`）；Home 用 1Hz `/traffic` + 3s 轻量 `GET /connections` 摘要轮询；Connections `<= 2Hz` 合并推送；Logs `<= 4Hz` 批量推送；Rules/Connections 检索 120ms 后台防抖。
+  - 四态流控：关窗挂起 `/connections`、`/logs`、`/memory`（仅 macOS 开启菜单栏实时速率时保留 `/traffic`）；Home 用 1Hz `/traffic` + `GET /connections` 轮询（首次立即请求，通常间隔 3s，活跃连接数 ≥ 1,000 或请求失败后间隔 8s）；Connections `<= 2Hz` 合并推送；Logs `<= 4Hz` 批量推送；Rules/Connections 检索 120ms 后台防抖。
   - Phase 2 组件：`CoreSupervisor`（冲突检测 + `mihomo` 托管）、`OverridePipeline`（6 阶段确定性管道 + `apply_merge()` + `mihomo -t` 校验 + `last_good` 回滚）、`ClashVergeImporter`（只读导入 + 跳过项报告）、GeoDB 供给与更新、订阅抓取（解析 `Subscription-Userinfo` + 可配 UA + `Direct`/`Via Proxy`/自动回退）、`0600`/owner-ACL 与密钥脱敏、`sysproxy_backup.json` + `sysproxy_dirty.lock` 崩溃恢复。
 - **`rclash_script_runner`**（Phase 2 无 GUI 独立沙箱二进制）：
   - `boa_engine 0.22` + `boa_runtime 0.22` 暴露捕获版 `Console` 与 `structuredClone`/`atob`/`btoa`（零 I/O）；自定义计数 `#[global_allocator]` 在三端统一硬限 `256 MiB` 堆内存；配合 `RuntimeLimits` 与 5 秒超时强杀。

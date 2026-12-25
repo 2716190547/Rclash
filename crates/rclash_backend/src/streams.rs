@@ -24,15 +24,24 @@ pub fn connection_samples(
 
 /// Poll lightweight `/connections` totals on Home without decoding per-connection records.
 pub fn connection_totals_samples(
-    b: Arc<dyn rclash_core::traits::CoreBackend>,
+    backend: Arc<dyn rclash_core::traits::CoreBackend>,
 ) -> BoxStream<'static, Result<ConnectionTotals, CoreError>> {
-    futures::stream::unfold((b, true), |(b, first)| async move {
-        if !first {
-            tokio::time::sleep(Duration::from_secs(3)).await;
+    stream::unfold((backend, Duration::ZERO), |(backend, delay)| async move {
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
         }
-        Some((b.get_connection_totals().await, (b, false)))
+        let result = backend.get_connection_totals().await;
+        let next = totals_poll_delay(&result);
+        Some((result, (backend, next)))
     })
     .boxed()
+}
+
+fn totals_poll_delay(result: &Result<ConnectionTotals, CoreError>) -> Duration {
+    match result {
+        Ok(totals) if totals.active_count < 1_000 => Duration::from_secs(3),
+        _ => Duration::from_secs(8),
+    }
 }
 
 pub const CONNECTIONS_THROTTLE_MS: u64 = 500;
@@ -451,6 +460,23 @@ pub use rclash_core::formatting::filter_rules_indices;
 mod tests {
     use super::*;
     use rclash_core::models::RuleEntry;
+
+    #[test]
+    fn home_slows_large_or_failed_polls_and_recovers_on_small_snapshots() {
+        let delay = |active_count| {
+            totals_poll_delay(&Ok(ConnectionTotals {
+                active_count,
+                ..Default::default()
+            }))
+        };
+        assert_eq!(delay(999), Duration::from_secs(3));
+        assert_eq!(delay(1_000), Duration::from_secs(8));
+        assert_eq!(
+            totals_poll_delay(&Err(CoreError::Unauthorized)),
+            Duration::from_secs(8)
+        );
+        assert_eq!(delay(0), Duration::from_secs(3));
+    }
 
     #[test]
     fn rule_search_matches_fields_in_original_order_without_folding_non_ascii() {
