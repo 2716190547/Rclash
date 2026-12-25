@@ -691,19 +691,26 @@ impl Client {
             async move {
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 loop {
-                    let retry_pending = app.update_if(|state, _| {
-                        if state.app_update_package.is_some() {
+                    let (retry_tx, retry_rx) = tokio::sync::oneshot::channel();
+                    app.update_if(move |state, _| {
+                        let (retry_pending, changed) = if state.app_update_package.is_some() {
                             state.install_app_update();
-                            true
+                            (true, true)
                         } else if state.app_update_busy {
-                            true
+                            (true, false)
                         } else if state.app_update_status.is_some() {
-                            false
+                            (false, false)
                         } else {
-                            state.request_app_update(true);
-                            true
-                        }
+                            let requested = state.request_app_update(true);
+                            (requested, requested)
+                        };
+                        let _ = retry_tx.send(retry_pending);
+                        changed
                     });
+                    let retry_pending = match retry_rx.await {
+                        Ok(retry_pending) => retry_pending,
+                        Err(_) => break,
+                    };
                     tokio::time::sleep(if retry_pending {
                         Duration::from_secs(5 * 60)
                     } else {
