@@ -1134,7 +1134,7 @@ impl Client {
                                 return true;
                             }
                         }
-                        client.foreground
+                        client.visible && client.foreground
                             && client.page == rclash_core::navigation::NavPage::Profiles
                     });
                 }

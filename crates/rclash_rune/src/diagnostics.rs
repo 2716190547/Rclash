@@ -295,7 +295,7 @@ impl Diagnostics {
         }
     }
 
-    fn release_rules(&mut self) {
+    pub(super) fn release_rules(&mut self) {
         self.rules_view.get_mut().take();
         self.rules.release_rows();
         self.rule_providers = Vec::new();
@@ -358,17 +358,17 @@ impl Client {
 
     pub(super) fn navigate(&mut self, page: NavPage) {
         if self.page != page {
-            if self.page == NavPage::Connections && page != NavPage::Connections {
+            if self.page == NavPage::Connections {
                 self.data.cache.get_mut().take();
                 self.data.connections.release_active();
             }
-            if self.page == NavPage::Logs && page != NavPage::Logs {
+            if self.page == NavPage::Logs {
                 self.data.log_view.get_mut().take();
             }
             if self.page == NavPage::Rules {
                 self.data.release_rules();
             }
-            if self.page == NavPage::Profiles && page != NavPage::Profiles {
+            if self.page == NavPage::Profiles {
                 self.profiles.trim_editor_if_clean();
                 self.diff_preview = None;
             }

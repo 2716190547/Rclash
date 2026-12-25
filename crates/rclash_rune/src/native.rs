@@ -203,6 +203,23 @@ struct Client {
 }
 
 impl Client {
+    fn trim_inactive_content(&mut self) {
+        if !self.visible || self.page != NavPage::Profiles {
+            self.diff_preview = None;
+            self.profiles.trim_editor_if_clean();
+        }
+        if !self.visible || self.page != NavPage::Connections {
+            self.data.connections.release_active();
+        }
+        if !self.visible {
+            self.data.release_rules();
+        }
+        self.data.trim_caches();
+        if let Some(backend) = &self.session.backend {
+            backend.clear_idle_connections();
+        }
+    }
+
     fn trim_for_lightweight_mode(&mut self) {
         self.command_palette_open = false;
         self.command_query = Default::default();
@@ -1568,15 +1585,7 @@ pub fn run(
             s.sync_page();
         } else {
             s.stop_page();
-            s.diff_preview = None;
-            s.profiles.trim_editor_if_clean();
-            if s.page != NavPage::Connections {
-                s.data.connections.release_active();
-            }
-            s.data.trim_caches();
-            if let Some(backend) = &s.session.backend {
-                backend.clear_idle_connections();
-            }
+            s.trim_inactive_content();
         }
         #[cfg(rclash_desktop)]
         s.sync_tray_traffic();
@@ -1942,15 +1951,7 @@ fn on_power(state: &mut Client, event: rune::PowerEvent, _tx: &mut Tx) {
 }
 
 fn on_memory_warning(state: &mut Client, _tx: &mut Tx) -> bool {
-    state.diff_preview = None;
-    state.profiles.trim_editor_if_clean();
-    if state.page != NavPage::Connections {
-        state.data.connections.release_active();
-    }
-    state.data.trim_caches();
-    if let Some(backend) = &state.session.backend {
-        backend.clear_idle_connections();
-    }
+    state.trim_inactive_content();
     rclash_core::trim_process_working_set();
     false
 }
