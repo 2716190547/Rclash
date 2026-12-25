@@ -15,7 +15,7 @@ use rclash_core::models::{
 use rclash_core::models::{LogEntry, LogLevel, MemorySample, TrafficSample};
 use rclash_core::url_encode::encode_path_segment;
 use rclash_core::CoreError;
-use serde::Deserialize;
+use serde::{de::DeserializeOwned, Deserialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
@@ -28,21 +28,30 @@ struct ProxiesResponse {
 }
 
 #[derive(Deserialize)]
-struct ProxyProvidersResponse {
+struct ProvidersResponse<T> {
     #[serde(default)]
-    providers: BTreeMap<String, ProxyProvider>,
+    providers: BTreeMap<String, T>,
+}
+
+impl<T> ProvidersResponse<T> {
+    fn into_list(self, name: fn(&mut T) -> &mut String) -> Vec<T> {
+        self.providers
+            .into_iter()
+            .map(|(key, mut provider)| {
+                let field = name(&mut provider);
+                if field.is_empty() {
+                    *field = key;
+                }
+                provider
+            })
+            .collect()
+    }
 }
 
 #[derive(Deserialize)]
 struct RulesResponse {
     #[serde(default)]
     rules: Vec<RuleEntry>,
-}
-
-#[derive(Deserialize)]
-struct RuleProvidersResponse {
-    #[serde(default)]
-    providers: BTreeMap<String, RuleProvider>,
 }
 
 #[derive(Deserialize)]
@@ -78,20 +87,16 @@ impl MihomoClient {
         &self.transport
     }
 
+    async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, CoreError> {
+        decode_json(self.transport.request(Method::GET, path, None).await)
+    }
+
     pub async fn get_version(&self) -> Result<CoreVersion, CoreError> {
-        let bytes = self
-            .transport
-            .request(Method::GET, "/version", None)
-            .await?;
-        serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))
+        self.get_json("/version").await
     }
 
     pub async fn get_configs(&self) -> Result<CoreConfig, CoreError> {
-        let bytes = self
-            .transport
-            .request(Method::GET, "/configs", None)
-            .await?;
-        serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))
+        self.get_json("/configs").await
     }
 
     pub async fn patch_configs(&self, patch: &CoreConfigPatch) -> Result<(), CoreError> {
@@ -104,12 +109,7 @@ impl MihomoClient {
     }
 
     pub async fn get_proxies(&self) -> Result<ProxiesSnapshot, CoreError> {
-        let bytes = self
-            .transport
-            .request(Method::GET, "/proxies", None)
-            .await?;
-        let resp: ProxiesResponse =
-            serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))?;
+        let resp: ProxiesResponse = self.get_json("/proxies").await?;
         Ok(ProxiesSnapshot::from_mihomo_map(resp.proxies))
     }
 
@@ -129,13 +129,12 @@ impl MihomoClient {
         url: &str,
         timeout_ms: u32,
     ) -> Result<BTreeMap<String, u32>, CoreError> {
-        let encoded_url = utf8_percent_encode(url, NON_ALPHANUMERIC).to_string();
+        let encoded_url = utf8_percent_encode(url, NON_ALPHANUMERIC);
         let path = format!(
             "/group/{}/delay?url={encoded_url}&timeout={timeout_ms}",
             encode_path_segment(group)
         );
-        let bytes = self.transport.request(Method::GET, &path, None).await?;
-        serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))
+        self.get_json(&path).await
     }
 
     pub async fn test_proxy_delay(
@@ -144,34 +143,17 @@ impl MihomoClient {
         url: &str,
         timeout_ms: u32,
     ) -> Result<u32, CoreError> {
-        let encoded_url = utf8_percent_encode(url, NON_ALPHANUMERIC).to_string();
+        let encoded_url = utf8_percent_encode(url, NON_ALPHANUMERIC);
         let path = format!(
             "/proxies/{}/delay?url={encoded_url}&timeout={timeout_ms}",
             encode_path_segment(name)
         );
-        let bytes = self.transport.request(Method::GET, &path, None).await?;
-        let resp: DelayResponse =
-            serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))?;
-        Ok(resp.delay)
+        Ok(self.get_json::<DelayResponse>(&path).await?.delay)
     }
 
     pub async fn get_proxy_providers(&self) -> Result<Vec<ProxyProvider>, CoreError> {
-        let bytes = self
-            .transport
-            .request(Method::GET, "/providers/proxies", None)
-            .await?;
-        let resp: ProxyProvidersResponse =
-            serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))?;
-        Ok(resp
-            .providers
-            .into_iter()
-            .map(|(k, mut v)| {
-                if v.name.is_empty() {
-                    v.name = k;
-                }
-                v
-            })
-            .collect())
+        let resp: ProvidersResponse<ProxyProvider> = self.get_json("/providers/proxies").await?;
+        Ok(resp.into_list(|p| &mut p.name))
     }
 
     pub async fn refresh_proxy_provider(&self, name: &str) -> Result<(), CoreError> {
@@ -181,19 +163,11 @@ impl MihomoClient {
     }
 
     pub async fn get_connections(&self) -> Result<ConnectionSnapshot, CoreError> {
-        let bytes = self
-            .transport
-            .request(Method::GET, "/connections", None)
-            .await?;
-        serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))
+        self.get_json("/connections").await
     }
 
     pub async fn get_connection_totals(&self) -> Result<ConnectionTotals, CoreError> {
-        let bytes = self
-            .transport
-            .request(Method::GET, "/connections", None)
-            .await?;
-        serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))
+        self.get_json("/connections").await
     }
 
     pub async fn close_connection(&self, id: &str) -> Result<(), CoreError> {
@@ -217,29 +191,12 @@ impl MihomoClient {
     }
 
     pub async fn get_rules(&self) -> Result<Vec<RuleEntry>, CoreError> {
-        let bytes = self.transport.request(Method::GET, "/rules", None).await?;
-        let resp: RulesResponse =
-            serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))?;
-        Ok(resp.rules)
+        Ok(self.get_json::<RulesResponse>("/rules").await?.rules)
     }
 
     pub async fn get_rule_providers(&self) -> Result<Vec<RuleProvider>, CoreError> {
-        let bytes = self
-            .transport
-            .request(Method::GET, "/providers/rules", None)
-            .await?;
-        let resp: RuleProvidersResponse =
-            serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))?;
-        Ok(resp
-            .providers
-            .into_iter()
-            .map(|(k, mut v)| {
-                if v.name.is_empty() {
-                    v.name = k;
-                }
-                v
-            })
-            .collect())
+        let resp: ProvidersResponse<RuleProvider> = self.get_json("/providers/rules").await?;
+        Ok(resp.into_list(|p| &mut p.name))
     }
 
     pub async fn refresh_rule_provider(&self, name: &str) -> Result<(), CoreError> {
@@ -254,7 +211,7 @@ impl MihomoClient {
     pub fn subscribe_traffic(&self) -> BoxStream<'static, Result<TrafficSample, CoreError>> {
         self.ws_frames("/traffic")
             .map(|frame| {
-                let mut sample: TrafficSample = decode_frame(frame)?;
+                let mut sample: TrafficSample = decode_json(frame)?;
                 sample.timestamp_secs = now_unix_secs();
                 Ok(sample)
             })
@@ -262,7 +219,7 @@ impl MihomoClient {
     }
 
     pub fn subscribe_memory(&self) -> BoxStream<'static, Result<MemorySample, CoreError>> {
-        self.ws_frames("/memory").map(decode_frame).boxed()
+        self.ws_frames("/memory").map(decode_json).boxed()
     }
 
     pub fn subscribe_connections(
@@ -270,7 +227,7 @@ impl MihomoClient {
     ) -> BoxStream<'static, Result<ConnectionSnapshot, CoreError>> {
         // Discard superseded frames before allocating connection records and metadata.
         throttle_frames(self.ws_frames("/connections"))
-            .map(decode_frame)
+            .map(decode_json)
             .boxed()
     }
 
@@ -281,7 +238,7 @@ impl MihomoClient {
         let path = format!("/logs?level={}", level.as_mihomo_str());
         self.ws_frames(&path)
             .map(|frame| {
-                let mut entry: LogEntry = decode_frame(frame)?;
+                let mut entry: LogEntry = decode_json(frame)?;
                 entry.timestamp_secs = now_unix_secs();
                 Ok(entry)
             })
@@ -349,12 +306,10 @@ fn retry_delay(error: &CoreError, retries: u32) -> Option<Duration> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn decode_frame<T: serde::de::DeserializeOwned>(
-    frame: Result<Bytes, CoreError>,
+fn decode_json<T: DeserializeOwned>(
+    response: Result<impl AsRef<[u8]>, CoreError>,
 ) -> Result<T, CoreError> {
-    let bytes = frame?;
-    serde_json::from_slice(&bytes).map_err(|e| CoreError::Serialization(e.to_string()))
+    serde_json::from_slice(response?.as_ref()).map_err(|e| CoreError::Serialization(e.to_string()))
 }
 
 #[cfg(test)]
@@ -363,7 +318,7 @@ mod tests {
 
     #[test]
     fn parses_provider_quota_with_both_counter_spellings() {
-        let data: ProxyProvidersResponse = serde_json::from_str(
+        let data: ProvidersResponse<ProxyProvider> = serde_json::from_str(
             r#"{"providers":{
             "a":{"subscriptionInfo":{"Upload":12,"Download":34,"Total":100,"Expire":1800000000}},
             "b":{"subscriptionInfo":{"upload":12,"download":34,"total":100,"expire":1800000000}}
@@ -457,7 +412,7 @@ mod tests {
 
     #[test]
     fn provider_counts_nodes_without_decoding_their_history() {
-        let response: ProxyProvidersResponse = serde_json::from_str(
+        let response: ProvidersResponse<ProxyProvider> = serde_json::from_str(
             r#"{
             "providers": {
                 "a": {"proxies": [{"history": [{"delay": 5}]}, {"name": "B"}]},
