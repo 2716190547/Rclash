@@ -34,6 +34,64 @@ use tokio::task::JoinSet;
 
 const SCRIPTS_SUPPORTED: bool = cfg!(rclash_desktop);
 
+const VERGE_UA: &str = "clash-verge/v2.2.3";
+const CLASHX_UA: &str = "ClashX/1.118.0";
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum AgentPreset {
+    #[default]
+    Default,
+    Verge,
+    ClashX,
+    Custom,
+}
+
+#[derive(Default)]
+struct AgentDraft {
+    preset: AgentPreset,
+    custom: TextEdit,
+}
+
+impl AgentDraft {
+    fn from_saved(value: &str, default: &str) -> Self {
+        let preset = match value.trim() {
+            "" => AgentPreset::Default,
+            VERGE_UA => AgentPreset::Verge,
+            CLASHX_UA => AgentPreset::ClashX,
+            value if value == default.trim() => AgentPreset::Default,
+            _ => AgentPreset::Custom,
+        };
+        Self {
+            preset,
+            custom: TextEdit::new(value),
+        }
+    }
+
+    fn value(&self) -> &str {
+        match self.preset {
+            AgentPreset::Default => "",
+            AgentPreset::Verge => VERGE_UA,
+            AgentPreset::ClashX => CLASHX_UA,
+            AgentPreset::Custom => self.custom.text.trim(),
+        }
+    }
+}
+
+#[test]
+fn subscription_agent_preserves_custom_draft_when_switching_presets() {
+    for value in ["", VERGE_UA, CLASHX_UA, "Example/1.0"] {
+        assert_eq!(AgentDraft::from_saved(value, "Default/1").value(), value);
+    }
+    assert_eq!(AgentDraft::from_saved("Default/1", "Default/1").value(), "");
+    let mut draft = AgentDraft::from_saved("Example/1.0", "Default/1");
+    draft.preset = AgentPreset::Verge;
+    assert_eq!(draft.value(), VERGE_UA);
+    draft.preset = AgentPreset::Default;
+    assert_eq!(draft.value(), "");
+    draft.preset = AgentPreset::Custom;
+    assert_eq!(draft.value(), "Example/1.0");
+}
+
 const DEFAULT_LOCAL_YAML: &str = "mixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,8 +147,8 @@ pub(super) struct Library {
     show_diff: bool,
     add_advanced: bool,
     add_mode: Option<SubscriptionProxyMode>,
-    add_agent: TextEdit,
-    edit_agent: TextEdit,
+    add_agent: AgentDraft,
+    edit_agent: AgentDraft,
     sub_options: Option<(String, SubscriptionProxyMode)>,
     name: TextEdit,
     url: TextEdit,
@@ -154,8 +212,8 @@ impl Library {
             show_diff: false,
             add_advanced: false,
             add_mode: None,
-            add_agent: TextEdit::default(),
-            edit_agent: TextEdit::default(),
+            add_agent: AgentDraft::default(),
+            edit_agent: AgentDraft::default(),
             sub_options: None,
             name: TextEdit::default(),
             url: TextEdit::default().secure(),
@@ -220,7 +278,7 @@ impl Library {
 
     fn clear_sub_inputs(&mut self) {
         self.add_mode = None;
-        self.add_agent = TextEdit::default();
+        self.add_agent = AgentDraft::default();
         self.name = TextEdit::default();
         self.url = TextEdit::default().secure();
     }
@@ -1028,7 +1086,7 @@ impl Client {
         if self.profiles.busy || self.profiles.locked || !self.local.can_edit() {
             return;
         }
-        let ua = self.profiles.edit_agent.text.trim().to_owned();
+        let ua = self.profiles.edit_agent.value().to_owned();
         if ua.chars().any(|c| c.is_control()) {
             self.profiles.error = Some("Invalid User-Agent".into());
             return;
@@ -1199,6 +1257,48 @@ impl Client {
 }
 
 impl Page<'_> {
+    fn subscription_agent(
+        &self,
+        (key, input_key): (&'static str, &'static str),
+        draft: &AgentDraft,
+        edit: fn(&mut Client) -> &mut AgentDraft,
+    ) -> El {
+        let t = self.strings;
+        let picker = self.picker(
+            key,
+            "User-Agent",
+            draft.preset,
+            [
+                (AgentPreset::Default, t.proxies_sort_default),
+                (AgentPreset::Verge, VERGE_UA),
+                (AgentPreset::ClashX, CLASHX_UA),
+                (AgentPreset::Custom, t.settings_channel_custom),
+            ],
+            move |s, preset| edit(s).preset = preset,
+        );
+        let mut field = row()
+            .w_full()
+            .flex_wrap()
+            .gap(tk::GAP_COMPACT)
+            .items_center()
+            .child(label(
+                "User-Agent",
+                tk::TEXT_LABEL,
+                500.,
+                color(self.palette.text_muted),
+            ))
+            .child(picker.max_w_full());
+        if draft.preset == AgentPreset::Custom {
+            field = field.child(
+                self.input(&draft.custom, input_key, "User-Agent")
+                    .min_w(tk::SETTINGS_LANGUAGE_W)
+                    .max_w_full()
+                    .on_edit(move |s: &mut Client| &mut edit(s).custom),
+            );
+        }
+        field
+    }
+
     pub(super) fn subscription_usage(
         &self,
         info: &rclash_core::models::SubscriptionUserinfo,
@@ -1513,10 +1613,6 @@ impl Page<'_> {
                 s.profiles.add_mode = Some(mode);
             },
         );
-        let sub_agent = self
-            .input(&lib.add_agent, "subscription-agent", "User-Agent")
-            .min_w(180.0)
-            .on_edit(|s: &mut Client| &mut s.profiles.add_agent);
         let advanced_btn = button::<Client>(
             "subscription-advanced",
             None,
@@ -1559,7 +1655,7 @@ impl Page<'_> {
                         s.profiles
                             .add_mode
                             .unwrap_or(s.preferences.subscription_proxy_mode),
-                        &s.profiles.add_agent.text,
+                        s.profiles.add_agent.value(),
                     );
                     s.change_profiles(Change::Download(request));
                 },
@@ -1588,7 +1684,11 @@ impl Page<'_> {
                     .flex_wrap()
                     .items_center()
                     .gap(tk::GAP_COMPACT)
-                    .child(sub_agent)
+                    .child(self.subscription_agent(
+                        ("add-agent-picker", "subscription-agent"),
+                        &lib.add_agent,
+                        |s| &mut s.profiles.add_agent,
+                    ))
                     .child(sub_name)
                     .child(sub_modes),
             );
@@ -2003,7 +2103,10 @@ impl Page<'_> {
                         if closing {
                             s.profiles.sub_options = None;
                         } else {
-                            s.profiles.edit_agent = TextEdit::new(&saved_agent);
+                            s.profiles.edit_agent = AgentDraft::from_saved(
+                                &saved_agent,
+                                &s.preferences.subscription_user_agent,
+                            );
                             s.profiles.sub_options = Some((target.clone(), saved_mode));
                         }
                     }),
@@ -2150,12 +2253,11 @@ impl Page<'_> {
                     item = item
                         .child(el().w_full().h(1.0).fill(p.hairline()))
                         .child(mode_row)
-                        .child(
-                            row().w_full().child(
-                                self.input(&lib.edit_agent, "sub-edit-agent", "User-Agent")
-                                    .on_edit(|s: &mut Client| &mut s.profiles.edit_agent),
-                            ),
-                        )
+                        .child(self.subscription_agent(
+                            ("edit-agent-picker", "sub-edit-agent"),
+                            &lib.edit_agent,
+                            |s| &mut s.profiles.edit_agent,
+                        ))
                         .child(row().w_full().child(button::<Client>(
                             format!("save-sub-opts-{id}"),
                             None,

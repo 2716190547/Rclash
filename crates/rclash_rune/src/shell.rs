@@ -86,7 +86,7 @@ impl<'a> Page<'a> {
         title: &'static str,
         selected: T,
         choices: [(T, &'static str); N],
-        select: fn(&mut Client, T),
+        select: impl Fn(&mut Client, T) + Copy + 'static,
     ) -> El {
         let p = self.palette;
         let index = choices
