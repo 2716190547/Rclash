@@ -2,9 +2,61 @@ use rclash_core::config::{write_atomic_secure, CoreEngine};
 use rclash_core::CoreError;
 use ring::digest;
 use serde_yaml_ng::{Mapping, Value};
-use std::fs::{self, File};
-use std::io::Read;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+
+const MAX_GEODB_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_RUNTIME_YAML_BYTES: usize = 4 * 1024 * 1024;
+const MAX_YAML_DEPTH: usize = 64;
+const MAX_YAML_NODES: usize = 200_000;
+const MAX_YAML_MERGES: usize = 64;
+
+fn is_allowed_geodb_filename(name: &str) -> bool {
+    matches!(
+        name,
+        "Country.mmdb" | "geoip.dat" | "geosite.dat" | "GeoSite.dat" | "ASN.mmdb"
+    )
+}
+
+fn check_yaml_complexity(
+    value: &Value,
+    depth: usize,
+    nodes: &mut usize,
+    merges: &mut usize,
+) -> Result<(), CoreError> {
+    if depth > MAX_YAML_DEPTH {
+        return Err(CoreError::Privilege("runtime YAML nesting too deep".into()));
+    }
+    *nodes += 1;
+    if *nodes > MAX_YAML_NODES {
+        return Err(CoreError::Privilege(
+            "runtime YAML has too many nodes".into(),
+        ));
+    }
+    match value {
+        Value::Sequence(seq) => {
+            for item in seq {
+                check_yaml_complexity(item, depth + 1, nodes, merges)?;
+            }
+        }
+        Value::Mapping(map) => {
+            for (k, v) in map {
+                if k.as_str() == Some("<<") {
+                    *merges += 1;
+                    if *merges > MAX_YAML_MERGES {
+                        return Err(CoreError::Privilege(
+                            "runtime YAML contains too many merge directives".into(),
+                        ));
+                    }
+                }
+                check_yaml_complexity(v, depth + 1, nodes, merges)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
 
 /// Policy governing which core binaries `rclash_service` is permitted to execute.
 #[derive(Debug, Clone)]
@@ -318,22 +370,44 @@ pub fn prepare_isolated_runtime_dir(
     }
 
     for (name, src) in geodb_sources {
-        if name.contains('/') || name.contains('\\') || name.contains("..") {
+        if !is_allowed_geodb_filename(name) {
             return Err(CoreError::Privilege(format!(
                 "invalid GeoDB asset filename: {name}"
             )));
         }
-        let meta = fs::symlink_metadata(src).map_err(|e| {
+        let mut opts = OpenOptions::new();
+        opts.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.custom_flags(libc::O_NOFOLLOW);
+        }
+        let mut src_file = opts.open(src).map_err(|e| {
+            CoreError::Privilege(format!(
+                "GeoDB source {} must be a regular non-symlink file: {e}",
+                src.display()
+            ))
+        })?;
+        let meta = src_file.metadata().map_err(|e| {
             CoreError::Privilege(format!("cannot stat GeoDB {}: {e}", src.display()))
         })?;
-        if meta.file_type().is_symlink() || !meta.is_file() {
+        if !meta.is_file() || meta.len() > MAX_GEODB_BYTES {
             return Err(CoreError::Privilege(format!(
-                "GeoDB source {} must be a regular non-symlink file",
+                "GeoDB source {} rejected (not a regular file or exceeds limit)",
                 src.display()
             )));
         }
-        let bytes = fs::read(src)?;
-        write_atomic_secure(&dir.join(name), &bytes)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
+        let copied = io::copy(&mut src_file.by_ref().take(MAX_GEODB_BYTES + 1), &mut tmp)?;
+        if copied > MAX_GEODB_BYTES {
+            return Err(CoreError::Privilege(format!(
+                "GeoDB source {} exceeds maximum size limit",
+                src.display()
+            )));
+        }
+        tmp.as_file().sync_all()?;
+        tmp.persist(dir.join(name))
+            .map_err(|e| CoreError::Io(e.error))?;
     }
 
     let config_path = dir.join("runtime_config.yaml");
@@ -359,10 +433,27 @@ pub fn sanitize_runtime_config(
     raw_yaml: &str,
     ctrl_override: Option<&ServiceControllerOverride>,
 ) -> Result<String, CoreError> {
+    sanitize_runtime_config_with_tun(raw_yaml, ctrl_override).map(|(yaml, _)| yaml)
+}
+
+pub fn sanitize_runtime_config_with_tun(
+    raw_yaml: &str,
+    ctrl_override: Option<&ServiceControllerOverride>,
+) -> Result<(String, bool), CoreError> {
+    if raw_yaml.len() > MAX_RUNTIME_YAML_BYTES {
+        return Err(CoreError::Privilege(
+            "runtime YAML exceeds maximum size limit".into(),
+        ));
+    }
     let mut doc: Value = serde_yaml_ng::from_str(raw_yaml)
         .map_err(|e| CoreError::Privilege(format!("invalid runtime YAML: {e}")))?;
+    let (mut nodes, mut merges) = (0usize, 0usize);
+    check_yaml_complexity(&doc, 0, &mut nodes, &mut merges)?;
     doc.apply_merge()
         .map_err(|e| CoreError::Privilege(format!("YAML merge error: {e}")))?;
+    nodes = 0;
+    merges = 0;
+    check_yaml_complexity(&doc, 0, &mut nodes, &mut merges)?;
 
     let Some(map) = doc.as_mapping_mut() else {
         return Err(CoreError::Privilege(
@@ -430,8 +521,14 @@ pub fn sanitize_runtime_config(
         }
     }
 
-    serde_yaml_ng::to_string(&doc)
-        .map_err(|e| CoreError::Privilege(format!("failed to serialize sanitized YAML: {e}")))
+    let tun_enabled = doc
+        .get("tun")
+        .and_then(|tun| tun.get("enable"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let sanitized = serde_yaml_ng::to_string(&doc)
+        .map_err(|e| CoreError::Privilege(format!("failed to serialize sanitized YAML: {e}")))?;
+    Ok((sanitized, tun_enabled))
 }
 
 fn is_loopback_host_port(addr: &str) -> bool {
@@ -546,9 +643,9 @@ fn validate_scalar_path_key(map: &Mapping, key: &str) -> Result<(), CoreError> {
 fn validate_url_key(map: &Mapping, key: &str) -> Result<(), CoreError> {
     if let Some(s) = map.get(Value::String(key.into())).and_then(Value::as_str) {
         let lower = s.trim().to_ascii_lowercase();
-        if lower.starts_with("file://") {
+        if lower.starts_with("file:") {
             return Err(CoreError::Privilege(format!(
-                "file:// URL is forbidden in '{key}'"
+                "file: URL is forbidden in '{key}'"
             )));
         }
         if !lower.starts_with("http://") && !lower.starts_with("https://") && !lower.is_empty() {
@@ -561,10 +658,16 @@ fn validate_url_key(map: &Mapping, key: &str) -> Result<(), CoreError> {
 fn check_value_for_forbidden_paths(val: &Value, ctx: &str) -> Result<(), CoreError> {
     match val {
         Value::String(s) => {
-            let lower = s.trim().to_ascii_lowercase();
-            if lower.starts_with("file://") || s.contains("..") {
+            let trimmed = s.trim();
+            let lower = trimmed.to_ascii_lowercase();
+            if lower.starts_with("file:")
+                || trimmed.starts_with('/')
+                || trimmed.starts_with('\\')
+                || trimmed.contains("..")
+                || Path::new(trimmed).is_absolute()
+            {
                 return Err(CoreError::Privilege(format!(
-                    "unsafe path or file:// URL in '{ctx}': {s}"
+                    "unsafe path or file: URL in '{ctx}': {s}"
                 )));
             }
             Ok(())
@@ -590,9 +693,9 @@ fn reject_unsafe_path(raw: &str, field: &str) -> Result<(), CoreError> {
     if trimmed.is_empty() {
         return Ok(());
     }
-    if trimmed.to_ascii_lowercase().starts_with("file://") {
+    if trimmed.to_ascii_lowercase().starts_with("file:") {
         return Err(CoreError::Privilege(format!(
-            "file:// URL is forbidden in '{field}'"
+            "file: URL is forbidden in '{field}'"
         )));
     }
     let p = Path::new(trimmed);

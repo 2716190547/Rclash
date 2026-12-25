@@ -1,7 +1,7 @@
 use crate::recovery::{CrashRecoveryHandler, PeerIdentity};
 use crate::security::{
-    prepare_isolated_runtime_dir, sanitize_runtime_config, spawn_verified_core, BinaryPolicy,
-    ServiceControllerOverride,
+    prepare_isolated_runtime_dir, sanitize_runtime_config_with_tun, spawn_verified_core,
+    BinaryPolicy, ServiceControllerOverride,
 };
 use rclash_core::config::{write_atomic_secure, CoreEngine, CONCORD_TUN_SERVICE_PROTOCOL};
 use rclash_core::CoreError;
@@ -64,12 +64,16 @@ type StderrTail = Arc<std::sync::Mutex<VecDeque<u8>>>;
 
 fn push_stderr_tail(buf: &StderrTail, chunk: &[u8]) {
     if let Ok(mut guard) = buf.lock() {
-        for &b in chunk {
-            if guard.len() >= STDERR_TAIL_LIMIT {
-                guard.pop_front();
-            }
-            guard.push_back(b);
+        if chunk.len() >= STDERR_TAIL_LIMIT {
+            guard.clear();
+            guard.extend(&chunk[chunk.len() - STDERR_TAIL_LIMIT..]);
+            return;
         }
+        let overflow = (guard.len() + chunk.len()).saturating_sub(STDERR_TAIL_LIMIT);
+        if overflow > 0 {
+            guard.drain(..overflow);
+        }
+        guard.extend(chunk);
     }
 }
 
@@ -81,15 +85,68 @@ fn read_stderr_tail(buf: &StderrTail) -> String {
     String::from_utf8_lossy(&bytes).trim().to_string()
 }
 
-fn yaml_tun_enabled(yaml: &str) -> bool {
-    serde_yaml_ng::from_str::<serde_yaml_ng::Value>(yaml)
-        .ok()
-        .and_then(|v| {
-            v.get("tun")
-                .and_then(|tun| tun.get("enable"))
-                .and_then(|en| en.as_bool())
-        })
-        .unwrap_or(false)
+fn parse_loopback_controller_addr(raw: &str) -> Result<String, CoreError> {
+    let trimmed = raw.trim();
+    let parsed: std::net::SocketAddr = trimmed.parse().map_err(|_| {
+        CoreError::Privilege(format!("invalid loopback controller address: {trimmed}"))
+    })?;
+    if !parsed.ip().is_loopback() {
+        return Err(CoreError::Privilege(format!(
+            "controller address must be loopback: {parsed}"
+        )));
+    }
+    Ok(parsed.to_string())
+}
+
+const MAX_CONTROLLER_STATUS_LINE_BYTES: u64 = 4096;
+
+async fn send_controller_request(
+    addr: &str,
+    secret: &str,
+    method: &str,
+    path_and_query: &str,
+    body: &str,
+    connect_timeout: Duration,
+    total_timeout: Duration,
+    action: &str,
+) -> Result<(), CoreError> {
+    let addr = parse_loopback_controller_addr(addr)?;
+    let req = format!(
+        "{method} {path_and_query} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {secret}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+
+    tokio::time::timeout(total_timeout, async {
+        let mut stream =
+            tokio::time::timeout(connect_timeout, tokio::net::TcpStream::connect(&addr))
+                .await
+                .map_err(|_| {
+                    CoreError::Transport(format!("controller connect timed out ({addr})"))
+                })?
+                .map_err(|e| {
+                    CoreError::Transport(format!("controller connect failed ({addr}): {e}"))
+                })?;
+        stream.write_all(req.as_bytes()).await?;
+        stream.flush().await?;
+
+        let mut reader = BufReader::new(stream).take(MAX_CONTROLLER_STATUS_LINE_BYTES);
+        let mut status_line = String::new();
+        reader.read_line(&mut status_line).await?;
+        let code = status_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(0);
+        if !(200..300).contains(&code) {
+            return Err(CoreError::Transport(format!(
+                "controller {action} returned HTTP {code}: {}",
+                status_line.trim()
+            )));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| CoreError::Transport(format!("timed out waiting for controller {action}")))?
 }
 
 async fn drain_exit_error(
@@ -114,41 +171,17 @@ async fn drain_exit_error(
 
 #[cfg(any(windows, test))]
 async fn send_controller_disable_tun(addr: &str, secret: &str) -> Result<(), CoreError> {
-    let body = r#"{"tun":{"enable":false}}"#;
-    let req = format!(
-        "PATCH /configs HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {secret}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-
-    tokio::time::timeout(Duration::from_secs(3), async {
-        let mut stream = tokio::time::timeout(
-            Duration::from_millis(300),
-            tokio::net::TcpStream::connect(addr),
-        )
-        .await
-        .map_err(|_| CoreError::Transport(format!("controller connect timed out ({addr})")))?
-        .map_err(|e| CoreError::Transport(format!("controller connect failed ({addr}): {e}")))?;
-        stream.write_all(req.as_bytes()).await?;
-        stream.flush().await?;
-
-        let mut reader = BufReader::new(stream);
-        let mut status_line = String::new();
-        reader.read_line(&mut status_line).await?;
-        let code = status_line
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse::<u16>().ok())
-            .unwrap_or(0);
-        if !(200..300).contains(&code) {
-            return Err(CoreError::Transport(format!(
-                "controller disable tun returned HTTP {code}: {}",
-                status_line.trim()
-            )));
-        }
-        Ok(())
-    })
+    send_controller_request(
+        addr,
+        secret,
+        "PATCH",
+        "/configs",
+        r#"{"tun":{"enable":false}}"#,
+        Duration::from_millis(300),
+        Duration::from_secs(3),
+        "tun disable",
+    )
     .await
-    .map_err(|_| CoreError::Transport("timed out waiting for controller tun disable".into()))?
 }
 
 struct ActiveSession {
@@ -243,36 +276,17 @@ async fn send_controller_reload(
     }))
     .map_err(|e| CoreError::Serialization(e.to_string()))?;
 
-    let req = format!(
-        "PUT /configs?force=true HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {secret}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-
-    tokio::time::timeout(Duration::from_secs(5), async {
-        let mut stream = tokio::net::TcpStream::connect(addr).await.map_err(|e| {
-            CoreError::Transport(format!("controller connect failed ({addr}): {e}"))
-        })?;
-        stream.write_all(req.as_bytes()).await?;
-        stream.flush().await?;
-
-        let mut reader = BufReader::new(stream);
-        let mut status_line = String::new();
-        reader.read_line(&mut status_line).await?;
-        let code = status_line
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse::<u16>().ok())
-            .unwrap_or(0);
-        if !(200..300).contains(&code) {
-            return Err(CoreError::Transport(format!(
-                "controller reload returned HTTP {code}: {}",
-                status_line.trim()
-            )));
-        }
-        Ok(())
-    })
+    send_controller_request(
+        addr,
+        secret,
+        "PUT",
+        "/configs?force=true",
+        &body,
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+        "reload",
+    )
     .await
-    .map_err(|_| CoreError::Transport("timed out waiting for controller reload".into()))?
 }
 
 #[cfg(target_os = "macos")]
@@ -457,6 +471,9 @@ impl ServiceDaemon {
                         sess.stderr_drain_task.take(),
                     )
                     .await;
+                    let _ = self
+                        .recovery_handler
+                        .restore_sysproxy_on_eof(&sess.owner, sess.sysproxy_backup_json.as_deref());
                     let visible = sess.owner.matches_owner(peer).then(|| msg.clone());
                     *self.last_exit_error.lock().await = Some((sess.owner, msg));
                     return ServiceResponse::Status {
@@ -484,22 +501,14 @@ impl ServiceDaemon {
                 controller_addr,
             } => {
                 let mut guard = self.active.lock().await;
-                if let Some(existing) = guard.as_mut() {
+                if let Some(existing) = guard.as_ref() {
                     if !existing.owner.matches_owner(peer) {
                         return ServiceResponse::Error {
                             code: "FORBIDDEN".into(),
                             message: "core session is owned by another user".into(),
                         };
                     }
-                    if matches!(existing.child.try_wait(), Ok(None)) {
-                        let forced = existing.stop().await;
-                        self.record_forced_tun_stop(forced).await;
-                    } else if let Some(task) = existing.stderr_drain_task.take() {
-                        task.abort();
-                    }
-                    *guard = None;
                 }
-                self.clear_exit_error_for(peer).await;
 
                 let verified = match self
                     .policy
@@ -518,7 +527,15 @@ impl ServiceDaemon {
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty())
                 {
-                    Some(addr) => addr,
+                    Some(addr) => match parse_loopback_controller_addr(&addr) {
+                        Ok(valid) => valid,
+                        Err(e) => {
+                            return ServiceResponse::Error {
+                                code: "INVALID_CONTROLLER_ADDR".into(),
+                                message: e.to_string(),
+                            };
+                        }
+                    },
                     None => match allocate_loopback_controller_addr() {
                         Ok(addr) => addr,
                         Err(e) => {
@@ -545,15 +562,27 @@ impl ServiceDaemon {
                     external_controller_pipe: None,
                     secret: Some(resolved_secret.clone()),
                 };
-                let sanitized_yaml = match sanitize_runtime_config(&config_yaml, Some(&ctrl_ov)) {
-                    Ok(y) => y,
-                    Err(e) => {
-                        return ServiceResponse::Error {
-                            code: "YAML_REJECTED".into(),
-                            message: e.to_string(),
-                        };
+                let (sanitized_yaml, tun_enabled) =
+                    match sanitize_runtime_config_with_tun(&config_yaml, Some(&ctrl_ov)) {
+                        Ok(pair) => pair,
+                        Err(e) => {
+                            return ServiceResponse::Error {
+                                code: "YAML_REJECTED".into(),
+                                message: e.to_string(),
+                            };
+                        }
+                    };
+
+                if let Some(existing) = guard.as_mut() {
+                    if matches!(existing.child.try_wait(), Ok(None)) {
+                        let forced = existing.stop().await;
+                        self.record_forced_tun_stop(forced).await;
+                    } else if let Some(task) = existing.stderr_drain_task.take() {
+                        task.abort();
                     }
-                };
+                    *guard = None;
+                }
+                self.clear_exit_error_for(peer).await;
 
                 let (isolated_dir, config_file) = match prepare_isolated_runtime_dir(
                     &self.runtime_root,
@@ -569,8 +598,6 @@ impl ServiceDaemon {
                         };
                     }
                 };
-
-                let tun_enabled = yaml_tun_enabled(&sanitized_yaml);
                 #[cfg(windows)]
                 if tun_enabled {
                     let wait_for = self
@@ -644,7 +671,7 @@ impl ServiceDaemon {
                 }
             }
             ServiceRequest::ReloadConfig { config_yaml } => {
-                let (ctrl_addr, ctrl_secret, config_file) = {
+                let (ctrl_addr, ctrl_secret, config_file, prev_bytes, new_tun_enabled, session_id) = {
                     let mut guard = self.active.lock().await;
                     let Some(sess) = guard.as_mut() else {
                         return ServiceResponse::Error {
@@ -664,15 +691,17 @@ impl ServiceDaemon {
                         external_controller_pipe: None,
                         secret: Some(sess.controller_secret.clone()),
                     };
-                    let sanitized = match sanitize_runtime_config(&config_yaml, Some(&ctrl_ov)) {
-                        Ok(y) => y,
-                        Err(e) => {
-                            return ServiceResponse::Error {
-                                code: "YAML_REJECTED".into(),
-                                message: e.to_string(),
-                            };
-                        }
-                    };
+                    let (sanitized, tun_enabled) =
+                        match sanitize_runtime_config_with_tun(&config_yaml, Some(&ctrl_ov)) {
+                            Ok(pair) => pair,
+                            Err(e) => {
+                                return ServiceResponse::Error {
+                                    code: "YAML_REJECTED".into(),
+                                    message: e.to_string(),
+                                };
+                            }
+                        };
+                    let prev_bytes = std::fs::read(&sess.config_file).ok();
                     if let Err(e) = write_atomic_secure(&sess.config_file, sanitized.as_bytes()) {
                         return ServiceResponse::Error {
                             code: "IO_ERROR".into(),
@@ -683,15 +712,30 @@ impl ServiceDaemon {
                         sess.controller_addr.clone(),
                         sess.controller_secret.clone(),
                         sess.config_file.clone(),
+                        prev_bytes,
+                        tun_enabled,
+                        sess.session_id,
                     )
                 };
 
                 if let Err(e) = send_controller_reload(&ctrl_addr, &ctrl_secret, &config_file).await
                 {
+                    if let Some(prev) = prev_bytes {
+                        let _ = write_atomic_secure(&config_file, &prev);
+                    }
                     return ServiceResponse::Error {
                         code: "RELOAD_FAILED".into(),
                         message: e.to_string(),
                     };
+                }
+                if let Some(sess) = self
+                    .active
+                    .lock()
+                    .await
+                    .as_mut()
+                    .filter(|s| s.session_id == session_id)
+                {
+                    sess.tun_enabled = new_tun_enabled;
                 }
                 ServiceResponse::Reloaded
             }
@@ -757,9 +801,10 @@ impl ServiceDaemon {
         }
     }
 
-    /// Runs the Unix Domain Socket listener loop until cancelled.
+    /// Runs the Unix Domain Socket listener loop until SIGTERM/SIGINT.
     #[cfg(unix)]
     pub async fn serve_unix(self: Arc<Self>, socket_path: &Path) -> Result<(), CoreError> {
+        use tokio::signal::unix::{signal, SignalKind};
         if let Some(parent) = socket_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -769,16 +814,34 @@ impl ServiceDaemon {
         let listener = tokio::net::UnixListener::bind(socket_path)?;
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o666));
+            std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o666))?;
         }
 
+        let mut sigterm = signal(SignalKind::terminate())?;
+        let mut sigint = signal(SignalKind::interrupt())?;
         loop {
-            let (stream, _) = listener.accept().await?;
-            let peer = extract_unix_peer_identity(&stream).unwrap_or_default();
-            let daemon = self.clone();
-            tokio::spawn(async move {
-                daemon.handle_connection(stream, peer).await;
-            });
+            tokio::select! {
+                _ = sigterm.recv() => {
+                    self.shutdown_all().await;
+                    let _ = std::fs::remove_file(socket_path);
+                    return Ok(());
+                }
+                _ = sigint.recv() => {
+                    self.shutdown_all().await;
+                    let _ = std::fs::remove_file(socket_path);
+                    return Ok(());
+                }
+                accepted = listener.accept() => {
+                    let (stream, _) = accepted?;
+                    let Ok(peer) = extract_unix_peer_identity(&stream) else {
+                        continue;
+                    };
+                    let daemon = self.clone();
+                    tokio::spawn(async move {
+                        daemon.handle_connection(stream, peer).await;
+                    });
+                }
+            }
         }
     }
 
@@ -1157,17 +1220,37 @@ pub fn extract_unix_peer_identity(
 
 #[cfg(test)]
 mod tests {
-    use super::{send_controller_disable_tun, yaml_tun_enabled};
+    use super::{parse_loopback_controller_addr, send_controller_disable_tun};
+    use crate::security::sanitize_runtime_config_with_tun;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
     #[test]
     fn yaml_tun_enabled_reads_nested_enable_flag() {
-        assert!(yaml_tun_enabled("mixed-port: 7890\ntun:\n  enable: true\n"));
-        assert!(!yaml_tun_enabled(
-            "mixed-port: 7890\ntun:\n  enable: false\n"
-        ));
-        assert!(!yaml_tun_enabled("mixed-port: 7890\nmode: rule\n"));
+        assert!(
+            sanitize_runtime_config_with_tun("mixed-port: 7890\ntun:\n  enable: true\n", None)
+                .unwrap()
+                .1
+        );
+        assert!(
+            !sanitize_runtime_config_with_tun("mixed-port: 7890\ntun:\n  enable: false\n", None)
+                .unwrap()
+                .1
+        );
+        assert!(
+            !sanitize_runtime_config_with_tun("mixed-port: 7890\nmode: rule\n", None)
+                .unwrap()
+                .1
+        );
+    }
+
+    #[test]
+    fn rejects_non_loopback_and_crlf_controller_addrs() {
+        assert!(parse_loopback_controller_addr("127.0.0.1:9090").is_ok());
+        assert!(parse_loopback_controller_addr("[::1]:9090").is_ok());
+        assert!(parse_loopback_controller_addr("0.0.0.0:9090").is_err());
+        assert!(parse_loopback_controller_addr("example.com:80").is_err());
+        assert!(parse_loopback_controller_addr("127.0.0.1:9090\r\nX-Test: 1").is_err());
     }
 
     #[tokio::test]

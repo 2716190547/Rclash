@@ -68,16 +68,20 @@ struct NicSnapshot {
 /// Explicitly rejects `.DEFAULT`, `S-1-5-18` (SYSTEM), and path-traversal characters.
 pub fn windows_user_internet_settings_subkey(client_sid: &str) -> Result<String, CoreError> {
     let trimmed = client_sid.trim();
+    let valid_sid_format = trimmed.strip_prefix("S-1-").is_some_and(|rest| {
+        let mut parts = rest.split('-');
+        let first = parts.next();
+        let second = parts.next();
+        first.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+            && second.is_some()
+            && rest
+                .split('-')
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    });
     if trimmed.is_empty()
         || trimmed.eq_ignore_ascii_case(".DEFAULT")
         || trimmed.eq_ignore_ascii_case("S-1-5-18")
-        || !trimmed.starts_with("S-1-")
-        || trimmed.contains('\\')
-        || trimmed.contains('/')
-        || trimmed.contains("..")
-        || !trimmed
-            .chars()
-            .all(|c| c.is_ascii_digit() || c == 'S' || c == '-')
+        || !valid_sid_format
     {
         return Err(CoreError::Privilege(format!(
             "invalid Windows client SID for HKEY_USERS proxy recovery: {client_sid}"

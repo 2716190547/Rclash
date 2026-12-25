@@ -4,9 +4,24 @@ pub const MACOS_SERVICE_LABEL: &str = "io.rclash.service";
 pub const LINUX_SERVICE_NAME: &str = "rclash-service";
 pub const WINDOWS_SERVICE_NAME: &str = "RclashService";
 
+fn xml_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 pub fn render_launchd_plist(service_bin: &Path, socket_path: &Path) -> String {
-    let bin = service_bin.display();
-    let sock = socket_path.display();
+    let bin = xml_escape(&service_bin.to_string_lossy());
+    let sock = xml_escape(&socket_path.to_string_lossy());
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -57,10 +72,11 @@ WantedBy=multi-user.target
 }
 
 pub fn windows_sc_create_args(service_bin: &Path) -> Vec<String> {
+    let escaped = service_bin.to_string_lossy().replace('"', r#"\""#);
     vec![
         "create".into(),
         WINDOWS_SERVICE_NAME.into(),
-        format!("binPath= \"{}\"", service_bin.display()),
+        format!("binPath= \"{escaped}\""),
         "start= auto".into(),
         "DisplayName= Rclash Privileged Service".into(),
     ]
@@ -407,6 +423,21 @@ pub mod windows_manage {
         let target_parent = dst
             .parent()
             .ok_or_else(|| format!("Invalid destination path: {}", dst.display()))?;
+        let mut existing_ancestor = target_parent;
+        while !existing_ancestor.exists() {
+            existing_ancestor = existing_ancestor
+                .parent()
+                .ok_or_else(|| format!("Invalid destination path: {}", dst.display()))?;
+        }
+        let canonical_ancestor = fs::canonicalize(existing_ancestor)
+            .map_err(|e| format!("Cannot canonicalize {}: {e}", existing_ancestor.display()))?;
+        if !canonical_ancestor.starts_with(&canonical_trusted) {
+            return Err(format!(
+                "Destination {} is outside trusted directory {}",
+                dst.display(),
+                WINDOWS_TRUSTED_BIN_DIR
+            ));
+        }
         fs::create_dir_all(target_parent)
             .map_err(|e| format!("Failed to create {}: {e}", target_parent.display()))?;
         let canonical_parent = fs::canonicalize(target_parent)
