@@ -184,6 +184,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     hotkey_enter_lightweight: "경량 모드로 전환",
     hotkey_reactivate_subscription: "활성 구독 새로 고침",
     settings_about: "정보 및 진단",
+    update_automatic: "자동 업데이트",
     update_beta_channel: "베타 업데이트 받기",
     update_check: "업데이트 확인",
     update_checking: "확인 중…",

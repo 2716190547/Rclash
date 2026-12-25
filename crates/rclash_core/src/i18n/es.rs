@@ -184,6 +184,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     hotkey_enter_lightweight: "Entrar en modo ligero",
     hotkey_reactivate_subscription: "Actualizar suscripción activa",
     settings_about: "Información y diagnóstico",
+    update_automatic: "Actualizaciones automáticas",
     update_beta_channel: "Recibir actualizaciones beta",
     update_check: "Buscar actualizaciones",
     update_checking: "Buscando…",

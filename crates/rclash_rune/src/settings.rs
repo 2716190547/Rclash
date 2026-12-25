@@ -908,6 +908,7 @@ impl Page<'_> {
         let s = self.client;
         let desktop = s.local.host.is_some();
         let configured = rclash_backend::app_update::configured();
+        let manual_download = !configured || (s.app_update_release.is_some() && !rclash_backend::app_updater::can_install());
         let update = if s.app_update_busy {
             self.settings_loading(
                 "settings-update-busy",
@@ -917,7 +918,7 @@ impl Page<'_> {
                     t.update_checking
                 },
             )
-        } else if !desktop {
+        } else if !desktop || !configured {
             button_base(
                 "settings-check-app-update",
                 Some(&icons::REFRESH),
@@ -931,7 +932,7 @@ impl Page<'_> {
         } else {
             let (title, icon, action): (_, _, fn(&mut Client)) = if s.app_update_package.is_some() {
                 (t.update_install, &icons::CHECK, Client::install_app_update)
-            } else if s.app_update_release.is_some() {
+            } else if s.app_update_release.is_some() && !manual_download {
                 (
                     t.update_download,
                     &icons::DOWNLOAD,
@@ -987,7 +988,7 @@ impl Page<'_> {
                 )
         };
         let mut rows = vec![setting_row(t.settings_app_version, app_version, update, p)];
-        if s.app_update_status
+        if manual_download || s.app_update_status
             .as_deref()
             .is_some_and(|st| st.contains("失败"))
         {
@@ -1013,7 +1014,19 @@ impl Page<'_> {
                 p,
             ));
         }
-        if configured {
+        if configured && desktop {
+            rows.push(setting_row(
+                t.update_automatic,
+                "",
+                switch::<Client>(
+                    "toggle-auto-updates",
+                    s.preferences.auto_update,
+                    t.update_automatic,
+                    p,
+                    |client| client.change_appearance(|prefs| prefs.auto_update = !prefs.auto_update),
+                ),
+                p,
+            ));
             rows.push(setting_row(
                 t.update_beta_channel,
                 "",
@@ -1028,9 +1041,9 @@ impl Page<'_> {
                         }
                         s.app_update_release = None;
                         s.app_update_package = None;
-                        s.app_update_version = None;
                         s.app_update_status = None;
                         s.change_appearance(|p| p.beta_updates = !p.beta_updates);
+                        s.restore_app_update();
                     },
                 )
                 .disabled(s.app_update_busy),

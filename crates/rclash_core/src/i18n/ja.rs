@@ -184,6 +184,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     hotkey_enter_lightweight: "軽量モードに入る",
     hotkey_reactivate_subscription: "現在のサブスクリプションを更新",
     settings_about: "情報と診断",
+    update_automatic: "自動アップデート",
     update_beta_channel: "ベータ版アップデートを受け取る",
     update_check: "更新を確認",
     update_checking: "確認中…",
