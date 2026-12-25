@@ -188,13 +188,14 @@ pub mod motion {
     pub const MORPH: Spring = Spring::from_omega_zeta(12., 1.);
 }
 
-pub fn page_enter_transition(slide: bool) -> Transition {
-    let insertion = if slide {
-        Transition::opacity().combined(Transition::offset(0., 5.))
-    } else {
-        Transition::opacity()
-    };
-    Transition::asymmetric(insertion, Transition::none())
+/// Animate the keyed page once. Its children mount whole and leave with it.
+pub fn page_body(body: El) -> El {
+    body.transition(Transition::asymmetric(
+        Transition::opacity().combined(Transition::offset(0., 5.)),
+        Transition::none(),
+    ))
+    .transition_motion(motion::page_enter(), Curve::Instant)
+    .frame_motion(Curve::Instant)
 }
 
 pub fn content_fade_transition() -> Transition {
@@ -205,10 +206,9 @@ pub fn content_fade_transition() -> Transition {
 }
 
 pub fn tab_body(body: El) -> El {
-    #[cfg(rclash_desktop)]
-    let body = body.frame_motion(Curve::Instant);
     body.transition(content_fade_transition())
         .transition_motion(motion::content_enter(), Curve::Instant)
+        .frame_motion(Curve::Instant)
 }
 
 pub fn selection_bar(height: f32, palette: Palette) -> El {
@@ -279,10 +279,8 @@ pub fn node_label(name: &str, size: f32, weight: f32, text_ink: Color, icon_ink:
         if index > 0 {
             r = r.child(segment(&cursor[..index]));
         }
-        let artwork = icon(ic, size + tk::GAP_INLINE);
         // A recycled proxy row must not leave an SVG fading at its old origin.
-        #[cfg(rclash_desktop)]
-        let artwork = artwork
+        let artwork = icon(ic, size + tk::GAP_INLINE)
             .transition(Transition::none())
             .frame_motion(Curve::Instant);
         r = r.child(artwork);
@@ -1382,13 +1380,10 @@ pub fn dock<S: 'static>(
                 .offset_motion(motion::SNAP),
         );
     // The keyboard can remove the dock while the page takes its space.
-    #[cfg(target_os = "android")]
-    {
-        bar = bar
-            .transition(Transition::none())
-            .mount_whole()
-            .frame_motion(Curve::Instant);
-    }
+    bar = bar
+        .transition(Transition::none())
+        .mount_whole()
+        .frame_motion(Curve::Instant);
     for page in pages {
         let on = selected == page;
         let title = page.title(strings);

@@ -591,17 +591,22 @@ fn view(s: &Remote, cx: &mut Cx<Remote>) -> El {
             })
         .pl(left + pad)
         .pr(right + pad)
-        .child(
+        .child(ui::page_body(
             col()
-                .key(format!("scroll-{:?}-{}", s.page, s.group.is_some()))
+                .key(format!(
+                    "scroll-{}-{:?}-{}",
+                    s.api.is_some(),
+                    s.page,
+                    s.group.is_some()
+                ))
                 .w_full()
                 .grow(1.)
                 .min_h(0.)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
-                .child(body),
-        );
+                .child(body.mount_whole()),
+        ));
     if let Some(dock) = dock {
         root.child(
             ui::dock(
