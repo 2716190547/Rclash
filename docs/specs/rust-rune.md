@@ -30,7 +30,7 @@
 | Android / iOS 宿主 | 授权、系统隧道、原生通知、密钥存储、跨进程通信 | Android 由 VpnService 托管 Concord。iOS 当前提供配置与端点管理，计划用 Packet Tunnel Extension 托管内核 |
 | [Web 控制器](../../crates/rclash_rune/src/remote.rs) | 控制现有远程内核 | 使用浏览器 Fetch 和会话内凭据，按需手动刷新。无本机隧道或桌面进程管理 |
 
-参考 Rplayer 的 Rune 锁定版本 `4434ae9`、移动入口和目标依赖配置，保持独立构建，不要求本机存在 Rplayer 仓库。新增 crate 以实际共用边界为准。平台条件编译集中在入口、宿主及目标依赖声明中。
+Rune 与 rune-kit-core 在 [workspace](../../Cargo.toml) 锁定同一提交，独立构建不依赖本机的 Rplayer 仓库。新增 crate 以实际共用边界为准。平台条件编译集中在入口、宿主及目标依赖声明中。升级 Rune 时按 [Windows 内存复测](windows-memory.md) 核对 D3D12 资源回收。
 
 ## 4. 共享行为契约
 

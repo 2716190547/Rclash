@@ -11,7 +11,7 @@ rclash_backend = { path = "../rclash_backend" }
 rclash_core = { path = "../rclash_core" }
 rclash_state = { path = "../rclash_state" }
 rune = { workspace = true, features = ["icons", "virtual-list", "text-edit", "uber-shaders", "svg"] }
-rune-kit-core.workspace = true
+rune-kit-core = { workspace = true, features = ["extra-widgets"] } # ColorPicker, Hsv
 serde_json.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
