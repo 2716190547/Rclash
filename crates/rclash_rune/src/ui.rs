@@ -217,6 +217,23 @@ pub fn content_fade_transition() -> Transition {
     )
 }
 
+/// Replace a Windows page or tab in one frame. Keep later in-page animations.
+#[cfg(windows)]
+pub fn mount_page(body: El) -> El {
+    body.mount_whole()
+        .transition(Transition::none())
+        .transition_motion(Curve::Instant, Curve::Instant)
+        .frame_motion(Curve::Instant)
+}
+
+pub fn tab_body(body: El) -> El {
+    #[cfg(windows)]
+    return mount_page(body);
+    #[cfg(not(windows))]
+    body.transition(content_fade_transition())
+        .transition_motion(motion::content_enter(), Curve::Instant)
+}
+
 pub fn selection_bar(height: f32, palette: Palette) -> El {
     el().w(2.5)
         .h(height)
@@ -285,7 +302,13 @@ pub fn node_label(name: &str, size: f32, weight: f32, text_ink: Color, icon_ink:
         if index > 0 {
             r = r.child(segment(&cursor[..index]));
         }
-        r = r.child(icon(ic, size + tk::GAP_INLINE));
+        let artwork = icon(ic, size + tk::GAP_INLINE);
+        // A recycled proxy row must not leave an SVG fading at its old origin.
+        #[cfg(windows)]
+        let artwork = artwork
+            .transition(Transition::none())
+            .frame_motion(Curve::Instant);
+        r = r.child(artwork);
         cursor = rest;
     }
     if !cursor.is_empty() {

@@ -694,12 +694,11 @@ impl Page<'_> {
             .grow(1.0)
             .min_h(0.0)
             .shrink()
-            .transition(ui::content_fade_transition())
-            .transition_motion(motion::content_enter(), Curve::Instant)
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
             .child(list);
+        let list = ui::tab_body(list);
 
         let mut panel = col()
             .w_full()

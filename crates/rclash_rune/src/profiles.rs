@@ -1846,12 +1846,12 @@ impl Page<'_> {
                     EditTarget::Override(None, _) => true,
                 }
         });
-        let mut section_body = col()
-            .key(format!("profile-section-{section:?}"))
-            .w_full()
-            .gap(tk::GAP_COMPACT)
-            .transition(crate::ui::content_fade_transition())
-            .transition_motion(motion::content_enter(), rune::Curve::Instant);
+        let mut section_body = ui::tab_body(
+            col()
+                .key(format!("profile-section-{section:?}"))
+                .w_full()
+                .gap(tk::GAP_COMPACT),
+        );
         if let Some(group) = overrides {
             section_body = section_body.child(group);
         }

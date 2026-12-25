@@ -1571,12 +1571,12 @@ impl<'a> Page<'a> {
             ProfilesTab::Managed => self.managed_profiles(width, narrow),
             ProfilesTab::Endpoints => self.endpoints(width),
         };
-        col()
-            .key(format!("profiles-tab-body-{:?}", s.profiles_tab))
-            .w_full()
-            .transition(ui::content_fade_transition())
-            .transition_motion(motion::content_enter(), Curve::Instant)
-            .child(body)
+        ui::tab_body(
+            col()
+                .key(format!("profiles-tab-body-{:?}", s.profiles_tab))
+                .w_full()
+                .child(body),
+        )
     }
 
     pub(super) fn providers(&self, kind: ProviderKind) -> El {
@@ -2307,7 +2307,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         .min_h(0.)
         .shrink();
     let content = col().w_full().px(pad).pb(pad);
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", windows)))]
     let content = content
         .transition(ui::page_enter_transition(true))
         .transition_motion(motion::page_enter(), Curve::Instant);
@@ -2352,6 +2352,9 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         .fill(color(palette.bg))
         .child(shell_region(header))
         .child(main_body);
+    // Retire the header and both virtual and regular scroll trees together.
+    #[cfg(windows)]
+    let main = ui::mount_page(main.key(format!("main-{:?}", client.page)));
     #[cfg(target_os = "android")]
     let main = main
         .key("main")
