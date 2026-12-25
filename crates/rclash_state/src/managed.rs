@@ -131,6 +131,10 @@ impl LocalRequest {
     }
 
     pub async fn execute(self, host: &dyn ManagedHost) -> LocalResponse {
+        let expected_tun = match &self.command {
+            HostCommand::Tunnel(enabled) => Some(*enabled),
+            _ => None,
+        };
         let action = match self.command {
             HostCommand::Query => Ok(()),
             HostCommand::Start(id) => host.start(id).await,
@@ -151,7 +155,16 @@ impl LocalRequest {
             error: action
                 .err()
                 .or(query_error)
-                .map(|err| redact_secrets(&err.to_string())),
+                .map(|err| redact_secrets(&err.to_string()))
+                .or_else(|| {
+                    let expected = expected_tun?;
+                    if matches!(status, LocalStatus::Running(t) if t.tun == expected) {
+                        return None;
+                    }
+                    Some(format!(
+                        "Managed core did not confirm TUN enabled={expected}"
+                    ))
+                }),
         }
     }
 }
@@ -276,6 +289,13 @@ mod tests {
     }
 
     impl ManagedHost for Host {
+        fn set_tunnel(&self, enabled: bool) -> BoxFuture<'_, Result<(), CoreError>> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(HostCommand::Tunnel(enabled));
+            Box::pin(async { Ok(()) })
+        }
         fn start(&self, profile: String) -> BoxFuture<'_, Result<(), CoreError>> {
             self.calls.lock().unwrap().push(HostCommand::Start(profile));
             Box::pin(async {
@@ -323,6 +343,26 @@ mod tests {
             assert!(session.begin(command).is_none());
         }
         assert!(session.finish(block_on(request.execute(host))).is_none());
+    }
+
+    #[test]
+    fn tunnel_command_needs_matching_readback() {
+        let mut session = LocalSession::default();
+        let host = Host::default();
+        let off = LocalStatus::Running(Default::default());
+        let on = LocalStatus::Running(TrafficTakeover {
+            tun: true,
+            system_proxy: false,
+        });
+        issue(&mut session, &host, HostCommand::Query, off);
+        issue(&mut session, &host, HostCommand::Tunnel(true), off);
+        assert_eq!(session.status(), off);
+        assert!(session.error().unwrap().contains("TUN"));
+        issue(&mut session, &host, HostCommand::Tunnel(true), on);
+        assert_eq!(session.error(), None);
+        issue(&mut session, &host, HostCommand::Tunnel(false), on);
+        assert_eq!(session.status(), on);
+        assert!(session.error().unwrap().contains("TUN"));
     }
 
     #[test]

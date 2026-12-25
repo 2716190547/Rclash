@@ -202,6 +202,7 @@ struct Client {
     dns_draft: rclash_core::config::DnsPreferences,
     dns_custom_yaml: rune::TextEdit,
     dns_report: Option<String>,
+    runtime_report: Option<String>,
     #[cfg(rclash_desktop)]
     import_sources: Vec<(&'static str, PathBuf)>,
 }
@@ -255,6 +256,7 @@ impl Client {
         self.chain_manager_open = false;
         self.chain_manager_candidates.clear();
         self.dns_report = None;
+        self.runtime_report = None;
         self.config = CoreConfig {
             mode: self.preferences.routing_mode,
             ..Default::default()
@@ -1747,6 +1749,7 @@ pub fn run(
         dns_custom_yaml: rune::TextEdit::new(&preferences.dns.custom_yaml),
         dns_draft: preferences.dns.clone(),
         dns_report: None,
+        runtime_report: None,
         preferences,
         page,
         settings_section: None,

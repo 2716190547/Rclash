@@ -167,6 +167,9 @@ impl Client {
             return;
         };
         let command = request.command().clone();
+        if command != HostCommand::Query {
+            self.runtime_report = None;
+        }
         // Retire the endpoint epoch and all dashboard data on the click.
         // The host owns the core independently until stop() completes.
         let detached = command == HostCommand::Stop && self.session.capabilities.is_managed;

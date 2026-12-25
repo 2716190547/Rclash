@@ -991,6 +991,42 @@ impl Page<'_> {
                 .child(uninstall_btn),
             p,
         )];
+        if desktop && s.session.capabilities.is_managed {
+            if let rclash_state::managed::LocalStatus::Running(takeover) = s.local.session.status()
+            {
+                let zh =
+                    s.preferences.effective_locale() == rclash_core::config::SupportedLocale::ZhCn;
+                let status = match (takeover.tun, zh) {
+                    (true, true) => "内核已启用 TUN。配置检查无法确认实际流量走向。",
+                    (false, true) => "未确认 TUN 已启用，请检查特权服务和内核配置。",
+                    (true, false) => "The core reports TUN enabled. A config check cannot verify actual traffic routing.",
+                    (false, false) => "TUN is unconfirmed. Check the privileged service and core settings.",
+                };
+                let detail = s
+                    .runtime_report
+                    .as_ref()
+                    .map_or_else(|| status.to_owned(), |report| format!("{status}\n{report}"));
+                rows.push(setting_row(
+                    t.home_tun,
+                    detail,
+                    button(
+                        "inspect-tun",
+                        None,
+                        if zh {
+                            "检查运行配置"
+                        } else {
+                            "Inspect runtime config"
+                        },
+                        tk::CONTROL_H,
+                        ButtonKind::Secondary,
+                        p,
+                        Client::inspect_runtime,
+                    )
+                    .disabled(s.local.session.busy()),
+                    p,
+                ));
+            }
+        }
         if let Some(notice) = &s.service_notice {
             rows.push(
                 row()

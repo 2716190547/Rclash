@@ -83,10 +83,15 @@ impl Client {
         }
     }
 
-    pub(super) fn inspect_dns(&mut self) {
-        if !self.session.capabilities.is_managed || self.local.host.is_none() {
+    pub(super) fn inspect_runtime(&mut self) {
+        if !self.session.capabilities.is_managed
+            || self.local.host.is_none()
+            || self.local.session.busy()
+            || !matches!(self.local.session.status(), LocalStatus::Running(_))
+        {
             return;
         }
+        self.runtime_report = None;
         let engine = self.preferences.core_engine;
         let path = self.profiles.paths().runtime_config_file();
         let epoch = self.session.epoch;
@@ -103,7 +108,7 @@ impl Client {
                 if s.session.epoch != epoch || s.local.session.busy() {
                     return false;
                 }
-                s.dns_report = Some(match result {
+                s.runtime_report = Some(match result {
                     Ok(items) if items.is_empty() => if zh {
                         "运行配置未发现上述风险。实际出口仍需实测。"
                     } else {
@@ -111,7 +116,7 @@ impl Client {
                     }
                     .into(),
                     Ok(items) => items.join(" · "),
-                    Err(error) => error.to_string(),
+                    Err(error) => rclash_core::buffers::redact_secrets(&error.to_string()),
                 });
                 true
             });
@@ -324,12 +329,12 @@ impl Page<'_> {
                 if zh {
                     "检查运行配置"
                 } else {
-                    "Inspect DNS"
+                    "Inspect runtime config"
                 },
                 tk::CONTROL_H,
                 ButtonKind::Secondary,
                 p,
-                Client::inspect_dns,
+                Client::inspect_runtime,
             ));
         }
         if available || s.preferences.dns.strategy != DnsStrategy::Follow {
@@ -375,10 +380,11 @@ impl Page<'_> {
         } else {
             format!("Saved · {saved}")
         };
-        let detail = s
-            .dns_report
-            .as_ref()
-            .map_or_else(|| scope.to_owned(), |report| format!("{scope}\n{report}"));
+        let mut detail = scope.to_owned();
+        for report in [&s.dns_report, &s.runtime_report].into_iter().flatten() {
+            detail.push('\n');
+            detail.push_str(report);
+        }
         rows.push(setting_row(title, detail, actions, p));
         setting_group(rows, p)
     }
