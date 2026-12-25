@@ -47,7 +47,8 @@ jobs:
             target/android-core/libconcord.so
             target/android-core/LICENSE
             target/android-core/THIRD_PARTY_NOTICES.md
-          key: concord-android-arm64-r28c-${{ hashFiles('scripts/release-core.py', 'scripts/build-android-core.sh', 'rust-toolchain.toml') }}
+          # Keep Android build inputs while excluding unrelated desktop packaging edits.
+          key: concord-android-arm64-r28c-${{ hashFiles('scripts/concord-build-cache-key', 'scripts/build-android-core.sh', 'rust-toolchain.toml') }}
       - if: steps.core.outputs.cache-hit != 'true'
         run: |
           rustup target add aarch64-linux-android
