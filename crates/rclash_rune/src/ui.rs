@@ -856,6 +856,14 @@ pub fn toggle_track(
         .fill(Color::srgb(0xffffff))
         .shadow(1., 2.5, palette.thumb_shadow())
         .center();
+    // Only the offset inside the fixed track should slide when the page reflows.
+    #[cfg(target_os = "android")]
+    {
+        thumb = thumb
+            .animated_changes()
+            .transition(Transition::none())
+            .frame_motion(Curve::Instant);
+    }
     if busy {
         thumb = thumb.child(spinner(
             format!("{key}-spin"),
@@ -1172,6 +1180,10 @@ pub fn play_pause_button<S: 'static>(
         .size(size, size)
         .child(plate)
         .child(glyph);
+    #[cfg(target_os = "android")]
+    {
+        artwork = artwork.animated_changes().frame_motion(Curve::Instant);
+    }
 
     if phase == Phase::Starting && !state.core_ready {
         let edge = size * (48. / 64.);
@@ -1397,6 +1409,14 @@ pub fn dock<S: 'static>(
                 .offset(tab * active as f32, 0.)
                 .offset_motion(motion::SNAP),
         );
+    // The keyboard can remove the dock while the page takes its space.
+    #[cfg(target_os = "android")]
+    {
+        bar = bar
+            .transition(Transition::none())
+            .mount_whole()
+            .frame_motion(Curve::Instant);
+    }
     for page in pages {
         let on = selected == page;
         let title = page.title(strings);

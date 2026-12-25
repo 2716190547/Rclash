@@ -2088,6 +2088,19 @@ impl<'a> Page<'a> {
     }
 }
 
+// Android replaces the surrounding controls in the same frame as the old page.
+// Override explicit exit curves too (the command palette has its own fade).
+fn shell_region(region: El) -> El {
+    if cfg!(target_os = "android") {
+        region
+            .instant_changes()
+            .transition(rune::Transition::none())
+            .transition_motion(Curve::Instant, Curve::Instant)
+    } else {
+        region
+    }
+}
+
 pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     cx.press_cursor(rune::Cursor::Pointer);
     let prefs = &client.preferences;
@@ -2292,10 +2305,17 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         .grow(1.)
         .min_h(0.)
         .shrink();
-    let content = col()
-        .w_full()
-        .px(pad)
-        .pb(pad)
+    let content = col().w_full().px(pad).pb(pad);
+    // The keyed viewport owns the entire Android page swap. Retire the old
+    // scroll tree immediately and keep nested cards, rows and drawers from
+    // replaying their own entrances or lingering over replacement content.
+    #[cfg(target_os = "android")]
+    let viewport = viewport
+        .instant_changes()
+        .transition(ui::page_enter_transition(false))
+        .transition_motion(motion::page_enter(), Curve::Instant);
+    #[cfg(not(target_os = "android"))]
+    let content = content
         .transition(ui::page_enter_transition(true))
         .transition_motion(motion::page_enter(), Curve::Instant);
     let main_body = if full_height_virtualized {
@@ -2322,8 +2342,13 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         .pb(nav_height)
         .gap(page_gap)
         .fill(color(palette.bg))
-        .child(header)
+        .child(shell_region(header))
         .child(main_body);
+    #[cfg(target_os = "android")]
+    let main = main
+        .key("main")
+        .transition(rune::Transition::none())
+        .frame_motion(Curve::Instant);
     let sidebar = if narrow {
         el()
     } else {
@@ -2367,7 +2392,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                 }
             }
         })
-        .children((!narrow).then_some(sidebar))
+        .children((!narrow).then(|| shell_region(sidebar)))
         .child(main);
     if let Some(dock) = dock {
         root = root.child(
@@ -2382,6 +2407,5 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
             .absolute(dock.left, dock.top),
         );
     }
-    root = root.child(page.command_palette());
-    root
+    root.child(shell_region(page.command_palette()))
 }
