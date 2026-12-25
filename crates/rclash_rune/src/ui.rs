@@ -173,7 +173,6 @@ pub mod motion {
         Curve::tween(0.16, Easing::cubic(0.32, 0.72, 0.0, 1.0))
     }
 
-    #[cfg(not(rclash_desktop))]
     pub fn page_enter() -> Curve {
         Curve::tween(0.18, Easing::cubic(0.22, 1.0, 0.36, 1.0))
     }
@@ -189,7 +188,6 @@ pub mod motion {
     pub const MORPH: Spring = Spring::from_omega_zeta(12., 1.);
 }
 
-#[cfg(not(rclash_desktop))]
 pub fn page_enter_transition(slide: bool) -> Transition {
     let insertion = if slide {
         Transition::opacity().combined(Transition::offset(0., 5.))
@@ -206,19 +204,9 @@ pub fn content_fade_transition() -> Transition {
     )
 }
 
-/// Swap the keyed desktop subtree in one frame. Later interactions keep their motion.
-#[cfg(rclash_desktop)]
-pub fn mount_page(body: El) -> El {
-    body.mount_whole()
-        .transition(Transition::none())
-        .transition_motion(Curve::Instant, Curve::Instant)
-        .frame_motion(Curve::Instant)
-}
-
 pub fn tab_body(body: El) -> El {
     #[cfg(rclash_desktop)]
-    return mount_page(body);
-    #[cfg(not(rclash_desktop))]
+    let body = body.frame_motion(Curve::Instant);
     body.transition(content_fade_transition())
         .transition_motion(motion::content_enter(), Curve::Instant)
 }

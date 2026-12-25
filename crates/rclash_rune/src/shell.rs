@@ -1561,6 +1561,9 @@ impl<'a> Page<'a> {
             ProfilesTab::Managed => self.managed_profiles(width, narrow),
             ProfilesTab::Endpoints => self.endpoints(width),
         };
+        // The nested profile section only animates when switched on its own.
+        #[cfg(rclash_desktop)]
+        let body = body.mount_whole();
         ui::tab_body(
             col()
                 .key(format!("profiles-tab-body-{:?}", s.profiles_tab))
@@ -2077,17 +2080,24 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     } else {
         tk::CONTENT_PAD
     };
+    // A shared titlebar often has zero safe inset. Keep the desktop margin
+    // unless a separate row of native controls already occupies that space.
+    let top_margin = if cfg!(rclash_desktop) {
+        tk::PAGE_TOP_PAD
+    } else {
+        0.
+    };
     let sidebar_top = top
         + if chrome.leading > 0. {
             chrome.height
         } else {
-            0.
+            top_margin
         };
     let leading = (chrome.leading - sidebar_w).max(0.);
     let trailing = chrome.trailing;
     let separate =
         leading + trailing > 0. && width - sidebar_w - leading - trailing < tk::NARROW_PAGE_W;
-    let top_pad = top + if separate { chrome.height } else { 0. };
+    let top_pad = top + if separate { chrome.height } else { top_margin };
     let content_w = width - sidebar_w;
     let content_narrow = content_w < tk::NARROW_PAGE_W;
     let inner = (content_w - 2.0 * pad).max(240.0);
@@ -2244,6 +2254,10 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         .instant_changes()
         .transition(ui::page_enter_transition(false))
         .transition_motion(motion::page_enter(), Curve::Instant);
+    // Only the keyed parent rises. Suppress nested entrances on this mount,
+    // including the settings scrollbar, without muting later interactions.
+    #[cfg(rclash_desktop)]
+    let (header, main_body) = (header.mount_whole(), main_body.mount_whole());
     let main = col()
         .w_full()
         .h_full()
@@ -2255,9 +2269,12 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         .fill(color(palette.bg))
         .child(shell_region(header))
         .child(main_body);
-    // Retire the header and both virtual and regular scroll trees together.
     #[cfg(rclash_desktop)]
-    let main = ui::mount_page(main.key(format!("main-{:?}", client.page)));
+    let main = main
+        .key(format!("main-{:?}", client.page))
+        .transition(ui::page_enter_transition(true))
+        .transition_motion(motion::page_enter(), Curve::Instant)
+        .frame_motion(Curve::Instant);
     #[cfg(target_os = "android")]
     let main = main
         .key("main")

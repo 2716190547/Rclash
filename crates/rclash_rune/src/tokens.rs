@@ -31,6 +31,7 @@ pub const SIDEBAR_TOGGLE_ICON: f32 = 16.5;
 pub const TABLE_ROW_H: f32 = 32.0;
 pub const GAP_COMPACT: f32 = 8.0;
 pub const HEADER_H: f32 = 40.0;
+pub const PAGE_TOP_PAD: f32 = 16.0;
 pub const TEXT_TITLE: f32 = 22.0;
 pub const TEXT_SECTION: f32 = 15.0;
 pub const TEXT_NAV: f32 = 14.0;
