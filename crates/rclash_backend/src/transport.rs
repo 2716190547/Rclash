@@ -1,6 +1,7 @@
 use bytes::Bytes;
 use futures::stream::{BoxStream, StreamExt};
 use http_body_util::{BodyExt, Full};
+use hyper::body::Body;
 use hyper::client::conn::http1::{self, SendRequest};
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
@@ -216,6 +217,40 @@ fn load_pem_certs(path: &Path, roots: &mut RootCertStore) -> Result<(), CoreErro
 
 const MAX_HTTP_POOL_SIZE: usize = 6;
 const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_ERROR_BYTES: usize = 4096;
+
+async fn read_controller_body<BodyType: Body<Data = Bytes> + Unpin>(
+    mut body: BodyType,
+    status: StatusCode,
+) -> Result<(Bytes, bool), BodyType::Error> {
+    let limit = if status.is_success() {
+        crate::subscription::MAX_FETCH_BYTES
+    } else {
+        MAX_ERROR_BYTES
+    };
+    if status.is_success() && body.size_hint().lower() > limit as u64 {
+        return Ok((Bytes::new(), true));
+    }
+    let mut bytes = Vec::new();
+    while let Some(frame) = body.frame().await {
+        let Ok(data) = frame?.into_data() else {
+            continue;
+        };
+        let remaining = limit - bytes.len();
+        if data.len() > remaining {
+            if status.is_success() {
+                return Ok((Bytes::new(), true));
+            }
+            bytes.extend_from_slice(&data[..remaining]);
+            return Ok((bytes.into(), true));
+        }
+        if bytes.is_empty() && body.is_end_stream() {
+            return Ok((data, false));
+        }
+        bytes.extend_from_slice(&data);
+    }
+    Ok((bytes.into(), false))
+}
 
 /// Unified HTTP/HTTPS + WebSocket + UDS + Named Pipe Mihomo transport.
 pub struct MihomoTransport {
@@ -352,7 +387,7 @@ impl MihomoTransport {
 
         let stream = tokio::time::timeout(HTTP_REQUEST_TIMEOUT, self.connect_stream())
             .await
-            .map_err(|_| CoreError::Transport("ws connect timed out".into()))??;
+            .map_err(|_| CoreError::Transport("http connect timed out".into()))??;
         let io = TokioIo::new(stream);
         let (mut sender, conn) = http1::handshake(io)
             .await
@@ -405,15 +440,21 @@ impl MihomoTransport {
             let response_res = tokio::time::timeout(HTTP_REQUEST_TIMEOUT, async {
                 let resp = sender.send_request(req).await?;
                 let status = resp.status();
-                let bytes = resp.into_body().collect().await?.to_bytes();
-                Ok::<_, hyper::Error>((status, bytes))
+                let (bytes, truncated) = read_controller_body(resp.into_body(), status).await?;
+                Ok::<_, hyper::Error>((status, bytes, truncated))
             })
             .await
             .map_err(|_| CoreError::Transport("http request timed out".into()))?;
 
             match response_res {
-                Ok((status, bytes)) => {
-                    {
+                Ok((status, bytes, truncated)) => {
+                    if truncated && status.is_success() {
+                        return Err(CoreError::Validation(format!(
+                            "Controller response exceeds size limit ({} bytes)",
+                            crate::subscription::MAX_FETCH_BYTES
+                        )));
+                    }
+                    if !truncated {
                         let mut pool = self.pool.lock().await;
                         if pool.len() < MAX_HTTP_POOL_SIZE {
                             pool.push(sender);
@@ -511,7 +552,35 @@ impl MihomoTransport {
 
 #[cfg(test)]
 mod tests {
-    use super::HttpUrl;
+    use super::*;
+
+    #[tokio::test]
+    async fn controller_response_bounds_streams_without_content_length() {
+        use http_body_util::StreamBody;
+        use hyper::body::Frame;
+        let chunks = |extra: &'static [u8]| {
+            StreamBody::new(futures::stream::iter([
+                Ok::<_, std::convert::Infallible>(Frame::data(Bytes::from_static(b"a"))),
+                Ok(Frame::data(Bytes::from_static(extra))),
+            ]))
+        };
+        let normal = read_controller_body(chunks(b"bc"), StatusCode::OK)
+            .await
+            .unwrap();
+        assert_eq!(normal, (Bytes::from_static(b"abc"), false));
+        let exact =
+            read_controller_body(chunks(&[0; MAX_ERROR_BYTES - 1]), StatusCode::BAD_REQUEST)
+                .await
+                .unwrap();
+        assert!(!exact.1);
+        let (prefix, truncated) =
+            read_controller_body(chunks(&[0; MAX_ERROR_BYTES]), StatusCode::BAD_REQUEST)
+                .await
+                .unwrap();
+        assert!(truncated);
+        assert_eq!(prefix.len(), MAX_ERROR_BYTES);
+        assert_eq!(prefix[0], b'a');
+    }
 
     #[test]
     fn url_authority_ends_at_path_query_or_fragment() {
