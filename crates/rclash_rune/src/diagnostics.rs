@@ -6,11 +6,11 @@ use rclash_backend::{
     ConnectionsTracker, StreamPlan,
 };
 use rclash_core::{
-    buffers::{redact_secrets, redact_secrets_cow, LogBuffer, TrafficHistory},
+    buffers::{redact_secrets, redact_secrets_cow, LogBuffer, TrafficHistory, TRAFFIC_HISTORY_CAP},
     models::{
-        ConnectionKey, ConnectionSnapshot, ConnectionSortColumn,
-        ConnectionStatusFilter, ConnectionTotals, LogEntry, LogLevel, MemorySample, ProxyProvider,
-        RuleEntry, RuleProvider, SortDirection, TrafficSample,
+        ConnectionKey, ConnectionSnapshot, ConnectionSortColumn, ConnectionStatusFilter,
+        ConnectionTotals, LogEntry, LogLevel, MemorySample, ProxyProvider, RuleEntry, RuleProvider,
+        SortDirection, TrafficSample,
     },
     navigation::NavPage,
     CoreError,
@@ -92,60 +92,81 @@ struct ConnectionView {
 }
 
 impl Diagnostics {
-    fn ingest_at(&mut self, snapshot: ConnectionSnapshot, updated_at: Instant) {
+    fn observe_connections(&mut self, memory: Option<u64>, at: Instant) -> bool {
         if self
             .last_connection_update
-            .is_some_and(|latest| updated_at < latest)
+            .is_some_and(|latest| at < latest)
         {
-            return;
+            return false;
+        }
+        self.last_connection_update = Some(at);
+        if let Some(inuse) = self.memory_clock.observe(memory, false, at) {
+            self.memory = Some(MemorySample { inuse, oslimit: 0 });
+        }
+        true
+    }
+
+    fn ingest_at(&mut self, snapshot: ConnectionSnapshot, updated_at: Instant) -> bool {
+        if !self.observe_connections(snapshot.memory, updated_at) {
+            return false;
         }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        self.last_connection_update = Some(updated_at);
-        if let Some(inuse) = self
-            .memory_clock
-            .observe(snapshot.memory, false, updated_at)
-        {
-            self.memory = Some(MemorySample { inuse, oslimit: 0 });
-        }
+        let before = self.connections.totals();
         let changes = self.connections.ingest(snapshot, now);
         self.cache.get_mut().take_if(|view| {
             changes.invalidates_order(view.filter, view.sort.map(|(column, _)| column))
         });
+        // A selected connection can remain open in the detail pane across filter changes.
+        before != self.connections.totals()
+            || changes.affects(self.filter)
+            || (self.selected_connection.is_some() && changes.affects(ConnectionStatusFilter::All))
     }
 
-    fn push_traffic(&mut self, sample: TrafficSample, received_at: Instant) {
+    fn push_traffic(&mut self, sample: TrafficSample, received_at: Instant) -> bool {
+        let before = self.connections.totals();
+        // Even at zero speed, gaps and older peaks must keep moving across the plot.
+        let steady = self.traffic.len() == TRAFFIC_HISTORY_CAP
+            && self.traffic.samples().enumerate().all(|(i, old)| {
+                old.up == sample.up
+                    && old.down == sample.down
+                    && sample.timestamp_secs.checked_sub(old.timestamp_secs)
+                        == Some((TRAFFIC_HISTORY_CAP - i) as u64)
+            });
         self.traffic.push(sample);
-        self.live_totals_at = sample.upload_total.zip(sample.download_total).map(|(upload, download)| {
-            self.connections.upload_total = upload;
-            self.connections.download_total = download;
-            received_at
-        });
+        self.live_totals_at =
+            sample
+                .upload_total
+                .zip(sample.download_total)
+                .map(|(upload, download)| {
+                    self.connections.upload_total = upload;
+                    self.connections.download_total = download;
+                    received_at
+                });
+        !steady || before != self.connections.totals()
     }
 
     fn apply_connection_totals(&mut self, mut totals: ConnectionTotals, updated_at: Instant) {
-        if self
-            .last_connection_update
-            .is_some_and(|latest| updated_at < latest)
-        {
+        if !self.observe_connections(totals.memory, updated_at) {
             return;
         }
-        self.last_connection_update = Some(updated_at);
-        if let Some(inuse) = self.memory_clock.observe(totals.memory, false, updated_at) {
-            self.memory = Some(MemorySample { inuse, oslimit: 0 });
-        }
-        if self.live_totals_at.is_some_and(|last| updated_at.saturating_duration_since(last) < Duration::from_secs(3)) {
+        if self
+            .live_totals_at
+            .is_some_and(|last| updated_at.saturating_duration_since(last) < Duration::from_secs(3))
+        {
             totals.upload_total = self.connections.upload_total;
             totals.download_total = self.connections.download_total;
         }
         self.connections.apply_totals(totals);
     }
 
-    fn should_apply_connection_result(&self, completed_at: Instant) -> bool {
-        self.last_connection_update
-            .map_or(true, |updated_at| updated_at <= completed_at)
+    fn refresh_runtime(&self, tx: &mut rune::Tx) -> bool {
+        if let Some(token) = self.runtime_region.mount_token() {
+            tx.retained_only(token);
+        }
+        true
     }
 
     pub fn connection_keys(&self, query: &str) -> (Arc<Vec<ConnectionKey>>, u64) {
@@ -254,24 +275,28 @@ impl Diagnostics {
         (indices, version)
     }
 
-    pub fn push_log(&mut self, mut entry: LogEntry) {
+    pub fn push_log(&mut self, mut entry: LogEntry) -> bool {
         if let std::borrow::Cow::Owned(payload) = redact_secrets_cow(&entry.payload) {
             entry.payload = payload;
         }
-        if self.paused.is_none() {
-            if let Some(view) = self.log_view.get_mut() {
-                if self
-                    .logs
-                    .push_filtered(entry, Some(&mut view.rows), view.level, &view.query)
-                {
-                    let version = self.log_view_version.get().wrapping_add(1);
-                    self.log_view_version.set(version);
-                    view.version = version;
-                }
-                return;
-            }
+        let len = self.logs.len();
+        if self.paused.is_some() {
+            self.logs.push(entry);
+            return len == 0; // The first live entry enables Clear even while paused.
         }
-        self.logs.push(entry);
+        let Some(view) = self.log_view.get_mut() else {
+            self.logs.push(entry);
+            return true;
+        };
+        if !self
+            .logs
+            .push_filtered(entry, Some(&mut view.rows), view.level, &view.query)
+        {
+            return len != self.logs.len(); // The toolbar also shows the unfiltered count.
+        }
+        view.version = view.version.wrapping_add(1);
+        self.log_view_version.set(view.version);
+        true
     }
 
     pub fn toggle_log_pause(&mut self) {
@@ -574,81 +599,65 @@ impl Client {
                             if rss == prev_rss && !stale_cleared && s.connected_at.is_none() {
                                 return false;
                             }
-                            tx.retained_only(s.data.runtime_region.token());
-                            true
+                            s.data.refresh_runtime(tx)
                         });
                     }
                 },
                 &self.runtime,
             );
-            let mut stream = backend.subscribe_traffic();
-            let revision = self.page_revision;
-            let app = self.app.clone();
-            self.page_tasks.spawn_on(
-                async move {
-                    while let Some(item) = stream.next().await {
-                        let received_at = Instant::now();
-                        let (sent, received) = tokio::sync::oneshot::channel();
-                        app.update_if(move |s, _| {
-                            if s.page_revision != revision || s.session.epoch != epoch {
-                                return false;
-                            }
-                            match item {
-                                Ok(sample) => {
-                                    s.data.push_traffic(sample, received_at);
-                                    #[cfg(rclash_desktop)]
-                                    s.update_tray_speed(Some(sample));
-                                }
-                                Err(err) => {
-                                    #[cfg(rclash_desktop)]
-                                    s.update_tray_speed(None);
-                                    s.data.error = Some(redact_secrets(&err.to_string()));
-                                }
-                            }
-                            let _ = sent.send(());
-                            true
-                        });
-                        if received.await.is_err() {
-                            break;
-                        }
-                    }
-                },
-                &self.runtime,
-            );
-            self.subscribe(epoch, backend.subscribe_memory(), |data, sample, at, tx| {
+            self.subscribe(epoch, backend.subscribe_traffic(), |s, item, at, _| {
+                #[cfg(rclash_desktop)]
+                s.update_tray_speed(item.as_ref().ok().copied());
+                Ok(s.data.push_traffic(item?, at))
+            });
+            self.subscribe(epoch, backend.subscribe_memory(), |s, item, at, tx| {
+                let data = &mut s.data;
+                let sample = item?;
                 if data
                     .memory_clock
                     .observe(Some(sample.inuse), true, at)
                     .is_none()
                 {
-                    return;
+                    return Ok(false);
                 }
-                data.memory = Some(sample);
-                if let Some(token) = data.runtime_region.mount_token() {
-                    tx.retained_only(token);
-                }
+                let previous = data.memory.replace(sample).map(|previous| previous.inuse);
+                Ok(previous != Some(sample.inuse) && data.refresh_runtime(tx))
             });
             self.subscribe(
                 epoch,
                 connection_totals_samples(backend.clone()),
-                |data, totals, at, _| data.apply_connection_totals(totals, at),
+                |s, item, at, tx| {
+                    let data = &mut s.data;
+                    let totals = item?;
+                    let (count, up, down) = data.connections.totals();
+                    let memory = data.memory.map(|sample| sample.inuse);
+                    data.apply_connection_totals(totals, at);
+                    let (new_count, new_up, new_down) = data.connections.totals();
+                    // Cumulative traffic is displayed outside the runtime region.
+                    let runtime_changed =
+                        count != new_count || memory != data.memory.map(|sample| sample.inuse);
+                    Ok((up, down) != (new_up, new_down)
+                        || (runtime_changed && data.refresh_runtime(tx)))
+                },
             );
         }
         if plan.connections_ws {
             self.subscribe(
                 epoch,
                 connection_samples(backend.clone()),
-                |data, snapshot, at, _| data.ingest_at(snapshot, at),
+                |s, item, at, _| Ok(s.data.ingest_at(item?, at)),
             );
         }
         if plan.logs_ws && self.preferences.managed_log_level != LogLevel::Silent {
             self.subscribe(
                 epoch,
                 batch_logs_stream(backend.subscribe_logs(self.preferences.managed_log_level)),
-                |data, entries: Vec<LogEntry>, _, _| {
-                    for entry in entries {
-                        data.push_log(entry);
+                |s, item, _, _| {
+                    let mut changed = false;
+                    for entry in item? {
+                        changed |= s.data.push_log(entry);
                     }
+                    Ok(changed)
                 },
             );
         }
@@ -708,7 +717,12 @@ impl Client {
         &mut self,
         epoch: u64,
         mut stream: BoxStream<'static, Result<T, CoreError>>,
-        apply: fn(&mut Diagnostics, T, Instant, &mut rune::Tx),
+        apply: fn(
+            &mut Client,
+            Result<T, CoreError>,
+            Instant,
+            &mut rune::Tx,
+        ) -> Result<bool, CoreError>,
     ) {
         let revision = self.page_revision;
         let app = self.app.clone();
@@ -722,12 +736,15 @@ impl Client {
                         if s.page_revision != revision || s.session.epoch != epoch {
                             return false;
                         }
-                        match item {
-                            Ok(item) => apply(&mut s.data, item, received_at, tx),
-                            Err(err) => s.data.error = Some(redact_secrets(&err.to_string())),
-                        }
+                        let changed = match apply(s, item, received_at, tx) {
+                            Ok(changed) => changed,
+                            Err(err) => {
+                                s.data.error = Some(redact_secrets(&err.to_string()));
+                                true
+                            }
+                        };
                         let _ = sent.send(());
-                        true
+                        changed
                     });
                     if received.await.is_err() {
                         break;
@@ -765,10 +782,9 @@ impl Client {
                         return s.visible && s.page == NavPage::Connections;
                     }
                     match result {
-                        Ok(snapshot) if s.data.should_apply_connection_result(completed_at) => {
+                        Ok(snapshot) => {
                             s.data.ingest_at(snapshot, completed_at);
                         }
-                        Ok(_) => (),
                         Err(err) => s.data.error = Some(redact_secrets(&err.to_string())),
                     }
                     true
@@ -819,8 +835,14 @@ mod tests {
     fn live_totals_win_over_late_snapshots_but_not_after_a_stall() {
         let mut data = Diagnostics::default();
         let start = Instant::now();
-        let snapshot = ConnectionTotals { active_count: 42, upload_total: 5, download_total: 8, memory: None };
-        let sample = serde_json::from_str(r#"{"up":1,"down":2,"upTotal":9,"downTotal":12}"#).unwrap();
+        let snapshot = ConnectionTotals {
+            active_count: 42,
+            upload_total: 5,
+            download_total: 8,
+            memory: None,
+        };
+        let sample =
+            serde_json::from_str(r#"{"up":1,"down":2,"upTotal":9,"downTotal":12}"#).unwrap();
         data.push_traffic(sample, start);
         data.apply_connection_totals(snapshot, start + Duration::from_secs(1));
         assert_eq!(data.connections.totals(), (42, 9, 12));
@@ -831,6 +853,76 @@ mod tests {
         data.push_traffic(legacy, start + Duration::from_secs(5));
         data.apply_connection_totals(snapshot, start + Duration::from_secs(5));
         assert_eq!(data.connections.totals(), (42, 5, 8));
+    }
+
+    #[test]
+    fn steady_traffic_skips_redraw_but_keeps_sampling() {
+        let mut data = Diagnostics::default();
+        let at = Instant::now();
+        let sample = |timestamp_secs| TrafficSample {
+            timestamp_secs,
+            ..Default::default()
+        };
+        let cap = TRAFFIC_HISTORY_CAP as u64;
+        for second in 1..=cap {
+            assert!(data.push_traffic(sample(second), at));
+        }
+        let later = at + Duration::from_secs(1);
+        let same_totals = TrafficSample {
+            upload_total: Some(0),
+            download_total: Some(0),
+            ..sample(cap + 1)
+        };
+        assert!(!data.push_traffic(same_totals, later));
+        assert_eq!(data.traffic.latest(), Some(same_totals));
+        assert_eq!(data.live_totals_at, Some(later));
+        assert!(data.push_traffic(
+            TrafficSample {
+                download_total: Some(1),
+                timestamp_secs: cap + 2,
+                ..same_totals
+            },
+            later
+        ));
+        assert!(data.push_traffic(sample(cap + 4), later)); // A missing second changes the chart.
+
+        data.traffic.clear();
+        data.push_traffic(
+            TrafficSample {
+                down: 10,
+                ..sample(1)
+            },
+            at,
+        );
+        for second in 2..=cap {
+            data.push_traffic(sample(second), at);
+        }
+        assert!(data.push_traffic(sample(cap + 1), later)); // The peak leaves the chart.
+    }
+
+    #[test]
+    fn paused_logs_keep_receiving_without_changing_the_visible_rows() {
+        let mut data = Diagnostics::default();
+        data.toggle_log_pause();
+        let (rows, version) = data.visible_logs(LogLevel::Info, "");
+        let entry = |payload: &str| LogEntry {
+            level: LogLevel::Info,
+            payload: payload.into(),
+            ..Default::default()
+        };
+        assert!(data.push_log(entry("first"))); // Enables Clear.
+        assert!(!data.push_log(entry("second")));
+        assert!(!data.push_log(entry("third")));
+        let (still_paused, paused_version) = data.visible_logs(LogLevel::Info, "");
+        assert!(Arc::ptr_eq(&rows, &still_paused));
+        assert_eq!(version, paused_version);
+        assert!(still_paused.is_empty());
+        data.toggle_log_pause();
+        let (live, _) = data.visible_logs(LogLevel::Info, "");
+        assert!(live
+            .iter()
+            .map(|entry| entry.payload.as_str())
+            .eq(["first", "second", "third"]));
     }
 
     #[test]
@@ -848,13 +940,21 @@ mod tests {
                 .into(),
             ..Default::default()
         };
-        data.ingest_at(frame(1, "proxy"), at);
+        assert!(data.ingest_at(frame(1, "proxy"), at));
         let (keys, version) = data.connection_keys("proxy");
-        data.ingest_at(frame(2, "proxy"), at);
+        assert!(!data.ingest_at(frame(1, "proxy"), at));
+        assert!(data.ingest_at(frame(2, "proxy"), at));
         let (next, next_version) = data.connection_keys(" proxy ");
         assert!(Arc::ptr_eq(&keys, &next));
         assert_eq!(version, next_version);
-        assert_eq!(data.connections.row_for_key(&keys[0]).unwrap().record.upload, 2);
+        assert_eq!(
+            data.connections
+                .row_for_key(&keys[0])
+                .unwrap()
+                .record
+                .upload,
+            2
+        );
 
         data.sort = Some((ConnectionSortColumn::Upload, SortDirection::Descending));
         assert_eq!(data.connection_keys("proxy").0[0].id.as_ref(), "b");
@@ -863,7 +963,10 @@ mod tests {
         data.sort = None;
         assert_eq!(data.connection_keys("proxy").0.len(), 2);
         data.ingest_at(frame(9, "direct"), at);
-        assert_eq!(data.connection_keys("proxy").0.as_slice(), &[ConnectionKey::from("b")]);
+        assert_eq!(
+            data.connection_keys("proxy").0.as_slice(),
+            &[ConnectionKey::from("b")]
+        );
     }
 
     #[test]
@@ -883,7 +986,7 @@ mod tests {
             ConnectionSnapshot::default(),
             start + std::time::Duration::from_secs(1),
         );
-        data.ingest_at(active(), start + std::time::Duration::from_millis(500));
+        assert!(!data.ingest_at(active(), start + Duration::from_millis(500)));
 
         assert_eq!(data.connections.active_count(), 0);
         assert_eq!(data.connections.closed_count(), 1);
