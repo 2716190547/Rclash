@@ -1,13 +1,9 @@
-use super::{
-    shell::{color, tk, Page},
-    Client,
-};
+use super::{shell::Page, Client};
 use futures::StreamExt;
 use rclash_core::buffers::redact_secrets;
 use rclash_state::managed::{
     HostCommand, HostEvent, LocalRequest, LocalSession, LocalStatus, ManagedHost,
 };
-use rune::{col, row, text, El};
 use std::sync::Arc;
 use tokio::task::JoinSet;
 

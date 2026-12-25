@@ -4,7 +4,7 @@ use crate::{
     icons,
     ui::{
         self, button, card, icon_button, icon_el, label, mono_label, motion, page_header,
-        page_header_sized, press_feel, section_header, segmented, ButtonKind, Palette,
+        page_header_sized, press_feel, segmented, ButtonKind, Palette,
     },
 };
 use rclash_backend::{ServiceProbeEntry, ServiceProbeStatus};
@@ -311,15 +311,6 @@ impl<'a> Page<'a> {
         nav
     }
 
-    pub(super) fn section(&self, title: &'static str) -> El {
-        label(
-            title,
-            tk::TEXT_SECTION,
-            650.0,
-            color(self.palette.text_primary),
-        )
-    }
-
     pub(super) fn line(&self, title: impl Into<String>, value: impl Into<String>) -> El {
         let title = title.into();
         let value = value.into();
@@ -351,10 +342,6 @@ impl<'a> Page<'a> {
             false,
             move |s| s.navigate(target),
         )
-    }
-
-    fn scroll(&self) -> El {
-        col().w_full().gap(14.0)
     }
 
     fn active_endpoint_name(&self) -> String {

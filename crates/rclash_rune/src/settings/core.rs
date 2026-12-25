@@ -65,16 +65,6 @@ impl CoreSettings {
 }
 
 impl Client {
-    pub(crate) fn refresh_core_source(&mut self) {
-        let prefs = &self.preferences;
-        self.core_settings.resolved = resolve_core_binary_for_engine(
-            &self.profiles.paths(),
-            prefs.core_engine,
-            prefs.core_channel,
-            prefs.custom_core_path.as_deref(),
-        );
-    }
-
     pub(crate) fn refresh_core_source_async(&self) {
         let paths = self.profiles.paths();
         let engine = self.preferences.core_engine;

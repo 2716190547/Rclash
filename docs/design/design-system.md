@@ -206,7 +206,7 @@
 
 | 组件 | 共享接口 |
 |---|---|
-| 页头与分区 | `page_header`、`page_header_sized`、`section_header`、`card` |
+| 页头与分区 | `page_header`、`page_header_sized`、`card` |
 | 设置与表单 | `setting_row`、`setting_card`、`switch`、`segmented`、`input` |
 | 操作与等待态 | `button`、`ButtonKind`、`icon_button`、`loading_button`、`play_pause_button` |
 | 状态与内容 | `label`、`mono_label`、`metric_digits`、`badge`、`empty_state` |

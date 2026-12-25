@@ -29,7 +29,6 @@ pub fn alpha(rgb: RgbColor, a: f32) -> Color {
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
     pub id: &'static str,
-    pub name: &'static str,
     pub is_dark: bool,
     pub bg: RgbColor,
     pub surface: RgbColor,
@@ -45,7 +44,6 @@ impl From<PaletteSpec> for Palette {
     fn from(spec: PaletteSpec) -> Self {
         Self {
             id: spec.id,
-            name: spec.name,
             is_dark: spec.is_dark,
             bg: spec.bg,
             surface: spec.surface,
@@ -673,34 +671,6 @@ pub fn page_header_sized(
         header = header.child(trailing);
     }
     header
-}
-
-pub fn section_header(
-    title: impl Into<String>,
-    subtitle: Option<impl Into<String>>,
-    trailing: Option<El>,
-    palette: Palette,
-) -> El {
-    let mut heading = row().items_center().gap(10.0).child(label(
-        title,
-        15.0,
-        650.0,
-        color(palette.text_primary),
-    ));
-    if let Some(subtitle) = subtitle {
-        heading = heading.child(label(subtitle, 12.0, 400.0, color(palette.text_muted)).wrap());
-    }
-    let mut line = row()
-        .w_full()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap(8.0)
-        .child(heading);
-    if let Some(trailing) = trailing {
-        line = line.child(trailing);
-    }
-    line
 }
 
 pub fn segmented<S: 'static, T: Copy + Eq + 'static>(

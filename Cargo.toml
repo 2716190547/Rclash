@@ -26,25 +26,7 @@ debug = false
 [profile.dev.package.ring]
 opt-level = 2
 
-[profile.dev.package.image]
-opt-level = 2
-
-[profile.dev.package.png]
-opt-level = 2
-
 [profile.dev.package.flate2]
-opt-level = 2
-
-[profile.dev.package.resvg]
-opt-level = 2
-
-[profile.dev.package.tiny-skia]
-opt-level = 2
-
-[profile.dev.package.usvg]
-opt-level = 2
-
-[profile.dev.package.taffy]
 opt-level = 2
 
 [profile.dev.package.serde_yaml_ng]
