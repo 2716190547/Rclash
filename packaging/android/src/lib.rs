@@ -160,12 +160,20 @@ impl AndroidHost {
         let EndpointTransport::Http { base_url, .. } = &endpoint.transport else {
             unreachable!()
         };
-        let params = json!({"selection":prefs.selected_proxies,"host":{
-            "externalController":base_url.trim_start_matches("http://"),"secret":endpoint.secret,
-            "externalControllerCors":{"allowOrigins":[],"allowPrivateNetwork":false}
-        }});
-        // Without an overlay Concord reads the entire merged working profile.
         let config = paths.runtime_dir().join("config.yaml");
+        let params = json!({
+            "source": {
+                "whole": {
+                    "path": config,
+                    "selection": prefs.selected_proxies,
+                    "host": {
+                        "externalController": base_url.trim_start_matches("http://"),
+                        "secret": endpoint.secret,
+                        "externalControllerCors": {"allowOrigins": [], "allowPrivateNetwork": false}
+                    }
+                }
+            }
+        });
         write_atomic_secure(&config, staged.yaml().as_bytes())?;
         let mut grant = None;
         let result = async {

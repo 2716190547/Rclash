@@ -19,7 +19,7 @@ import urllib.request
 
 LOOPBACK = "127.0.0.1"
 TOKEN = "rclash" + "-local-chain-replay"
-CORE_COMMIT = "0b9ec3d6200428f03647bda4de7a534878021aa7"
+CORE_COMMIT = "fcd534e14290150415c52bff02509ad330499105"
 
 
 def read_exact(stream, size):
