@@ -20,7 +20,7 @@ use rclash_backend::{
     OverridePipeline, ProfileStore,
 };
 use rclash_core::{
-    config::{AppPaths, ProfileIndex, SubscriptionProxyMode},
+    config::{AppPaths, ProfileIndex, SubscriptionProxyMode, SupportedLocale},
     formatting::format_bytes,
     models::{Override, OverrideKind, Profile, ProfileKind},
     CoreError,
@@ -1318,6 +1318,52 @@ impl Client {
     }
 }
 
+#[test]
+fn profile_tabs_fit_beside_create_in_every_locale() {
+    use rclash_core::{i18n::I18nStrings, theme::PaletteSpec};
+    use rune::{Cx, Env, Runtime};
+
+    fn view(locale: &SupportedLocale, _: &mut Cx<SupportedLocale>) -> El {
+        let p = ui::Palette::from(PaletteSpec::resolve("default", false));
+        let actions = Page::profile_controls(
+            p,
+            *locale,
+            ProfilesTab::Managed,
+            false,
+            Some(ButtonKind::Secondary),
+        );
+        col().w_full().child(ui::page_header(
+            I18nStrings::for_locale(*locale).nav_profiles,
+            Some(actions),
+            p,
+            tk::TEXT_TITLE,
+            tk::HEADER_H,
+        ))
+    }
+
+    let width = tk::NARROW_PAGE_W - 2. * tk::CONTENT_PAD;
+    for locale in SupportedLocale::ALL {
+        let mut rt = Runtime::new(locale, view, (width, 100.), Env::new(false, 1.));
+        rt.frame(0.);
+        let nodes = rt.elements();
+        let rect = |key| {
+            nodes
+                .iter()
+                .find(|n| n.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        };
+        let [left, top, w, h] = rect("profile-create-menu");
+        assert!((left + w - width).abs() < 0.01, "{locale:?}");
+        assert_eq!(top + h / 2., tk::HEADER_H / 2., "{locale:?}");
+        for key in ["profiles-tab-managed", "profiles-tab-endpoints"] {
+            let [x, y, w, h] = rect(key);
+            assert!(w > 0. && x + w <= left, "{locale:?} {key}");
+            assert_eq!(y + h / 2., tk::HEADER_H / 2., "{locale:?} {key}");
+        }
+    }
+}
+
 impl Page<'_> {
     fn subscription_agent(
         &self,
@@ -1432,14 +1478,34 @@ impl Page<'_> {
     }
 
     pub(super) fn profiles_header_actions(&self, narrow: bool) -> El {
-        let p = self.palette;
-        let t = self.strings;
         let s = self.client;
-        let lib = &s.profiles;
-        let zh = s.preferences.effective_locale() == rclash_core::config::SupportedLocale::ZhCn;
+        let create =
+            (s.profiles_tab == ProfilesTab::Managed && s.local.can_edit() && !s.profiles.locked)
+                .then_some(if s.profile_create_open {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Secondary
+                });
+        Self::profile_controls(
+            self.palette,
+            s.preferences.effective_locale(),
+            s.profiles_tab,
+            narrow,
+            create,
+        )
+    }
+
+    fn profile_controls(
+        p: ui::Palette,
+        locale: SupportedLocale,
+        tab: ProfilesTab,
+        narrow: bool,
+        create: Option<ButtonKind>,
+    ) -> El {
+        let t = rclash_core::i18n::I18nStrings::for_locale(locale);
         let tabs = segmented::<Client, ProfilesTab>(
             "profiles-tabs",
-            s.profiles_tab,
+            tab,
             [
                 (
                     "profiles-tab-managed",
@@ -1459,37 +1525,31 @@ impl Page<'_> {
                 s.ensure_editor_loaded();
             },
         );
-        let mut actions = row()
-            .flex_wrap()
-            .items_center()
-            .gap(tk::GAP_COMPACT)
-            .child(tabs);
-        if narrow {
-            actions = actions.w_full();
-        }
-        if s.profiles_tab != ProfilesTab::Managed {
-            return actions;
-        }
-        let can_edit = s.local.can_edit() && !lib.locked;
-        if !can_edit {
-            return actions;
-        }
+        let actions = row().items_center().gap(tk::GAP_COMPACT);
+        let actions = if narrow {
+            actions.w_full().flex_wrap().child(tabs)
+        } else {
+            // Let long tab labels yield space to the title and create button.
+            actions
+                .flex_basis(0.)
+                .grow(1.)
+                .min_w(0.)
+                .justify_end()
+                .child(tabs.min_w(0.).shrink())
+        };
+        let Some(kind) = create else { return actions };
         actions.child(button::<Client>(
             "profile-create-menu",
             None,
             if !cfg!(rclash_desktop) {
                 t.profiles_new_local
-            } else if zh {
+            } else if locale == SupportedLocale::ZhCn {
                 "+ 新建 / 导入"
             } else {
                 "+ New / Import"
             },
             tk::CONTROL_H,
-            if s.profile_create_open {
-                ButtonKind::Primary
-            } else {
-                ButtonKind::Secondary
-            },
+            kind,
             p,
             |s| {
                 if cfg!(rclash_desktop) {

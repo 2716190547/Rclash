@@ -17,8 +17,7 @@ use rune::{col, el, row, El, GrowthSpec, ScrollSpec};
 use std::sync::Arc;
 
 impl Page<'_> {
-    pub(super) fn logs(&self, width: f32, available: f32) -> (El, El) {
-        let _ = available;
+    pub(super) fn logs(&self, width: f32, header_width: f32) -> (El, El) {
         let s = self.client;
         let p = self.palette;
         let t = self.strings;
@@ -71,7 +70,8 @@ impl Page<'_> {
             filters = row().w_full().child(search);
         }
         body = body.child(filters);
-        actions = actions.child(self.log_actions(entries.clone(), !wide));
+        actions = actions
+            .child(self.log_actions(entries.clone(), header_width < tk::LOG_ACTION_LABELS_W));
         if let Some(err) = &s.data.error {
             body = body.child(
                 label(err, tk::TEXT_BODY, 500., p.destructive_text())

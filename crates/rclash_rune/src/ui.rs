@@ -634,20 +634,16 @@ pub fn badge(value: impl Into<String>, bg: Color, fg: Color) -> El {
         .child(label(value, tk::TEXT_SMALL, 500.0, fg))
 }
 
-pub fn page_header(title: impl Into<String>, trailing: Option<El>, palette: Palette) -> El {
-    page_header_sized(title, trailing, palette, tk::TEXT_TITLE)
-}
-
-pub fn page_header_sized(
+pub fn page_header(
     title: impl Into<String>,
     trailing: Option<El>,
     palette: Palette,
     title_size: f32,
+    height: f32,
 ) -> El {
     let mut header = row()
         .w_full()
-        .min_h(tk::HEADER_H)
-        .pb(tk::GAP_INLINE)
+        .min_h(height)
         .flex_wrap()
         .items_center()
         .justify_between()
@@ -695,7 +691,7 @@ pub fn segmented<S: 'static, T: Copy + Eq + 'static>(
         tab = if fill {
             tab.flex_basis(0.).grow(1.0).min_w(0.0)
         } else {
-            tab.px(tk::CONTROL_PX)
+            tab.px(tk::CONTROL_PX).min_w(0.).shrink()
         };
         if active {
             tab = tab.child(
@@ -747,6 +743,8 @@ pub fn segmented<S: 'static, T: Copy + Eq + 'static>(
                 )
                 .key("seg-label")
                 .transition(Transition::none())
+                .min_w(0.)
+                .shrink()
                 .truncate_fade(),
             )
             .on_press(move |state: &mut S| select(state, value))

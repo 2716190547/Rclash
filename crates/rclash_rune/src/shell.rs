@@ -4,7 +4,7 @@ use crate::{
     icons,
     ui::{
         self, button, card, icon_button, icon_el, label, mono_label, motion, page_header,
-        page_header_sized, press_feel, segmented, ButtonKind, Palette,
+        press_feel, segmented, ButtonKind, Palette,
     },
 };
 use rclash_backend::{ServiceProbeEntry, ServiceProbeStatus};
@@ -1776,13 +1776,12 @@ impl<'a> Page<'a> {
         ui::input(edit, key, label, tk::CONTROL_H, self.palette)
     }
 
-    fn sidebar_brand(&self, collapsed: bool) -> El {
-        let p = self.palette;
+    fn sidebar_brand(p: Palette, strings: &I18nStrings, collapsed: bool, bar: &HeaderLayout) -> El {
         let brand = row()
             .key("sidebar-brand")
             .window_drag()
             .w_full()
-            .h(tk::HEADER_H)
+            .h(bar.height)
             .clip_x()
             .items_center()
             .transition(rune::Transition::none());
@@ -1796,8 +1795,8 @@ impl<'a> Page<'a> {
                 el().key("sidebar-brand-expand")
                     .role("button")
                     .focusable(true)
-                    .label(self.strings.sidebar_expand)
-                    .help(self.strings.sidebar_expand)
+                    .label(strings.sidebar_expand)
+                    .help(strings.sidebar_expand)
                     .w(tk::NAV_COLLAPSED_W)
                     .h(tk::NAV_ITEM_H)
                     .radius(tk::NAV_COLLAPSED_RADIUS)
@@ -1840,7 +1839,7 @@ impl<'a> Page<'a> {
             // (not clickable, no hover state, distinct key so no collapsed icon lingers).
             let wordmark = row()
                 .key("sidebar-brand-static")
-                .h(tk::HEADER_H)
+                .h_full()
                 .items_center()
                 .grow(1.)
                 .min_w(0.)
@@ -1859,18 +1858,22 @@ impl<'a> Page<'a> {
                     .min_w(0.)
                     .truncate_fade(),
                 );
-            brand.px(tk::GAP_COMPACT).child(wordmark).child(
-                icon_button(
-                    "sidebar-collapse",
-                    &icons::PANEL_LEFT_CLOSE,
-                    self.strings.sidebar_collapse,
-                    tk::CONTROL_H,
-                    tk::SIDEBAR_TOGGLE_ICON,
-                    color(p.text_muted),
-                    p,
+            brand
+                .pl(bar.sidebar_left + tk::GAP_COMPACT)
+                .pr(tk::GAP_COMPACT)
+                .child(wordmark)
+                .child(
+                    icon_button(
+                        "sidebar-collapse",
+                        &icons::PANEL_LEFT_CLOSE,
+                        strings.sidebar_collapse,
+                        tk::CONTROL_H,
+                        tk::SIDEBAR_TOGGLE_ICON,
+                        color(p.text_muted),
+                        p,
+                    )
+                    .on_press(Client::toggle_sidebar),
                 )
-                .on_press(Client::toggle_sidebar),
-            )
         }
     }
 
@@ -2006,6 +2009,57 @@ fn shell_region(region: El) -> El {
     }
 }
 
+struct HeaderLayout {
+    top: f32,
+    height: f32,
+    left: f32,
+    right: f32,
+    sidebar_left: f32,
+}
+
+fn header_layout(
+    chrome: rune::ChromeInsets,
+    sidebar_w: f32,
+    content_w: f32,
+    pad: f32,
+) -> HeaderLayout {
+    // Rune already accounts for zoom in the view's caption insets.
+    let leading = (chrome.leading - sidebar_w).max(0.);
+    // Keep the brand and the page on the same row, even when left-hand
+    // controls (e.g. traffic lights) need a row of their own.
+    let brand_blocked = sidebar_w > 0.
+        && chrome.leading > 0.
+        && sidebar_w - chrome.leading < tk::SIDEBAR_MIN_EXPANDED_W;
+    let separate = brand_blocked
+        || (leading + chrome.trailing > 0.
+            && content_w - leading - chrome.trailing < tk::NARROW_PAGE_W);
+    let controls = chrome.leading > 0. || chrome.trailing > 0.;
+    if separate || !controls {
+        return HeaderLayout {
+            top: if separate {
+                chrome.height
+            } else {
+                tk::PAGE_TOP_PAD
+            },
+            height: tk::HEADER_H,
+            left: pad,
+            right: pad,
+            sidebar_left: 0.,
+        };
+    }
+    HeaderLayout {
+        top: 0.,
+        height: chrome.height,
+        left: pad + leading,
+        right: if chrome.trailing > 0. {
+            chrome.trailing + tk::GAP_TOOLBAR
+        } else {
+            pad
+        },
+        sidebar_left: chrome.leading,
+    }
+}
+
 pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     cx.press_cursor(rune::Cursor::Pointer);
     let prefs = &client.preferences;
@@ -2073,43 +2127,27 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     } else {
         expanded_w
     };
-    let pad = if width - sidebar_w < tk::NARROW_PAGE_W {
+    let content_w = width - sidebar_w;
+    let content_narrow = content_w < tk::NARROW_PAGE_W;
+    let pad = if content_narrow {
         tk::NARROW_CONTENT_PAD
     } else {
         tk::CONTENT_PAD
     };
-    // Keep the page margin below the safe area unless window controls
-    // already occupy a separate row.
-    let sidebar_top = top
-        + if chrome.leading > 0. {
-            chrome.height
-        } else {
-            tk::PAGE_TOP_PAD
-        };
-    let leading = (chrome.leading - sidebar_w).max(0.);
-    let trailing = chrome.trailing;
-    let separate =
-        leading + trailing > 0. && width - sidebar_w - leading - trailing < tk::NARROW_PAGE_W;
-    let top_pad = top
-        + if separate {
-            chrome.height
-        } else {
-            tk::PAGE_TOP_PAD
-        };
-    let content_w = width - sidebar_w;
-    let content_narrow = content_w < tk::NARROW_PAGE_W;
+    let bar = header_layout(chrome, sidebar_w, content_w, pad);
+    let top_pad = top + bar.top;
+    let header_w = content_w - bar.left - bar.right;
     let inner = (content_w - 2.0 * pad).max(240.0);
     let section_gap = if content_narrow {
         tk::NARROW_SECTION_GAP
     } else {
         tk::SECTION_GAP
     };
-    let content_height = (window_height - top_pad - 2.0 * pad - 78.0).max(260.0);
     let dock = tk::DockLayout::for_window(
         cx.window_size(),
         [top_pad, right, bottom, left],
         cx.keyboard_inset(),
-        tk::HEADER_H,
+        bar.height,
     )
     .filter(|_| narrow);
     let nav_height = if dock.is_some() {
@@ -2117,8 +2155,13 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     } else {
         0.
     };
+    let page_gap = match client.page {
+        NavPage::Home => tk::GAP_CARD,
+        NavPage::Profiles | NavPage::Settings => section_gap,
+        _ => tk::GAP_TOOLBAR,
+    };
     let available =
-        window_height - bottom_inset - nav_height - top_pad - pad - tk::HEADER_H - tk::GAP_CARD;
+        window_height - bottom_inset - nav_height - top_pad - pad - bar.height - page_gap;
     let full_height_virtualized = matches!(
         client.page,
         NavPage::Proxies | NavPage::Connections | NavPage::Rules | NavPage::Logs
@@ -2130,13 +2173,13 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
             page.home(inner, available, content_narrow)
         }
         NavPage::Logs => {
-            let (body, controls) = page.logs(inner, available);
+            let (body, controls) = page.logs(inner, header_w);
             actions = Some(controls);
             body
         }
         NavPage::Proxies => {
             actions = Some(page.chain_header_action());
-            page.proxies(inner, content_height)
+            page.proxies(inner, available)
         }
         NavPage::Profiles => {
             let tools = page.profiles_header_actions(content_narrow);
@@ -2153,7 +2196,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
             }
         }
         NavPage::Settings => page.settings(content_w),
-        NavPage::Connections | NavPage::Rules => page.diagnostics(inner, content_height),
+        NavPage::Connections | NavPage::Rules => page.diagnostics(inner, available),
     };
     let title = match client.page {
         NavPage::Home => page.strings.home_dashboard_title,
@@ -2177,6 +2220,9 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                 .gap(tk::GAP_INLINE)
                 .max_w_full()
                 .flex_wrap();
+            if client.page == NavPage::Profiles && actions.is_some() {
+                links = links.flex_basis(0.).grow(1.).min_w(0.);
+            }
             links = links.child(
                 icon_button(
                     "subpage",
@@ -2192,23 +2238,18 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
             actions = Some(links.children(actions));
         }
     }
-    let header = if client.page == NavPage::Home {
-        page_header_sized(title, actions, palette, tk::HOME_TITLE_SIZE)
+    let title_size = if client.page == NavPage::Home {
+        tk::HOME_TITLE_SIZE
     } else {
-        page_header(title, actions, palette)
+        tk::TEXT_TITLE
     };
     let header = col()
         .w_full()
         .pt(top_pad)
-        .pl(pad + if separate { 0. } else { leading })
-        .pr(pad + if separate { 0. } else { trailing })
+        .pl(bar.left)
+        .pr(bar.right)
         .window_drag()
-        .child(header);
-    let page_gap = match client.page {
-        NavPage::Home => tk::GAP_CARD,
-        NavPage::Profiles | NavPage::Settings => section_gap,
-        _ => tk::GAP_TOOLBAR,
-    };
+        .child(page_header(title, actions, palette, title_size, bar.height));
     // Scroll only the page. Window controls and the drag region stay above it.
     let viewport = col()
         .key(format!("main-page-{:?}", client.page))
@@ -2269,10 +2310,10 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
             .child(
                 col()
                     .w_full()
-                    .pt(sidebar_top)
+                    .pt(top_pad)
                     .pb(tk::GAP_COMPACT)
                     .gap(tk::TITLE_GAP)
-                    .child(page.sidebar_brand(collapsed))
+                    .child(Page::sidebar_brand(palette, page.strings, collapsed, &bar))
                     .child(page.navigation(collapsed)),
             )
             .child(el().grow(1.0))
@@ -2314,4 +2355,85 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         );
     }
     root.child(shell_region(page.command_palette()))
+}
+
+#[cfg(test)]
+mod header_tests {
+    use super::*;
+    use rune::{ChromeInsets, Env, Runtime};
+
+    #[test]
+    fn caption_and_action_centres_follow_view_zoom() {
+        for zoom in [0.8_f32, 1., 1.25, 1.5] {
+            let height = tk::HEADER_H * zoom.max(1.);
+            let chrome = ChromeInsets::new(0., 138., height).zoomed(zoom);
+            let bar = header_layout(chrome, tk::SIDEBAR_W, 900., tk::CONTENT_PAD);
+            assert_eq!(bar.top, 0.);
+            assert_eq!(bar.right, chrome.trailing + tk::GAP_TOOLBAR);
+            let mut rt = Runtime::new(
+                bar,
+                |bar: &HeaderLayout, _| {
+                    let action = el().key("action").size(tk::CONTROL_H, tk::CONTROL_H);
+                    let palette = Palette::from(PaletteSpec::resolve("default", false));
+                    let strings = I18nStrings::for_locale(SupportedLocale::ZhCn);
+                    let brand = Page::sidebar_brand(palette, strings, false, bar);
+                    let header = col()
+                        .grow(1.)
+                        .flex_basis(0.)
+                        .pl(bar.left)
+                        .pr(bar.right)
+                        .child(page_header(
+                            "Logs",
+                            Some(action),
+                            palette,
+                            tk::TEXT_TITLE,
+                            bar.height,
+                        ));
+                    row()
+                        .w_full()
+                        .pt(bar.top)
+                        .child(col().w(tk::SIDEBAR_W).child(brand))
+                        .child(header)
+                },
+                (tk::SIDEBAR_W + 900., 100.),
+                Env::new(false, 1.),
+            );
+            rt.frame(0.);
+            let (x, y) = rt.find("action").unwrap();
+            assert!((y * zoom - height / 2.).abs() < 0.01, "zoom={zoom}, y={y}");
+            for key in ["sidebar-brand-static", "sidebar-collapse"] {
+                assert_eq!(rt.find(key).unwrap().1, y, "{key} zoom={zoom}");
+            }
+            let gap = tk::SIDEBAR_W + 900. - chrome.trailing - (x + tk::CONTROL_H / 2.);
+            assert!(
+                (gap - tk::GAP_TOOLBAR).abs() < 0.01,
+                "zoom={zoom}, gap={gap}"
+            );
+        }
+    }
+
+    #[test]
+    fn narrow_and_unframed_headers_keep_their_own_space() {
+        let chrome = ChromeInsets::new(0., 138., tk::HEADER_H);
+        let narrow = header_layout(chrome, 0., 400., tk::NARROW_CONTENT_PAD);
+        assert_eq!(narrow.top, chrome.height);
+        assert_eq!(narrow.right, tk::NARROW_CONTENT_PAD);
+        let full = header_layout(ChromeInsets::default(), 0., 400., tk::NARROW_CONTENT_PAD);
+        assert_eq!(full.top, tk::PAGE_TOP_PAD);
+        assert_eq!(full.height, tk::HEADER_H);
+    }
+
+    #[test]
+    fn left_controls_clear_the_brand_and_title() {
+        let chrome = ChromeInsets::new(90., 0., tk::HEADER_H);
+        let compact = header_layout(chrome, tk::SIDEBAR_COLLAPSED_W, 700., tk::CONTENT_PAD);
+        assert_eq!(compact.top, chrome.height);
+        assert_eq!(compact.left, tk::CONTENT_PAD);
+        let no_sidebar = header_layout(chrome, 0., 600., tk::CONTENT_PAD);
+        assert_eq!(no_sidebar.left, chrome.leading + tk::CONTENT_PAD);
+        let wide = header_layout(chrome, tk::SIDEBAR_MAX_W, 700., tk::CONTENT_PAD);
+        assert_eq!(wide.top, 0.);
+        assert_eq!(wide.sidebar_left, chrome.leading);
+        assert_eq!(wide.left, tk::CONTENT_PAD);
+    }
 }
