@@ -372,16 +372,14 @@ impl Page<'_> {
                 tk::SIDEBAR_NAV_ICON,
                 color(p.text_muted),
             );
-            press_feel(
-                setting_row(title, &details, arrow, p)
-                    .key(format!("settings-{section:?}"))
-                    .role("button")
-                    .label(format!("{title} · {details}"))
-                    .focusable(true)
-                    .radius(tk::RADIUS_CARD)
-                    .hover_fill(p.control_hover_bg()),
-            )
-            .on_press(move |s: &mut Client| s.open_settings(section))
+            setting_row(title, &details, arrow, p)
+                .key(format!("settings-{section:?}"))
+                .role("button")
+                .label(format!("{title} · {details}"))
+                .focusable(true)
+                .radius(tk::RADIUS_CARD)
+                .hover_fill(p.control_hover_bg())
+                .on_press(move |s: &mut Client| s.open_settings(section))
         };
         ui::setting_group(
             vec![
