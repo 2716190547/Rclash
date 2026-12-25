@@ -1492,6 +1492,7 @@ pub fn run(
         .keep_running()
         .release_gpu_when_closed()
         .release_gpu_when_minimized(Duration::from_secs(30))
+        .on_power(on_power)
         .on_close_request(on_close_request)
         .on_reopen(|s, _, tx| {
             show_window(s, tx);
@@ -1836,8 +1837,41 @@ fn on_rest(state: &mut Client, _tx: &mut Tx) -> bool {
     false
 }
 
+#[cfg(rclash_desktop)]
+fn on_power(state: &mut Client, event: rune::PowerEvent, _tx: &mut Tx) {
+    if !matches!(event, rune::PowerEvent::DidWake { user: true }) {
+        return;
+    }
+    if let Some(backend) = &state.session.backend {
+        backend.clear_idle_connections();
+    }
+    state.exit_ip_failed = false;
+    let host = state.local.host.clone();
+    let app = state.app.clone();
+    state.runtime.spawn(async move {
+        if let Some(host) = host {
+            let _ = host.on_system_wake().await;
+        }
+        app.update(move |s, _| {
+            s.sync_local();
+            if s.visible && s.session.backend.is_some() {
+                s.refresh_snapshot();
+                s.route_changed();
+            }
+        });
+    });
+}
+
 fn on_memory_warning(state: &mut Client, _tx: &mut Tx) -> bool {
+    state.diff_preview = None;
+    state.profiles.trim_editor_if_clean();
+    if state.page != NavPage::Connections {
+        state.data.connections.release_active();
+    }
     state.data.trim_caches();
+    if let Some(backend) = &state.session.backend {
+        backend.clear_idle_connections();
+    }
     reclaim_memory();
     false
 }
@@ -1848,15 +1882,7 @@ fn on_active_trim(state: &mut Client, _tx: &mut Tx) -> bool {
 }
 
 fn reclaim_memory() {
-    #[cfg(target_os = "macos")]
-    {
-        extern "C" {
-            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
-        }
-        unsafe {
-            let _ = malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
-        }
-    }
+    rclash_backend::trim_process_working_set();
 }
 
 #[cfg(rclash_desktop)]

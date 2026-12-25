@@ -89,6 +89,10 @@ pub trait ManagedHost: Send + Sync {
         })
     }
     fn stop(&self) -> BoxFuture<'_, Result<(), CoreError>>;
+    /// Best-effort recovery after the host OS resumes from sleep or suspend.
+    fn on_system_wake(&self) -> BoxFuture<'_, Result<(), CoreError>> {
+        Box::pin(async { Ok(()) })
+    }
     /// Only report takeover flags confirmed by the OS.
     fn status(&self) -> BoxFuture<'_, Result<LocalStatus, CoreError>>;
     fn events(&self) -> BoxStream<'static, HostEvent>;

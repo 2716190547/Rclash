@@ -110,8 +110,8 @@ pub use sysproxy::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use telemetry::{
-    current_process_rss_bytes, fetch_exit_ip, probe_service_url, ExitIpInfo, ServiceProbeEntry,
-    ServiceProbeStatus,
+    current_process_rss_bytes, fetch_exit_ip, probe_service_url, trim_process_working_set,
+    ExitIpInfo, ServiceProbeEntry, ServiceProbeStatus,
 };
 pub use transport::MihomoTransport;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]

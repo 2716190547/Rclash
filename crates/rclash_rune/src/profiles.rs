@@ -187,17 +187,11 @@ impl Library {
         let error = result.as_ref().err().map(ToString::to_string);
         let index = result.unwrap_or_default();
         let initial_profile = index.active_profile_or_first().cloned();
-        let (selected_profile_id, editing, yaml) = match initial_profile {
-            Some(profile) => {
-                let content = store.read_profile_yaml(&profile).unwrap_or_default();
-                (
-                    Some(profile.id.clone()),
-                    Some(EditTarget::Profile(profile.id)),
-                    TextEdit::new(&content),
-                )
-            }
-            None => (None, None, TextEdit::default()),
-        };
+        // Defer reading the profile YAML until the user opens the Profiles page
+        // so silent-start and background sessions do not retain multi-MB editor buffers.
+        let selected_profile_id = initial_profile.map(|profile| profile.id);
+        let editing = None;
+        let yaml = TextEdit::default();
         Self {
             locked,
             error,
@@ -285,16 +279,20 @@ impl Library {
         self.url = TextEdit::default().secure();
     }
 
-    pub(super) fn trim_for_lightweight_mode(&mut self) {
-        #[cfg(rclash_desktop)]
-        {
-            self.import_report = None;
-        }
+    pub(super) fn trim_editor_if_clean(&mut self) {
         self.show_diff = false;
         if !self.yaml_dirty {
             self.yaml = TextEdit::default();
             self.editing = None;
         }
+    }
+
+    pub(super) fn trim_for_lightweight_mode(&mut self) {
+        #[cfg(rclash_desktop)]
+        {
+            self.import_report = None;
+        }
+        self.trim_editor_if_clean();
     }
 
     pub(super) fn ensure_editor_loaded(&mut self) {

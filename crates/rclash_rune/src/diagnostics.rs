@@ -367,6 +367,10 @@ impl Client {
             if self.page == NavPage::Rules && page != NavPage::Rules {
                 self.data.rules_view.get_mut().take();
             }
+            if self.page == NavPage::Profiles && page != NavPage::Profiles {
+                self.profiles.trim_editor_if_clean();
+                self.diff_preview = None;
+            }
             if page == NavPage::Profiles {
                 self.profiles.ensure_editor_loaded();
             }
@@ -513,12 +517,20 @@ impl Client {
                         timer.tick().await;
                         let rss = rclash_backend::current_process_rss_bytes();
                         app.update_if(move |s, tx| {
-                            if s.page_revision != revision {
+                            if s.page_revision != revision || s.app.is_minimized() == Some(true) {
                                 return false;
                             }
+                            let prev_rss = s.app_memory_bytes;
+                            let had_memory = s.data.memory.is_some();
                             s.app_memory_bytes = rss;
-                            if s.data.memory_clock.stale(Instant::now()) {
+                            let stale_cleared = if s.data.memory_clock.stale(Instant::now()) {
                                 s.data.memory = None;
+                                had_memory
+                            } else {
+                                false
+                            };
+                            if rss == prev_rss && !stale_cleared && s.connected_at.is_none() {
+                                return false;
                             }
                             tx.retained_only(s.data.runtime_region.token());
                             true

@@ -209,6 +209,13 @@ impl MihomoClient {
         Ok(())
     }
 
+    pub async fn flush_dns_cache(&self) -> Result<(), CoreError> {
+        self.transport
+            .request(Method::POST, "/cache/dns/flush", None)
+            .await?;
+        Ok(())
+    }
+
     pub async fn get_rules(&self) -> Result<Vec<RuleEntry>, CoreError> {
         let bytes = self.transport.request(Method::GET, "/rules", None).await?;
         let resp: RulesResponse =

@@ -299,7 +299,16 @@ fn reclaim_memory() {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+fn reclaim_memory() {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+    // Passing (SIZE_T)-1 for both bounds trims the working set without imposing a hard cap.
+    unsafe {
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn reclaim_memory() {}
 
 /// Cross-platform privileged service daemon supervising `mihomo` for authenticated peers.

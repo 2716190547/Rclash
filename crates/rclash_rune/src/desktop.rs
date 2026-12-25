@@ -107,7 +107,11 @@ impl DesktopHost {
         if enabled {
             self.proxy
                 .set_system_proxy("127.0.0.1", p.managed_mixed_port, &p.sysproxy_bypass)?;
-            if !self.proxy.is_system_proxy_enabled().is_ok_and(|on| on) {
+            if !self
+                .proxy
+                .matches_system_proxy("127.0.0.1", p.managed_mixed_port)
+                .is_ok_and(|on| on)
+            {
                 self.proxy.recover_if_dirty()?;
                 return Err(CoreError::Transport("System proxy was not enabled".into()));
             }
@@ -454,6 +458,39 @@ impl ManagedHost for DesktopHost {
             Ok(())
         })
     }
+    fn on_system_wake(&self) -> BoxFuture<'_, Result<(), CoreError>> {
+        Box::pin(async move {
+            let _guard = self.operations.lock().await;
+            let Some(core) = self.current() else {
+                return Ok(());
+            };
+            core.client().transport().clear_idle_pool();
+            // Flush stale DNS entries and half-open sockets left behind across sleep
+            // with short timeouts so recovery never blocks operations on a dead pipe.
+            let _ = tokio::time::timeout(
+                Duration::from_secs(2),
+                core.client().flush_dns_cache(),
+            )
+            .await;
+            let _ = tokio::time::timeout(
+                Duration::from_secs(2),
+                core.client().close_all_connections(),
+            )
+            .await;
+            if self.proxy.is_dirty() {
+                let p = self.prefs();
+                let needs_refresh = cfg!(target_os = "windows")
+                    || !self
+                        .proxy
+                        .matches_system_proxy("127.0.0.1", p.managed_mixed_port)
+                        .unwrap_or(false);
+                if needs_refresh && core.wait_for_mixed_port(p.managed_mixed_port).await.is_ok() {
+                    self.set_proxy(&p, true)?;
+                }
+            }
+            Ok(())
+        })
+    }
     fn status(&self) -> BoxFuture<'_, Result<LocalStatus, CoreError>> {
         Box::pin(async move {
             let _guard = self.operations.lock().await;
@@ -462,7 +499,10 @@ impl ManagedHost for DesktopHost {
             };
             let config = core.get_configs().await?;
             Ok(LocalStatus::Running(TrafficTakeover {
-                system_proxy: self.proxy.is_dirty() && self.proxy.is_system_proxy_enabled()?,
+                system_proxy: self.proxy.is_dirty()
+                    && self
+                        .proxy
+                        .matches_system_proxy("127.0.0.1", self.prefs().managed_mixed_port)?,
                 tun: core.is_service_elevated() && config.tun.is_some_and(|tun| tun.enable),
             }))
         })

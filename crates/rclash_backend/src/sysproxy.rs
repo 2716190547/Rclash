@@ -56,6 +56,9 @@ pub trait SystemProxyDriver: Send + Sync {
     fn apply_proxy(&self, host: &str, port: u16, bypass: &[String]) -> Result<(), CoreError>;
     fn restore_snapshot(&self, snapshot: &[NicProxySnapshot]) -> Result<(), CoreError>;
     fn is_enabled(&self) -> Result<bool, CoreError>;
+    fn matches_proxy(&self, _host: &str, _port: u16) -> Result<bool, CoreError> {
+        self.is_enabled()
+    }
     fn needs_shell_export_fallback(&self) -> bool {
         false
     }
@@ -406,6 +409,10 @@ impl<D: SystemProxyDriver> CrashSafeSystemProxy<D> {
 
     pub fn is_system_proxy_enabled(&self) -> Result<bool, CoreError> {
         self.driver.is_enabled()
+    }
+
+    pub fn matches_system_proxy(&self, host: &str, port: u16) -> Result<bool, CoreError> {
+        self.driver.matches_proxy(host, port)
     }
 }
 
@@ -881,6 +888,13 @@ mod os_impl {
         fn is_enabled(&self) -> Result<bool, CoreError> {
             let snap = self.capture_snapshot()?;
             Ok(snap.first().is_some_and(|n| n.http_enabled))
+        }
+
+        fn matches_proxy(&self, host: &str, port: u16) -> Result<bool, CoreError> {
+            let snap = self.capture_snapshot()?;
+            Ok(snap.first().is_some_and(|n| {
+                n.http_enabled && n.http_server.eq_ignore_ascii_case(host) && n.http_port == port
+            }))
         }
     }
 }
