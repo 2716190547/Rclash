@@ -1582,7 +1582,7 @@ pub fn run(
     };
     #[cfg(not(rclash_desktop))]
     let (tray_available, start_foreground) = (false, true);
-    app.init(move || Client {
+    let app = app.init(move || Client {
         app: init,
         runtime,
         endpoints,
@@ -1690,8 +1690,8 @@ pub fn run(
         chain_manager_candidates: Vec::new(),
         #[cfg(rclash_desktop)]
         import_sources,
-    })
-    .on_ready(move |_| {
+    });
+    let start = move || {
         let startup_error = startup_error.clone();
         handle.update(move |s, _| {
             s.sync_local();
@@ -1714,9 +1714,17 @@ pub fn run(
             if let Some(error) = startup_error {
                 s.error = Some(error);
             }
-        })
-    })
-    .run();
+        });
+    };
+    // A windowless launch has no first frame. Queue the same initialization
+    // in Rune's app inbox, which also runs while the window is closed.
+    let app = if start_foreground {
+        app.on_ready(move |_| start())
+    } else {
+        start();
+        app
+    };
+    app.run();
 }
 
 #[cfg(rclash_desktop)]
