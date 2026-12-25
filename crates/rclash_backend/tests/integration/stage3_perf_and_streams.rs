@@ -2,7 +2,7 @@ use futures::stream;
 use futures::StreamExt;
 use rclash_backend::{
     batch_logs_stream, filter_rules_indices, throttle_connections_stream, ConnectionsTracker,
-    StreamPlan, StreamViewMode,
+    StreamPlan,
 };
 use rclash_core::buffers::{LogBuffer, LOG_BUFFER_CAP};
 use rclash_core::models::{
@@ -178,9 +178,13 @@ async fn logs_stream_batches_at_4hz_and_ring_buffer_caps_at_5000() {
 }
 
 #[test]
-fn window_closed_without_menubar_has_zero_active_ws() {
-    let plan = StreamPlan::for_mode(StreamViewMode::WindowClosed {
-        keep_traffic_for_menubar: false,
-    });
-    assert_eq!(plan.active_ws_count(), 0);
+fn hidden_windows_only_keep_requested_tray_traffic() {
+    assert_eq!(StreamPlan::for_page(None, false), StreamPlan::default());
+    assert_eq!(
+        StreamPlan::for_page(None, true),
+        StreamPlan {
+            tray_traffic: true,
+            ..Default::default()
+        }
+    );
 }

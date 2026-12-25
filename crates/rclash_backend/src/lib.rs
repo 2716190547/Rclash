@@ -66,13 +66,12 @@ pub use core_supervisor::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use diff::{
-    compute_yaml_diff, compute_yaml_diff_async, DiffPreview, MAX_PREVIEW_HUNKS,
-    MAX_SYNC_DIFF_BYTES, MAX_SYNC_DIFF_LINES,
+    compute_yaml_diff, DiffPreview, MAX_PREVIEW_HUNKS, MAX_SYNC_DIFF_BYTES, MAX_SYNC_DIFF_LINES,
 };
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use discovery::{default_discovery_candidates, discover_local_endpoints, probe_endpoint};
 #[cfg(not(target_arch = "wasm32"))]
-pub use external_backend::{ExternalCoreBackend, StreamPlan, StreamViewMode};
+pub use external_backend::{ExternalCoreBackend, StreamPlan};
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use geodb::{GeoDbAssetSpec, GeoDbFileStatus, GeoDbManager, GEODB_ASSETS};
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -94,7 +93,7 @@ pub use storage::ProfileStore;
 #[cfg(not(target_arch = "wasm32"))]
 pub use streams::{
     batch_logs_stream, filter_rules_indices, throttle_connections_stream, ConnectionsTracker,
-    CONNECTIONS_THROTTLE_MS, LOGS_THROTTLE_MS, SEARCH_DEBOUNCE_MS,
+    CONNECTIONS_THROTTLE_MS, LOGS_THROTTLE_MS,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use subscription::{

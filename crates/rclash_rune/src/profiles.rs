@@ -897,6 +897,7 @@ impl Client {
     pub(super) fn toggle_diff_preview(&mut self) {
         if self.profiles.show_diff {
             self.profiles.show_diff = false;
+            self.diff_preview = None;
             return;
         }
         self.profiles.show_diff = true;

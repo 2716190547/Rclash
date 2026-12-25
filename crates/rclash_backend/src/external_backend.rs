@@ -191,115 +191,41 @@ pub(crate) use forward_core_backend;
 
 forward_core_backend!(ExternalCoreBackend);
 
-/// Active application view state governing the 4-state WebSocket & polling matrix.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StreamViewMode {
-    WindowClosed { keep_traffic_for_menubar: bool },
-    HomeActive,
-    ProxiesActive,
-    ConnectionsActive,
-    LogsActive,
-    OtherActive,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StreamPlan {
-    pub traffic_ws: bool,
-    pub memory_ws: bool,
-    pub home_connections_poll_3s: bool,
+    pub home: bool,
     pub connections_ws: bool,
     pub logs_ws: bool,
-}
-
-impl StreamViewMode {
-    pub fn for_page(page: rclash_core::navigation::NavPage) -> Self {
-        use rclash_core::navigation::NavPage;
-        match page {
-            NavPage::Home => Self::HomeActive,
-            NavPage::Proxies => Self::ProxiesActive,
-            NavPage::Connections => Self::ConnectionsActive,
-            NavPage::Logs => Self::LogsActive,
-            _ => Self::OtherActive,
-        }
-    }
+    pub tray_traffic: bool,
 }
 
 impl StreamPlan {
-    pub fn for_mode(mode: StreamViewMode) -> Self {
-        match mode {
-            StreamViewMode::WindowClosed {
-                keep_traffic_for_menubar,
-            } => Self {
-                traffic_ws: keep_traffic_for_menubar,
-                memory_ws: false,
-                home_connections_poll_3s: false,
-                connections_ws: false,
-                logs_ws: false,
-            },
-            StreamViewMode::HomeActive => Self {
-                traffic_ws: true,
-                memory_ws: true,
-                home_connections_poll_3s: true,
-                connections_ws: false,
-                logs_ws: false,
-            },
-            StreamViewMode::ProxiesActive | StreamViewMode::OtherActive => Self {
-                traffic_ws: true,
-                memory_ws: false,
-                home_connections_poll_3s: false,
-                connections_ws: false,
-                logs_ws: false,
-            },
-            StreamViewMode::ConnectionsActive => Self {
-                traffic_ws: true,
-                memory_ws: false,
-                home_connections_poll_3s: false,
-                connections_ws: true,
-                logs_ws: false,
-            },
-            StreamViewMode::LogsActive => Self {
-                traffic_ws: true,
-                memory_ws: false,
-                home_connections_poll_3s: false,
-                connections_ws: false,
-                logs_ws: true,
-            },
+    pub fn for_page(page: Option<rclash_core::navigation::NavPage>, menubar: bool) -> Self {
+        use rclash_core::navigation::NavPage;
+        let home = page == Some(NavPage::Home);
+        Self {
+            home,
+            connections_ws: page == Some(NavPage::Connections),
+            logs_ws: page == Some(NavPage::Logs),
+            tray_traffic: menubar && !home,
         }
-    }
-
-    pub fn active_ws_count(&self) -> usize {
-        [
-            self.traffic_ws,
-            self.memory_ws,
-            self.connections_ws,
-            self.logs_ws,
-        ]
-        .into_iter()
-        .filter(|&on| on)
-        .count()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::StreamPlan;
+    use rclash_core::navigation::NavPage;
 
     #[test]
-    fn stream_plan_suspends_all_ws_when_window_closed_without_menubar_speed() {
-        let plan = StreamPlan::for_mode(StreamViewMode::WindowClosed {
-            keep_traffic_for_menubar: false,
-        });
-        assert_eq!(plan.active_ws_count(), 0);
-        assert!(!plan.home_connections_poll_3s);
-
-        let menubar_plan = StreamPlan::for_mode(StreamViewMode::WindowClosed {
-            keep_traffic_for_menubar: true,
-        });
-        assert_eq!(menubar_plan.active_ws_count(), 1);
-        assert!(menubar_plan.traffic_ws);
-
-        let home_plan = StreamPlan::for_mode(StreamViewMode::HomeActive);
-        assert!(home_plan.traffic_ws && home_plan.memory_ws && home_plan.home_connections_poll_3s);
-        assert!(!home_plan.connections_ws && !home_plan.logs_ws);
+    fn only_home_shares_page_traffic_with_the_tray() {
+        for page in NavPage::ALL {
+            let plan = StreamPlan::for_page(Some(page), true);
+            assert_eq!(plan.home, page == NavPage::Home);
+            assert_eq!(plan.tray_traffic, !plan.home);
+            assert_eq!(plan.connections_ws, page == NavPage::Connections);
+            assert_eq!(plan.logs_ws, page == NavPage::Logs);
+            assert!(!StreamPlan::for_page(Some(page), false).tray_traffic);
+        }
     }
 }

@@ -76,13 +76,19 @@ impl PreferenceWriter {
 #[test]
 fn late_preferences_flush_cannot_overwrite_direct_save() {
     let dir = tempfile::tempdir().unwrap();
-    let writer = PreferenceWriter { path: dir.path().join("prefs.toml"), ..Default::default() };
+    let writer = PreferenceWriter {
+        path: dir.path().join("prefs.toml"),
+        ..Default::default()
+    };
     let mut prefs = Preferences::default();
     writer.pending.lock().unwrap().replace(prefs.clone());
     prefs.managed_mixed_port = 12345;
     writer.save_now(&prefs).unwrap();
     writer.flush().unwrap();
-    assert_eq!(Preferences::load_or_default(&writer.path).managed_mixed_port, 12345);
+    assert_eq!(
+        Preferences::load_or_default(&writer.path).managed_mixed_port,
+        12345
+    );
 }
 
 struct Client {
@@ -298,7 +304,7 @@ impl Client {
                         }
                         state.snapshot = Some(proxies);
                     }
-                    if let Some(providers) = update.providers {
+                    if let Some(providers) = update.providers.filter(|_| state.visible) {
                         state.data.proxy_providers = providers;
                     }
                     if let Some(config) = update.config {
@@ -467,7 +473,13 @@ impl Client {
 
     fn save_preferences(&mut self) {
         let writer = self.prefs_writer.clone();
-        if writer.pending.lock().unwrap().replace(self.preferences.clone()).is_some() {
+        if writer
+            .pending
+            .lock()
+            .unwrap()
+            .replace(self.preferences.clone())
+            .is_some()
+        {
             return;
         }
         let app = self.app.clone();
@@ -594,7 +606,7 @@ impl Client {
     }
 
     fn preview_diff(&mut self) {
-        if self.diff_busy {
+        if self.diff_busy || !self.visible || self.page != NavPage::Profiles {
             return;
         }
         let Some(profile) = self.profiles.index.active_profile_or_first().cloned() else {
@@ -602,28 +614,43 @@ impl Client {
             return;
         };
         let store = rclash_backend::ProfileStore::new(self.profiles.paths());
-        let Some(runtime) = store.read_runtime_config() else {
-            self.error = Some("Runtime config is unavailable".into());
-            return;
-        };
+        let revision = self.page_revision;
+        let profile_id = profile.id.clone();
         self.diff_busy = true;
+        self.diff_preview = None;
         let app = self.app.clone();
-        while self.app_tasks.try_join_next().is_some() {}
-        self.app_tasks.spawn_on(
+        while self.page_tasks.try_join_next().is_some() {}
+        self.page_tasks.spawn_on(
             async move {
-                let base = tokio::task::spawn_blocking(move || store.read_profile_yaml(&profile))
-                    .await
-                    .ok()
-                    .and_then(Result::ok);
-                let diff = match base {
-                    Some(base) => rclash_backend::compute_yaml_diff_async(base, runtime)
-                        .await
-                        .ok(),
-                    None => None,
-                };
+                let diff = tokio::task::spawn_blocking(move || {
+                    let runtime = store
+                        .read_runtime_config()
+                        .ok_or_else(|| "Runtime config is unavailable".to_owned())?;
+                    let base = store
+                        .read_profile_yaml(&profile)
+                        .map_err(|error| error.to_string())?;
+                    Ok::<_, String>(rclash_backend::compute_yaml_diff(&base, &runtime))
+                })
+                .await;
                 app.update_if(move |state, _| {
+                    if state.page_revision != revision {
+                        return false;
+                    }
                     state.diff_busy = false;
-                    state.diff_preview = diff;
+                    if !state.profiles.show_diff
+                        || !state
+                            .profiles
+                            .index
+                            .active_profile_or_first()
+                            .is_some_and(|active| active.id == profile_id)
+                    {
+                        return false;
+                    }
+                    match diff {
+                        Ok(Ok(preview)) => state.diff_preview = Some(preview),
+                        Ok(Err(error)) => state.error = Some(error),
+                        Err(error) => state.error = Some(error.to_string()),
+                    }
                     true
                 });
             },
@@ -861,9 +888,7 @@ impl Client {
                                 state.app_update_status =
                                     Some("设置在更新准备期间发生变化，已取消交接".into());
                                 drop(handoff);
-                            } else if let Err(error) =
-                                state.prefs_writer.save_now(&preferences)
-                            {
+                            } else if let Err(error) = state.prefs_writer.save_now(&preferences) {
                                 state.app_update_package = Some(saved_package);
                                 state.app_update_version = Some(saved_version);
                                 state.app_update_status = Some(format!("保存设置失败：{error}"));
@@ -1276,23 +1301,15 @@ impl Client {
     }
 
     fn sync_tray_traffic(&mut self) {
-        if !self.tray_speed_enabled() {
+        if !self.stream_plan().tray_traffic {
             if self.tray_traffic_active {
                 self.tray_traffic_revision = self.tray_traffic_revision.wrapping_add(1);
                 self.tray_traffic_task.abort_all();
                 while self.tray_traffic_task.try_join_next().is_some() {}
                 self.tray_traffic_active = false;
             }
-            self.update_tray_speed(None);
-            return;
-        }
-        // Reuse Home's active `/traffic` WebSocket instead of opening a second stream.
-        if self.visible && self.page == NavPage::Home && self.snapshot.is_some() {
-            if self.tray_traffic_active {
-                self.tray_traffic_revision = self.tray_traffic_revision.wrapping_add(1);
-                self.tray_traffic_task.abort_all();
-                while self.tray_traffic_task.try_join_next().is_some() {}
-                self.tray_traffic_active = false;
+            if !self.tray_speed_enabled() {
+                self.update_tray_speed(None);
             }
             return;
         }
@@ -1510,7 +1527,6 @@ pub fn run(
         .on_rest(on_rest)
         .on_memory_warning(on_memory_warning)
         .on_active_trim(on_active_trim);
-    #[cfg(not(rclash_desktop))]
     let app = app.on_visibility(|s, visible, _| {
         if s.visible == visible {
             return;
@@ -1523,7 +1539,6 @@ pub fn run(
             }
             s.sync_page();
         } else {
-            // The VPN service lives independently of the visible page.
             s.stop_page();
             s.diff_preview = None;
             s.profiles.trim_editor_if_clean();
@@ -1535,6 +1550,8 @@ pub fn run(
                 backend.clear_idle_connections();
             }
         }
+        #[cfg(rclash_desktop)]
+        s.sync_tray_traffic();
     });
     #[cfg(target_os = "windows")]
     rune::set_app_icon_resource(1);
@@ -1673,7 +1690,10 @@ pub fn run(
         profiles: profiles::Library::open(paths, secrets),
         local: local::Local::new(host),
         session: Default::default(),
-        prefs_writer: Arc::new(PreferenceWriter { path: preferences_path, ..Default::default() }),
+        prefs_writer: Arc::new(PreferenceWriter {
+            path: preferences_path,
+            ..Default::default()
+        }),
         lan_ip: None,
         lan_ip_copied_until: None,
         shell_export_copied_until: None,

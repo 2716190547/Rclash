@@ -2309,7 +2309,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         .on_window_focus(|s: &mut Client, focused, _| {
             if s.foreground != focused {
                 s.foreground = focused;
-                if focused {
+                if focused && s.visible {
                     s.sync_local();
                     if s.session.backend.is_some() {
                         s.refresh_snapshot();

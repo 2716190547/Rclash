@@ -13,27 +13,13 @@ use std::time::{Duration, Instant};
 /// Seed live connections with a GET. Home uses only the slower totals poll.
 pub fn connection_samples(
     b: Arc<dyn rclash_core::traits::CoreBackend>,
-    plan: crate::StreamPlan,
 ) -> BoxStream<'static, Result<ConnectionSnapshot, CoreError>> {
-    if !plan.connections_ws && !plan.home_connections_poll_3s {
-        return stream::empty().boxed();
-    }
-    if plan.connections_ws {
-        let initial = futures::stream::once(async move {
-            let snap = b.get_connections().await;
-            let updates = b.subscribe_connections();
-            futures::stream::iter([snap]).chain(updates)
-        });
-        initial.flatten().boxed()
-    } else {
-        futures::stream::unfold((b, true), |(b, first)| async move {
-            if !first {
-                tokio::time::sleep(Duration::from_secs(3)).await;
-            }
-            Some((b.get_connections().await, (b, false)))
-        })
-        .boxed()
-    }
+    stream::once(async move {
+        let snapshot = b.get_connections().await;
+        stream::iter([snapshot]).chain(b.subscribe_connections())
+    })
+    .flatten()
+    .boxed()
 }
 
 /// Poll lightweight `/connections` totals on Home without decoding per-connection records.
@@ -51,7 +37,6 @@ pub fn connection_totals_samples(
 
 pub const CONNECTIONS_THROTTLE_MS: u64 = 500;
 pub const LOGS_THROTTLE_MS: u64 = 250;
-pub const SEARCH_DEBOUNCE_MS: u64 = 120;
 pub const MAX_CLOSED_CONNECTIONS: usize = 500;
 pub const MAX_LOG_BATCH_ITEMS: usize = 256;
 

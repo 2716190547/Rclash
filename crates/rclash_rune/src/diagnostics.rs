@@ -3,7 +3,7 @@ use futures::{stream::BoxStream, StreamExt};
 use rclash_backend::{
     batch_logs_stream,
     streams::{connection_samples, connection_totals_samples},
-    ConnectionsTracker, StreamPlan, StreamViewMode,
+    ConnectionsTracker, StreamPlan,
 };
 use rclash_core::{
     buffers::{may_contain_secret, redact_secrets, LogBuffer, TrafficHistory},
@@ -469,12 +469,25 @@ impl Client {
     }
 
     pub(super) fn stop_page(&mut self) {
+        if self.diff_busy {
+            self.diff_busy = false;
+            self.profiles.show_diff = false;
+        }
         self.close_rule_provider();
         self.page_revision = self.page_revision.wrapping_add(1);
         self.page_tasks.abort_all();
         while self.page_tasks.try_join_next().is_some() {}
         self.data.rules_refreshing = false;
         self.data.error = None;
+    }
+
+    pub(super) fn stream_plan(&self) -> StreamPlan {
+        #[cfg(rclash_desktop)]
+        let menubar = self.tray_speed_enabled();
+        #[cfg(not(rclash_desktop))]
+        let menubar = false;
+        let active = self.visible && self.snapshot.is_some();
+        StreamPlan::for_page(active.then_some(self.page), menubar)
     }
 
     pub(super) fn sync_page(&mut self) {
@@ -500,9 +513,9 @@ impl Client {
             return;
         };
         let epoch = self.session.epoch;
-        let plan = StreamPlan::for_mode(StreamViewMode::for_page(self.page));
+        let plan = self.stream_plan();
         // Keep the uptime display ticking only while the dashboard is visible.
-        if self.page == NavPage::Home {
+        if plan.home {
             let revision = self.page_revision;
             let app = self.app.clone();
             self.page_tasks.spawn_on(
@@ -515,7 +528,7 @@ impl Client {
                         timer.tick().await;
                         let rss = rclash_backend::current_process_rss_bytes();
                         app.update_if(move |s, tx| {
-                            if s.page_revision != revision || s.app.is_minimized() == Some(true) {
+                            if s.page_revision != revision {
                                 return false;
                             }
                             let prev_rss = s.app_memory_bytes;
@@ -537,8 +550,6 @@ impl Client {
                 },
                 &self.runtime,
             );
-        }
-        if self.page == NavPage::Home && plan.traffic_ws {
             let mut stream = backend.subscribe_traffic();
             let revision = self.page_revision;
             let app = self.app.clone();
@@ -572,8 +583,6 @@ impl Client {
                 },
                 &self.runtime,
             );
-        }
-        if plan.memory_ws {
             self.subscribe(epoch, backend.subscribe_memory(), |data, sample, at, tx| {
                 if data
                     .memory_clock
@@ -587,8 +596,6 @@ impl Client {
                     tx.retained_only(token);
                 }
             });
-        }
-        if plan.home_connections_poll_3s {
             self.subscribe(
                 epoch,
                 connection_totals_samples(backend.clone()),
@@ -598,7 +605,7 @@ impl Client {
         if plan.connections_ws {
             self.subscribe(
                 epoch,
-                connection_samples(backend.clone(), plan),
+                connection_samples(backend.clone()),
                 |data, snapshot, at, _| data.ingest_at(snapshot, at),
             );
         }
@@ -693,6 +700,7 @@ impl Client {
             return;
         };
         self.data.closing = true;
+        let revision = self.page_revision;
         self.data.confirm_close_all = false;
         self.data.error = None;
         let epoch = self.session.epoch;
@@ -707,6 +715,9 @@ impl Client {
                         return false;
                     }
                     s.data.closing = false;
+                    if revision != s.page_revision || !s.visible {
+                        return s.visible && s.page == NavPage::Connections;
+                    }
                     match result {
                         Ok(snapshot) if s.data.should_apply_connection_result(completed_at) => {
                             s.data.ingest_at(snapshot, completed_at);

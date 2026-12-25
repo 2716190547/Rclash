@@ -1,6 +1,5 @@
 use similar::TextDiff;
 use std::fmt::Write;
-use tokio::task::JoinHandle;
 
 pub const MAX_SYNC_DIFF_BYTES: usize = 1_048_576;
 pub const MAX_SYNC_DIFF_LINES: usize = 15_000;
@@ -101,9 +100,4 @@ pub fn compute_yaml_diff(base_yaml: &str, runtime_yaml: &str) -> DiffPreview {
         added_lines,
         removed_lines,
     }
-}
-
-/// Runs `compute_yaml_diff` on a blocking worker thread so large YAML diffs never stall the UI.
-pub fn compute_yaml_diff_async(base_yaml: String, runtime_yaml: String) -> JoinHandle<DiffPreview> {
-    tokio::task::spawn_blocking(move || compute_yaml_diff(&base_yaml, &runtime_yaml))
 }
