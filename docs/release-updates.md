@@ -87,7 +87,7 @@ gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
 
 从 `v0.2.8-beta.3` 起提供独立的 `Rclash-<tag>-macos-x86_64.{dmg,zip}`，不与 `arm64` 合并为 Universal 包。在 Apple Silicon Mac 上直接交叉构建：
 
-1. **前置工具链**（仅首次）：执行 `rustup +1.100.0 target add x86_64-apple-darwin`（使用 Xcode 的 `clang -arch x86_64` 与 Concord 指定的 `go1.27.3`）。
+1. **前置工具链**（仅首次）：执行 `rustup +1.100.0 target add x86_64-apple-darwin`，使用 Xcode 的 `clang -arch x86_64`。
 2. **构建与缓存**：[build-macos.sh](../packaging/build-macos.sh) 支持 `--target x86_64-apple-darwin`，显式设置 `MACOSX_DEPLOYMENT_TARGET=13.0`（与 `Info.plist` 的 `LSMinimumSystemVersion` 对齐），产物输出到 `dist/macos/x86_64/Rclash.app` 与 `dist/macos/Rclash-macos-x86_64.{dmg,zip}`，并拒绝在 `arm64` 宿主机上 `--install`。 [release-core.py](../scripts/release-core.py) 按目标架构隔离 `.cache/concord-prebuilt/<rev>/<target>/` 缓存，避免覆盖 `arm64`。
 3. **自动更新与发布**：[app_update.rs](../crates/rclash_backend/src/app_update.rs) 与 [app_updater.rs](../crates/rclash_backend/src/app_updater.rs) 已接入 `("macos", "x86_64") => "macos-x86_64.zip"`；[release-macos.sh](../scripts/release-macos.sh)、[release-draft.py](../scripts/release-draft.py)、[release.yml](../.github/workflows/release.yml)、[sign-update.py](../scripts/sign-update.py) 与 [mirror-gitee.py](../scripts/mirror-gitee.py) 使用四份 macOS 包和八份桌面包的命名约定。
 4. **验收范围**：本机可借 Rosetta 2 做基础启动冒烟测试，GPU 渲染、TUN 与特权服务仍需在 Intel Mac 实机验收。
@@ -100,11 +100,13 @@ gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
 
 ### 构建耗时与缓存
 
+Rclash 的桌面和 Android 包均不附带 Tailscale 节点动态库。当前锁定的 Concord 没有关闭该构建的选项，`scripts/release-core.py` 在准备源码时给 `crates/tsnet/build.rs` 加入条件，默认跳过可选库的 Go 编译。升级 Concord 时若上游提供了关闭选项，优先改用该选项。
+
 | 场景 | 如何减少重复工作 |
 | --- | --- |
 | 本机 macOS 安装 | `./packaging/build-macos.sh --install --no-dmg` 使用开启增量编译的 `release-local`，跳过 DMG 和 ZIP。资源准备与编译并行。已有归档不会刷新。需要分发时运行不带参数的脚本，签名后同时生成 ZIP 与 DMG。 |
 | 日常 CI | 仅改网站、文档或根目录 Markdown 时跳过 Rust CI。其余变更运行预览包校验用例、共享库测试和移动端库构建。三桌面平台先构建 Rune 客户端与独立脚本运行器，再执行工作区测试。Web 与移动应用打包见上方发布步骤。 |
-| 正式发布 | macOS 保留原生和 Intel 交叉编译缓存。云端优先从 `main` 触发。客户端恢复 Rust 依赖缓存，Concord 命中预编译缓存时跳过 Go 与源码构建。正式包保留 ThinLTO。 |
+| 正式发布 | macOS 保留原生和 Intel 交叉编译缓存。云端优先从 `main` 触发。客户端恢复 Rust 依赖缓存，Concord 命中预编译缓存时跳过源码构建。正式包保留 ThinLTO。 |
 | 打包与签名 | 每个平台只下载本次工作流中对应的两个二进制归档。`--package-only` 和 `-PackageOnly` 跳过客户端编译，仅供已有匹配产物的打包任务使用。发布任务只收集 `desktop-*` 最终产物和本机草稿。 |
 
 macOS 的 `release-local` 安装包在签名前裁剪本地符号。排查崩溃时，可使用同一次构建保存在 `target/release-local/` 下的原始可执行文件。

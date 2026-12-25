@@ -50,11 +50,6 @@ function Assert-ConcordBuildToolchain {
     if (-not $env:LIBCLANG_PATH -or -not (Test-Path (Join-Path $env:LIBCLANG_PATH "libclang.dll"))) {
         throw "Concord source build requires LLVM libclang.dll; set LIBCLANG_PATH (e.g. 'C:\Program Files\LLVM\bin')."
     }
-    if (-not (Get-Command "go" -ErrorAction SilentlyContinue)) {
-        Write-Warning "Go toolchain not found on PATH; concord-tsnet (Tailscale) will be skipped unless CONCORD_TSNET_REQUIRED=1."
-    } elseif (-not (Get-Command "gcc" -ErrorAction SilentlyContinue)) {
-        Write-Warning "MinGW gcc.exe not found on PATH; cgo for concord-tsnet will be skipped unless CONCORD_TSNET_REQUIRED=1."
-    }
 }
 
 Write-Host "[Rclash Windows] Root: $RootDir (profile: $ProfileName)"

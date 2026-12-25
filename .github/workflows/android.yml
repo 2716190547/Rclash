@@ -49,11 +49,6 @@ jobs:
             target/android-core/THIRD_PARTY_NOTICES.md
           key: concord-android-arm64-r28c-${{ hashFiles('scripts/release-core.py', 'scripts/build-android-core.sh', 'rust-toolchain.toml') }}
       - if: steps.core.outputs.cache-hit != 'true'
-        uses: actions/setup-go@v6
-        with:
-          go-version: '1.27.3'
-          cache: false
-      - if: steps.core.outputs.cache-hit != 'true'
         run: |
           rustup target add aarch64-linux-android
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"

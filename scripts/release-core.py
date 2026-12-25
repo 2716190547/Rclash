@@ -114,8 +114,26 @@ def prepare_source() -> None:
         _rename_with_retry(src, SOURCE)
 
 
+def _skip_optional_tsnet() -> None:
+    # This Concord revision has no opt-out for the Go library we don't ship.
+    # Keep upstream pin validation, stale output cleanup and required builds.
+    script = SOURCE / "crates/tsnet/build.rs"
+    source = script.read_bytes()
+    call = b"    match build(&cargo, required) {"
+    guarded = b"    if !required { return; }\n" + call
+    if guarded in source:
+        return
+    if source.count(call) != 1:
+        raise SystemExit("Concord TSNET build script changed. Review the optional build guard.")
+    with tempfile.TemporaryDirectory(dir=script.parent) as tmp:
+        patched = Path(tmp) / script.name
+        patched.write_bytes(source.replace(call, guarded))
+        patched.replace(script)
+
+
 def prepare() -> None:
     prepare_source()
+    _skip_optional_tsnet()
     # Same trust bundle as Concord's release build.
     ca = SOURCE / "assets/ca-certificates.crt"
     if hashlib.sha256(ca.read_bytes()).hexdigest() != CA_DIGEST:
