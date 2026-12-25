@@ -6,7 +6,7 @@ use rclash_backend::{
     ConnectionsTracker, StreamPlan,
 };
 use rclash_core::{
-    buffers::{may_contain_secret, redact_secrets, LogBuffer, TrafficHistory},
+    buffers::{redact_secrets, redact_secrets_cow, LogBuffer, TrafficHistory},
     models::{
         ConnectionKey, ConnectionRow, ConnectionSnapshot, ConnectionSortColumn,
         ConnectionStatusFilter, ConnectionTotals, LogEntry, LogLevel, MemorySample, ProxyProvider,
@@ -252,8 +252,8 @@ impl Diagnostics {
     }
 
     pub fn push_log(&mut self, mut entry: LogEntry) {
-        if may_contain_secret(&entry.payload) {
-            entry.payload = redact_secrets(&entry.payload);
+        if let std::borrow::Cow::Owned(payload) = redact_secrets_cow(&entry.payload) {
+            entry.payload = payload;
         }
         if self.paused.is_none() {
             if let Some(view) = self.log_view.get_mut() {

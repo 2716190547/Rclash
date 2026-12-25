@@ -1,5 +1,6 @@
 use crate::formatting::contains_ignore_ascii_case;
 use crate::models::{LogEntry, LogLevel, TrafficSample};
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -183,7 +184,7 @@ const SECRET_MARKERS: [&str; 10] = [
 
 /// Fast zero-allocation check for whether `redact_secrets` may modify `input`.
 pub fn may_contain_secret(input: &str) -> bool {
-    input.contains("://")
+    (input.contains('@') && input.contains("://"))
         || SECRET_MARKERS
             .iter()
             .any(|marker| contains_ignore_ascii_case(input, marker))
@@ -191,30 +192,34 @@ pub fn may_contain_secret(input: &str) -> bool {
 
 /// Redacts bearer tokens, URL query secrets, basic-auth URLs, and password fields before logging or copying.
 pub fn redact_secrets(input: &str) -> String {
+    redact_secrets_cow(input).into_owned()
+}
+
+/// Borrow ordinary lines so buffering and copying them need no temporary string.
+pub fn redact_secrets_cow(input: &str) -> Cow<'_, str> {
     if !may_contain_secret(input) {
-        return input.to_string();
+        return Cow::Borrowed(input);
     }
     let url_redacted = redact_url_userinfo(input);
     let lower = url_redacted.to_ascii_lowercase();
     let mut out = String::with_capacity(url_redacted.len());
     let mut cursor = 0usize;
-    while cursor < url_redacted.len() {
-        if let Some(pos) = find_next_secret_marker(&lower[cursor..]) {
-            let start = cursor + pos.start;
-            let marker_end = start + pos.prefix_len;
-            out.push_str(&url_redacted[cursor..marker_end]);
-            out.push_str("[REDACTED]");
-            let value_start = &url_redacted[marker_end..];
-            let end = value_start
+    while let Some((offset, len)) = SECRET_MARKERS
+        .iter()
+        .filter_map(|&marker| lower[cursor..].find(marker).map(|i| (i, marker.len())))
+        .min_by_key(|&(i, _)| i)
+    {
+        let marker_end = cursor + offset + len;
+        out.push_str(&url_redacted[cursor..marker_end]);
+        out.push_str("[REDACTED]");
+        let value = &url_redacted[marker_end..];
+        cursor = marker_end
+            + value
                 .find(|c: char| c.is_whitespace() || matches!(c, '&' | '"' | '\'' | ',' | ';'))
-                .unwrap_or(value_start.len());
-            cursor = marker_end + end;
-        } else {
-            out.push_str(&url_redacted[cursor..]);
-            break;
-        }
+                .unwrap_or(value.len());
     }
-    out
+    out.push_str(&url_redacted[cursor..]);
+    Cow::Owned(out)
 }
 
 fn redact_url_userinfo(input: &str) -> String {
@@ -238,26 +243,6 @@ fn redact_url_userinfo(input: &str) -> String {
     }
     out.push_str(rest);
     out
-}
-
-struct MarkerMatch {
-    start: usize,
-    prefix_len: usize,
-}
-
-fn find_next_secret_marker(lower: &str) -> Option<MarkerMatch> {
-    let mut best: Option<MarkerMatch> = None;
-    for m in SECRET_MARKERS {
-        if let Some(idx) = lower.find(m) {
-            if best.as_ref().is_none_or(|b| idx < b.start) {
-                best = Some(MarkerMatch {
-                    start: idx,
-                    prefix_len: m.len(),
-                });
-            }
-        }
-    }
-    best
 }
 
 #[cfg(test)]
@@ -372,5 +357,19 @@ mod tests {
         assert!(!redacted.contains("mysec"));
         assert!(redacted.contains("foo=1"));
         assert!(redacted.contains("https://[REDACTED]@ex.com"));
+    }
+
+    #[test]
+    fn plain_urls_are_borrowed_but_userinfo_and_query_secrets_are_masked() {
+        let input = "GET https://example.com/path";
+        assert!(matches!(redact_secrets_cow(input), Cow::Borrowed(s) if s == input));
+        assert_eq!(
+            redact_secrets("https://name@example.com"),
+            "https://[REDACTED]@example.com"
+        );
+        assert_eq!(
+            redact_secrets("节点?ToKeN=abc&foo=1"),
+            "节点?ToKeN=[REDACTED]&foo=1"
+        );
     }
 }

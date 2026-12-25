@@ -9,7 +9,7 @@ use crate::{
     Client,
 };
 use rclash_core::{
-    buffers::{redact_secrets, LOG_BUFFER_CAP},
+    buffers::{redact_secrets_cow, LOG_BUFFER_CAP},
     models::{LogEntry, LogLevel},
     theme::readable,
 };
@@ -186,18 +186,7 @@ impl Page<'_> {
         );
         if !entries.is_empty() {
             copy = copy.on_press(move |_: &mut Client, tx: &mut rune::Tx| {
-                let value = entries
-                    .iter()
-                    .map(|e| {
-                        format!(
-                            "[{}] {}",
-                            e.level.as_mihomo_str().to_uppercase(),
-                            redact_secrets(&e.payload)
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                tx.copy_then(value, |s: &mut Client, result, tx| {
+                tx.copy_then(copy_text(&entries), |s: &mut Client, result, tx| {
                     let until = tx.clock() + 1.5;
                     s.data.log_copy_feedback = Some((result.is_ok(), until));
                     tx.wake_at(until);
@@ -266,6 +255,38 @@ impl Page<'_> {
                     ),
             )
     }
+}
+
+fn copy_text(entries: &LogRows) -> String {
+    let capacity = entries
+        .iter()
+        .map(|e| e.level.as_mihomo_str().len() + e.payload.len() + 4)
+        .sum();
+    let mut text = String::with_capacity(capacity);
+    for entry in entries.iter() {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push('[');
+        text.extend(entry.level.as_mihomo_str().chars().map(|c| c.to_ascii_uppercase()));
+        text.push_str("] ");
+        text.push_str(&redact_secrets_cow(&entry.payload));
+    }
+    text
+}
+
+#[test]
+fn copy_preserves_order_and_masks_sensitive_text_even_for_raw_entries() {
+    let entries = Arc::new(
+        [(LogLevel::Info, "节点"), (LogLevel::Warning, "Bearer sample")]
+            .map(|(level, payload)| Arc::new(LogEntry {
+                level,
+                payload: payload.into(),
+                ..Default::default()
+            }))
+            .into(),
+    );
+    assert_eq!(copy_text(&entries), "[INFO] 节点\n[WARNING] Bearer [REDACTED]");
 }
 
 fn level_badge(level: LogLevel, p: Palette) -> El {
