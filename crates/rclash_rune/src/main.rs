@@ -65,12 +65,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if matches!(resume, Some((_, false))) {
         return Err("Updated Rune preferences changed during installation".into());
     }
-    if let Err(err) = runtime.block_on(host.bootstrap()) {
-        if resume.is_some() {
-            return Err(err.into());
+    let bootstrap_error = match runtime.block_on(host.bootstrap()) {
+        Ok(()) => None,
+        Err(err) if resume.is_some() => return Err(err.into()),
+        Err(err) => {
+            let message = rclash_core::buffers::redact_secrets(&err.to_string());
+            eprintln!("Rune managed host: {message}");
+            Some(message)
         }
-        eprintln!("Rune managed host: {err}");
-    }
+    };
     if let Some((dir, _)) = resume {
         use rclash_state::managed::{LocalStatus, ManagedHost};
         let deadline = std::time::Instant::now() + rclash_backend::app_updater::RECOVERY_TIMEOUT;
@@ -113,6 +116,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         paths,
         secrets,
         Some(host),
+        bootstrap_error,
     );
     Ok(())
 }
@@ -144,6 +148,7 @@ fn run_preview(
         runtime.handle().clone(),
         paths,
         Arc::new(preview::Secrets::default()),
+        None,
         None,
     );
     Ok(())

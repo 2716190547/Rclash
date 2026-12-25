@@ -1371,6 +1371,20 @@ impl Page<'_> {
         let mut rows = self.mobile_about_rows();
         #[cfg(not(any(rclash_desktop, target_os = "android", target_os = "ios")))]
         let mut rows = vec![];
+        if let Some(error) = &self.client.bootstrap_error {
+            let zh = self.client.preferences.effective_locale()
+                == rclash_core::config::SupportedLocale::ZhCn;
+            rows.push(setting_row(
+                if zh {
+                    "启动时未能加载托管内核"
+                } else {
+                    "Managed core failed at startup"
+                },
+                error,
+                el(),
+                p,
+            ));
+        }
         rows.push(setting_row(t.nav_logs, "", logs, p));
         let details = el()
             .w_full()

@@ -117,6 +117,7 @@ struct Client {
     delay_url: rune::TextEdit,
     delay_timeout: rune::TextEdit,
     settings_error: Option<String>,
+    bootstrap_error: Option<String>,
     theme_drafts: settings::ThemeDrafts,
     endpoint_name: rune::TextEdit,
     endpoint_url: rune::TextEdit,
@@ -1462,6 +1463,7 @@ pub fn run(
     paths: rclash_core::config::AppPaths,
     secrets: Arc<dyn rclash_backend::profile_sync::SubscriptionSecrets>,
     host: Option<Arc<dyn rclash_state::managed::ManagedHost>>,
+    bootstrap_error: Option<String>,
 ) {
     let preferences_path = paths.preferences_file();
     let fresh_preferences = !preferences_path.exists();
@@ -1655,6 +1657,14 @@ pub fn run(
             ..Default::default()
         };
         let tray_handle = handle.clone();
+        let tray_runtime = runtime.clone();
+        let config_dir = paths.config_dir.clone();
+        let open_from_tray = move || {
+            // Observe the native result even when the UI inbox itself is stalled.
+            observe_window(&tray_runtime, &tray_handle, config_dir.clone(), "tray");
+            tray_handle.update(show_window);
+        };
+        let tray_handle = handle.clone();
         let tray = Tray::new(
             TraySpec::new(
                 "dev.rclash.app",
@@ -1666,7 +1676,7 @@ pub fn run(
             .menu_on_primary_click(true),
             move |event| match event {
                 TrayEvent::Activate { .. } => {
-                    tray_handle.update(|s, tx| show_window(s, tx));
+                    open_from_tray();
                 }
                 TrayEvent::MenuOpened => {
                     tray_handle.update_if(|s, _| {
@@ -1675,7 +1685,7 @@ pub fn run(
                     });
                 }
                 TrayEvent::Menu(id) if id == "open" => {
-                    tray_handle.update(|s, tx| show_window(s, tx));
+                    open_from_tray();
                 }
                 TrayEvent::Menu(id) if id == "quit" => tray_handle.request_quit(),
                 TrayEvent::Menu(id) => {
@@ -1714,6 +1724,10 @@ pub fn run(
     };
     #[cfg(not(rclash_desktop))]
     let (tray_available, start_foreground) = (false, true);
+    #[cfg(rclash_desktop)]
+    if start_foreground {
+        observe_window(&runtime, &handle, paths.config_dir.clone(), "startup");
+    }
     let app = app.init(move || Client {
         app: init,
         runtime,
@@ -1721,6 +1735,7 @@ pub fn run(
         delay_url: rune::TextEdit::new(&preferences.delay_test_url),
         delay_timeout: rune::TextEdit::new(preferences.delay_test_timeout_ms.to_string()),
         settings_error: None,
+        bootstrap_error,
         #[cfg(rclash_desktop)]
         core_settings: settings::CoreSettings::new(&preferences),
         theme_drafts: settings::ThemeDrafts::new(&preferences.custom_theme),
@@ -1850,7 +1865,7 @@ pub fn run(
             if let Some(error) = s.app.take_shortcut_errors().first() {
                 s.settings_error = Some(error.to_string());
             }
-            if let Some(error) = startup_error {
+            if let Some(error) = startup_error.or_else(|| s.bootstrap_error.clone()) {
                 s.error = Some(error);
             }
         });
@@ -1876,9 +1891,9 @@ fn register_hotkeys(mut app: App<Client>, prefs: &Preferences) -> App<Client> {
             continue;
         }
         let handler: fn(&mut Client, &mut Tx) = match action {
-            HotkeyAction::TogglePanel => |s, _| {
+            HotkeyAction::TogglePanel => |s, tx| {
                 if !s.app.is_visible() || s.app.is_minimized() == Some(true) {
-                    s.app.open();
+                    show_window(s, tx);
                 } else if s.tray_available {
                     s.app.close();
                 }
@@ -1899,22 +1914,43 @@ fn register_hotkeys(mut app: App<Client>, prefs: &Preferences) -> App<Client> {
 }
 
 #[cfg(rclash_desktop)]
+fn observe_window(runtime: &Handle, app: &AppHandle<Client>, dir: PathBuf, source: &'static str) {
+    let app = app.clone();
+    runtime.spawn(async move {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let visible = app.is_visible();
+        let error = app.window_error();
+        if visible && error.is_none() {
+            return;
+        }
+        // One bounded snapshot. A quick user close can also yield visible=false.
+        let message = error
+            .as_deref()
+            .map(rclash_core::buffers::redact_secrets)
+            .unwrap_or_default();
+        let report = format!(
+            "{} {} source={source} after=3s visible={visible} window_error={}\n",
+            time::OffsetDateTime::now_utc(),
+            build_label(),
+            message.chars().take(1024).collect::<String>()
+        );
+        let _ = tokio::task::spawn_blocking(move || {
+            rclash_core::config::write_atomic_secure(
+                &dir.join("window-diagnostic.txt"),
+                report.as_bytes(),
+            )
+        })
+        .await;
+    });
+}
+
+#[cfg(rclash_desktop)]
 fn show_window(state: &mut Client, _tx: &mut Tx) {
     if state.preferences.macos_hide_dock_when_closed {
         state.app.set_dock_icon(true);
     }
+    // Opening is asynchronous. Visibility and focus hooks resume the actual page.
     state.app.open();
-    if !state.visible {
-        state.visible = true;
-        state.foreground = true;
-        if state.session.backend.is_some() {
-            state.refresh_snapshot();
-        }
-        state.sync_page();
-    } else {
-        state.foreground = true;
-    }
-    state.sync_desktop_chrome();
 }
 
 #[cfg(rclash_desktop)]

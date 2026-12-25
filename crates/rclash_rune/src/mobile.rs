@@ -26,7 +26,7 @@ pub fn run_mobile(
     };
     let secrets = Arc::new(crate::secrets::FileSecrets::load(&paths).expect("app secrets"));
     let host = make_host(&paths, runtime.handle());
-    crate::run(vec![], runtime.handle().clone(), paths, secrets, host);
+    crate::run(vec![], runtime.handle().clone(), paths, secrets, host, None);
 }
 
 use crate::Client;
