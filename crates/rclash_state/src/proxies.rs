@@ -1,9 +1,10 @@
+use crate::RowIndices;
 use rclash_core::{
     config::{Preferences, ProxySortMode},
     formatting::contains_ignore_ascii_case,
     models::{ProxiesSnapshot, ProxyGroup, ProxyResolver, RoutingMode},
 };
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 pub fn indices(
     snapshot: &ProxiesSnapshot,
@@ -11,9 +12,12 @@ pub fn indices(
     query: &str,
     resolver: &ProxyResolver<'_>,
     prefs: &Preferences,
-) -> Vec<usize> {
+) -> RowIndices {
     let sort = prefs.proxy_sort_mode;
     let hide_unavailable = prefs.hide_unavailable_proxies;
+    if query.is_empty() && !hide_unavailable && sort == ProxySortMode::Default {
+        return RowIndices::All(group.all.len());
+    }
     let mut indices: Vec<_> = group
         .all
         .iter()
@@ -33,7 +37,7 @@ pub fn indices(
         ProxySortMode::NameAsc => indices.sort_by_cached_key(|&i| group.all[i].to_lowercase()),
     }
 
-    indices
+    RowIndices::Mapped(Arc::new(indices))
 }
 
 pub fn toggle_pin(prefs: &mut Preferences, group: String) {
@@ -104,7 +108,7 @@ pub fn tray_groups(
     snapshot: &ProxiesSnapshot,
     mode: RoutingMode,
     prefs: &Preferences,
-) -> Vec<(String, String, Vec<String>)> {
+) -> Vec<(String, String, Arc<[String]>)> {
     home_selector_groups(snapshot, mode, prefs)
         .into_iter()
         .map(|group| (group.name.clone(), group.now.clone(), group.all.clone()))
@@ -181,6 +185,7 @@ mod tests {
         assert_eq!(groups.len(), 9);
         assert_eq!(groups[8].0, "group-9");
         assert_eq!(groups[8].2[40], groups[8].1);
+        assert!(Arc::ptr_eq(&groups[8].2, &snapshot.groups[9].all));
     }
 
     #[test]
@@ -192,13 +197,17 @@ mod tests {
         assert_eq!(prefs.pinned_proxy_groups, ["two", "three"]);
         let snapshot = ProxiesSnapshot::default();
         let group = ProxyGroup {
-            all: vec!["NY-B".into(), "JP".into(), "NY-A".into()],
+            all: ["NY-B".into(), "JP".into(), "NY-A".into()].into(),
             ..Default::default()
         };
+        let resolver = snapshot.batch_resolver();
+        assert!(matches!(
+            indices(&snapshot, &group, "", &resolver, &prefs),
+            RowIndices::All(3)
+        ));
         prefs.proxy_sort_mode = ProxySortMode::NameAsc;
-        assert_eq!(
-            indices(&snapshot, &group, "ny", &snapshot.batch_resolver(), &prefs),
-            [2, 0]
-        );
+        let rows = indices(&snapshot, &group, "ny", &resolver, &prefs);
+        assert_eq!(rows.count(), 2);
+        assert_eq!([rows.source(0), rows.source(1)], [2, 0]);
     }
 }

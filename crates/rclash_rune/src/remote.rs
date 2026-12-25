@@ -7,8 +7,7 @@ use rclash_backend::MihomoClient;
 use rclash_core::{
     config::Preferences,
     formatting::{
-        contains_ignore_ascii_case as matches, filter_rules_indices, format_bytes_compact as bytes,
-        format_delay,
+        contains_ignore_ascii_case as matches, format_bytes_compact as bytes, format_delay,
     },
     i18n::ZH_CN as T,
     models::{
@@ -19,7 +18,7 @@ use rclash_core::{
     theme::PaletteSpec,
     CoreError,
 };
-use rclash_state::proxies;
+use rclash_state::{proxies, RowIndices};
 use rune::{col, el, row, App, AppHandle, AppSpec, Cx, El, GrowthSpec, ScrollSpec, TextEdit};
 use std::sync::Arc;
 
@@ -340,7 +339,7 @@ impl Remote {
                     return groups;
                 }
             }
-            Data::Rules(rules) => (T.rules_search_placeholder, filter_rules_indices(rules, q)),
+            Data::Rules(rules) => (T.rules_search_placeholder, RowIndices::rules(rules, q)),
             Data::Connections(snapshot) => {
                 panel = panel.child(label(
                     format!(
@@ -355,19 +354,24 @@ impl Remote {
                 ));
                 (
                     T.connections_search_placeholder,
-                    snapshot
-                        .connections
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, r)| {
-                            q.is_empty()
-                                || matches(&r.metadata.host, q)
-                                || matches(r.metadata.destination_ip(), q)
-                                || matches(&r.metadata.process, q)
-                                || matches(&r.rule, q)
-                        })
-                        .map(|(i, _)| i)
-                        .collect(),
+                    if q.is_empty() {
+                        RowIndices::All(snapshot.connections.len())
+                    } else {
+                        RowIndices::Mapped(Arc::new(
+                            snapshot
+                                .connections
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, r)| {
+                                    matches(&r.metadata.host, q)
+                                        || matches(r.metadata.destination_ip(), q)
+                                        || matches(&r.metadata.process, q)
+                                        || matches(&r.rule, q)
+                                })
+                                .map(|(i, _)| i)
+                                .collect(),
+                        ))
+                    },
                 )
             }
         };
@@ -377,7 +381,7 @@ impl Remote {
                     .on_edit(|s: &mut Self| &mut s.query),
             ),
         );
-        if indices.is_empty() {
+        if indices.count() == 0 {
             return panel.child(label("暂无匹配项", tk::TEXT_LABEL, 500., muted));
         }
         let keys = indices.clone();
@@ -387,10 +391,12 @@ impl Remote {
                 .key(format!("items-{:?}-{}", self.page, self.revision))
                 .growth(GrowthSpec::default())
                 .virtual_rows_key_with(
-                    indices.len(),
+                    indices.count(),
                     tk::RULE_STACKED_ROW_H,
-                    move |_: &Remote, i, emit| ui::emit_prefixed_hex_key('i', keys[i], emit),
-                    move |s: &Remote, i| s.item(indices[i], p),
+                    move |_: &Remote, index, emit| {
+                        ui::emit_prefixed_hex_key('i', keys.source(index), emit)
+                    },
+                    move |state: &Remote, index| state.item(indices.source(index), p),
                 )
                 .virtual_overscan(0.5, 0.25),
         )

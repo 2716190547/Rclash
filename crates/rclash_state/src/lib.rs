@@ -17,6 +17,29 @@ use rclash_core::models::ProxiesSnapshot;
 use rclash_core::traits::CoreBackend;
 use rclash_core::CoreError;
 use std::collections::HashMap;
+use std::sync::Arc;
+
+#[derive(Clone)]
+pub enum RowIndices {
+    All(usize),
+    Mapped(Arc<Vec<usize>>),
+}
+
+impl RowIndices {
+    pub fn count(&self) -> usize {
+        match self {
+            Self::All(count) => *count,
+            Self::Mapped(rows) => rows.len(),
+        }
+    }
+
+    pub fn source(&self, index: usize) -> usize {
+        match self {
+            Self::All(_) => index,
+            Self::Mapped(rows) => rows[index],
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Selections {

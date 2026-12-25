@@ -211,7 +211,7 @@ impl EndpointSession {
         request: DelayRequest,
         delay: Option<u32>,
         proxies: &mut ProxiesSnapshot,
-    ) -> Vec<Arc<str>> {
+    ) {
         let DelayRequest {
             name,
             leaf,
@@ -222,16 +222,14 @@ impl EndpointSession {
             || self.delays.latest.get(&name) != Some(&id)
             || !self.delays.running.remove(&name)
         {
-            return Vec::new();
+            return;
         }
         self.delays.revision = self.delays.revision.wrapping_add(1);
-        let mut changed = Vec::new();
         let resolved = proxies.resolve_proxy(&name).leaf();
         if resolved == leaf.as_deref().unwrap_or(&name) {
             let delay = delay.filter(|&ms| ms > 0);
             if let Some(group) = proxies.groups.iter_mut().find(|g| g.name == name.as_ref()) {
                 group.delay = delay;
-                changed.push(name.clone());
             }
             for target in [Some(name), leaf].into_iter().flatten() {
                 if self.delays.latest.get(&target) != Some(&id) {
@@ -240,16 +238,12 @@ impl EndpointSession {
                 if let Some(node) = proxies.nodes.get_mut(target.as_ref()) {
                     node.delay = delay;
                     node.alive = delay.is_some();
-                    if changed.first() != Some(&target) {
-                        changed.push(target);
-                    }
                 }
             }
         }
         if self.delays.running.is_empty() {
             self.delays.latest = HashMap::new();
         }
-        changed
     }
 }
 
@@ -353,9 +347,7 @@ mod tests {
         assert_eq!(proxies.resolve_node_delay("Auto"), Some(12));
         let request = session.begin_delays(&proxies, ["Auto"]).pop().unwrap();
         proxies.groups[0].now = "B".into();
-        assert!(session
-            .finish_delay(request, Some(37), &mut proxies)
-            .is_empty());
+        session.finish_delay(request, Some(37), &mut proxies);
         assert_eq!(proxies.nodes["B"].delay, None);
         assert!(session.delays.running.is_empty());
     }

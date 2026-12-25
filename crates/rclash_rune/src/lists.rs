@@ -779,7 +779,7 @@ impl Page<'_> {
             }
             NavPage::Rules => {
                 let (indices, rows_version) = s.data.rule_indices(&s.rules_query.text);
-                let count = indices.len();
+                let count = indices.count();
                 let total_count = s.data.visible_rules().len();
                 let prov_count = s.data.rule_providers.len();
                 let mut right_bar = row().flex_wrap().items_center().gap(8.0).child(mono_label(
@@ -926,13 +926,13 @@ impl Page<'_> {
                         } else {
                             tk::TABLE_ROW_H
                         },
-                        move |_: &Client, i, emit| emit_prefixed_hex_key('r', keys[i], emit),
+                        move |_: &Client, index, emit| emit_prefixed_hex_key('r', keys.source(index), emit),
                         move |s: &Client, i| {
-                            let Some(rule) = s.data.visible_rules().get(indices[i]) else {
+                            let source = indices.source(i);
+                            let Some(rule) = s.data.visible_rules().get(source) else {
                                 return col();
                             };
-                            let rule = rule.clone();
-                            let selected = s.data.selected_rule.as_ref() == Some(&rule);
+                            let selected = s.data.selected_rule.as_ref() == Some(rule);
                             let next = (!selected).then(|| rule.clone());
                             let ink = if selected {
                                 p.selection_bg()
@@ -949,7 +949,7 @@ impl Page<'_> {
                                 p,
                                 width,
                                 [
-                                    &(indices[i] + 1).to_string(),
+                                    &(source + 1).to_string(),
                                     rule.rule_type.as_str(),
                                     rule.payload.as_str(),
                                     rule.proxy.as_str(),

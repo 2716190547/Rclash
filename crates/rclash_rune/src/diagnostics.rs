@@ -15,7 +15,7 @@ use rclash_core::{
     navigation::NavPage,
     CoreError,
 };
-use rclash_state::{ProviderKind, RuleSnapshot};
+use rclash_state::{ProviderKind, RowIndices, RuleSnapshot};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashSet, VecDeque},
@@ -78,7 +78,7 @@ struct LogView {
 
 struct RulesView {
     query: String,
-    indices: Arc<Vec<usize>>,
+    indices: RowIndices,
     version: u64,
 }
 
@@ -218,7 +218,7 @@ impl Diagnostics {
         }
     }
 
-    pub fn rule_indices(&self, query: &str) -> (Arc<Vec<usize>>, u64) {
+    pub fn rule_indices(&self, query: &str) -> (RowIndices, u64) {
         let query = query.trim();
         let mut cache = self.rules_view.borrow_mut();
         if let Some(view) = cache.as_ref() {
@@ -226,10 +226,7 @@ impl Diagnostics {
                 return (view.indices.clone(), view.version);
             }
         }
-        let indices = Arc::new(rclash_backend::filter_rules_indices(
-            self.visible_rules(),
-            query,
-        ));
+        let indices = RowIndices::rules(self.visible_rules(), query);
         let version = self.rules_view_version.get().wrapping_add(1);
         self.rules_view_version.set(version);
         *cache = Some(RulesView {
@@ -298,6 +295,13 @@ impl Diagnostics {
         }
     }
 
+    fn release_rules(&mut self) {
+        self.rules_view.get_mut().take();
+        self.rules.release_rows();
+        self.rule_providers = Vec::new();
+        self.selected_rule = None;
+    }
+
     pub(super) fn trim_for_lightweight_mode(&mut self) {
         self.trim_caches();
         self.connections = self.connections.totals_only();
@@ -308,13 +312,10 @@ impl Diagnostics {
         self.selected_log = None;
         self.log_copy_feedback = None;
         self.provider_view = None;
-        self.rules = RuleSnapshot::default();
+        self.release_rules();
         self.rules_refreshing = false;
-        self.rule_providers.clear();
-        self.rule_providers.shrink_to_fit();
         self.proxy_providers.clear();
         self.proxy_providers.shrink_to_fit();
-        self.selected_rule = None;
     }
 }
 
@@ -364,8 +365,8 @@ impl Client {
             if self.page == NavPage::Logs && page != NavPage::Logs {
                 self.data.log_view.get_mut().take();
             }
-            if self.page == NavPage::Rules && page != NavPage::Rules {
-                self.data.rules_view.get_mut().take();
+            if self.page == NavPage::Rules {
+                self.data.release_rules();
             }
             if self.page == NavPage::Profiles && page != NavPage::Profiles {
                 self.profiles.trim_editor_if_clean();

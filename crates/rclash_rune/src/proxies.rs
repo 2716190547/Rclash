@@ -17,7 +17,6 @@ use rclash_core::{
 };
 use rclash_state::{proxies as shared, ProviderKind};
 use rune::{col, el, row, Color, Curve, Easing, El, GrowthSpec, ScrollSpec};
-use std::sync::Arc;
 
 impl Page<'_> {
     fn group_tab(
@@ -610,14 +609,14 @@ impl Page<'_> {
     ) -> El {
         let p = self.palette;
         let prefs = &self.client.preferences;
-        let indices = Arc::new(shared::indices(
+        let indices = shared::indices(
             snapshot,
             group,
             self.client.search.text.trim(),
             resolver,
             prefs,
-        ));
-        let count = indices.len();
+        );
+        let count = indices.count();
         let view_mode = prefs.proxy_view_mode;
         let grid = matches!(view_mode, ProxyViewMode::Grid);
         let columns = if !grid {
@@ -646,10 +645,9 @@ impl Page<'_> {
         let rows = count.div_ceil(columns);
         let strings = self.strings;
         let colors = self.colors;
-        let group_name = group.name.clone();
+        let group_name = &group.name;
         let group_hash = crate::ui::group_key_hash(&group.name);
         let row_group = group.name.clone();
-        let keys = indices.clone();
         let list = col()
             .w_full()
             .growth(GrowthSpec::default())
@@ -680,11 +678,9 @@ impl Page<'_> {
                         .items_start()
                         .gap(gap);
                     let start = row_index * columns;
-                    let end = (start + columns).min(keys.len());
+                    let end = (start + columns).min(count);
                     for position in start..end {
-                        let Some(&node_index) = keys.get(position) else {
-                            continue;
-                        };
+                        let node_index = indices.source(position);
                         let Some(name) = group.all.get(node_index) else {
                             continue;
                         };

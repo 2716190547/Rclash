@@ -138,13 +138,6 @@ impl LogBuffer {
             .cloned()
             .collect()
     }
-
-    pub fn snapshot_filtered(&self, level: LogLevel, query: &str) -> Self {
-        Self {
-            capacity: self.capacity,
-            items: self.filtered(level, query),
-        }
-    }
 }
 
 pub fn matches_log(entry: &LogEntry, level: LogLevel, query: &str) -> bool {
@@ -297,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn filtered_snapshot_is_independent_of_later_log_pushes() {
+    fn paused_logs_share_entries_but_not_later_pushes() {
         let mut logs = LogBuffer::new(4);
         for (level, payload) in [
             (LogLevel::Error, "error"),
@@ -311,28 +304,22 @@ mod tests {
                 ..Default::default()
             });
         }
-        let mut paused = logs.snapshot_filtered(LogLevel::Info, "");
+        let paused = logs.clone();
+        assert!(Arc::ptr_eq(&logs.items[0], &paused.items[0]));
         logs.push(LogEntry {
             level: LogLevel::Error,
             payload: "new".into(),
             ..Default::default()
         });
-        assert_eq!(paused.len(), 3);
         assert_eq!(
             paused
-                .filtered(LogLevel::Debug, "")
+                .filtered(LogLevel::Info, "")
                 .iter()
                 .map(|entry| entry.payload.as_str())
                 .collect::<Vec<_>>(),
             ["error", "warning", "info"]
         );
-        paused.push(LogEntry {
-            level: LogLevel::Warning,
-            payload: "paused".into(),
-            ..Default::default()
-        });
-        assert_eq!(logs.len(), 4);
-        assert_eq!(paused.len(), 4);
+        assert_eq!(logs.items[0].payload, "warning");
     }
 
     #[test]

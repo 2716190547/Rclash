@@ -361,7 +361,7 @@ pub struct ProxyGroup {
     pub name: String,
     pub group_type: String,
     pub now: String,
-    pub all: Vec<String>,
+    pub all: Arc<[String]>,
     pub hidden: bool,
     pub delay: Option<u32>,
 }
@@ -374,7 +374,6 @@ impl ProxyGroup {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProxyNode {
-    pub name: String,
     pub node_type: String,
     pub alive: bool,
     pub udp: bool,
@@ -414,19 +413,20 @@ impl ProxiesSnapshot {
         let mut nodes = BTreeMap::new();
         let mut group_items = BTreeMap::new();
 
-        for (key, mut item) in proxies {
-            if item.name.is_empty() {
-                item.name = key.clone();
-            }
+        for (key, item) in proxies {
             let is_group = !item.all.is_empty() || item.now.is_some();
             if is_group {
                 group_items.insert(
                     key.clone(),
                     ProxyGroup {
-                        name: item.name.clone(),
+                        name: if item.name.is_empty() {
+                            key.clone()
+                        } else {
+                            item.name
+                        },
                         group_type: item.proxy_type.clone(),
                         now: item.now.unwrap_or_default(),
-                        all: item.all,
+                        all: item.all.into(),
                         hidden: item.hidden,
                         delay: item.delay,
                     },
@@ -435,7 +435,6 @@ impl ProxiesSnapshot {
             nodes.insert(
                 key,
                 ProxyNode {
-                    name: item.name,
                     node_type: item.proxy_type,
                     alive: item.alive,
                     udp: item.udp,
@@ -483,14 +482,6 @@ impl ProxiesSnapshot {
             snapshot: self,
             groups,
         }
-    }
-
-    pub fn resolve_group_chain(&self, group_name: &str) -> Vec<String> {
-        self.resolve_proxy(group_name)
-            .chain()
-            .iter()
-            .map(|&name| name.to_owned())
-            .collect()
     }
 
     pub fn resolve_node_delay(&self, name: &str) -> Option<u32> {
@@ -1213,8 +1204,8 @@ mod tests {
 
         let snapshot = ProxiesSnapshot::from_mihomo_map(map);
         assert_eq!(
-            snapshot.resolve_group_chain("Sanmao"),
-            vec!["Sanmao", "Auto", "LeafA"]
+            snapshot.resolve_proxy("Sanmao").chain(),
+            ["Sanmao", "Auto", "LeafA"]
         );
         assert_eq!(snapshot.resolve_node_delay("Sanmao"), Some(142));
         assert_eq!(snapshot.resolve_node_delay("Auto"), Some(142));
@@ -1285,8 +1276,8 @@ mod tests {
 
         let snapshot = ProxiesSnapshot::from_mihomo_map(map);
         assert_eq!(
-            snapshot.resolve_group_chain("GroupA"),
-            vec!["GroupA", "GroupB"]
+            snapshot.resolve_proxy("GroupA").chain(),
+            ["GroupA", "GroupB"]
         );
         assert_eq!(snapshot.resolve_node_delay("GroupA"), None);
     }

@@ -3,7 +3,7 @@ use rclash_core::{
     config::SupportedLocale, i18n::I18nStrings, models::RoutingMode, BackendCapabilities,
 };
 use rune::{MenuItem, TrayIcon, TrayItem, Tx};
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 #[cfg(target_os = "macos")]
 mod speed;
@@ -63,7 +63,7 @@ pub(super) struct TraySnapshot {
     pub mixed_port: u16,
     pub active_outbound: Option<String>,
     /// `(group_name, current_now, candidate_nodes)`.
-    pub selector_groups: Vec<(String, String, Vec<String>)>,
+    pub selector_groups: Vec<(String, String, Arc<[String]>)>,
     pub locale: SupportedLocale,
 }
 
