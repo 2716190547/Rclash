@@ -167,7 +167,7 @@ impl Page<'_> {
                 },
             )
         } else {
-            label(choices[0].1, tk::TEXT_BODY, 400., color(p.text_muted))
+            label(choices[0].1, p.sizes.text_body, 400., color(p.text_muted))
         };
         let help = match (available, draft.strategy, zh) {
             (false, _, true) => "托管 DNS 仅适用于 Concord 和 Mihomo。当前内核沿用配置。",
@@ -198,7 +198,7 @@ impl Page<'_> {
                 col().w_full().px(14.0).pb(tk::GAP_COMPACT).child(
                     text_input(
                         &s.dns_custom_yaml,
-                        TextStyle::new(tk::TEXT_SMALL, 400.).mono(),
+                        TextStyle::new(p.sizes.text_small, 400.).mono(),
                     )
                     .key("dns-editor")
                     .transition(crate::ui::content_fade_transition())
@@ -216,7 +216,7 @@ impl Page<'_> {
                     .border(1., color(p.border))
                     .focus_border(color(p.accent))
                     .padding(10.0)
-                    .radius(tk::RADIUS)
+                    .radius(p.sizes.radius)
                     .continuous_corners()
                     .on_edit(|s: &mut Client| &mut s.dns_custom_yaml),
                 ),
@@ -242,7 +242,7 @@ impl Page<'_> {
                         } else {
                             "Load dns_config.yaml"
                         },
-                        tk::CONTROL_H,
+                        p.sizes.control_h,
                         ButtonKind::Secondary,
                         p,
                         Client::load_verge_dns_draft,
@@ -331,7 +331,7 @@ impl Page<'_> {
                 } else {
                     "Inspect runtime config"
                 },
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Secondary,
                 p,
                 Client::inspect_runtime,
@@ -348,7 +348,7 @@ impl Page<'_> {
                     } else {
                         "Save & apply"
                     },
-                    tk::CONTROL_H,
+                    p.sizes.control_h,
                     ButtonKind::Primary,
                     p,
                 )
@@ -363,7 +363,7 @@ impl Page<'_> {
                     } else {
                         "Save & apply"
                     },
-                    tk::CONTROL_H,
+                    p.sizes.control_h,
                     ButtonKind::Primary,
                     p,
                     Client::apply_dns,

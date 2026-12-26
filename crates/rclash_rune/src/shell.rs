@@ -107,16 +107,16 @@ impl<'a> Page<'a> {
                 .label(format!("{title} · {current}"))
                 .w(tk::SETTINGS_LANGUAGE_W)
                 .shrink()
-                .h(tk::CONTROL_H)
+                .h(p.sizes.control_h)
                 .px(tk::GAP_COMPACT)
                 .gap(tk::TITLE_GAP)
                 .items_center()
                 .justify_between()
-                .radius(tk::RADIUS)
+                .radius(p.sizes.radius)
                 .fill(p.control_bg())
                 .hover_fill(p.control_hover_bg())
                 .child(
-                    label(current, tk::TEXT_LABEL, 500., color(p.text_primary))
+                    label(current, p.sizes.text_label, 500., color(p.text_primary))
                         .shrink()
                         .truncate_fade(),
                 )
@@ -126,7 +126,7 @@ impl<'a> Page<'a> {
                     } else {
                         &icons::CHEVRON_RIGHT
                     },
-                    tk::TEXT_LABEL,
+                    p.sizes.text_label,
                     color(p.text_muted),
                 )),
         )
@@ -152,8 +152,8 @@ impl<'a> Page<'a> {
         let refresh = if busy {
             el().key("header-refresh")
                 .transition(rune::Transition::none())
-                .size(tk::CONTROL_H, tk::CONTROL_H)
-                .radius(tk::RADIUS)
+                .size(p.sizes.control_h, p.sizes.control_h)
+                .radius(p.sizes.radius)
                 .continuous_corners()
                 .center()
                 .child(ui::spinning_icon(
@@ -167,7 +167,7 @@ impl<'a> Page<'a> {
                 "header-refresh",
                 &icons::REFRESH,
                 self.strings.home_refresh_tip,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 16.0,
                 color(p.text_primary),
                 p,
@@ -187,7 +187,7 @@ impl<'a> Page<'a> {
                     "home-header-lightweight",
                     &icons::FEATHER,
                     self.strings.home_lightweight_tip,
-                    tk::CONTROL_H,
+                    p.sizes.control_h,
                     16.0,
                     color(p.text_primary),
                     p,
@@ -211,7 +211,7 @@ impl<'a> Page<'a> {
             key,
             None,
             title,
-            tk::CONTROL_H,
+            self.palette.sizes.control_h,
             if active {
                 ButtonKind::Tinted
             } else {
@@ -233,7 +233,7 @@ impl<'a> Page<'a> {
         let radius = if collapsed {
             tk::NAV_COLLAPSED_RADIUS
         } else {
-            tk::RADIUS
+            p.sizes.radius
         };
         let selection = p.sidebar_selection_bg();
         let selected_ink = color(rclash_core::theme::readable(p.accent, &[selection], 4.5));
@@ -247,11 +247,11 @@ impl<'a> Page<'a> {
             let title = target.title(self.strings);
             let fg = if active { selected_ink } else { normal_ink };
             let mut item = if collapsed {
-                row().w(tk::NAV_COLLAPSED_W).h(tk::NAV_ITEM_H).center()
+                row().w(tk::NAV_COLLAPSED_W).h(p.sizes.nav_item_h).center()
             } else {
                 row()
                     .w_full()
-                    .h(tk::NAV_ITEM_H)
+                    .h(p.sizes.nav_item_h)
                     .items_center()
                     .gap(10.0)
                     .px(10.0)
@@ -290,7 +290,7 @@ impl<'a> Page<'a> {
             }
             // Inserting the matched pill must not remount the icon or its label.
             item = item.child(
-                icon_el(ui::nav_icon(target), tk::SIDEBAR_NAV_ICON, fg)
+                icon_el(ui::nav_icon(target), p.sizes.sidebar_nav_icon, fg)
                     .key("nav-icon")
                     .transition(rune::Transition::none()),
             );
@@ -298,12 +298,17 @@ impl<'a> Page<'a> {
                 item = item.help(title);
             } else {
                 item = item.child(
-                    label(title, tk::TEXT_NAV, if active { 600. } else { 500. }, fg)
-                        .key("nav-label")
-                        .transition(rune::Transition::none())
-                        .grow(1.)
-                        .min_w(0.)
-                        .truncate_fade(),
+                    label(
+                        title,
+                        p.sizes.text_nav,
+                        if active { 600. } else { 500. },
+                        fg,
+                    )
+                    .key("nav-label")
+                    .transition(rune::Transition::none())
+                    .grow(1.)
+                    .min_w(0.)
+                    .truncate_fade(),
                 );
             }
             nav = nav.child(item);
@@ -316,17 +321,23 @@ impl<'a> Page<'a> {
         let value = value.into();
         row()
             .w_full()
-            .h(tk::TABLE_ROW_H + 4.0)
+            .h(self.palette.sizes.table_row_h + 4.0)
             .items_center()
             .gap(tk::GAP_COMPACT)
             .child(
-                label(title, tk::TEXT_LABEL, 500.0, color(self.palette.text_muted)).truncate_fade(),
+                label(
+                    title,
+                    self.palette.sizes.text_label,
+                    500.0,
+                    color(self.palette.text_muted),
+                )
+                .truncate_fade(),
             )
             .child(el().grow(1.0))
             .child(
                 label(
                     value,
-                    tk::TEXT_LABEL,
+                    self.palette.sizes.text_label,
                     500.0,
                     color(self.palette.text_primary),
                 )
@@ -431,9 +442,9 @@ impl<'a> Page<'a> {
             let badge = row()
                 .items_center()
                 .gap(tk::GAP_INLINE)
-                .px(tk::RADIUS)
+                .px(p.sizes.radius)
                 .h(20.)
-                .radius(tk::RADIUS)
+                .radius(p.sizes.radius)
                 .fill(color(p.selection_bg()))
                 .child(ui::pulsing_dot(
                     "home-health-dot",
@@ -448,7 +459,7 @@ impl<'a> Page<'a> {
                     } else {
                         t.status_reconnecting
                     },
-                    tk::TEXT_SMALL,
+                    p.sizes.text_small,
                     500.,
                     p.selection_text(),
                 ));
@@ -457,7 +468,7 @@ impl<'a> Page<'a> {
                 .gap(tk::GAP_COMPACT)
                 .child(badge)
                 .child(
-                    label(core_note, tk::TEXT_BODY, 400., color(p.text_muted))
+                    label(core_note, p.sizes.text_body, 400., color(p.text_muted))
                         .shrink()
                         .truncate_fade(),
                 );
@@ -466,7 +477,7 @@ impl<'a> Page<'a> {
                 .gap(tk::GAP_COMPACT)
                 .child(label(
                     t.home_exit_ip,
-                    tk::TEXT_LABEL,
+                    p.sizes.text_label,
                     400.,
                     color(p.text_muted),
                 ))
@@ -485,7 +496,7 @@ impl<'a> Page<'a> {
                         } else {
                             t.status_reconnecting
                         },
-                        tk::TEXT_BODY,
+                        p.sizes.text_body,
                         400.,
                         color(p.text_muted),
                     )
@@ -510,9 +521,9 @@ impl<'a> Page<'a> {
         let mut badge = row().items_center().gap(tk::GAP_INLINE);
         if !connected {
             badge = badge
-                .px(tk::RADIUS)
+                .px(p.sizes.radius)
                 .h(20.)
-                .radius(tk::RADIUS)
+                .radius(p.sizes.radius)
                 .fill(p.control_bg());
         }
         let mut line = if compact && connected {
@@ -533,9 +544,9 @@ impl<'a> Page<'a> {
                 .child(label(
                     status,
                     if connected {
-                        tk::TEXT_LABEL
+                        p.sizes.text_label
                     } else {
-                        tk::TEXT_SMALL
+                        p.sizes.text_small
                     },
                     400.,
                     ink,
@@ -556,7 +567,7 @@ impl<'a> Page<'a> {
                 self.local_status()
             };
             line = line.child(
-                label(core_note, tk::TEXT_BODY, 400., color(p.text_muted))
+                label(core_note, p.sizes.text_body, 400., color(p.text_muted))
                     .shrink()
                     .truncate_fade(),
             );
@@ -567,7 +578,7 @@ impl<'a> Page<'a> {
                         label(
                             name.clone(),
                             if tight {
-                                tk::TEXT_SECTION
+                                p.sizes.text_section
                             } else {
                                 tk::HOME_PROFILE_SIZE
                             },
@@ -577,7 +588,9 @@ impl<'a> Page<'a> {
                         .help(name)
                         .truncate_fade(),
                     )
-                    .child(label(note, tk::TEXT_BODY, 400., color(p.text_muted)).truncate_fade()),
+                    .child(
+                        label(note, p.sizes.text_body, 400., color(p.text_muted)).truncate_fade(),
+                    ),
                 None,
             );
         }
@@ -589,7 +602,7 @@ impl<'a> Page<'a> {
             line = line.child(ui::fade_value(
                 mono_label(
                     format!("{delay} ms"),
-                    tk::TEXT_BODY,
+                    p.sizes.text_body,
                     400.,
                     color(p.text_muted),
                 ),
@@ -634,11 +647,11 @@ impl<'a> Page<'a> {
             details.clone()
         };
         let size = if exit.is_none() {
-            tk::TEXT_SUBTITLE
+            p.sizes.text_subtitle
         } else if address.len() > 15 || compact {
-            tk::TEXT_SECTION
+            p.sizes.text_section
         } else if tight {
-            tk::TEXT_TITLE
+            p.sizes.text_title
         } else {
             tk::HOME_IP_SIZE
         };
@@ -656,7 +669,7 @@ impl<'a> Page<'a> {
             .mx(-6.0)
             .py(1.0)
             .gap(tk::GAP_COMPACT)
-            .radius(tk::RADIUS)
+            .radius(p.sizes.radius)
             .continuous_corners()
             .hover_fill(p.control_hover_bg())
             .role("button")
@@ -670,16 +683,16 @@ impl<'a> Page<'a> {
             ip = ip.child(ui::spinning_icon(
                 "home-exit-spin",
                 &icons::REFRESH,
-                tk::TEXT_LABEL,
+                p.sizes.text_label,
                 color(p.accent),
             ));
         } else {
             ip = ip.child(
-                icon_el(&icons::REFRESH, tk::TEXT_LABEL, color(p.text_muted))
+                icon_el(&icons::REFRESH, p.sizes.text_label, color(p.text_muted))
                     .group_opacity(0.0, 0.8),
             );
         }
-        let mut org = label(summary, tk::TEXT_LABEL, 400., color(p.text_muted))
+        let mut org = label(summary, p.sizes.text_label, 400., color(p.text_muted))
             .help(details)
             .opacity(if s.exit_ip_loading { 0.65 } else { 1. })
             .truncate_fade();
@@ -735,7 +748,7 @@ impl<'a> Page<'a> {
             p,
             |s, mode| s.change_mode(mode),
         )
-        .h(tk::HOME_MODE_H.max(tk::CONTROL_H))
+        .h(tk::HOME_MODE_H.max(p.sizes.control_h))
         .opacity(if s.session.capabilities.allow_runtime_config_patch {
             1.0
         } else {
@@ -795,18 +808,20 @@ impl<'a> Page<'a> {
                 self.local_status()
             };
             secondary =
-                secondary.child(label(text, tk::TEXT_LABEL, 500., color(p.text_muted)).wrap());
+                secondary.child(label(text, p.sizes.text_label, 500., color(p.text_muted)).wrap());
         } else if !show_proxy && !show_tun {
             secondary = secondary
                 .gap(tk::GAP_COMPACT)
                 .help(t.home_managed_externally)
                 .child(ui::badge(
+                    p,
                     t.home_external_managed,
                     p.control_bg(),
                     color(p.text_muted),
                 ));
             if s.config.tun.as_ref().is_some_and(|tun| tun.enable) {
                 secondary = secondary.child(ui::badge(
+                    p,
                     t.home_tun,
                     color(p.selection_bg()),
                     p.selection_text(),
@@ -884,7 +899,7 @@ impl<'a> Page<'a> {
         let mut hero = card(p)
             .key("home-hero")
             .clip_soft(0.)
-            .clip_rounded(tk::RADIUS_CARD)
+            .clip_rounded(p.sizes.radius_card)
             .px(inset)
             .py(if inline {
                 tk::HOME_HERO_PAD_Y
@@ -906,7 +921,7 @@ impl<'a> Page<'a> {
             .or(s.local.session.error())
         {
             hero = hero.child(
-                label(error, tk::TEXT_BODY, 400., p.destructive_text())
+                label(error, p.sizes.text_body, 400., p.destructive_text())
                     .help(error.to_owned())
                     .w_full()
                     .truncate_fade(),
@@ -953,7 +968,7 @@ impl<'a> Page<'a> {
             .gap(tk::TITLE_GAP)
             .px(tk::GAP_COMPACT)
             .child(
-                label(title, tk::TEXT_LABEL, 400., color(p.text_primary))
+                label(title, p.sizes.text_label, 400., color(p.text_primary))
                     .opacity(if enabled { 1. } else { 0.55 })
                     .min_w(0.)
                     .shrink()
@@ -990,7 +1005,7 @@ impl<'a> Page<'a> {
             ui::fade_value(
                 mono_label(
                     format_delay(Some(ms)),
-                    tk::TEXT_BODY,
+                    p.sizes.text_body,
                     500.,
                     p.delay_color(delay),
                 ),
@@ -998,9 +1013,9 @@ impl<'a> Page<'a> {
                 0.,
             )
         } else if selected {
-            icon_el(&icons::CHECK, tk::TEXT_SECTION, p.selection_text())
+            icon_el(&icons::CHECK, p.sizes.text_section, p.selection_text())
         } else {
-            icon_el(&icons::GAUGE, tk::TEXT_SECTION, color(p.text_muted)).group_opacity(0., 1.)
+            icon_el(&icons::GAUGE, p.sizes.text_section, color(p.text_muted)).group_opacity(0., 1.)
         };
         let ink = if selected {
             p.selection_text()
@@ -1012,36 +1027,37 @@ impl<'a> Page<'a> {
         let nested = snapshot.groups.iter().any(|g| g.name == name);
         let parts = rclash_state::proxies::quick_node_parts(name).filter(|_| !nested);
         let title = parts.map_or(name, |(place, _)| place);
-        let select = press_feel(
-            row()
-                .key(key.clone())
-                .role("radio")
-                .label(format!("{} {name}", group.name))
-                .help(name.to_owned())
-                .checked(selected)
-                .focusable(true)
-                .h_full()
-                .flex_basis(0.)
-                .grow(1.)
-                .min_w(0.)
-                .items_center()
-                .pl(tk::CONTROL_PX)
-                .gap(tk::GAP_COMPACT)
-                .children(
-                    nested.then(|| icon_el(&icons::LAYERS, tk::TEXT_SECTION, color(p.text_muted))),
-                )
-                .child(ui::node_label(
-                    title,
-                    tk::TEXT_LABEL,
-                    if selected { 600. } else { 400. },
-                    ink,
-                    color(p.text_muted),
-                ))
-                .children(parts.map(|(_, protocol)| {
-                    label(protocol, tk::TEXT_SMALL, 400., color(p.text_muted))
-                })),
-        )
-        .on_press(move |s: &mut Client| s.select(group_name.clone(), node_name.clone()));
+        let select =
+            press_feel(
+                row()
+                    .key(key.clone())
+                    .role("radio")
+                    .label(format!("{} {name}", group.name))
+                    .help(name.to_owned())
+                    .checked(selected)
+                    .focusable(true)
+                    .h_full()
+                    .flex_basis(0.)
+                    .grow(1.)
+                    .min_w(0.)
+                    .items_center()
+                    .pl(tk::CONTROL_PX)
+                    .gap(tk::GAP_COMPACT)
+                    .children(nested.then(|| {
+                        icon_el(&icons::LAYERS, p.sizes.text_section, color(p.text_muted))
+                    }))
+                    .child(ui::node_label(
+                        title,
+                        p.sizes.text_label,
+                        if selected { 600. } else { 400. },
+                        ink,
+                        color(p.text_muted),
+                    ))
+                    .children(parts.map(|(_, protocol)| {
+                        label(protocol, p.sizes.text_small, 400., color(p.text_muted))
+                    })),
+            )
+            .on_press(move |s: &mut Client| s.select(group_name.clone(), node_name.clone()));
         let target = name.to_owned();
         let testable = rclash_state::delay::is_testable(name);
         let mut tile = row()
@@ -1055,7 +1071,7 @@ impl<'a> Page<'a> {
             .pr(tk::GAP_COMPACT)
             .gap(tk::TITLE_GAP)
             .items_center()
-            .radius(tk::RADIUS)
+            .radius(p.sizes.radius)
             .fill(color(if selected { p.selection_bg() } else { p.bg }))
             .hover_fill(if selected {
                 color(p.selection_bg())
@@ -1069,11 +1085,11 @@ impl<'a> Page<'a> {
                     .w(if delay.is_some() || testing || pending {
                         tk::QUICK_NODE_DELAY_W
                     } else {
-                        tk::CONTROL_H
+                        p.sizes.control_h
                     })
-                    .h(tk::CONTROL_H)
+                    .h(p.sizes.control_h)
                     .center()
-                    .radius(tk::RADIUS_INNER)
+                    .radius(p.sizes.radius_inner)
                     .hover_fill(p.control_hover_bg())
                     .child(indicator)
                     .on_press(move |s: &mut Client| s.measure(std::slice::from_ref(&target))),
@@ -1097,7 +1113,7 @@ impl<'a> Page<'a> {
         let group_hash = ui::group_key_hash(&group_name);
         let title = ui::node_label(
             &group_name,
-            tk::TEXT_SECTION,
+            p.sizes.text_section,
             600.,
             color(p.text_primary),
             color(p.text_muted),
@@ -1109,19 +1125,19 @@ impl<'a> Page<'a> {
                 .focusable(true)
                 .label(group_name.clone())
                 .help(t.home_quick_proxies)
-                .h(tk::CONTROL_H)
+                .h(p.sizes.control_h)
                 .px(8.0)
                 .ml(-8.0)
                 .shrink()
                 .min_w(0.)
                 .items_center()
                 .gap(tk::TITLE_GAP)
-                .radius(tk::RADIUS)
+                .radius(p.sizes.radius)
                 .hover_fill(p.control_hover_bg())
                 .child(title)
                 .child(icon_el(
                     &icons::CHEVRON_DOWN,
-                    tk::TEXT_BODY,
+                    p.sizes.text_body,
                     color(p.text_primary),
                 ))
                 .on_press(|s: &mut Client, tx: &mut rune::Tx| {
@@ -1154,10 +1170,14 @@ impl<'a> Page<'a> {
             .gap(tk::GAP_INLINE)
             .child(
                 ui::text_action_base("home-test-group", t.home_test_group, p)
-                    .child(icon_el(&icons::GAUGE, tk::TEXT_LABEL, color(p.text_muted)))
+                    .child(icon_el(
+                        &icons::GAUGE,
+                        p.sizes.text_label,
+                        color(p.text_muted),
+                    ))
                     .child(label(
                         t.home_test_group,
-                        tk::TEXT_LABEL,
+                        p.sizes.text_label,
                         500.,
                         p.selection_text(),
                     ))
@@ -1174,7 +1194,7 @@ impl<'a> Page<'a> {
                 })
                 .child(icon_el(
                     &icons::ARROW_RIGHT,
-                    tk::TEXT_LABEL,
+                    p.sizes.text_label,
                     p.selection_text(),
                 )),
             );
@@ -1228,7 +1248,7 @@ impl<'a> Page<'a> {
             );
         let mut toolbar = row()
             .w_full()
-            .min_h(tk::CONTROL_H)
+            .min_h(p.sizes.control_h)
             .items_center()
             .justify_between()
             .gap(tk::GAP_COMPACT);
@@ -1264,9 +1284,9 @@ impl<'a> Page<'a> {
                 .truncate_fade(),
         );
         if !unit.is_empty() {
-            metric = metric.child(label(unit, tk::TEXT_BODY, 400., color(p.text_muted)));
+            metric = metric.child(label(unit, p.sizes.text_body, 400., color(p.text_muted)));
         }
-        col.child(label(title, tk::TEXT_BODY, 400., color(p.text_muted)).truncate_fade())
+        col.child(label(title, p.sizes.text_body, 400., color(p.text_muted)).truncate_fade())
             .child(metric.help(value))
     }
 
@@ -1292,10 +1312,10 @@ impl<'a> Page<'a> {
             .items_center()
             .justify_between()
             .gap(10.0)
-            .h(tk::CONTROL_H)
+            .h(p.sizes.control_h)
             .child(label(
                 t.home_status,
-                tk::TEXT_SECTION,
+                p.sizes.text_section,
                 600.,
                 color(p.text_primary),
             ))
@@ -1305,13 +1325,13 @@ impl<'a> Page<'a> {
                     .gap(tk::GAP_COMPACT)
                     .child(label(
                         t.home_uptime,
-                        tk::TEXT_BODY,
+                        p.sizes.text_body,
                         400.0,
                         color(p.text_muted),
                     ))
                     .child(mono_label(
                         uptime,
-                        tk::TEXT_BODY,
+                        p.sizes.text_body,
                         400.0,
                         color(p.text_muted),
                     ))
@@ -1351,7 +1371,7 @@ impl<'a> Page<'a> {
             ServiceProbeStatus::Ok(ms) => ui::fade_value(
                 mono_label(
                     format!("{ms} ms"),
-                    tk::TEXT_BODY,
+                    p.sizes.text_body,
                     500.0,
                     color(p.text_muted),
                 ),
@@ -1364,8 +1384,8 @@ impl<'a> Page<'a> {
         };
         let id = probe.id;
         let mark = icons::service_mark(id, tk::SERVICE_ICON_SIZE, color(p.text_primary))
-            .unwrap_or_else(|| label(probe.badge, tk::TEXT_SMALL, 600., p.selection_text()));
-        let mut name = label(probe.name, tk::TEXT_LABEL, 400., color(p.text_primary))
+            .unwrap_or_else(|| label(probe.badge, p.sizes.text_small, 600., p.selection_text()));
+        let mut name = label(probe.name, p.sizes.text_label, 400., color(p.text_primary))
             .min_w(0.)
             .truncate_fade();
         if !stacked {
@@ -1389,7 +1409,7 @@ impl<'a> Page<'a> {
                 .grow(1.)
                 .min_w(0.)
                 .min_h(if stacked {
-                    tk::HOME_SERVICE_ROW_H + tk::CONTROL_H
+                    tk::HOME_SERVICE_ROW_H + p.sizes.control_h
                 } else {
                     tk::HOME_SERVICE_ROW_H
                 })
@@ -1397,7 +1417,7 @@ impl<'a> Page<'a> {
                 .clip_soft(0.)
                 .gap(tk::TITLE_GAP)
                 .center()
-                .radius(tk::RADIUS)
+                .radius(p.sizes.radius)
                 .continuous_corners()
                 .fill(color(p.surface))
                 .hover_fill(p.control_hover_bg())
@@ -1422,11 +1442,11 @@ impl<'a> Page<'a> {
                 ui::spinning_icon(
                     "service-test-spin",
                     &icons::REFRESH,
-                    tk::TEXT_LABEL,
+                    p.sizes.text_label,
                     p.selection_text(),
                 )
             } else {
-                icon_el(&icons::REFRESH, tk::TEXT_LABEL, p.selection_text())
+                icon_el(&icons::REFRESH, p.sizes.text_label, p.selection_text())
             })
             .child(label(
                 if probing {
@@ -1434,7 +1454,7 @@ impl<'a> Page<'a> {
                 } else {
                     t.home_service_test_action
                 },
-                tk::TEXT_LABEL,
+                p.sizes.text_label,
                 500.0,
                 p.selection_text(),
             ))
@@ -1460,10 +1480,10 @@ impl<'a> Page<'a> {
                     .items_center()
                     .justify_between()
                     .gap(8.0)
-                    .h(tk::CONTROL_H)
+                    .h(p.sizes.control_h)
                     .child(label(
                         t.home_service_test,
-                        tk::TEXT_SECTION,
+                        p.sizes.text_section,
                         600.,
                         color(p.text_primary),
                     ))
@@ -1513,7 +1533,7 @@ impl<'a> Page<'a> {
             })
             .w_full()
             .h(2. * (tk::CARD_PX + 1.)
-                + tk::CONTROL_H
+                + palette.sizes.control_h
                 + tk::GAP_TOOLBAR
                 + 2. * tk::HOME_RATE_LINE_H);
         status = status.child(runtime);
@@ -1585,7 +1605,7 @@ impl<'a> Page<'a> {
                 .gap(tk::GAP_COMPACT)
                 .child(label(
                     t.proxies_providers,
-                    tk::TEXT_BODY,
+                    p.sizes.text_body,
                     500.0,
                     color(p.text_muted),
                 ));
@@ -1612,7 +1632,7 @@ impl<'a> Page<'a> {
                     .gap(tk::GAP_INLINE)
                     .child(ui::node_label(
                         &prov.name,
-                        tk::TEXT_LABEL,
+                        p.sizes.text_label,
                         500.0,
                         color(p.text_primary),
                         color(p.text_muted),
@@ -1623,7 +1643,7 @@ impl<'a> Page<'a> {
                                 "{} {} · {}",
                                 prov.proxy_count, t.proxies_nodes, prov.vehicle_type
                             ),
-                            tk::TEXT_SMALL,
+                            p.sizes.text_small,
                             400.0,
                             color(p.text_muted),
                         )
@@ -1639,7 +1659,7 @@ impl<'a> Page<'a> {
                         format!("prov-refresh-{}", prov.name),
                         &icons::REFRESH,
                         t.proxies_refreshing,
-                        tk::CONTROL_H,
+                        p.sizes.control_h,
                         ButtonKind::Secondary,
                         p,
                     )
@@ -1648,7 +1668,7 @@ impl<'a> Page<'a> {
                         format!("prov-refresh-{}", prov.name),
                         Some(&icons::REFRESH),
                         t.proxies_refresh,
-                        tk::CONTROL_H,
+                        p.sizes.control_h,
                         ButtonKind::Secondary,
                         p,
                         move |s: &mut Client| s.refresh_provider(kind, target.clone()),
@@ -1773,7 +1793,7 @@ impl<'a> Page<'a> {
         key: &'static str,
         label: &'static str,
     ) -> El {
-        ui::input(edit, key, label, tk::CONTROL_H, self.palette)
+        ui::input(edit, key, label, self.palette.sizes.control_h, self.palette)
     }
 
     fn sidebar_brand(p: Palette, strings: &I18nStrings, collapsed: bool, bar: &HeaderLayout) -> El {
@@ -1798,7 +1818,7 @@ impl<'a> Page<'a> {
                     .label(strings.sidebar_expand)
                     .help(strings.sidebar_expand)
                     .w(tk::NAV_COLLAPSED_W)
-                    .h(tk::NAV_ITEM_H)
+                    .h(p.sizes.nav_item_h)
                     .radius(tk::NAV_COLLAPSED_RADIUS)
                     .continuous_corners()
                     .hover_fill(p.sidebar_hover_bg())
@@ -1867,7 +1887,7 @@ impl<'a> Page<'a> {
                         "sidebar-collapse",
                         &icons::PANEL_LEFT_CLOSE,
                         strings.sidebar_collapse,
-                        tk::CONTROL_H,
+                        p.sizes.control_h,
                         tk::SIDEBAR_TOGGLE_ICON,
                         color(p.text_muted),
                         p,
@@ -1925,7 +1945,7 @@ impl<'a> Page<'a> {
         if !expanded {
             return footer.padding(tk::GAP_INLINE).items_center().child(
                 status
-                    .size(tk::NAV_COLLAPSED_W, tk::NAV_ITEM_H)
+                    .size(tk::NAV_COLLAPSED_W, p.sizes.nav_item_h)
                     .radius(tk::NAV_COLLAPSED_RADIUS)
                     .justify_center(),
             );
@@ -1967,23 +1987,23 @@ impl<'a> Page<'a> {
         footer = footer.child(
             status
                 .w_full()
-                .h(tk::CONTROL_H)
+                .h(p.sizes.control_h)
                 .px(tk::GAP_COMPACT)
                 .gap(tk::GAP_COMPACT)
-                .radius(tk::RADIUS)
+                .radius(p.sizes.radius)
                 .child(
-                    label(health, tk::TEXT_BODY, 500., color(p.text_primary))
+                    label(health, p.sizes.text_body, 500., color(p.text_primary))
                         .grow(1.)
                         .min_w(0.)
                         .truncate_fade(),
                 )
-                .child(label(mode, tk::TEXT_SMALL, 500., color(p.text_muted))),
+                .child(label(mode, p.sizes.text_small, 500., color(p.text_muted))),
         );
         if s.local.host.is_some() {
             footer = footer.child(
                 label(
                     format!("{} · {}", t.home_local_core, self.local_status()),
-                    tk::TEXT_SMALL,
+                    p.sizes.text_small,
                     400.,
                     color(p.text_muted),
                 )
@@ -2018,6 +2038,7 @@ struct HeaderLayout {
 }
 
 fn header_layout(
+    sizes: &tk::Sizes,
     chrome: rune::ChromeInsets,
     sidebar_w: f32,
     content_w: f32,
@@ -2041,7 +2062,7 @@ fn header_layout(
             } else {
                 tk::PAGE_TOP_PAD
             },
-            height: tk::HEADER_H,
+            height: sizes.header_h,
             left: pad,
             right: pad,
             sidebar_left: 0.,
@@ -2079,11 +2100,20 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         ThemeMode::Light => false,
         ThemeMode::Dark => true,
     };
+    // Rune already reports logical window dimensions at the current zoom.
+    let [top, right, bottom, left] = cx.safe_area();
+    let (window_width, window_height) = cx.window_size();
+    let width = window_width - left - right;
     let palette = Palette::from(PaletteSpec::resolve_with_custom(
         &prefs.palette,
         dark,
         &prefs.custom_theme,
     ));
+    #[cfg(all(debug_assertions, rclash_desktop))]
+    let palette = Palette {
+        sizes: client.size_preview.sizes(width),
+        ..palette
+    };
     let page = Page::new(
         client,
         I18nStrings::for_locale(prefs.effective_locale()),
@@ -2092,13 +2122,10 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     #[cfg(rclash_desktop)]
     {
         cx.caption_color(color(palette.text_primary));
-        cx.titlebar_height(tk::HEADER_H * prefs.clamped_zoom().max(1.));
+        cx.titlebar_height(palette.sizes.header_h * prefs.clamped_zoom().max(1.));
     }
     let chrome = cx.chrome_insets();
-    let [top, right, bottom, left] = cx.safe_area();
     let top = top.max(chrome.top);
-    let (window_width, window_height) = cx.window_size();
-    let width = window_width - left - right;
     let bottom_inset = bottom.max(cx.keyboard_inset());
     let layout = if width < tk::BOTTOM_NAV_BREAKPOINT
         || (!cfg!(rclash_desktop) && window_height - top - bottom_inset < tk::WINDOW_MIN_H)
@@ -2141,7 +2168,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     } else {
         tk::CONTENT_PAD
     };
-    let bar = header_layout(chrome, sidebar_w, content_w, pad);
+    let bar = header_layout(palette.sizes, chrome, sidebar_w, content_w, pad);
     let top_pad = top + bar.top;
     let header_w = content_w - bar.left - bar.right;
     let inner = (content_w - 2.0 * pad).max(240.0);
@@ -2235,8 +2262,8 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                     "subpage",
                     ui::nav_icon(target),
                     target.title(page.strings),
-                    tk::HEADER_H,
-                    tk::SIDEBAR_NAV_ICON,
+                    palette.sizes.header_h,
+                    palette.sizes.sidebar_nav_icon,
                     color(palette.text_primary),
                     palette,
                 )
@@ -2248,7 +2275,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     let title_size = if client.page == NavPage::Home {
         tk::HOME_TITLE_SIZE
     } else {
-        tk::TEXT_TITLE
+        palette.sizes.text_title
     };
     let heading = if let Some(section) = client.settings_section {
         row()
@@ -2261,8 +2288,8 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                     "settings-back",
                     &icons::CHEVRON_LEFT,
                     page.strings.nav_settings,
-                    tk::CONTROL_H,
-                    tk::SIDEBAR_NAV_ICON,
+                    palette.sizes.control_h,
+                    palette.sizes.sidebar_nav_icon,
                     color(palette.text_primary),
                     palette,
                 )
@@ -2414,15 +2441,23 @@ mod header_tests {
     #[test]
     fn caption_and_action_centres_follow_view_zoom() {
         for zoom in [0.8_f32, 1., 1.25, 1.5] {
-            let height = tk::HEADER_H * zoom.max(1.);
+            let height = tk::NATIVE_SIZES.header_h * zoom.max(1.);
             let chrome = ChromeInsets::new(0., 138., height).zoomed(zoom);
-            let bar = header_layout(chrome, tk::SIDEBAR_W, 900., tk::CONTENT_PAD);
+            let bar = header_layout(
+                tk::NATIVE_SIZES,
+                chrome,
+                tk::SIDEBAR_W,
+                900.,
+                tk::CONTENT_PAD,
+            );
             assert_eq!(bar.top, tk::PAGE_TOP_PAD);
             assert_eq!(bar.right, chrome.trailing + tk::GAP_TOOLBAR);
             let mut rt = Runtime::new(
                 bar,
                 |bar: &HeaderLayout, _| {
-                    let action = el().key("action").size(tk::CONTROL_H, tk::CONTROL_H);
+                    let action = el()
+                        .key("action")
+                        .size(tk::NATIVE_SIZES.control_h, tk::NATIVE_SIZES.control_h);
                     let palette = Palette::from(PaletteSpec::resolve("default", false));
                     let strings = I18nStrings::for_locale(SupportedLocale::ZhCn);
                     let brand = Page::sidebar_brand(palette, strings, false, bar);
@@ -2435,7 +2470,7 @@ mod header_tests {
                             "Logs",
                             Some(action),
                             palette,
-                            tk::TEXT_TITLE,
+                            tk::NATIVE_SIZES.text_title,
                             bar.height,
                         ));
                     row()
@@ -2456,7 +2491,8 @@ mod header_tests {
             for key in ["sidebar-brand-static", "sidebar-collapse"] {
                 assert_eq!(rt.find(key).unwrap().1, y, "{key} zoom={zoom}");
             }
-            let gap = tk::SIDEBAR_W + 900. - chrome.trailing - (x + tk::CONTROL_H / 2.);
+            let gap =
+                tk::SIDEBAR_W + 900. - chrome.trailing - (x + tk::NATIVE_SIZES.control_h / 2.);
             assert!(
                 (gap - tk::GAP_TOOLBAR).abs() < 0.01,
                 "zoom={zoom}, gap={gap}"
@@ -2466,24 +2502,42 @@ mod header_tests {
 
     #[test]
     fn narrow_and_unframed_headers_keep_their_own_space() {
-        let chrome = ChromeInsets::new(0., 138., tk::HEADER_H);
-        let narrow = header_layout(chrome, 0., 400., tk::NARROW_CONTENT_PAD);
+        let chrome = ChromeInsets::new(0., 138., tk::NATIVE_SIZES.header_h);
+        let narrow = header_layout(tk::NATIVE_SIZES, chrome, 0., 400., tk::NARROW_CONTENT_PAD);
         assert_eq!(narrow.top, chrome.height);
         assert_eq!(narrow.right, tk::NARROW_CONTENT_PAD);
-        let full = header_layout(ChromeInsets::default(), 0., 400., tk::NARROW_CONTENT_PAD);
+        let full = header_layout(
+            tk::NATIVE_SIZES,
+            ChromeInsets::default(),
+            0.,
+            400.,
+            tk::NARROW_CONTENT_PAD,
+        );
         assert_eq!(full.top, tk::PAGE_TOP_PAD);
-        assert_eq!(full.height, tk::HEADER_H);
+        assert_eq!(full.height, tk::NATIVE_SIZES.header_h);
     }
 
     #[test]
     fn left_controls_clear_the_brand_and_title() {
-        let chrome = ChromeInsets::new(90., 0., tk::HEADER_H);
-        let compact = header_layout(chrome, tk::SIDEBAR_COLLAPSED_W, 700., tk::CONTENT_PAD);
+        let chrome = ChromeInsets::new(90., 0., tk::NATIVE_SIZES.header_h);
+        let compact = header_layout(
+            tk::NATIVE_SIZES,
+            chrome,
+            tk::SIDEBAR_COLLAPSED_W,
+            700.,
+            tk::CONTENT_PAD,
+        );
         assert_eq!(compact.top, chrome.height);
         assert_eq!(compact.left, tk::CONTENT_PAD);
-        let no_sidebar = header_layout(chrome, 0., 600., tk::CONTENT_PAD);
+        let no_sidebar = header_layout(tk::NATIVE_SIZES, chrome, 0., 600., tk::CONTENT_PAD);
         assert_eq!(no_sidebar.left, chrome.leading + tk::CONTENT_PAD);
-        let wide = header_layout(chrome, tk::SIDEBAR_MAX_W, 700., tk::CONTENT_PAD);
+        let wide = header_layout(
+            tk::NATIVE_SIZES,
+            chrome,
+            tk::SIDEBAR_MAX_W,
+            700.,
+            tk::CONTENT_PAD,
+        );
         assert_eq!(wide.top, 0.);
         assert_eq!(wide.sidebar_left, chrome.leading);
         assert_eq!(wide.left, tk::CONTENT_PAD);

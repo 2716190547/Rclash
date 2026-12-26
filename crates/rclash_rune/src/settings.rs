@@ -369,7 +369,7 @@ impl Page<'_> {
             let details = description.join(" · ");
             let arrow = ui::icon_el(
                 &icons::CHEVRON_RIGHT,
-                tk::SIDEBAR_NAV_ICON,
+                p.sizes.sidebar_nav_icon,
                 color(p.text_muted),
             );
             setting_row(title, &details, arrow, p)
@@ -428,7 +428,7 @@ impl Page<'_> {
             p,
         )
         .clip_soft(0.)
-        .clip_rounded(tk::RADIUS_CARD)
+        .clip_rounded(p.sizes.radius_card)
     }
 
     fn delay_settings(&self, width: f32) -> El {
@@ -485,7 +485,7 @@ impl Page<'_> {
                 } else {
                     t.home_lan_ip
                 },
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 14.0,
                 if lan_copied {
                     p.selection_text()
@@ -508,7 +508,7 @@ impl Page<'_> {
                 "settings-copy-lan-ip",
                 &icons::COPY,
                 t.home_lan_ip,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 14.0,
                 color(p.text_muted),
                 p,
@@ -539,7 +539,7 @@ impl Page<'_> {
             "settings-manage-endpoints",
             None,
             t.settings_manage_endpoints,
-            tk::CONTROL_H,
+            p.sizes.control_h,
             ButtonKind::Secondary,
             p,
             |s| {
@@ -670,7 +670,7 @@ impl Page<'_> {
                 "hotkeys-reset-all",
                 None,
                 t.settings_hotkeys_reset_all,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Secondary,
                 p,
                 |s| {
@@ -721,10 +721,10 @@ impl Page<'_> {
                         .focusable(true)
                         .label(action.label(t))
                         .help(t.settings_hotkeys_edit_hint)
-                        .h(tk::CONTROL_H)
+                        .h(p.sizes.control_h)
                         .min_w(116.0)
                         .px(tk::CONTROL_PX)
-                        .radius(tk::RADIUS)
+                        .radius(p.sizes.radius)
                         .continuous_corners()
                         .center()
                         .fill(if recording || has_binding {
@@ -735,7 +735,7 @@ impl Page<'_> {
                         .hover_fill(p.control_hover_bg())
                         .child(mono_label(
                             key_label,
-                            tk::TEXT_BODY,
+                            p.sizes.text_body,
                             if recording { 500. } else { 400. },
                             if recording || has_binding {
                                 p.selection_text()
@@ -777,7 +777,7 @@ impl Page<'_> {
                         .px(14.0)
                         .pb(tk::GAP_COMPACT)
                         .gap(tk::GAP_COMPACT)
-                        .child(label(msg, tk::TEXT_SMALL, 400., color(p.text_muted)).wrap())
+                        .child(label(msg, p.sizes.text_small, 400., color(p.text_muted)).wrap())
                         .child(
                             row()
                                 .items_center()
@@ -792,7 +792,7 @@ impl Page<'_> {
                                     format!("hotkey-replace-{}", target.id()),
                                     None,
                                     t.settings_hotkeys_replace,
-                                    tk::CONTROL_H,
+                                    p.sizes.control_h,
                                     ButtonKind::Secondary,
                                     p,
                                     move |s| {
@@ -832,15 +832,15 @@ impl Page<'_> {
                 .items_center()
                 .justify_between()
                 .gap(tk::GAP_COMPACT)
-                .radius(tk::RADIUS)
+                .radius(p.sizes.radius)
                 .fill(color(p.bg))
                 .border(1., p.hairline())
                 .child(
-                    label(&asset.name, tk::TEXT_BODY, 500., color(p.text_primary))
+                    label(&asset.name, p.sizes.text_body, 500., color(p.text_primary))
                         .shrink()
                         .truncate_fade(),
                 )
-                .child(mono_label(value, tk::TEXT_SMALL, 500., ink))
+                .child(mono_label(value, p.sizes.text_small, 500., ink))
         });
         let update = if s.geodb_busy {
             self.settings_loading("settings-geodb-busy", t.settings_geodb_update)
@@ -849,7 +849,7 @@ impl Page<'_> {
                 "settings-update-geodb",
                 Some(&icons::REFRESH),
                 t.settings_geodb_update,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Secondary,
                 p,
                 Client::update_geodb,
@@ -889,7 +889,7 @@ impl Page<'_> {
                 "settings-install-service",
                 &icons::LOADER,
                 t.settings_service_installing,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Primary,
                 p,
             )
@@ -899,7 +899,7 @@ impl Page<'_> {
                 "settings-install-service",
                 Some(&icons::SHIELD),
                 t.settings_service_install,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Primary,
                 p,
             )
@@ -910,7 +910,7 @@ impl Page<'_> {
                 "settings-install-service",
                 Some(&icons::SHIELD),
                 t.settings_service_install,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Primary,
                 p,
                 Client::install_service,
@@ -926,7 +926,7 @@ impl Page<'_> {
                 } else {
                     t.settings_service_uninstall
                 },
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Secondary,
                 p,
             )
@@ -937,7 +937,7 @@ impl Page<'_> {
                 "settings-uninstall-service",
                 Some(&icons::TRASH),
                 t.settings_service_uninstall,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Secondary,
                 p,
                 Client::uninstall_service,
@@ -964,7 +964,7 @@ impl Page<'_> {
             } else {
                 t.settings_copy_shell_proxy
             },
-            tk::CONTROL_H,
+            p.sizes.control_h,
             ButtonKind::Secondary,
             p,
         ))
@@ -1016,7 +1016,7 @@ impl Page<'_> {
                         } else {
                             "Inspect runtime config"
                         },
-                        tk::CONTROL_H,
+                        p.sizes.control_h,
                         ButtonKind::Secondary,
                         p,
                         Client::inspect_runtime,
@@ -1045,7 +1045,7 @@ impl Page<'_> {
                 .py(11.0)
                 .gap(tk::GAP_COMPACT)
                 .child(
-                    mono_label(snippet, tk::TEXT_SMALL, 400., color(p.text_muted))
+                    mono_label(snippet, p.sizes.text_small, 400., color(p.text_muted))
                         .flex_basis(0.)
                         .grow(1.)
                         .min_w(0.)
@@ -1079,7 +1079,7 @@ impl Page<'_> {
                 "settings-check-app-update",
                 Some(&icons::REFRESH),
                 t.update_check,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Secondary,
                 p,
             )
@@ -1101,7 +1101,7 @@ impl Page<'_> {
                 "settings-check-app-update",
                 Some(icon),
                 title,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Secondary,
                 p,
                 action,
@@ -1142,7 +1142,7 @@ impl Page<'_> {
                 key,
                 Some(&icons::ARROW_UP_RIGHT),
                 title,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Secondary,
                 p,
             ))
@@ -1204,7 +1204,7 @@ impl Page<'_> {
                     "update-vpn-ack",
                     Some(&icons::CHECK),
                     "OK",
-                    tk::CONTROL_H,
+                    p.sizes.control_h,
                     ButtonKind::Secondary,
                     p,
                     |s: &mut Client| {
@@ -1223,7 +1223,7 @@ impl Page<'_> {
                 "update-settings",
                 Some(&icons::DOWNLOAD),
                 t.nav_settings,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Secondary,
                 p,
                 |s: &mut Client| s.open_settings(Section::About),
@@ -1255,7 +1255,7 @@ impl Page<'_> {
                 "settings-check-app-update",
                 Some(&icons::REFRESH),
                 t.update_check,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Secondary,
                 p,
                 |s: &mut Client| {
@@ -1271,7 +1271,7 @@ impl Page<'_> {
                     "settings-discard-apk",
                     None,
                     t.profiles_delete,
-                    tk::CONTROL_H,
+                    p.sizes.control_h,
                     ButtonKind::Secondary,
                     p,
                     Client::discard_apk,
@@ -1293,7 +1293,7 @@ impl Page<'_> {
                     "settings-apk-action",
                     Some(&icons::DOWNLOAD),
                     title,
-                    tk::CONTROL_H,
+                    p.sizes.control_h,
                     ButtonKind::Secondary,
                     p,
                     action,
@@ -1340,7 +1340,7 @@ impl Page<'_> {
             "app-update-manual",
             Some(&icons::ARROW_UP_RIGHT),
             t.update_download,
-            tk::CONTROL_H,
+            p.sizes.control_h,
             ButtonKind::Secondary,
             p,
         ))
@@ -1366,7 +1366,7 @@ impl Page<'_> {
             "settings-open-logs",
             Some(&icons::TERMINAL),
             t.nav_logs,
-            tk::CONTROL_H,
+            p.sizes.control_h,
             ButtonKind::Secondary,
             p,
             |s| s.navigate(NavPage::Logs),
@@ -1378,12 +1378,17 @@ impl Page<'_> {
                 .justify_between()
                 .gap(tk::GAP_TOOLBAR)
                 .py(2.)
-                .child(label(title, tk::TEXT_BODY, 400., color(p.text_muted)))
+                .child(label(title, p.sizes.text_body, 400., color(p.text_muted)))
                 .child(
-                    mono_label(value.clone(), tk::TEXT_SMALL, 400., color(p.text_primary))
-                        .shrink()
-                        .truncate_fade()
-                        .help(value),
+                    mono_label(
+                        value.clone(),
+                        p.sizes.text_small,
+                        400.,
+                        color(p.text_primary),
+                    )
+                    .shrink()
+                    .truncate_fade()
+                    .help(value),
                 )
         };
         #[cfg(rclash_desktop)]
@@ -1438,7 +1443,7 @@ impl Page<'_> {
     fn settings_message(&self, message: &str) -> El {
         label(
             message,
-            tk::TEXT_BODY,
+            self.palette.sizes.text_body,
             500.,
             self.palette.destructive_text(),
         )
@@ -1450,13 +1455,13 @@ impl Page<'_> {
         let p = self.palette;
         row()
             .items_center()
-            .h(tk::CONTROL_H)
+            .h(p.sizes.control_h)
             .gap(tk::TITLE_GAP)
             .children(
                 (!self.client.reduce_motion())
-                    .then(|| ui::spinner(key, tk::TEXT_NAV, color(p.accent))),
+                    .then(|| ui::spinner(key, p.sizes.text_nav, color(p.accent))),
             )
-            .child(label(title, tk::TEXT_BODY, 500., color(p.text_muted)))
+            .child(label(title, p.sizes.text_body, 500., color(p.text_muted)))
     }
 
     fn validated_input(&self, input: El, valid: bool) -> El {
@@ -1481,15 +1486,22 @@ impl Page<'_> {
                 key,
                 icon,
                 title,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Primary,
                 p,
                 save,
             )
         } else {
-            button_base(key, icon, title, tk::CONTROL_H, ButtonKind::Secondary, p)
-                .disabled(true)
-                .opacity(0.6)
+            button_base(
+                key,
+                icon,
+                title,
+                p.sizes.control_h,
+                ButtonKind::Secondary,
+                p,
+            )
+            .disabled(true)
+            .opacity(0.6)
         }
     }
 }

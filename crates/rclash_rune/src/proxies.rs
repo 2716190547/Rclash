@@ -55,7 +55,7 @@ impl Page<'_> {
             false,
             testing,
             delay,
-            tk::TEXT_SMALL,
+            p.sizes.text_small,
         );
         if testable {
             delay_el = press_feel(
@@ -71,7 +71,7 @@ impl Page<'_> {
                     .min_w(40.0)
                     .px(5.0)
                     .py(2.0)
-                    .radius(tk::RADIUS_INNER)
+                    .radius(p.sizes.radius_inner)
                     .continuous_corners()
                     .items_center()
                     .justify_end()
@@ -97,7 +97,7 @@ impl Page<'_> {
             .gap(8.0)
             .items_center()
             .justify_between()
-            .radius(tk::RADIUS)
+            .radius(p.sizes.radius)
             .continuous_corners()
             .hover_fill(if active {
                 Color::TRANSPARENT
@@ -114,7 +114,7 @@ impl Page<'_> {
                     .absolute(0.0, 0.0)
                     .w_full()
                     .h_full()
-                    .radius(tk::RADIUS)
+                    .radius(p.sizes.radius)
                     .continuous_corners()
                     .fill(color(p.selection_bg())),
             );
@@ -127,14 +127,14 @@ impl Page<'_> {
                 .gap(2.0)
                 .child(ui::node_label(
                     &group.name,
-                    tk::TEXT_LABEL,
+                    p.sizes.text_label,
                     if active { 600.0 } else { 400.0 },
                     selected_ink,
                     icon_ink,
                 ))
                 .child(ui::node_label(
                     &now_label,
-                    tk::TEXT_SMALL,
+                    p.sizes.text_small,
                     400.0,
                     color(p.text_muted),
                     color(p.text_muted),
@@ -174,7 +174,7 @@ impl Page<'_> {
                 .px(10.0)
                 .gap(8.0)
                 .items_center()
-                .radius(tk::RADIUS)
+                .radius(p.sizes.radius)
                 .continuous_corners()
                 .border(
                     1.0,
@@ -192,7 +192,7 @@ impl Page<'_> {
                 })
                 .child(ui::node_label(
                     &group.name,
-                    tk::TEXT_BODY,
+                    p.sizes.text_body,
                     if active { 600.0 } else { 400.0 },
                     if active {
                         p.selection_text()
@@ -210,7 +210,7 @@ impl Page<'_> {
                     false,
                     testing,
                     delay,
-                    tk::TEXT_SMALL,
+                    p.sizes.text_small,
                 )),
         )
         .on_press(move |s: &mut Client| {
@@ -320,7 +320,7 @@ impl Page<'_> {
             pending,
             testing,
             delay,
-            tk::TEXT_SMALL,
+            p.sizes.text_small,
         );
         let delay_control = if rclash_state::delay::is_testable(name) {
             press_feel(
@@ -333,7 +333,7 @@ impl Page<'_> {
                     .min_w(if grid { 42.0 } else { 56.0 })
                     .px(6.0)
                     .py(2.0)
-                    .radius(tk::RADIUS_INNER)
+                    .radius(p.sizes.radius_inner)
                     .continuous_corners()
                     .items_center()
                     .justify_end()
@@ -347,7 +347,7 @@ impl Page<'_> {
 
         let name_label = ui::node_label(
             name,
-            tk::TEXT_LABEL,
+            p.sizes.text_label,
             if !selected {
                 400.0
             } else if grid {
@@ -360,12 +360,13 @@ impl Page<'_> {
         );
         let kind_badge = if upstream.is_some() {
             badge(
+                p,
                 format!("↗ {kind}"),
                 color(p.selection_bg()),
                 p.selection_text(),
             )
         } else {
-            badge(kind, p.control_bg(), color(p.text_muted))
+            badge(p, kind, p.control_bg(), color(p.text_muted))
         };
 
         let body = if grid {
@@ -421,9 +422,13 @@ impl Page<'_> {
             .h(if grid {
                 tk::PROXY_CARD_H
             } else {
-                tk::PROXY_ROW_H.max(tk::CONTROL_H)
+                tk::PROXY_ROW_H.max(p.sizes.control_h)
             })
-            .radius(if grid { tk::RADIUS_CARD } else { tk::RADIUS })
+            .radius(if grid {
+                p.sizes.radius_card
+            } else {
+                p.sizes.radius
+            })
             .continuous_corners()
             .items_center()
             .fill(color(if selected {
@@ -485,9 +490,9 @@ impl Page<'_> {
                 .help(t.proxies_hide_unavailable_tip)
                 .checked(hide_active)
                 .focusable(true)
-                .h(tk::CONTROL_H)
+                .h(p.sizes.control_h)
                 .px(tk::CONTROL_PX)
-                .radius(tk::RADIUS)
+                .radius(p.sizes.radius)
                 .continuous_corners()
                 .items_center()
                 .fill(if hide_active {
@@ -498,7 +503,7 @@ impl Page<'_> {
                 .hover_fill(p.control_hover_bg())
                 .child(label(
                     t.proxies_hide_unavailable,
-                    tk::TEXT_BODY,
+                    p.sizes.text_body,
                     500.0,
                     if hide_active {
                         p.selection_text()
@@ -566,7 +571,7 @@ impl Page<'_> {
             } else {
                 t.proxies_test_delay
             },
-            tk::CONTROL_H,
+            p.sizes.control_h,
             ButtonKind::Primary,
             testing,
             p,
@@ -640,7 +645,7 @@ impl Page<'_> {
         let row_height = if grid {
             tk::PROXY_CARD_H
         } else {
-            tk::PROXY_ROW_H.max(tk::CONTROL_H)
+            tk::PROXY_ROW_H.max(p.sizes.control_h)
         };
         let rows = count.div_ceil(columns);
         let strings = self.strings;
@@ -867,7 +872,7 @@ impl Page<'_> {
             "proxy-chains",
             None,
             title,
-            tk::CONTROL_H,
+            self.palette.sizes.control_h,
             if self.client.chain_manager_open {
                 ButtonKind::Primary
             } else {
@@ -890,7 +895,12 @@ impl Page<'_> {
                 .items_center()
                 .justify_between()
                 .gap(8.0)
-                .child(label(title, tk::TEXT_LABEL, 600.0, color(p.text_primary)))
+                .child(label(
+                    title,
+                    p.sizes.text_label,
+                    600.0,
+                    color(p.text_primary),
+                ))
                 .child(self.action(
                     "chain-manager-close".into(),
                     self.strings.cancel,
@@ -900,7 +910,7 @@ impl Page<'_> {
         );
         if let Some(reason) = s.chain_block_reason(true) {
             body = body.child(
-                label(reason, tk::TEXT_SMALL, 400.0, color(p.text_muted))
+                label(reason, p.sizes.text_small, 400.0, color(p.text_muted))
                     .w_full()
                     .wrap(),
             );
@@ -917,7 +927,7 @@ impl Page<'_> {
             "Choose a destination. Use a static SOCKS5 node or static select group upstream."
         };
         body = body.child(
-            label(help, tk::TEXT_SMALL, 400.0, color(p.text_muted))
+            label(help, p.sizes.text_small, 400.0, color(p.text_muted))
                 .w_full()
                 .wrap(),
         );
@@ -935,7 +945,7 @@ impl Page<'_> {
                         .child(
                             label(
                                 format!("{upstream} → {landing}"),
-                                tk::TEXT_BODY,
+                                p.sizes.text_body,
                                 500.0,
                                 color(p.text_primary),
                             )
@@ -963,7 +973,7 @@ impl Page<'_> {
                 "No editable static SOCKS5 nodes. Edit source dialers in the original profile."
             };
             body = body.child(
-                label(empty, tk::TEXT_SMALL, 400.0, color(p.text_muted))
+                label(empty, p.sizes.text_small, 400.0, color(p.text_muted))
                     .w_full()
                     .wrap(),
             );
@@ -1039,7 +1049,7 @@ impl Page<'_> {
                             .h(30.0)
                             .px(8.0)
                             .items_center()
-                            .radius(tk::RADIUS)
+                            .radius(p.sizes.radius)
                             .hover_fill(p.hover_bg())
                             .role("button")
                             .label(name.clone())

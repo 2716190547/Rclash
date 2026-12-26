@@ -27,7 +27,7 @@ impl Page<'_> {
             .visible_logs(s.preferences.managed_log_level, &s.logs_query.text);
         let count = mono_label(
             format!("{} / {} ({LOG_BUFFER_CAP})", entries.len(), buffer.len()),
-            tk::TEXT_SMALL,
+            p.sizes.text_small,
             500.,
             color(p.text_muted),
         );
@@ -74,7 +74,7 @@ impl Page<'_> {
             .child(self.log_actions(entries.clone(), header_width < tk::LOG_ACTION_LABELS_W));
         if let Some(err) = &s.data.error {
             body = body.child(
-                label(err, tk::TEXT_BODY, 500., p.destructive_text())
+                label(err, p.sizes.text_body, 500., p.destructive_text())
                     .w_full()
                     .truncate_fade()
                     .help(err.clone()),
@@ -85,10 +85,10 @@ impl Page<'_> {
         }
         let table = card(p)
             .padding(tk::GAP_COMPACT)
-            .clip_rounded(tk::RADIUS_CARD)
+            .clip_rounded(p.sizes.radius_card)
             .flex_basis(0.)
             .grow(1.)
-            .min_h(tk::TABLE_ROW_H * 3.);
+            .min_h(p.sizes.table_row_h * 3.);
         let rows = if entries.is_empty() {
             el().key(format!("logs-empty-{level:?}"))
                 .grow(1.)
@@ -102,7 +102,7 @@ impl Page<'_> {
                 .growth(GrowthSpec::default())
                 .virtual_rows_key_with(
                     entries.len(),
-                    tk::TABLE_ROW_H,
+                    p.sizes.table_row_h,
                     move |_: &Client, i, emit| {
                         ui::emit_prefixed_hex_key('l', Arc::as_ptr(&keys[i]) as usize, emit)
                     },
@@ -135,13 +135,13 @@ impl Page<'_> {
             let base = if compact {
                 let style = ui::button_style(p, kind);
                 ui::icon_button_base(key, title)
-                    .size(tk::CONTROL_H, tk::CONTROL_H)
-                    .radius(tk::RADIUS)
+                    .size(p.sizes.control_h, p.sizes.control_h)
+                    .radius(p.sizes.radius)
                     .center()
                     .fill(style.bg)
-                    .child(ui::icon_el(icon, tk::TEXT_SECTION, style.fg))
+                    .child(ui::icon_el(icon, p.sizes.text_section, style.fg))
             } else {
-                button_base(key, Some(icon), title, tk::CONTROL_H, kind, p)
+                button_base(key, Some(icon), title, p.sizes.control_h, kind, p)
             }
             .help(tip);
             if enabled {
@@ -233,8 +233,8 @@ impl Page<'_> {
                             "dismiss-log",
                             &icons::CLOSE,
                             self.strings.cancel,
-                            tk::CONTROL_H,
-                            tk::TEXT_NAV,
+                            p.sizes.control_h,
+                            p.sizes.text_nav,
                             color(p.text_muted),
                             p,
                         )
@@ -244,14 +244,19 @@ impl Page<'_> {
             .child(
                 col()
                     .w_full()
-                    .max_h(tk::TABLE_ROW_H * 3.)
+                    .max_h(p.sizes.table_row_h * 3.)
                     .scroll(ScrollSpec {
                         stick_bottom: false,
                     })
                     .child(
-                        mono_label(&entry.payload, tk::TEXT_BODY, 400., color(p.text_primary))
-                            .w_full()
-                            .wrap(),
+                        mono_label(
+                            &entry.payload,
+                            p.sizes.text_body,
+                            400.,
+                            color(p.text_primary),
+                        )
+                        .w_full()
+                        .wrap(),
                     ),
             )
     }
@@ -298,6 +303,7 @@ fn level_badge(level: LogLevel, p: Palette) -> El {
     };
     let bg = ink.over(p.surface, 0.13);
     badge(
+        p,
         level.as_mihomo_str().to_uppercase(),
         color(bg),
         color(readable(ink, &[bg], 4.5)),
@@ -318,7 +324,7 @@ fn log_row(s: &Client, entry: &Arc<LogEntry>, p: Palette) -> El {
     });
     row()
         .w_full()
-        .h(tk::TABLE_ROW_H)
+        .h(p.sizes.table_row_h)
         .px(tk::GAP_INLINE)
         .items_center()
         .gap(tk::GAP_COMPACT)
@@ -336,11 +342,16 @@ fn log_row(s: &Client, entry: &Arc<LogEntry>, p: Palette) -> El {
         .on_press(move |s: &mut Client| s.data.selected_log = next.clone())
         .child(row().w(tk::LOG_LEVEL_W).child(level_badge(entry.level, p)))
         .child(
-            mono_label(&entry.payload, tk::TEXT_BODY, 400., color(p.text_primary))
-                .flex_basis(0.)
-                .grow(1.)
-                .shrink()
-                .min_w(0.)
-                .truncate_fade(),
+            mono_label(
+                &entry.payload,
+                p.sizes.text_body,
+                400.,
+                color(p.text_primary),
+            )
+            .flex_basis(0.)
+            .grow(1.)
+            .shrink()
+            .min_w(0.)
+            .truncate_fade(),
         )
 }

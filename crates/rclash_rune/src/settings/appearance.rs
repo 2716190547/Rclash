@@ -149,6 +149,8 @@ impl Page<'_> {
             vec![
                 setting_row(t.settings_theme_mode, "", themes, p),
                 setting_row(t.settings_ui_zoom, "", self.zoom_control(), p),
+                #[cfg(all(debug_assertions, rclash_desktop))]
+                self.size_preview_row(width),
                 setting_row(
                     t.settings_reduce_motion,
                     t.settings_reduce_motion_desc,
@@ -157,6 +159,59 @@ impl Page<'_> {
                 ),
                 setting_row(t.settings_language, "", language, p),
             ],
+            p,
+        )
+    }
+
+    #[cfg(all(debug_assertions, rclash_desktop))]
+    fn size_preview_row(&self, width: f32) -> El {
+        use tk::SizePreview;
+        let p = self.palette;
+        let (title, auto, desktop) = match self.client.preferences.effective_locale() {
+            SupportedLocale::ZhCn => ("界面模拟", "自动", "桌面"),
+            SupportedLocale::En => ("UI preview", "Auto", "Desktop"),
+            SupportedLocale::Ja => ("表示プレビュー", "自動", "デスクトップ"),
+            SupportedLocale::Ko => ("화면 미리보기", "자동", "데스크톱"),
+            SupportedLocale::De => ("UI-Vorschau", "Auto", "Desktop"),
+            SupportedLocale::Es => ("Vista previa", "Auto", "Escritorio"),
+            SupportedLocale::Fr => ("Aperçu", "Auto", "Bureau"),
+            SupportedLocale::Id => ("Pratinjau UI", "Otomatis", "Desktop"),
+            SupportedLocale::It => ("Anteprima", "Auto", "Desktop"),
+            SupportedLocale::Pt => ("Prévia da interface", "Auto", "Desktop"),
+            SupportedLocale::Ru => ("Предпросмотр", "Авто", "ПК"),
+            SupportedLocale::Vi => ("Xem trước giao diện", "Tự động", "Máy tính"),
+        };
+        let choices = [
+            ("preview-auto", SizePreview::Auto, auto),
+            ("preview-desktop", SizePreview::Desktop, desktop),
+            ("preview-ios", SizePreview::Ios, "iOS"),
+            ("preview-android", SizePreview::Android, "Android"),
+        ];
+        let selected = self.client.size_preview;
+        let select = |s: &mut Client, mode| s.size_preview = mode;
+        let control = if width < tk::PREVIEW_CONTROL_W {
+            self.picker(
+                "settings-size-preview",
+                title,
+                selected,
+                choices.map(|(_, mode, name)| (mode, name)),
+                select,
+            )
+        } else {
+            segmented("settings-size-preview", selected, choices, true, p, select)
+                .w(tk::PREVIEW_CONTROL_W)
+                .max_w_full()
+                .shrink()
+        };
+        let (active, unit) = match selected {
+            SizePreview::Android => ("Android", "dp"),
+            _ if p.sizes.mobile => ("iOS", "pt"),
+            _ => (desktop, "px"),
+        };
+        setting_row(
+            title,
+            format!("{active} · {} {unit}", p.sizes.control_h),
+            control,
             p,
         )
     }
@@ -171,8 +226,8 @@ impl Page<'_> {
                 key,
                 icon,
                 tip,
-                tk::CONTROL_H - 2. * tk::TRACK_INSET,
-                tk::TEXT_LABEL,
+                p.sizes.control_h - 2. * tk::TRACK_INSET,
+                p.sizes.text_label,
                 color(p.text_primary),
                 p,
             );
@@ -186,9 +241,9 @@ impl Page<'_> {
         };
         row()
             .items_center()
-            .h(tk::CONTROL_H)
+            .h(p.sizes.control_h)
             .padding(tk::TRACK_INSET)
-            .radius(tk::RADIUS)
+            .radius(p.sizes.radius)
             .fill(p.control_bg())
             .child(step(
                 "settings-zoom-out",
@@ -203,7 +258,7 @@ impl Page<'_> {
                     .min_w(58.)
                     .child(mono_label(
                         format!("{pct}%"),
-                        tk::TEXT_BODY,
+                        p.sizes.text_body,
                         600.,
                         color(p.text_primary),
                     ))
@@ -248,7 +303,7 @@ impl Page<'_> {
             .gap(tk::TITLE_GAP)
             .child(label(
                 t.settings_palette,
-                tk::TEXT_BODY,
+                p.sizes.text_body,
                 600.,
                 color(p.text_muted),
             ))
@@ -294,7 +349,7 @@ impl Page<'_> {
                 .min_w(0.)
                 .padding(tk::CONTROL_PX)
                 .gap(10.)
-                .radius(tk::RADIUS_CARD)
+                .radius(p.sizes.radius_card)
                 .continuous_corners()
                 .fill(color(preview.bg))
                 .hover_brightness(if p.is_dark { 1.08 } else { 0.97 })
@@ -312,10 +367,10 @@ impl Page<'_> {
                         .w_full()
                         .items_center()
                         .justify_between()
-                        .child(label("Aa", tk::TEXT_SECTION, 700., ink))
+                        .child(label("Aa", p.sizes.text_section, 700., ink))
                         .child(swatches),
                 )
-                .child(label(name, tk::TEXT_BODY, 500., ink).truncate_fade()),
+                .child(label(name, p.sizes.text_body, 500., ink).truncate_fade()),
         )
         .on_press(move |s: &mut Client| {
             if s.preferences.palette != id {
@@ -403,12 +458,12 @@ impl Page<'_> {
                 )
                 .on_press(move |s: &mut Client| s.select_theme_color(dark, i));
                 let mut heading = row().items_center().gap(tk::TITLE_GAP).child(swatch).child(
-                    label(title, tk::TEXT_BODY, 500., ink)
+                    label(title, p.sizes.text_body, 500., ink)
                         .shrink()
                         .truncate_fade(),
                 );
                 if invalid {
-                    heading = heading.child(mono_label("#RRGGBB", tk::TEXT_SMALL, 500., ink));
+                    heading = heading.child(mono_label("#RRGGBB", p.sizes.text_small, 500., ink));
                 }
                 col()
                     .min_w(0.)
@@ -434,7 +489,7 @@ impl Page<'_> {
                 "settings-custom-reset",
                 Some(&icons::ROTATE_CCW),
                 t.settings_custom_reset,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Secondary,
                 p,
                 move |s| s.apply_theme(dark, CustomThemePalette::default()),
@@ -492,7 +547,7 @@ impl Page<'_> {
                     .child(
                         label(
                             format!("{} · {mode}", t.settings_custom_theme),
-                            tk::TEXT_LABEL,
+                            p.sizes.text_label,
                             600.,
                             color(p.text_primary),
                         )

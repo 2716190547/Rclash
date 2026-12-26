@@ -92,6 +92,8 @@ fn late_preferences_flush_cannot_overwrite_direct_save() {
 }
 
 struct Client {
+    #[cfg(all(debug_assertions, rclash_desktop))]
+    size_preview: tk::SizePreview,
     app: AppHandle<Self>,
     runtime: Handle,
     tasks: JoinSet<()>,
@@ -1538,21 +1540,31 @@ pub fn run(
         })
         .unwrap_or(0);
     let page = NavPage::Home;
+    // Only --mobile-preview starts a desktop fixture without any endpoints.
+    let mobile_preview =
+        cfg!(all(debug_assertions, rclash_desktop)) && host.is_none() && endpoints.is_empty();
     let mut spec = AppSpec::without_init(
-        if host.is_some() {
+        if mobile_preview {
+            "Rclash · Mobile Preview"
+        } else if host.is_some() {
             "Rclash"
         } else {
             "Rclash Rune"
         },
-        rclash_core::layout::WINDOW_DEFAULT_SIZE,
+        if mobile_preview {
+            tk::PREVIEW_WINDOW_SIZE
+        } else {
+            tk::WINDOW_DEFAULT_SIZE
+        },
         shell::view,
     );
     #[cfg(rclash_desktop)]
     {
-        spec.min_size = Some((
-            rclash_core::layout::WINDOW_MIN_W,
-            rclash_core::layout::WINDOW_MIN_H,
-        ));
+        #[cfg(debug_assertions)]
+        let min_width = tk::PREVIEW_MIN_W;
+        #[cfg(not(debug_assertions))]
+        let min_width = tk::WINDOW_MIN_W;
+        spec.min_size = Some((min_width, tk::WINDOW_MIN_H));
     }
     spec.on_key = Some(on_key);
     spec.poll = Some(Client::poll_log_feedback);
@@ -1663,18 +1675,22 @@ pub fn run(
     #[cfg(target_os = "windows")]
     rune::set_app_icon_resource(1);
     #[cfg(rclash_desktop)]
-    let mut app = app
-        .titlebar(rune::Titlebar::new(tk::HEADER_H).own_frame(true))
-        .keep_running()
-        .release_gpu_when_closed()
-        .release_gpu_when_minimized(Duration::from_secs(30))
-        .on_power(on_power)
-        .on_close_request(on_close_request)
-        .on_reopen(|s, _, tx| {
-            show_window(s, tx);
-            true
-        })
-        .on_quit_cleanup(std::time::Duration::from_secs(10), on_quit_cleanup);
+    let app = app.titlebar(rune::Titlebar::new(tk::NATIVE_SIZES.header_h).own_frame(true));
+    #[cfg(rclash_desktop)]
+    let mut app = if mobile_preview {
+        app
+    } else {
+        app.keep_running()
+            .release_gpu_when_closed()
+            .release_gpu_when_minimized(Duration::from_secs(30))
+            .on_power(on_power)
+            .on_close_request(on_close_request)
+            .on_reopen(|s, _, tx| {
+                show_window(s, tx);
+                true
+            })
+            .on_quit_cleanup(std::time::Duration::from_secs(10), on_quit_cleanup)
+    };
     let handle = app.handle();
     let init = handle.clone();
     #[cfg(rclash_desktop)]
@@ -1712,37 +1728,41 @@ pub fn run(
             tray_handle.update(show_window);
         };
         let tray_handle = handle.clone();
-        let tray = Tray::new(
-            TraySpec::new(
-                "dev.rclash.app",
-                "Rclash",
-                tray::tray_icon_for_mode(initial_tray_snapshot.icon_mode(), None),
+        let tray = if mobile_preview {
+            None
+        } else {
+            Tray::new(
+                TraySpec::new(
+                    "dev.rclash.app",
+                    "Rclash",
+                    tray::tray_icon_for_mode(initial_tray_snapshot.icon_mode(), None),
+                )
+                .tooltip(tray::build_tray_tooltip(&initial_tray_snapshot))
+                .menu(tray::build_tray_menu(&initial_tray_snapshot))
+                .menu_on_primary_click(true),
+                move |event| match event {
+                    TrayEvent::Activate { .. } => {
+                        open_from_tray();
+                    }
+                    TrayEvent::MenuOpened => {
+                        tray_handle.update_if(|s, _| {
+                            s.sync_tray();
+                            false
+                        });
+                    }
+                    TrayEvent::Menu(id) if id == "open" => {
+                        open_from_tray();
+                    }
+                    TrayEvent::Menu(id) if id == "quit" => tray_handle.request_quit(),
+                    TrayEvent::Menu(id) => {
+                        tray_handle.update_if(move |s, _| s.handle_tray_menu(&id));
+                    }
+                    _ => {}
+                },
             )
-            .tooltip(tray::build_tray_tooltip(&initial_tray_snapshot))
-            .menu(tray::build_tray_menu(&initial_tray_snapshot))
-            .menu_on_primary_click(true),
-            move |event| match event {
-                TrayEvent::Activate { .. } => {
-                    open_from_tray();
-                }
-                TrayEvent::MenuOpened => {
-                    tray_handle.update_if(|s, _| {
-                        s.sync_tray();
-                        false
-                    });
-                }
-                TrayEvent::Menu(id) if id == "open" => {
-                    open_from_tray();
-                }
-                TrayEvent::Menu(id) if id == "quit" => tray_handle.request_quit(),
-                TrayEvent::Menu(id) => {
-                    tray_handle.update_if(move |s, _| s.handle_tray_menu(&id));
-                }
-                _ => {}
-            },
-        )
-        .ok()
-        .map(Arc::new);
+            .ok()
+            .map(Arc::new)
+        };
         let tray_available = tray.is_some();
         if silent_start && tray_available {
             app = app.windowless();
@@ -1781,6 +1801,8 @@ pub fn run(
         observe_window(&runtime, &handle, paths.config_dir.clone(), "startup");
     }
     let app = app.init(move || Client {
+        #[cfg(all(debug_assertions, rclash_desktop))]
+        size_preview: tk::SizePreview::default(),
         app: init,
         runtime,
         endpoints,

@@ -1346,8 +1346,8 @@ fn profile_tabs_fit_beside_create_in_every_locale() {
             I18nStrings::for_locale(*locale).nav_profiles,
             Some(actions),
             p,
-            tk::TEXT_TITLE,
-            tk::HEADER_H,
+            tk::NATIVE_SIZES.text_title,
+            tk::NATIVE_SIZES.header_h,
         ))
     }
 
@@ -1365,11 +1365,15 @@ fn profile_tabs_fit_beside_create_in_every_locale() {
         };
         let [left, top, w, h] = rect("profile-create-menu");
         assert!((left + w - width).abs() < 0.01, "{locale:?}");
-        assert_eq!(top + h / 2., tk::HEADER_H / 2., "{locale:?}");
+        assert_eq!(top + h / 2., tk::NATIVE_SIZES.header_h / 2., "{locale:?}");
         for key in ["profiles-tab-managed", "profiles-tab-endpoints"] {
             let [x, y, w, h] = rect(key);
             assert!(w > 0. && x + w <= left, "{locale:?} {key}");
-            assert_eq!(y + h / 2., tk::HEADER_H / 2., "{locale:?} {key}");
+            assert_eq!(
+                y + h / 2.,
+                tk::NATIVE_SIZES.header_h / 2.,
+                "{locale:?} {key}"
+            );
         }
     }
 }
@@ -1401,7 +1405,7 @@ impl Page<'_> {
             .items_center()
             .child(label(
                 "User-Agent",
-                tk::TEXT_LABEL,
+                self.palette.sizes.text_label,
                 500.,
                 color(self.palette.text_muted),
             ))
@@ -1438,7 +1442,7 @@ impl Page<'_> {
                 quota.push_str(&format!(" / {}", format_bytes(info.total)));
             }
             block = block.child(
-                label(quota, tk::TEXT_SMALL, 400., color(p.text_muted))
+                label(quota, p.sizes.text_small, 400., color(p.text_muted))
                     .w_full()
                     .wrap(),
             );
@@ -1476,7 +1480,7 @@ impl Page<'_> {
                         dt.hour(),
                         dt.minute()
                     ),
-                    tk::TEXT_SMALL,
+                    p.sizes.text_small,
                     400.,
                     color(p.text_muted),
                 )
@@ -1558,7 +1562,7 @@ impl Page<'_> {
             } else {
                 "+ New / Import"
             },
-            tk::CONTROL_H,
+            p.sizes.control_h,
             kind,
             p,
             |s| {
@@ -1585,7 +1589,7 @@ impl Page<'_> {
                 "new-local-profile",
                 None,
                 t.profiles_new_local,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Secondary,
                 p,
                 |s| {
@@ -1598,7 +1602,7 @@ impl Page<'_> {
                 "profiles-import-busy",
                 &icons::LOADER,
                 t.profiles_importing,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Secondary,
                 p,
             ));
@@ -1617,7 +1621,7 @@ impl Page<'_> {
                         format!("import-{name}"),
                         Some(&icons::DOWNLOAD),
                         title,
-                        tk::CONTROL_H,
+                        p.sizes.control_h,
                         kind,
                         p,
                         move |s| {
@@ -1636,7 +1640,7 @@ impl Page<'_> {
                         "profiles-import-folder",
                         None,
                         title,
-                        tk::CONTROL_H,
+                        p.sizes.control_h,
                         ButtonKind::Secondary,
                         p,
                     ))
@@ -1695,9 +1699,14 @@ impl Page<'_> {
                         .gap(tk::GAP_COMPACT)
                         .child(icon_el(&icons::ALERT_TRIANGLE, 15.0, p.destructive_text()))
                         .child(
-                            label(error.clone(), tk::TEXT_BODY, 400.0, p.destructive_text())
-                                .grow(1.0)
-                                .wrap(),
+                            label(
+                                error.clone(),
+                                p.sizes.text_body,
+                                400.0,
+                                p.destructive_text(),
+                            )
+                            .grow(1.0)
+                            .wrap(),
                         ),
                 ),
             );
@@ -1752,7 +1761,7 @@ impl Page<'_> {
             "subscription-advanced",
             None,
             if zh { "高级设置" } else { "Advanced" },
-            tk::CONTROL_H,
+            p.sizes.control_h,
             if lib.add_advanced {
                 ButtonKind::Primary
             } else {
@@ -1768,7 +1777,7 @@ impl Page<'_> {
                 "add-subscription-btn",
                 &icons::LOADER,
                 t.profiles_sub_add,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Primary,
                 p,
             )
@@ -1777,7 +1786,7 @@ impl Page<'_> {
                 "add-subscription-btn",
                 Some(&icons::PLUS),
                 t.profiles_sub_add,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Primary,
                 p,
                 |s| {
@@ -1849,11 +1858,12 @@ impl Page<'_> {
                         .gap(tk::GAP_COMPACT)
                         .child(label(
                             t.profiles_import_report,
-                            tk::TEXT_LABEL,
+                            p.sizes.text_label,
                             600.0,
                             color(p.text_primary),
                         ))
                         .child(badge(
+                            p,
                             format!(
                                 "{} {} · {} {} · {} GeoDB",
                                 report.imported_profiles.len(),
@@ -1870,7 +1880,7 @@ impl Page<'_> {
                     banner = banner.child(
                         label(
                             rclash_core::buffers::redact_secrets(warning),
-                            tk::TEXT_SMALL,
+                            p.sizes.text_small,
                             400.0,
                             color(p.colors.health_reconnecting),
                         )
@@ -1888,7 +1898,7 @@ impl Page<'_> {
                     banner = banner.child(
                         label(
                             format!("{} {skipped}", t.profiles_import_skipped),
-                            tk::TEXT_SMALL,
+                            p.sizes.text_small,
                             400.0,
                             color(p.colors.health_reconnecting),
                         )
@@ -1911,7 +1921,7 @@ impl Page<'_> {
                         .gap(tk::GAP_TOOLBAR)
                         .child(label(
                             format!("{} · {}", t.home_local_core, self.local_status()),
-                            tk::TEXT_BODY,
+                            p.sizes.text_body,
                             400.0,
                             color(p.text_muted),
                         ))
@@ -2013,7 +2023,7 @@ impl Page<'_> {
                 .justify_between()
                 .gap(tk::GAP_COMPACT)
                 .child(
-                    label(prompt_text, tk::TEXT_BODY, 400.0, color(p.text_muted))
+                    label(prompt_text, p.sizes.text_body, 400.0, color(p.text_muted))
                         .flex_basis(0.0)
                         .grow(1.0)
                         .min_w(0.0)
@@ -2026,7 +2036,7 @@ impl Page<'_> {
                         "profile-open-file",
                         None,
                         if zh { "打开编辑器" } else { "Open editor" },
-                        tk::CONTROL_H,
+                        p.sizes.control_h,
                         ButtonKind::Secondary,
                         p,
                         move |s| s.begin_profile_edit(id.clone()),
@@ -2080,7 +2090,7 @@ impl Page<'_> {
             return list.child(
                 label(
                     t.profiles_no_profiles,
-                    tk::TEXT_BODY,
+                    p.sizes.text_body,
                     400.0,
                     color(p.text_muted),
                 )
@@ -2100,6 +2110,7 @@ impl Page<'_> {
 
             let status_btn = if is_active {
                 badge(
+                    p,
                     t.profiles_active_badge,
                     color(p.accent.over(p.surface, 0.18)),
                     color(p.accent),
@@ -2114,14 +2125,14 @@ impl Page<'_> {
                         .focusable(true)
                         .px(6.0)
                         .py(2.0)
-                        .radius(tk::RADIUS_INNER)
+                        .radius(p.sizes.radius_inner)
                         .continuous_corners()
                         .center()
                         .fill(p.control_bg())
                         .hover_fill(p.control_hover_bg())
                         .child(label(
                             t.profiles_activate,
-                            tk::TEXT_SMALL,
+                            p.sizes.text_small,
                             500.0,
                             p.selection_text(),
                         )),
@@ -2139,7 +2150,7 @@ impl Page<'_> {
                 .child(
                     label(
                         prof.name.clone(),
-                        tk::TEXT_LABEL,
+                        p.sizes.text_label,
                         500.0,
                         color(p.text_primary),
                     )
@@ -2155,15 +2166,15 @@ impl Page<'_> {
                 let refresh_el = if refreshing {
                     el().key(format!("sub-ref-spin-{id}"))
                         .transition(rune::Transition::none())
-                        .size(tk::CONTROL_H, tk::CONTROL_H)
-                        .radius(tk::RADIUS)
+                        .size(p.sizes.control_h, p.sizes.control_h)
+                        .radius(p.sizes.radius)
                         .continuous_corners()
                         .fill(p.control_bg())
                         .center()
                         .child(ui::spinning_icon(
                             format!("sub-ref-spinner-{id}"),
                             &icons::REFRESH,
-                            tk::TEXT_LABEL,
+                            p.sizes.text_label,
                             color(p.accent),
                         ))
                 } else {
@@ -2173,7 +2184,7 @@ impl Page<'_> {
                                 format!("refresh-{id}"),
                                 Some(&icons::REFRESH),
                                 t.profiles_sub_refresh,
-                                tk::CONTROL_H,
+                                p.sizes.control_h,
                                 ButtonKind::Secondary,
                                 p,
                             )
@@ -2184,8 +2195,8 @@ impl Page<'_> {
                             format!("refresh-{id}"),
                             &icons::REFRESH,
                             t.profiles_sub_refresh,
-                            tk::CONTROL_H,
-                            tk::TEXT_LABEL,
+                            p.sizes.control_h,
+                            p.sizes.text_label,
                             color(p.accent),
                             p,
                         )
@@ -2227,8 +2238,8 @@ impl Page<'_> {
                         format!("sub-more-{id}"),
                         &icons::MORE,
                         "User-Agent",
-                        tk::CONTROL_H,
-                        tk::TEXT_LABEL,
+                        p.sizes.control_h,
+                        p.sizes.text_label,
                         color(p.text_primary),
                         p,
                     )
@@ -2258,8 +2269,8 @@ impl Page<'_> {
                         format!("delete-prof-{id}"),
                         &icons::TRASH,
                         t.profiles_delete,
-                        tk::CONTROL_H,
-                        tk::TEXT_LABEL,
+                        p.sizes.control_h,
+                        p.sizes.text_label,
                         p.destructive_text(),
                         p,
                     )
@@ -2279,7 +2290,7 @@ impl Page<'_> {
                 .w_full()
                 .padding(tk::GAP_COMPACT)
                 .gap(6.0)
-                .radius(tk::RADIUS)
+                .radius(p.sizes.radius)
                 .continuous_corners()
                 .fill(if is_selected {
                     color(p.selection_bg())
@@ -2307,11 +2318,16 @@ impl Page<'_> {
                                 .focusable(true)
                                 .h(24.0)
                                 .px(tk::GAP_COMPACT)
-                                .radius(tk::RADIUS)
+                                .radius(p.sizes.radius)
                                 .center()
                                 .fill(p.control_bg())
                                 .hover_fill(p.control_hover_bg())
-                                .child(label(text_val, tk::TEXT_SMALL, 500.0, p.selection_text())),
+                                .child(label(
+                                    text_val,
+                                    p.sizes.text_small,
+                                    500.0,
+                                    p.selection_text(),
+                                )),
                         );
                         if lib.busy {
                             node.opacity(0.5)
@@ -2342,9 +2358,14 @@ impl Page<'_> {
                             )),
                     )
                     .child(
-                        label(labels.details, tk::TEXT_SMALL, 400.0, color(p.text_muted))
-                            .w_full()
-                            .truncate_fade(),
+                        label(
+                            labels.details,
+                            p.sizes.text_small,
+                            400.0,
+                            color(p.text_muted),
+                        )
+                        .w_full()
+                        .truncate_fade(),
                     );
             }
 
@@ -2417,7 +2438,7 @@ impl Page<'_> {
                     .child(
                         label(
                             t.profiles_delete_confirm.replace("{name}", &prof.name),
-                            tk::TEXT_BODY,
+                            p.sizes.text_body,
                             500.0,
                             color(p.text_primary),
                         )
@@ -2427,7 +2448,7 @@ impl Page<'_> {
                     .child(
                         label(
                             t.profiles_delete_detail,
-                            tk::TEXT_SMALL,
+                            p.sizes.text_small,
                             400.0,
                             color(p.text_muted),
                         )
@@ -2483,7 +2504,7 @@ impl Page<'_> {
         let pid_js = profile_id.clone();
         let mut panel = card(p).px(card_px).py(tk::ROW_PY).gap(8.0).child(label(
             title,
-            tk::TEXT_BODY,
+            p.sizes.text_body,
             500.0,
             color(p.text_muted),
         ));
@@ -2498,7 +2519,7 @@ impl Page<'_> {
                         format!("add-yaml-{prefix}"),
                         None,
                         t.profiles_add_yaml_merge,
-                        tk::CONTROL_H,
+                        p.sizes.control_h,
                         ButtonKind::Secondary,
                         p,
                         move |s| s.add_override(pid_yaml.clone(), OverrideKind::YamlMerge),
@@ -2507,7 +2528,7 @@ impl Page<'_> {
                         format!("add-js-{prefix}"),
                         None,
                         t.profiles_add_js_script,
-                        tk::CONTROL_H,
+                        p.sizes.control_h,
                         ButtonKind::Secondary,
                         p,
                         move |s| s.add_override(pid_js.clone(), OverrideKind::JsScript),
@@ -2539,7 +2560,7 @@ impl Page<'_> {
                 .padding(tk::TITLE_GAP)
                 .gap(tk::TITLE_GAP)
                 .items_center()
-                .radius(tk::RADIUS_INNER)
+                .radius(p.sizes.radius_inner)
                 .continuous_corners()
                 .fill(if selected {
                     color(p.selection_bg())
@@ -2559,13 +2580,18 @@ impl Page<'_> {
                 .on_press(move |s: &mut Client| {
                     s.begin_override_edit(open_pid.clone(), open_id.clone())
                 })
-                .child(badge(kind_badge, color(p.surface), color(p.text_muted)))
+                .child(badge(p, kind_badge, color(p.surface), color(p.text_muted)))
                 .child(
-                    label(ov.name.clone(), tk::TEXT_BODY, 400.0, color(p.text_primary))
-                        .flex_basis(0.0)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .truncate_fade(),
+                    label(
+                        ov.name.clone(),
+                        p.sizes.text_body,
+                        400.0,
+                        color(p.text_primary),
+                    )
+                    .flex_basis(0.0)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate_fade(),
                 );
             if can_edit {
                 item = item
@@ -2580,7 +2606,7 @@ impl Page<'_> {
                         format!("del-ov-{prefix}-{}", ov.file_name),
                         None,
                         t.profiles_delete,
-                        tk::CONTROL_H,
+                        p.sizes.control_h,
                         ButtonKind::Secondary,
                         p,
                         move |s| {
@@ -2652,34 +2678,36 @@ impl Page<'_> {
             .flex_wrap()
             .items_center()
             .gap(6.0)
-            .child(if can_edit && !lib.busy && !lib.locked && lib.editing.is_some() {
-                button::<Client>(
-                    "save-editor-btn",
-                    None,
-                    t.profiles_save,
-                    tk::CONTROL_H,
-                    ButtonKind::Secondary,
-                    p,
-                    Client::save_profile_edit,
-                )
-            } else {
-                button_base(
-                    "save-editor-btn",
-                    None,
-                    t.profiles_save,
-                    tk::CONTROL_H,
-                    ButtonKind::Secondary,
-                    p,
-                )
-                .disabled(true)
-                .opacity(0.5)
-            })
+            .child(
+                if can_edit && !lib.busy && !lib.locked && lib.editing.is_some() {
+                    button::<Client>(
+                        "save-editor-btn",
+                        None,
+                        t.profiles_save,
+                        p.sizes.control_h,
+                        ButtonKind::Secondary,
+                        p,
+                        Client::save_profile_edit,
+                    )
+                } else {
+                    button_base(
+                        "save-editor-btn",
+                        None,
+                        t.profiles_save,
+                        p.sizes.control_h,
+                        ButtonKind::Secondary,
+                        p,
+                    )
+                    .disabled(true)
+                    .opacity(0.5)
+                },
+            )
             .child(
                 button::<Client>(
                     "run-pipeline-btn",
                     None,
                     t.profiles_run_pipeline,
-                    tk::CONTROL_H,
+                    p.sizes.control_h,
                     ButtonKind::Primary,
                     p,
                     Client::run_override_pipeline,
@@ -2695,7 +2723,7 @@ impl Page<'_> {
                     } else {
                         t.profiles_preview_diff
                     },
-                    tk::CONTROL_H,
+                    p.sizes.control_h,
                     ButtonKind::Secondary,
                     p,
                     Client::toggle_diff_preview,
@@ -2708,7 +2736,7 @@ impl Page<'_> {
                 "open-external-editor-btn",
                 None,
                 t.profiles_open_external,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Secondary,
                 p,
                 |s| s.open_editing_in_external_editor(),
@@ -2719,7 +2747,7 @@ impl Page<'_> {
             .w_full()
             .min_h(340.0)
             .h(if split { 560.0 } else { 360.0 })
-            .clip_rounded(tk::RADIUS_CARD)
+            .clip_rounded(p.sizes.radius_card)
             .child(
                 row()
                     .w_full()
@@ -2730,11 +2758,11 @@ impl Page<'_> {
                     .justify_between()
                     .gap(8.0)
                     .border_sides([0.0, 0.0, 1.0, 0.0], p.hairline())
-                    .child(badge(lang_badge, p.control_bg(), color(p.text_muted)))
+                    .child(badge(p, lang_badge, p.control_bg(), color(p.text_muted)))
                     .child(toolbar_actions),
             )
             .child(
-                text_input(&lib.yaml, TextStyle::new(tk::TEXT_BODY, 400.0).mono())
+                text_input(&lib.yaml, TextStyle::new(p.sizes.text_body, 400.0).mono())
                     .key("profile-editor")
                     .transition(rune::Transition::none())
                     .w_full()
@@ -2761,7 +2789,7 @@ impl Page<'_> {
                     card(p).px(card_px).py(tk::ROW_PY).child(
                         label(
                             message.clone(),
-                            tk::TEXT_SMALL,
+                            p.sizes.text_small,
                             500.0,
                             if *ok {
                                 p.selection_text()
@@ -2806,13 +2834,13 @@ impl Page<'_> {
                     .justify_between()
                     .child(label(
                         self.strings.profiles_preview_diff,
-                        tk::TEXT_LABEL,
+                        p.sizes.text_label,
                         600.0,
                         color(p.text_primary),
                     ))
                     .child(mono_label(
                         summary,
-                        tk::TEXT_SMALL,
+                        p.sizes.text_small,
                         500.0,
                         color(p.text_muted),
                     )),
@@ -2822,7 +2850,7 @@ impl Page<'_> {
                     .w_full()
                     .max_h(260.0)
                     .padding(10.0)
-                    .radius(tk::RADIUS)
+                    .radius(p.sizes.radius)
                     .fill(color(p.code_bg))
                     .scroll(rune::ScrollSpec {
                         stick_bottom: false,
@@ -2831,7 +2859,7 @@ impl Page<'_> {
                         text(diff.unified_patch.clone())
                             .w_full()
                             .wrap()
-                            .font(TextStyle::new(tk::TEXT_SMALL, 400.0).mono())
+                            .font(TextStyle::new(p.sizes.text_small, 400.0).mono())
                             .color(color(p.text_primary)),
                     ),
             );
@@ -2839,7 +2867,7 @@ impl Page<'_> {
             panel = panel.child(
                 label(
                     self.strings.profiles_diff_truncated,
-                    tk::TEXT_SMALL,
+                    p.sizes.text_small,
                     400.0,
                     color(p.colors.health_reconnecting),
                 )

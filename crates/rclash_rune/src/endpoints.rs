@@ -293,16 +293,18 @@ impl Page<'_> {
                         .gap(8.0)
                         .child(label(
                             endpoint.short_label(),
-                            tk::TEXT_LABEL,
+                            p.sizes.text_label,
                             500.0,
                             color(p.text_primary),
                         ))
                         .child(badge(
+                            p,
                             endpoint.transport.transport_badge(),
                             p.control_bg(),
                             color(p.text_muted),
                         ))
                         .child(badge(
+                            p,
                             status,
                             if current {
                                 color(p.selection_bg())
@@ -313,7 +315,8 @@ impl Page<'_> {
                         )),
                 )
                 .child(
-                    mono_label(address, tk::TEXT_SMALL, 400.0, color(p.text_muted)).truncate_fade(),
+                    mono_label(address, p.sizes.text_small, 400.0, color(p.text_muted))
+                        .truncate_fade(),
                 );
             list = list.child(item.child(info).child(actions));
         }
@@ -365,9 +368,10 @@ impl Page<'_> {
             col()
                 .min_w(0.0)
                 .gap(2.0)
-                .child(label(title, tk::TEXT_SMALL, 400.0, color(p.text_muted)))
+                .child(label(title, p.sizes.text_small, 400.0, color(p.text_muted)))
                 .child(
-                    mono_label(value, tk::TEXT_LABEL, 500.0, color(p.text_primary)).truncate_fade(),
+                    mono_label(value, p.sizes.text_label, 500.0, color(p.text_primary))
+                        .truncate_fade(),
                 )
         };
         let runtime_card = card(p).px(tk::CARD_PX).py(tk::ROW_PY).child(
@@ -387,7 +391,7 @@ impl Page<'_> {
             col()
                 .w_full()
                 .gap(tk::TITLE_GAP)
-                .child(label(title, tk::TEXT_BODY, 500.0, color(p.text_muted)))
+                .child(label(title, p.sizes.text_body, 500.0, color(p.text_muted)))
                 .child(content)
         };
 

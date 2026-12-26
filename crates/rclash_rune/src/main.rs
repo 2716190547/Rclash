@@ -20,6 +20,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    #[cfg(debug_assertions)]
+    if first_arg.as_deref() == Some("--mobile-preview") {
+        return run_preview([], runtime);
+    }
+
     // The preview runner passes a JSON endpoint array. Keep that isolated path
     // intact while the normal binary uses durable desktop storage.
     if let Some(input) = first_arg.as_deref() {
@@ -123,7 +128,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn run_preview(
-    endpoints: [rclash_core::models::CoreEndpoint; 2],
+    endpoints: impl IntoIterator<Item = rclash_core::models::CoreEndpoint>,
     runtime: tokio::runtime::Runtime,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use rclash_backend::ExternalCoreBackend;

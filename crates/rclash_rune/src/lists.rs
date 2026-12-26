@@ -33,9 +33,9 @@ fn rule_row(p: Palette, width: f32, fields: [&str; 5], header: bool) -> El {
         label(
             value,
             if header {
-                tk::TEXT_SMALL
+                p.sizes.text_small
             } else {
-                tk::TEXT_BODY
+                p.sizes.text_body
             },
             if header { 500. } else { 400. },
             ink,
@@ -45,7 +45,7 @@ fn rule_row(p: Palette, width: f32, fields: [&str; 5], header: bool) -> El {
     let kind_cell = if header {
         field(kind)
     } else {
-        badge(kind, p.control_bg(), color(p.text_primary))
+        badge(p, kind, p.control_bg(), color(p.text_primary))
     };
     let proxy_cell = if header {
         field(proxy)
@@ -63,12 +63,12 @@ fn rule_row(p: Palette, width: f32, fields: [&str; 5], header: bool) -> El {
         } else {
             (color(p.selection_bg()), color(p.colors.route_proxy))
         };
-        badge(proxy, bg, fg)
+        badge(p, proxy, bg, fg)
     };
     let contents = if header {
         field(payload)
     } else {
-        mono_label(payload, tk::TEXT_BODY, 400., ink).truncate_fade()
+        mono_label(payload, p.sizes.text_body, 400., ink).truncate_fade()
     };
     if width < tk::NARROW_PAGE_W {
         return col()
@@ -83,7 +83,7 @@ fn rule_row(p: Palette, width: f32, fields: [&str; 5], header: bool) -> El {
                     .w_full()
                     .items_center()
                     .gap(tk::GAP_COMPACT)
-                    .child(mono_label(index, tk::TEXT_SMALL, 400., muted))
+                    .child(mono_label(index, p.sizes.text_small, 400., muted))
                     .child(kind_cell)
                     .child(el().flex_basis(0.).grow(1.))
                     .child(proxy_cell),
@@ -94,10 +94,12 @@ fn rule_row(p: Palette, width: f32, fields: [&str; 5], header: bool) -> El {
         .items_center()
         .gap(tk::GAP_COMPACT)
         .w_full()
-        .h(tk::TABLE_ROW_H)
+        .h(p.sizes.table_row_h)
         .px(tk::GAP_CARD)
         .border_sides([0., 0., 1., 0.], p.hairline())
-        .child(mono_label(index, tk::TEXT_SMALL, 400., muted).w(if compact { 36. } else { 42. }))
+        .child(
+            mono_label(index, p.sizes.text_small, 400., muted).w(if compact { 36. } else { 42. }),
+        )
         .child(
             row()
                 .w(if compact { 104. } else { 120. })
@@ -118,7 +120,7 @@ fn rule_row(p: Palette, width: f32, fields: [&str; 5], header: bool) -> El {
             row()
                 .w(56.)
                 .justify_end()
-                .child(mono_label(size, tk::TEXT_SMALL, 400., muted).truncate_fade()),
+                .child(mono_label(size, p.sizes.text_small, 400., muted).truncate_fade()),
         );
     }
     line
@@ -145,7 +147,7 @@ impl Page<'_> {
                 text(title.into())
                     .shrink()
                     .truncate_fade()
-                    .font(TextStyle::new(tk::TEXT_LABEL, 600.))
+                    .font(TextStyle::new(self.palette.sizes.text_label, 600.))
                     .color(color(self.palette.text_primary)),
             )
             .child(el().grow(1.))
@@ -291,7 +293,7 @@ impl Page<'_> {
             let target = prov.name.clone();
             let refresh = if busy {
                 el().size(24.0, 24.0)
-                    .radius(tk::RADIUS)
+                    .radius(p.sizes.radius)
                     .continuous_corners()
                     .fill(p.control_bg())
                     .center()
@@ -325,7 +327,7 @@ impl Page<'_> {
                     .items_center()
                     .justify_between()
                     .gap(8.0)
-                    .radius(tk::RADIUS)
+                    .radius(p.sizes.radius)
                     .continuous_corners()
                     .fill(color(p.bg))
                     .border(1.0, p.hairline())
@@ -345,7 +347,7 @@ impl Page<'_> {
                             .child(
                                 label(
                                     prov.name.clone(),
-                                    tk::TEXT_BODY,
+                                    p.sizes.text_body,
                                     500.0,
                                     color(p.text_primary),
                                 )
@@ -357,7 +359,7 @@ impl Page<'_> {
                                         "{} · {} · {}",
                                         prov.behavior, prov.vehicle_type, prov.rule_count
                                     ),
-                                    tk::TEXT_SMALL,
+                                    p.sizes.text_small,
                                     400.0,
                                     color(p.text_muted),
                                 )
@@ -478,7 +480,7 @@ impl Page<'_> {
                                 format_bytes(s.data.connections.download_total),
                                 t.connections_active,
                             ),
-                            tk::TEXT_BODY,
+                            p.sizes.text_body,
                             400.,
                             color(p.text_muted),
                         )
@@ -499,7 +501,7 @@ impl Page<'_> {
                 if closed_count > 0 {
                     right_bar = right_bar.child(label(
                         format!("{} {closed_count}", t.connections_closed),
-                        tk::TEXT_SMALL,
+                        p.sizes.text_small,
                         400.,
                         color(p.text_muted),
                     ));
@@ -510,7 +512,7 @@ impl Page<'_> {
                             "close-all-connections",
                             None,
                             t.connections_close_all,
-                            tk::CONTROL_H,
+                            p.sizes.control_h,
                             ButtonKind::Danger,
                             p,
                             |s| s.data.confirm_close_all = true,
@@ -538,7 +540,7 @@ impl Page<'_> {
                             .child(
                                 label(
                                     t.connections_close_all_tip,
-                                    tk::TEXT_BODY,
+                                    p.sizes.text_body,
                                     400.,
                                     color(p.text_muted),
                                 )
@@ -563,7 +565,7 @@ impl Page<'_> {
                     header = Some(
                         row()
                             .w_full()
-                            .h(tk::TABLE_ROW_H)
+                            .h(p.sizes.table_row_h)
                             .px(tk::GAP_CARD)
                             .items_center()
                             .gap(tk::GAP_COMPACT)
@@ -571,7 +573,7 @@ impl Page<'_> {
                             .child(
                                 label(
                                     t.connections_col_host,
-                                    tk::TEXT_SMALL,
+                                    p.sizes.text_small,
                                     500.,
                                     color(p.text_muted),
                                 )
@@ -582,7 +584,7 @@ impl Page<'_> {
                             .child(
                                 label(
                                     t.connections_col_network,
-                                    tk::TEXT_SMALL,
+                                    p.sizes.text_small,
                                     500.,
                                     color(p.text_muted),
                                 )
@@ -591,7 +593,7 @@ impl Page<'_> {
                             .child(
                                 label(
                                     t.connections_col_chain,
-                                    tk::TEXT_SMALL,
+                                    p.sizes.text_small,
                                     500.,
                                     color(p.text_muted),
                                 )
@@ -600,7 +602,7 @@ impl Page<'_> {
                             .child(
                                 label(
                                     t.connections_col_upload,
-                                    tk::TEXT_SMALL,
+                                    p.sizes.text_small,
                                     500.,
                                     color(p.text_muted),
                                 )
@@ -609,7 +611,7 @@ impl Page<'_> {
                             .child(
                                 label(
                                     t.connections_col_download,
-                                    tk::TEXT_SMALL,
+                                    p.sizes.text_small,
                                     500.,
                                     color(p.text_muted),
                                 )
@@ -618,7 +620,7 @@ impl Page<'_> {
                             .child(
                                 label(
                                     t.connections_col_speed,
-                                    tk::TEXT_SMALL,
+                                    p.sizes.text_small,
                                     500.,
                                     color(p.text_muted),
                                 )
@@ -641,7 +643,7 @@ impl Page<'_> {
                 let list = rows
                     .virtual_rows_key_with(
                         count,
-                        tk::TABLE_ROW_H,
+                        p.sizes.table_row_h,
                         move |_: &Client, i, emit| emit_connection_row_key(&row_keys[i], emit),
                         move |s: &Client, i| {
                             let key = &keys[i];
@@ -663,7 +665,7 @@ impl Page<'_> {
                             let mut line = row()
                                 .w_full()
                                 .center_y()
-                                .h(tk::TABLE_ROW_H)
+                                .h(p.sizes.table_row_h)
                                 .px(if wide_conn {
                                     tk::GAP_CARD
                                 } else {
@@ -690,12 +692,13 @@ impl Page<'_> {
                                     .items_center()
                                     .gap(tk::TITLE_GAP)
                                     .child(
-                                        label(host, tk::TEXT_BODY, 400., color(p.text_primary))
+                                        label(host, p.sizes.text_body, 400., color(p.text_primary))
                                             .shrink()
                                             .truncate_fade(),
                                     );
                                 if !proc_name.is_empty() {
                                     host_cell = host_cell.child(badge(
+                                        p,
                                         proc_name,
                                         p.control_bg(),
                                         color(p.text_muted),
@@ -713,19 +716,25 @@ impl Page<'_> {
                                 line = line
                                     .child(host_cell)
                                     .child(row().w(56.).items_center().child(badge(
+                                        p,
                                         record.record.metadata.network.to_ascii_uppercase(),
                                         p.control_bg(),
                                         color(p.text_muted),
                                     )))
                                     .child(
-                                        label(chain, tk::TEXT_BODY, 400., color(p.text_primary))
-                                            .w(136.)
-                                            .truncate_fade(),
+                                        label(
+                                            chain,
+                                            p.sizes.text_body,
+                                            400.,
+                                            color(p.text_primary),
+                                        )
+                                        .w(136.)
+                                        .truncate_fade(),
                                     )
                                     .child(
                                         mono_label(
                                             format_bytes(record.record.upload),
-                                            tk::TEXT_BODY,
+                                            p.sizes.text_body,
                                             400.,
                                             color(p.text_primary),
                                         )
@@ -734,7 +743,7 @@ impl Page<'_> {
                                     .child(
                                         mono_label(
                                             format_bytes(record.record.download),
-                                            tk::TEXT_BODY,
+                                            p.sizes.text_body,
                                             400.,
                                             color(p.text_primary),
                                         )
@@ -743,7 +752,7 @@ impl Page<'_> {
                                     .child(
                                         mono_label(
                                             format_speed(total_speed),
-                                            tk::TEXT_BODY,
+                                            p.sizes.text_body,
                                             400.,
                                             if total_speed > 0 {
                                                 color(p.accent)
@@ -756,7 +765,7 @@ impl Page<'_> {
                             } else {
                                 line = line
                                     .child(
-                                        label(host, tk::TEXT_BODY, 500., color(p.text_primary))
+                                        label(host, p.sizes.text_body, 500., color(p.text_primary))
                                             .shrink()
                                             .grow(1.)
                                             .truncate_fade(),
@@ -767,7 +776,7 @@ impl Page<'_> {
                                             format_bytes(record.record.upload),
                                             format_bytes(record.record.download)
                                         ),
-                                        tk::TEXT_BODY,
+                                        p.sizes.text_body,
                                         400.,
                                         color(p.text_muted),
                                     ));
@@ -786,7 +795,7 @@ impl Page<'_> {
                 let prov_count = s.data.rule_providers.len();
                 let mut right_bar = row().flex_wrap().items_center().gap(8.0).child(mono_label(
                     format!("{count} / {total_count}"),
-                    tk::TEXT_BODY,
+                    p.sizes.text_body,
                     400.,
                     color(p.text_muted),
                 ));
@@ -800,11 +809,11 @@ impl Page<'_> {
                                 .focusable(true)
                                 .label(format!("{} ({prov_count})", t.rules_providers_title))
                                 .help(t.rules_toggle_providers_tip)
-                                .h(tk::CONTROL_H)
+                                .h(p.sizes.control_h)
                                 .px(10.0)
                                 .gap(5.0)
                                 .items_center()
-                                .radius(tk::RADIUS)
+                                .radius(p.sizes.radius)
                                 .continuous_corners()
                                 .fill(if expanded {
                                     color(p.selection_bg())
@@ -814,7 +823,7 @@ impl Page<'_> {
                                 .hover_fill(p.control_hover_bg())
                                 .child(label(
                                     format!("{} ({prov_count})", t.rules_providers_title),
-                                    tk::TEXT_BODY,
+                                    p.sizes.text_body,
                                     500.,
                                     if expanded {
                                         p.selection_text()
@@ -853,7 +862,7 @@ impl Page<'_> {
                         } else {
                             t.rules_refresh
                         },
-                        tk::CONTROL_H,
+                        p.sizes.control_h,
                         ButtonKind::Secondary,
                         refreshing_rules,
                         p,
@@ -891,7 +900,7 @@ impl Page<'_> {
                         toolbar = toolbar.child(
                             label(
                                 t.rules_references_only,
-                                tk::TEXT_SMALL,
+                                p.sizes.text_small,
                                 400.,
                                 color(p.text_muted),
                             )
@@ -926,7 +935,7 @@ impl Page<'_> {
                         if narrow {
                             tk::RULE_STACKED_ROW_H
                         } else {
-                            tk::TABLE_ROW_H
+                            p.sizes.table_row_h
                         },
                         move |_: &Client, index, emit| {
                             emit_prefixed_hex_key('r', keys.source(index), emit)
@@ -993,7 +1002,7 @@ impl Page<'_> {
             .flex_basis(0.0)
             .grow(1.0)
             .min_h(0.0)
-            .clip_rounded(tk::RADIUS_CARD)
+            .clip_rounded(p.sizes.radius_card)
             .children(header);
         let rows = if count == 0 {
             el().key(if s.page == NavPage::Connections {
@@ -1003,7 +1012,7 @@ impl Page<'_> {
             })
             .grow(1.)
             .center()
-            .child(label(empty, tk::TEXT_LABEL, 400., color(p.text_muted)))
+            .child(label(empty, p.sizes.text_label, 400., color(p.text_muted)))
         } else {
             col()
                 .key(if s.page == NavPage::Connections {
@@ -1065,7 +1074,7 @@ impl Page<'_> {
                 .absolute(0., 0.)
                 .w_full()
                 .h_full()
-                .clip_rounded(tk::RADIUS_CARD)
+                .clip_rounded(p.sizes.radius_card)
                 .fill(Color::srgba_u8(0, 0, 0, 46))
                 .transition(Transition::opacity())
                 .child(

@@ -193,7 +193,7 @@ impl Remote {
     }
 
     fn login(&self, p: Palette) -> El {
-        let hint = |value: &str| label(value, tk::TEXT_LABEL, 500., color(p.text_muted));
+        let hint = |value: &str| label(value, p.sizes.text_label, 500., color(p.text_muted));
         card(p)
             .padding(tk::CARD_PX)
             .gap(tk::GAP_TOOLBAR)
@@ -207,13 +207,13 @@ impl Remote {
             .child(hint(&crate::build_label()).wrap())
             .child(
                 row().w_full().child(
-                    ui::input(&self.url, "url", "https://host:port", tk::HEADER_H, p)
+                    ui::input(&self.url, "url", "https://host:port", p.sizes.header_h, p)
                         .on_edit(|s: &mut Self| &mut s.url),
                 ),
             )
             .child(
                 row().w_full().child(
-                    ui::input(&self.token, "secret", "Secret（可选）", tk::HEADER_H, p)
+                    ui::input(&self.token, "secret", "Secret（可选）", p.sizes.header_h, p)
                         .on_edit(|s: &mut Self| &mut s.token),
                 ),
             )
@@ -223,7 +223,7 @@ impl Remote {
                     "connect",
                     None,
                     "连接",
-                    tk::HEADER_H,
+                    p.sizes.header_h,
                     ButtonKind::Primary,
                     p,
                     Self::connect,
@@ -242,10 +242,10 @@ impl Remote {
                 let mut home = card(p)
                     .padding(tk::CARD_PX)
                     .gap(tk::GAP_CARD)
-                    .child(label(&self.url.text, tk::TEXT_SECTION, 600., ink).truncate_fade())
+                    .child(label(&self.url.text, p.sizes.text_section, 600., ink).truncate_fade())
                     .child(label(
                         format!("内核  {version}"),
-                        tk::TEXT_LABEL,
+                        p.sizes.text_label,
                         500.,
                         muted,
                     ))
@@ -262,7 +262,7 @@ impl Remote {
                             p,
                             |s: &mut Self, m| s.request(Request::Mode(m)),
                         )
-                        .h(tk::HEADER_H),
+                        .h(p.sizes.header_h),
                     );
                 for (name, value) in [
                     ("混合端口", config.mixed_port.to_string()),
@@ -273,8 +273,8 @@ impl Remote {
                     home = home.child(
                         row()
                             .w_full()
-                            .child(label(name, tk::TEXT_LABEL, 500., muted).grow(1.))
-                            .child(label(value, tk::TEXT_LABEL, 600., ink)),
+                            .child(label(name, p.sizes.text_label, 500., muted).grow(1.))
+                            .child(label(value, p.sizes.text_label, 600., ink)),
                     );
                 }
                 return home;
@@ -293,13 +293,14 @@ impl Remote {
                                 "back",
                                 None,
                                 "返回",
-                                tk::HEADER_H,
+                                p.sizes.header_h,
                                 ButtonKind::Secondary,
                                 p,
                                 |s: &mut Self| s.select_group(None),
                             ))
                             .child(
-                                ui::node_label(&g.name, tk::TEXT_SECTION, 600., ink, ink).shrink(),
+                                ui::node_label(&g.name, p.sizes.text_section, 600., ink, ink)
+                                    .shrink(),
                             ),
                     );
                     (
@@ -310,7 +311,7 @@ impl Remote {
                     let mut groups = card(p).padding(tk::GAP_COMPACT);
                     let options = proxies::ordered_groups(snapshot, &self.prefs);
                     if options.is_empty() {
-                        return label("暂无策略组", tk::TEXT_LABEL, 500., muted);
+                        return label("暂无策略组", p.sizes.text_label, 500., muted);
                     }
                     for (i, g) in options.iter().enumerate() {
                         let mut item = col()
@@ -318,11 +319,11 @@ impl Remote {
                             .w_full()
                             .padding(tk::GAP_COMPACT)
                             .gap(tk::GAP_INLINE)
-                            .child(ui::node_label(&g.name, tk::TEXT_NAV, 600., ink, ink))
+                            .child(ui::node_label(&g.name, p.sizes.text_nav, 600., ink, ink))
                             .child(
                                 label(
                                     format!("{}   ·   {}", g.group_type, g.now),
-                                    tk::TEXT_BODY,
+                                    p.sizes.text_body,
                                     500.,
                                     muted,
                                 )
@@ -349,7 +350,7 @@ impl Remote {
                         bytes(snapshot.upload_total),
                         bytes(snapshot.download_total)
                     ),
-                    tk::TEXT_LABEL,
+                    p.sizes.text_label,
                     600.,
                     ink,
                 ));
@@ -378,12 +379,12 @@ impl Remote {
         };
         panel = panel.child(
             row().w_full().child(
-                ui::input(&self.query, "query", placeholder, tk::HEADER_H, p)
+                ui::input(&self.query, "query", placeholder, p.sizes.header_h, p)
                     .on_edit(|s: &mut Self| &mut s.query),
             ),
         );
         if indices.count() == 0 {
-            return panel.child(label("暂无匹配项", tk::TEXT_LABEL, 500., muted));
+            return panel.child(label("暂无匹配项", p.sizes.text_label, 500., muted));
         }
         let keys = indices.clone();
         panel.child(
@@ -469,14 +470,14 @@ impl Remote {
                     .role("button")
                     .checked(selected)
                     .focusable(true)
-                    .child(ui::node_label(name, tk::TEXT_NAV, 600., ink, ink))
+                    .child(ui::node_label(name, p.sizes.text_nav, 600., ink, ink))
                     .child(label(
                         format!(
                             "{}{}",
                             if selected { "已选择  ·  " } else { "" },
                             format_delay(snapshot.resolve_node_delay(name))
                         ),
-                        tk::TEXT_BODY,
+                        p.sizes.text_body,
                         500.,
                         muted,
                     ))
@@ -488,8 +489,8 @@ impl Remote {
             }
             _ => return col(),
         };
-        line.child(label(title, tk::TEXT_LABEL, 600., ink).truncate_fade())
-            .child(label(detail, tk::TEXT_BODY, 500., muted).truncate_fade())
+        line.child(label(title, p.sizes.text_label, 600., ink).truncate_fade())
+            .child(label(detail, p.sizes.text_body, 500., muted).truncate_fade())
     }
 }
 
@@ -525,7 +526,7 @@ fn view(s: &Remote, cx: &mut Cx<Remote>) -> El {
                 "refresh",
                 None,
                 if s.busy { "加载中" } else { "刷新" },
-                tk::HEADER_H,
+                p.sizes.header_h,
                 ButtonKind::Tinted,
                 p,
                 |s: &mut Remote| s.open(s.page),
@@ -534,7 +535,7 @@ fn view(s: &Remote, cx: &mut Cx<Remote>) -> El {
                 "disconnect",
                 None,
                 "断开",
-                tk::HEADER_H,
+                p.sizes.header_h,
                 ButtonKind::Ghost,
                 p,
                 Remote::disconnect,
@@ -546,13 +547,13 @@ fn view(s: &Remote, cx: &mut Cx<Remote>) -> El {
         .py(tk::NARROW_CONTENT_PAD)
         .child(header);
     if let Some(error) = &s.error {
-        body = body.child(label(error, tk::TEXT_LABEL, 600., color(p.accent)));
+        body = body.child(label(error, p.sizes.text_label, 600., color(p.accent)));
     }
     let dock = tk::DockLayout::for_window(
         cx.window_size(),
         cx.safe_area(),
         cx.keyboard_inset(),
-        tk::HEADER_H,
+        p.sizes.header_h,
     )
     .filter(|_| s.api.is_some() && width < tk::BOTTOM_NAV_BREAKPOINT);
     if s.api.is_some() {
@@ -571,7 +572,7 @@ fn view(s: &Remote, cx: &mut Cx<Remote>) -> El {
                     p,
                     Remote::open,
                 )
-                .h(tk::HEADER_H),
+                .h(p.sizes.header_h),
             );
         }
         body = body.child(s.content(p));

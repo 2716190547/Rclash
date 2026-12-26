@@ -155,13 +155,13 @@ fn hover_overlay(
         .w(tip_width)
         .padding(tk::GAP_COMPACT)
         .gap(tk::GAP_INLINE)
-        .radius(tk::RADIUS)
+        .radius(p.sizes.radius)
         .fill(color(p.surface))
         .border(1., p.hairline())
         .shadow(2., 5., p.card_shadow())
         .child(label(
             time_label(t, sample.age_secs),
-            tk::TEXT_SMALL,
+            p.sizes.text_small,
             600.,
             color(p.text_primary),
         ));
@@ -188,14 +188,14 @@ fn hover_overlay(
                 .gap(tk::GAP_INLINE)
                 .child(el().size(7., 7.).radius(3.5).fill(color(ink)))
                 .child(
-                    label(title, tk::TEXT_SMALL, 400., color(p.text_muted))
+                    label(title, p.sizes.text_small, 400., color(p.text_muted))
                         .grow(1.)
                         .min_w(0.)
                         .truncate_fade(),
                 )
                 .child(label(
                     format_speed(rate),
-                    tk::TEXT_SMALL,
+                    p.sizes.text_small,
                     400.,
                     color(p.text_primary),
                 )),
@@ -269,13 +269,14 @@ impl Page<'_> {
                     s.chart_hover.set(None, tx);
                 }
             });
-        let axis_label = |value: String| label(value, tk::TEXT_SMALL, 400., color(p.text_muted));
+        let axis_label =
+            |value: String| label(value, p.sizes.text_small, 400., color(p.text_muted));
         let axis = col()
             .w(tk::TRAFFIC_AXIS_W)
             .items_end()
             .justify_between()
-            .mt(tk::ROW_PY - tk::TEXT_LABEL / 2.)
-            .mb(tk::TRAFFIC_TIME_AXIS_H - tk::TEXT_LABEL / 2.)
+            .mt(tk::ROW_PY - p.sizes.text_label / 2.)
+            .mb(tk::TRAFFIC_TIME_AXIS_H - p.sizes.text_label / 2.)
             .child(axis_label(format_axis_speed(ceiling)))
             .child(axis_label(format_axis_speed(ceiling * 0.5)))
             .child(axis_label("0".into()));
@@ -312,9 +313,9 @@ impl Page<'_> {
             .child(axis);
         col()
             .gap(tk::GAP_COMPACT)
-            .child(row().items_center().h(tk::CONTROL_H).child(label(
+            .child(row().items_center().h(p.sizes.control_h).child(label(
                 t.home_traffic_chart,
-                tk::TEXT_SECTION,
+                p.sizes.text_section,
                 600.,
                 color(p.text_primary),
             )))
@@ -346,8 +347,8 @@ impl Page<'_> {
                 row()
                     .items_center()
                     .gap(tk::GAP_INLINE)
-                    .child(icon_el(ic, tk::TEXT_LABEL, ink))
-                    .child(label(title, tk::TEXT_BODY, 400., muted)),
+                    .child(icon_el(ic, p.sizes.text_label, ink))
+                    .child(label(title, p.sizes.text_body, 400., muted)),
             )
             .child(
                 row()
@@ -355,7 +356,7 @@ impl Page<'_> {
                     .gap(tk::GAP_INLINE)
                     .h(tk::HOME_RATE_LINE_H)
                     .child(metric_digits(val, size, rate_ink).shrink().truncate_fade())
-                    .child(label(unit, tk::TEXT_BODY, 400., muted)),
+                    .child(label(unit, p.sizes.text_body, 400., muted)),
             )
             .child(
                 row()
@@ -363,12 +364,12 @@ impl Page<'_> {
                     .gap(tk::GAP_INLINE)
                     .child(label(
                         self.strings.home_total_prefix,
-                        tk::TEXT_SMALL,
+                        p.sizes.text_small,
                         400.,
                         muted,
                     ))
                     .child(
-                        mono_label(format_bytes(total), tk::TEXT_SMALL, 400., muted)
+                        mono_label(format_bytes(total), p.sizes.text_small, 400., muted)
                             .shrink()
                             .truncate_fade(),
                     ),

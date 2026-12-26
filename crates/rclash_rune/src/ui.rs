@@ -28,6 +28,8 @@ pub fn alpha(rgb: RgbColor, a: f32) -> Color {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
+    // Keep sizing with the frame's colors so deferred virtual rows use the same metrics.
+    pub sizes: &'static tk::Sizes,
     pub id: &'static str,
     pub is_dark: bool,
     pub bg: RgbColor,
@@ -43,6 +45,7 @@ pub struct Palette {
 impl From<PaletteSpec> for Palette {
     fn from(spec: PaletteSpec) -> Self {
         Self {
+            sizes: tk::NATIVE_SIZES,
             id: spec.id,
             is_dark: spec.is_dark,
             bg: spec.bg,
@@ -333,7 +336,7 @@ pub fn icon_el(ic: &'static Icon, size: f32, ink: Color) -> El {
 pub fn card(palette: Palette) -> El {
     col()
         .w_full()
-        .radius(tk::RADIUS_CARD)
+        .radius(palette.sizes.radius_card)
         .continuous_corners()
         .fill(color(palette.surface))
         .border(1.0, color(palette.border))
@@ -366,7 +369,7 @@ pub fn icon_button(
     press_feel(
         icon_button_base(key, action)
             .size(size, size)
-            .radius(tk::RADIUS)
+            .radius(palette.sizes.radius)
             .continuous_corners()
             .center()
             .hover_fill(palette.control_hover_bg())
@@ -482,7 +485,7 @@ pub fn loading_button<S: 'static>(
         .h(height)
         .px(tk::CONTROL_PX)
         .gap(6.0)
-        .radius(tk::RADIUS)
+        .radius(palette.sizes.radius)
         .continuous_corners()
         .center()
         .fill(style.bg);
@@ -497,7 +500,7 @@ pub fn loading_button<S: 'static>(
     press_feel(
         button
             .child(glyph)
-            .child(label(title, tk::TEXT_BODY, 500.0, style.fg)),
+            .child(label(title, palette.sizes.text_body, 500.0, style.fg)),
     )
     .on_press(on_press)
 }
@@ -527,7 +530,7 @@ pub fn loading_button_base(
         .h(height)
         .px(tk::CONTROL_PX)
         .gap(6.0)
-        .radius(tk::RADIUS)
+        .radius(palette.sizes.radius)
         .continuous_corners()
         .center()
         .fill(style.bg);
@@ -541,7 +544,7 @@ pub fn loading_button_base(
             14.0,
             icon_color,
         ))
-        .child(label(title, tk::TEXT_BODY, 500.0, style.fg))
+        .child(label(title, palette.sizes.text_body, 500.0, style.fg))
         .disabled(true)
 }
 
@@ -580,7 +583,7 @@ pub fn button_base(
         .h(height)
         .px(tk::CONTROL_PX)
         .gap(6.0)
-        .radius(tk::RADIUS)
+        .radius(palette.sizes.radius)
         .continuous_corners()
         .center()
         .fill(style.bg);
@@ -588,7 +591,7 @@ pub fn button_base(
     if let Some(ic) = ic {
         button = button.child(icon_el(ic, 14.0, style.fg));
     }
-    button.child(label(title, tk::TEXT_BODY, 500.0, style.fg))
+    button.child(label(title, palette.sizes.text_body, 500.0, style.fg))
 }
 
 pub fn text_action_base(key: impl Into<String>, title: impl Into<String>, palette: Palette) -> El {
@@ -599,10 +602,10 @@ pub fn text_action_base(key: impl Into<String>, title: impl Into<String>, palett
             .role("button")
             .label(title)
             .focusable(true)
-            .h(tk::CONTROL_H)
+            .h(palette.sizes.control_h)
             .px(tk::TITLE_GAP)
             .gap(tk::TITLE_GAP)
-            .radius(tk::RADIUS)
+            .radius(palette.sizes.radius)
             .center()
             .hover_fill(alpha(
                 palette.accent,
@@ -619,19 +622,24 @@ pub fn text_action<S: 'static>(
 ) -> El {
     let title = title.into();
     text_action_base(key, title.clone(), palette)
-        .child(label(title, tk::TEXT_LABEL, 500., palette.selection_text()))
+        .child(label(
+            title,
+            palette.sizes.text_label,
+            500.,
+            palette.selection_text(),
+        ))
         .on_press(on_press)
 }
 
-pub fn badge(value: impl Into<String>, bg: Color, fg: Color) -> El {
+pub fn badge(p: Palette, value: impl Into<String>, bg: Color, fg: Color) -> El {
     row()
         .h(20.0)
         .px(6.0)
-        .radius(tk::RADIUS_INNER)
+        .radius(p.sizes.radius_inner)
         .continuous_corners()
         .center()
         .fill(bg)
-        .child(label(value, tk::TEXT_SMALL, 500.0, fg))
+        .child(label(value, p.sizes.text_small, 500.0, fg))
 }
 
 pub fn page_header(
@@ -666,10 +674,10 @@ pub fn segmented<S: 'static, T: Copy + Eq + 'static>(
     let mut strip = row()
         .key(group)
         .role("tablist")
-        .h(tk::CONTROL_H)
+        .h(palette.sizes.control_h)
         .padding(tk::TRACK_INSET)
         .gap(tk::TRACK_INSET)
-        .radius(tk::RADIUS)
+        .radius(palette.sizes.radius)
         .continuous_corners()
         .items_center()
         .fill(palette.control_bg());
@@ -685,7 +693,7 @@ pub fn segmented<S: 'static, T: Copy + Eq + 'static>(
             .focusable(true)
             .checked(active)
             .h_full()
-            .radius(tk::RADIUS_INNER)
+            .radius(palette.sizes.radius_inner)
             .continuous_corners()
             .center();
         tab = if fill {
@@ -703,7 +711,7 @@ pub fn segmented<S: 'static, T: Copy + Eq + 'static>(
                     .absolute(0.0, 0.0)
                     .w_full()
                     .h_full()
-                    .radius(tk::RADIUS_INNER)
+                    .radius(palette.sizes.radius_inner)
                     .continuous_corners()
                     .fill(color(if palette.is_dark {
                         RgbColor::from_hex(0xffffff).over(palette.surface, 0.08)
@@ -733,7 +741,7 @@ pub fn segmented<S: 'static, T: Copy + Eq + 'static>(
             .child(
                 label(
                     title,
-                    tk::TEXT_LABEL,
+                    palette.sizes.text_label,
                     if active { 600.0 } else { 500.0 },
                     if active {
                         palette.selection_text()
@@ -770,7 +778,7 @@ pub fn setting_card(title: impl Into<String>, rows: Vec<El>, palette: Palette) -
         .gap(tk::GAP_COMPACT)
         .child(label(
             title,
-            tk::TEXT_BODY,
+            palette.sizes.text_body,
             600.0,
             color(palette.text_muted),
         ))
@@ -784,16 +792,20 @@ pub fn setting_row(
     palette: Palette,
 ) -> El {
     let description = description.into();
-    let mut copy = col()
-        .grow(1.0)
-        .min_w(120.0)
-        .gap(3.0)
-        .child(label(title, tk::TEXT_LABEL, 500.0, color(palette.text_primary)).wrap());
+    let mut copy = col().grow(1.0).min_w(120.0).gap(3.0).child(
+        label(
+            title,
+            palette.sizes.text_label,
+            500.0,
+            color(palette.text_primary),
+        )
+        .wrap(),
+    );
     if !description.is_empty() {
         copy = copy.child(
             label(
                 description,
-                tk::TEXT_DESCRIPTION,
+                palette.sizes.text_description,
                 400.0,
                 color(palette.text_muted),
             )
@@ -831,12 +843,12 @@ pub fn toggle_track(
     enabled: bool,
 ) -> El {
     let key = key.into();
-    let diameter = tk::SWITCH_THUMB;
+    let diameter = palette.sizes.switch_thumb;
     let height = diameter + 2. * tk::TRACK_INSET;
     let mut thumb = el()
         .key(format!("{key}-thumb"))
         .absolute(tk::TRACK_INSET, tk::TRACK_INSET)
-        .offset(if on { tk::SWITCH_TRAVEL } else { 0. }, 0.)
+        .offset(if on { palette.sizes.switch_travel } else { 0. }, 0.)
         .offset_motion(motion::slide())
         .size(diameter, diameter)
         .radius(diameter / 2.)
@@ -854,7 +866,7 @@ pub fn toggle_track(
     if busy {
         thumb = thumb.child(spinner(
             format!("{key}-spin"),
-            tk::TEXT_BODY,
+            palette.sizes.text_body,
             color(palette.accent),
         ));
     }
@@ -867,7 +879,7 @@ pub fn toggle_track(
         .focusable(enabled && !busy)
         .opacity(if enabled { 1. } else { 0.45 });
     let track = |node: El| {
-        node.size(height + tk::SWITCH_TRAVEL, height)
+        node.size(height + palette.sizes.switch_travel, height)
             .radius(height / 2.)
             .motion(rune::Spring::new(0.20, 0.))
             .fill(if on {
@@ -877,8 +889,11 @@ pub fn toggle_track(
             })
             .child(thumb)
     };
-    if tk::MOBILE {
-        target.min_h(tk::TOUCH_TARGET).center().child(track(el()))
+    if palette.sizes.mobile {
+        target
+            .min_h(palette.sizes.touch_target)
+            .center()
+            .child(track(el()))
     } else {
         track(target)
     }
@@ -1341,7 +1356,7 @@ pub fn input(
     height: f32,
     p: Palette,
 ) -> El {
-    let font = TextStyle::new(tk::TEXT_BODY, 400.);
+    let font = TextStyle::new(p.sizes.text_body, 400.);
     text_input(edit, font.clone())
         .key(key)
         .single_line()
@@ -1354,7 +1369,7 @@ pub fn input(
         .h(height)
         .py(((height - font.line_px()) * 0.5).max(0.))
         .px(10.0)
-        .radius(tk::RADIUS)
+        .radius(p.sizes.radius)
         .continuous_corners()
         .fill(color(p.surface))
         .border(1., color(p.border))
@@ -1430,7 +1445,7 @@ pub fn dock<S: 'static>(
                     .gap(tk::TRACK_INSET)
                     .child(icon_el(nav_icon(page), tk::DOCK_ICON, ink))
                     .child(
-                        label(title, tk::TEXT_SMALL, if on { 650. } else { 500. }, ink)
+                        label(title, p.sizes.text_small, if on { 650. } else { 500. }, ink)
                             .max_w_full()
                             .truncate_fade(),
                     ),

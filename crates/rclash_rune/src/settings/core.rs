@@ -302,8 +302,8 @@ impl Page<'_> {
                         "settings-browse-core",
                         &icons::FOLDER,
                         t.settings_custom_core_path,
-                        tk::CONTROL_H,
-                        tk::TEXT_SECTION,
+                        p.sizes.control_h,
+                        p.sizes.text_section,
                         color(p.text_muted),
                         p,
                     )
@@ -335,7 +335,7 @@ impl Page<'_> {
         } else {
             mono_label(
                 prefs.managed_mixed_port.to_string(),
-                tk::TEXT_LABEL,
+                p.sizes.text_label,
                 500.,
                 color(p.text_primary),
             )
@@ -355,7 +355,7 @@ impl Page<'_> {
                     "settings-core-cancel",
                     None,
                     t.cancel,
-                    tk::CONTROL_H,
+                    p.sizes.control_h,
                     ButtonKind::Ghost,
                     p,
                     Client::reload_core_settings,
@@ -378,7 +378,7 @@ impl Page<'_> {
         }
         if let Some(message) = &draft.error {
             rows.push(
-                label(message, tk::TEXT_BODY, 500., p.destructive_text())
+                label(message, p.sizes.text_body, 500., p.destructive_text())
                     .w_full()
                     .px(tk::GAP_CARD)
                     .py(tk::GAP_COMPACT)
@@ -405,7 +405,7 @@ impl Page<'_> {
                 "settings-reset-bypass",
                 None,
                 t.settings_sysproxy_reset_default,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Secondary,
                 p,
                 Client::reset_sysproxy_bypass,
@@ -414,7 +414,7 @@ impl Page<'_> {
                 "settings-save-bypass",
                 Some(&icons::CHECK),
                 t.settings_save,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Primary,
                 p,
                 Client::save_sysproxy_bypass,
@@ -444,7 +444,7 @@ impl Page<'_> {
                 .iter()
                 .find(|(_, value, _)| *value == selected)
                 .map_or("—", |option| option.2);
-            label(name, tk::TEXT_LABEL, 500., color(p.text_primary))
+            label(name, p.sizes.text_label, 500., color(p.text_primary))
         } else if width < tk::HOME_CONTROLS_INLINE_W {
             self.picker(
                 key,
@@ -483,7 +483,7 @@ impl Page<'_> {
             .items_center()
             .flex_wrap()
             .gap(tk::GAP_COMPACT)
-            .child(badge(source, p.control_bg(), color(p.text_muted)));
+            .child(badge(p, source, p.control_bg(), color(p.text_muted)));
         if s.core_download_busy {
             actions = actions
                 .child(self.settings_loading("settings-core-busy", t.settings_core_downloading));
@@ -497,7 +497,7 @@ impl Page<'_> {
                 "settings-download-core",
                 Some(&icons::DOWNLOAD),
                 t.settings_core_download,
-                tk::CONTROL_H,
+                p.sizes.control_h,
                 ButtonKind::Secondary,
                 p,
                 Client::download_core,
@@ -520,7 +520,7 @@ impl Page<'_> {
             return info;
         }
         rune::col().w_full().child(info).child(
-            mono_label(&path, tk::TEXT_SMALL, 400., color(p.text_muted))
+            mono_label(&path, p.sizes.text_small, 400., color(p.text_muted))
                 .w_full()
                 .px(tk::GAP_CARD)
                 .pb(tk::GAP_COMPACT)
@@ -544,6 +544,7 @@ impl Page<'_> {
             .items_center()
             .gap(tk::GAP_COMPACT)
             .child(badge(
+                p,
                 self.local_status(),
                 if running {
                     color(p.selection_bg())
@@ -562,7 +563,7 @@ impl Page<'_> {
                     "settings-core-stop",
                     Some(&icons::POWER),
                     t.settings_managed_stop,
-                    tk::CONTROL_H,
+                    p.sizes.control_h,
                     ButtonKind::Secondary,
                     p,
                     |s| s.local_command(HostCommand::Stop),
@@ -572,7 +573,7 @@ impl Page<'_> {
                     "settings-core-query",
                     Some(&icons::REFRESH),
                     t.proxies_refresh,
-                    tk::CONTROL_H,
+                    p.sizes.control_h,
                     ButtonKind::Secondary,
                     p,
                     Client::sync_local,
@@ -586,7 +587,7 @@ impl Page<'_> {
                         "settings-core-start",
                         Some(&icons::PLAY),
                         t.settings_managed_start,
-                        tk::CONTROL_H,
+                        p.sizes.control_h,
                         ButtonKind::Primary,
                         p,
                         move |s| {
