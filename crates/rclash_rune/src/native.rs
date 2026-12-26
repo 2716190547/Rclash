@@ -92,6 +92,8 @@ fn late_preferences_flush_cannot_overwrite_direct_save() {
 }
 
 struct Client {
+    #[cfg(rclash_desktop)]
+    window_requests: WindowRequests,
     #[cfg(all(debug_assertions, rclash_desktop))]
     size_preview: tk::SizePreview,
     app: AppHandle<Self>,
@@ -211,6 +213,10 @@ struct Client {
 
 impl Client {
     pub(crate) fn set_window_visible(&mut self, visible: bool) {
+        #[cfg(rclash_desktop)]
+        if visible {
+            self.window_requests.opening = false;
+        }
         if self.visible == visible {
             return;
         }
@@ -1655,6 +1661,10 @@ pub fn run(
     if host.is_some() {
         sync_launch_at_login_if_enabled(preferences.launch_at_login);
     }
+    #[cfg(rclash_desktop)]
+    if host.is_some() {
+        record_desktop_panics(paths.config_dir.join("panic-diagnostic.txt"));
+    }
     let app = App::new(spec)
         .on_rest(on_rest)
         .on_memory_warning(on_memory_warning)
@@ -1675,7 +1685,9 @@ pub fn run(
     #[cfg(target_os = "windows")]
     rune::set_app_icon_resource(1);
     #[cfg(rclash_desktop)]
-    let app = app.titlebar(rune::Titlebar::new(tk::NATIVE_SIZES.header_h).own_frame(true));
+    let app = app
+        .titlebar(rune::Titlebar::new(tk::NATIVE_SIZES.header_h).own_frame(true))
+        .on_panic(recover_desktop_ui);
     #[cfg(rclash_desktop)]
     let mut app = if mobile_preview {
         app
@@ -1725,7 +1737,11 @@ pub fn run(
         let open_from_tray = move || {
             // Observe the native result even when the UI inbox itself is stalled.
             observe_window(&tray_runtime, &tray_handle, config_dir.clone(), "tray");
-            tray_handle.update(show_window);
+            tray_handle.update_if(|s, tx| {
+                show_window(s, tx);
+                // Visibility/focus callbacks invalidate the view once it is shown.
+                false
+            });
         };
         let tray_handle = handle.clone();
         let tray = if mobile_preview {
@@ -1801,6 +1817,8 @@ pub fn run(
         observe_window(&runtime, &handle, paths.config_dir.clone(), "startup");
     }
     let app = app.init(move || Client {
+        #[cfg(rclash_desktop)]
+        window_requests: WindowRequests::default(),
         #[cfg(all(debug_assertions, rclash_desktop))]
         size_preview: tk::SizePreview::default(),
         app: init,
@@ -1989,6 +2007,72 @@ fn register_hotkeys(mut app: App<Client>, prefs: &Preferences) -> App<Client> {
 }
 
 #[cfg(rclash_desktop)]
+fn recover_desktop_ui<S>(_: &mut S, report: &rune::PanicReport, tx: &mut Tx) {
+    // Rebuild once without replaying the failed command. Leave Rune's recovery
+    // screen available if rebuilding immediately fails again.
+    if !report.is_repeat() {
+        tx.recover_panic();
+    }
+}
+
+#[cfg(all(test, rclash_desktop))]
+#[test]
+fn desktop_recovery_does_not_replay_updates_or_loop() {
+    let size = (400., 520.);
+    let app = App::new(AppSpec::new("Recovery", size, || 0_u32, |_, _| rune::el()))
+        .on_panic(recover_desktop_ui);
+    let handle = app.handle();
+    let mut rt = app.headless_runtime(size, rune::Env::default());
+    rt.frame(0.);
+    let fail = |count: &mut u32, _: &mut Tx| {
+        *count += 1;
+        panic!("simulated UI update failure");
+    };
+    handle.update(fail);
+    rt.frame(0.1);
+    rt.frame(0.2);
+    assert_eq!(rt.state, 1);
+    assert!(rt.panic_report().is_none());
+    handle.update(fail);
+    rt.frame(0.3);
+    rt.frame(0.4);
+    assert_eq!(rt.state, 2);
+    assert!(rt.panic_report().is_some_and(|report| report.is_repeat()));
+}
+
+#[cfg(rclash_desktop)]
+fn record_desktop_panics(path: PathBuf) {
+    // Launch Services discards stderr. Keep only the last UI-thread failure,
+    // including native host panics outside Rune's view/handler boundary.
+    let ui_thread = std::thread::current().id();
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if std::thread::current().id() == ui_thread {
+            // Neither the panic payload nor element keys are safe to persist:
+            // either may contain a user's endpoint or subscription data.
+            let location = info.location().map_or_else(
+                || "unknown".to_owned(),
+                |loc| {
+                    let file = std::path::Path::new(loc.file())
+                        .file_name()
+                        .and_then(|file| file.to_str())
+                        .unwrap_or("unknown");
+                    format!("{file}:{}:{}", loc.line(), loc.column())
+                },
+            );
+            let report = format!(
+                "{} {} pid={} location={location}\n",
+                time::OffsetDateTime::now_utc(),
+                build_label(),
+                std::process::id(),
+            );
+            let _ = rclash_core::config::write_atomic_secure(&path, report.as_bytes());
+        }
+        previous(info);
+    }));
+}
+
+#[cfg(rclash_desktop)]
 fn observe_window(runtime: &Handle, app: &AppHandle<Client>, dir: PathBuf, source: &'static str) {
     let app = app.clone();
     runtime.spawn(async move {
@@ -2019,8 +2103,53 @@ fn observe_window(runtime: &Handle, app: &AppHandle<Client>, dir: PathBuf, sourc
     });
 }
 
+// Tray, Dock and shortcut requests may arrive before the first native window
+// event. Only the most recent transition may run its delayed callbacks.
+#[cfg(rclash_desktop)]
+#[derive(Default)]
+struct WindowRequests {
+    revision: u64,
+    opening: bool,
+}
+
+#[cfg(rclash_desktop)]
+impl WindowRequests {
+    fn begin_open(&mut self, visible: bool) -> Option<u64> {
+        if self.opening && !visible {
+            return None;
+        }
+        self.opening = !visible;
+        self.revision = self.revision.wrapping_add(1);
+        Some(self.revision)
+    }
+
+    fn close(&mut self) -> u64 {
+        self.opening = false;
+        self.revision = self.revision.wrapping_add(1);
+        self.revision
+    }
+}
+
+#[cfg(all(test, rclash_desktop))]
+#[test]
+fn desktop_reopen_supersedes_close_and_coalesces_duplicate_requests() {
+    let mut requests = WindowRequests::default();
+    let first = requests.begin_open(false).unwrap();
+    assert_eq!(requests.begin_open(false), None);
+    let close = requests.close();
+    assert_ne!(first, close);
+    let reopen = requests.begin_open(false).unwrap();
+    assert_ne!(close, reopen);
+    assert_eq!(requests.begin_open(false), None);
+    assert_eq!(requests.revision, reopen);
+    assert!(requests.begin_open(true).is_some());
+}
+
 #[cfg(rclash_desktop)]
 fn show_window(state: &mut Client, _tx: &mut Tx) {
+    let Some(revision) = state.window_requests.begin_open(state.visible) else {
+        return;
+    };
     if state.preferences.macos_hide_dock_when_closed {
         state.app.set_dock_icon(true);
     }
@@ -2031,10 +2160,17 @@ fn show_window(state: &mut Client, _tx: &mut Tx) {
     if !state.visible {
         let app = state.app.clone();
         state.runtime.spawn(async move {
-            for delay_ms in [50_u64, 250] {
+            for (delay_ms, last) in [(50_u64, false), (250, true)] {
                 tokio::time::sleep(Duration::from_millis(delay_ms)).await;
                 let (done_tx, done_rx) = tokio::sync::oneshot::channel();
                 app.update_if(move |s, _| {
+                    if s.window_requests.revision != revision {
+                        return false;
+                    }
+                    if last {
+                        // Allow another user request if the OS failed to show the window.
+                        s.window_requests.opening = false;
+                    }
                     let visible = s.app.is_visible() && s.app.is_minimized() != Some(true);
                     let changed = if visible && !s.visible {
                         s.set_window_visible(true);
@@ -2056,6 +2192,7 @@ fn show_window(state: &mut Client, _tx: &mut Tx) {
 #[cfg(rclash_desktop)]
 fn on_close_request(state: &mut Client, _tx: &mut Tx) -> CloseResponse {
     if state.tray_available {
+        let revision = state.window_requests.close();
         state.visible = false;
         state.foreground = false;
         state.stop_page();
@@ -2064,10 +2201,11 @@ fn on_close_request(state: &mut Client, _tx: &mut Tx) -> CloseResponse {
         let app = state.app.clone();
         let hide_dock = state.preferences.macos_hide_dock_when_closed;
         state.runtime.spawn(async move {
-            // Allow Rune & AppKit to finish tearing down the window and GPU resources first.
+            // Let the native window finish closing. A reopen supersedes this
+            // cleanup even before the next visibility event reaches the app.
             tokio::time::sleep(Duration::from_millis(80)).await;
             app.update_if(move |s, _| {
-                if !s.visible {
+                if s.window_requests.revision == revision && !s.visible && !s.app.is_visible() {
                     if hide_dock && s.preferences.macos_hide_dock_when_closed {
                         s.app.set_dock_icon(false);
                     }
