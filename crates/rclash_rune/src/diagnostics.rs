@@ -560,6 +560,11 @@ impl Client {
         if !self.visible || self.snapshot.is_none() {
             return;
         }
+        #[cfg(all(debug_assertions, rclash_desktop))]
+        if self.simulating_connection() && self.page == NavPage::Home {
+            self.preview_traffic();
+            return;
+        }
         if self.page == NavPage::Home
             && self.session.capabilities.is_managed
             && matches!(

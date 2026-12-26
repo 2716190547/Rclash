@@ -142,3 +142,111 @@ pub async fn seed(
     .publish(&store, &mut index)?;
     Ok(())
 }
+
+use crate::Client;
+use rclash_backend::{ExitIpInfo, ServiceProbeStatus};
+use rclash_core::models::{EndpointHealth, TrafficSample};
+use std::time::Instant;
+
+impl Client {
+    pub(super) fn toggle_preview(&mut self) {
+        self.error = None;
+        if self.session.health != EndpointHealth::Disconnected {
+            self.session.disconnect();
+            self.connected_at = None;
+            self.exit_ip = None;
+            self.data.traffic.clear();
+            self.data.connections.upload_total = 0;
+            self.data.connections.download_total = 0;
+            for probe in &mut self.service_probes {
+                probe.status = ServiceProbeStatus::Idle;
+            }
+            self.sync_page();
+            return;
+        }
+
+        self.session.health = EndpointHealth::Reconnecting;
+        let epoch = self.session.epoch;
+        let app = self.app.clone();
+        self.runtime.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(650)).await;
+            app.update_if(move |s, tx| {
+                if !s.simulating_connection()
+                    || s.session.epoch != epoch
+                    || s.session.health != EndpointHealth::Reconnecting
+                {
+                    return false;
+                }
+                s.session.health = EndpointHealth::Connected;
+                s.connected_at = Some(Instant::now());
+                s.preview_exit();
+                s.sync_page();
+                tx.animated();
+                true
+            });
+        });
+    }
+
+    pub(super) fn preview_exit(&mut self) {
+        if self.session.health != EndpointHealth::Connected {
+            return;
+        }
+        let group = self.home_selector_group();
+        let name = group.map(|g| g.now.as_str()).unwrap_or("");
+        let code = name
+            .chars()
+            .take(2)
+            .filter_map(|ch| {
+                let i = (ch as u32).checked_sub(0x1f1e6)?;
+                (i < 26).then(|| (b'A' + i as u8) as char)
+            })
+            .collect();
+        let id = self
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.nodes.keys().position(|k| k == name))
+            .unwrap_or(0);
+        self.exit_ip = Some(ExitIpInfo {
+            ip: format!("203.0.113.{}", id + 1),
+            country_code: code,
+            org: "Rclash Preview".into(),
+            is_datacenter: None,
+        });
+        for (i, probe) in self.service_probes.iter_mut().enumerate() {
+            probe.status = ServiceProbeStatus::Ok(28 + id as u32 + 17 * i as u32);
+        }
+    }
+
+    pub(super) fn preview_traffic(&mut self) {
+        let Some(start) = self.connected_at else {
+            return;
+        };
+        let revision = self.page_revision;
+        let app = self.app.clone();
+        self.page_tasks.spawn_on(
+            async move {
+                loop {
+                    let seconds = start.elapsed().as_secs();
+                    app.update_if(move |s, _| {
+                        if s.page_revision != revision || !s.simulating_connection() {
+                            return false;
+                        }
+                        let up = (32 + seconds * 29 % 130) * 1024;
+                        let down = (230 + seconds * 391 % 1800) * 1024;
+                        s.data.traffic.push(TrafficSample {
+                            up,
+                            down,
+                            timestamp_secs: seconds,
+                            ..Default::default()
+                        });
+                        s.data.connections.upload_total += up;
+                        s.data.connections.download_total += down;
+                        true
+                    });
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            },
+            &self.runtime,
+        );
+    }
+}

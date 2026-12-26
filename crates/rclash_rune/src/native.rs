@@ -95,6 +95,8 @@ struct Client {
     #[cfg(rclash_desktop)]
     window_requests: WindowRequests,
     #[cfg(all(debug_assertions, rclash_desktop))]
+    mobile_preview: bool,
+    #[cfg(all(debug_assertions, rclash_desktop))]
     size_preview: tk::SizePreview,
     app: AppHandle<Self>,
     runtime: Handle,
@@ -392,6 +394,11 @@ impl Client {
     }
 
     fn refresh_exit_ip(&mut self) {
+        #[cfg(all(debug_assertions, rclash_desktop))]
+        if self.simulating_connection() {
+            self.preview_exit();
+            return;
+        }
         if !matches!(self.session.health, EndpointHealth::Connected) || self.exit_ip_loading {
             return;
         }
@@ -579,7 +586,21 @@ impl Client {
         ) || matches!(self.local.session.status(), LocalStatus::Running(_))
     }
 
+    fn simulating_connection(&self) -> bool {
+        #[cfg(all(debug_assertions, rclash_desktop))]
+        {
+            self.mobile_preview && self.session.backend.is_none() && self.endpoints.is_empty()
+        }
+        #[cfg(not(all(debug_assertions, rclash_desktop)))]
+        false
+    }
+
     pub(crate) fn toggle_power(&mut self) {
+        #[cfg(all(debug_assertions, rclash_desktop))]
+        if self.simulating_connection() {
+            self.toggle_preview();
+            return;
+        }
         if !cfg!(rclash_desktop)
             && self.session.backend.is_some()
             && !self.session.capabilities.is_managed
@@ -1052,6 +1073,11 @@ impl Client {
     }
 
     fn change_mode(&mut self, mode: RoutingMode) {
+        #[cfg(all(debug_assertions, rclash_desktop))]
+        if self.simulating_connection() {
+            self.config.mode = mode;
+            return;
+        }
         self.error = None;
         if let Some(request) = self.session.begin_mode(mode) {
             self.send_mode(request);
@@ -1154,7 +1180,7 @@ impl Client {
         self.error = None;
         self.session.chain_delays.invalidate();
         #[cfg(all(debug_assertions, rclash_desktop))]
-        if self.session.backend.is_none() && self.local.host.is_none() {
+        if self.simulating_connection() {
             if let Some(target) = self
                 .snapshot
                 .as_mut()
@@ -1162,6 +1188,7 @@ impl Client {
             {
                 if target.all.contains(&node) {
                     target.now = node;
+                    self.preview_exit();
                 }
             }
             return;
@@ -1832,6 +1859,8 @@ pub fn run(
     let app = app.init(move || Client {
         #[cfg(rclash_desktop)]
         window_requests: WindowRequests::default(),
+        #[cfg(all(debug_assertions, rclash_desktop))]
+        mobile_preview,
         #[cfg(all(debug_assertions, rclash_desktop))]
         size_preview: tk::SizePreview::default(),
         app: init,

@@ -412,7 +412,9 @@ impl<'a> Page<'a> {
         let tight = width < 475. || (tk::HOME_HERO_INLINE_W..810.).contains(&width);
         let managed = s.local.host.is_some()
             && (s.session.backend.is_none() || s.session.capabilities.is_managed);
-        let core_note = if managed {
+        let core_note = if s.simulating_connection() {
+            "Preview".to_owned()
+        } else if managed {
             format!(
                 "{} · {}",
                 t.home_local_core,
@@ -553,11 +555,10 @@ impl<'a> Page<'a> {
                 )),
         );
         if !connected {
-            let profile = s
-                .profiles
-                .index
-                .active_profile_or_first()
-                .filter(|_| managed && matches!(health, EndpointHealth::Disconnected));
+            let profile = s.profiles.index.active_profile_or_first().filter(|_| {
+                (managed || s.simulating_connection())
+                    && matches!(health, EndpointHealth::Disconnected)
+            });
             let name = profile
                 .map(|profile| profile.name.clone())
                 .unwrap_or_else(|| self.active_endpoint_name());
@@ -749,19 +750,25 @@ impl<'a> Page<'a> {
             |s, mode| s.change_mode(mode),
         )
         .h(tk::HOME_MODE_H.max(p.sizes.control_h))
-        .opacity(if s.session.capabilities.allow_runtime_config_patch {
-            1.0
-        } else {
-            0.55
-        });
+        .opacity(
+            if s.simulating_connection() || s.session.capabilities.allow_runtime_config_patch {
+                1.0
+            } else {
+                0.55
+            },
+        );
         let caps = s.session.capabilities;
         let takeover = match s.local.session.status() {
             LocalStatus::Running(takeover) if caps.is_managed => Some(takeover),
             _ => None,
         };
         let connected = matches!(s.session.health, EndpointHealth::Connected);
-        let show_proxy = cfg!(rclash_desktop) && (!connected || caps.can_control_sysproxy);
-        let show_tun = cfg!(rclash_desktop) && (!connected || caps.can_control_tun);
+        let show_proxy = !s.simulating_connection()
+            && cfg!(rclash_desktop)
+            && (!connected || caps.can_control_sysproxy);
+        let show_tun = !s.simulating_connection()
+            && cfg!(rclash_desktop)
+            && (!connected || caps.can_control_tun);
         let mut secondary = row().items_center();
         if show_proxy {
             secondary = secondary.child(self.home_toggle(
@@ -784,7 +791,15 @@ impl<'a> Page<'a> {
                 true,
             ));
         }
-        if !cfg!(rclash_desktop) && (!connected || caps.is_managed) {
+        if s.simulating_connection() {
+            let text = if s.preferences.effective_locale() == SupportedLocale::ZhCn {
+                "模拟连接 · 不转发真实流量"
+            } else {
+                "Simulation · No traffic routed"
+            };
+            secondary =
+                secondary.child(label(text, p.sizes.text_body, 500., color(p.text_muted)).wrap());
+        } else if !cfg!(rclash_desktop) && (!connected || caps.is_managed) {
             let zh = s.preferences.effective_locale() == SupportedLocale::ZhCn;
             let text = if s.local.host.is_none() {
                 if zh {
