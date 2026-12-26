@@ -11,8 +11,7 @@ on:
 permissions:
   contents: read
 
-# Separate runners keep the two independent Rust workspaces off each other's
-# critical path. A platform can package as soon as both of its binaries arrive.
+# Desktop packaging fetches the pinned prebuilt Concord release directly.
 jobs:
   client:
     runs-on: ${{ inputs.os }}
@@ -50,64 +49,16 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-  concord:
-    runs-on: ${{ inputs.os }}
-    env:
-      RCLASH_CONCORD_FAST: '1'
-    steps:
-      - uses: actions/checkout@v4
-      - id: concord-cache
-        uses: actions/cache@v4
-        with:
-          path: .cache/concord-prebuilt
-          # Keep packaging and validation edits from invalidating a reusable Concord binary.
-          key: concord-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/concord-build-cache-key') }}
-      - if: steps.concord-cache.outputs.cache-hit != 'true'
-        run: |
-          rustup show active-toolchain
-          python3 scripts/release-core.py --prepare
-      - if: runner.os == 'Windows' && steps.concord-cache.outputs.cache-hit != 'true'
-        shell: pwsh
-        run: |
-          choco install nasm --no-progress -y
-          'C:\Program Files\NASM' >> $env:GITHUB_PATH
-          'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> $env:GITHUB_ENV
-          if (Test-Path 'C:\Program Files\LLVM\bin\lld-link.exe') {
-            'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=C:\Program Files\LLVM\bin\lld-link.exe' >> $env:GITHUB_ENV
-          }
-      - if: runner.os == 'Linux' && steps.concord-cache.outputs.cache-hit != 'true'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends lld libssl-dev
-          echo 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
-      - if: steps.concord-cache.outputs.cache-hit != 'true'
-        run: python3 scripts/release-core.py dist/core/sidecar
-      - shell: bash
-        run: |
-          python3 scripts/release-core.py --check-prebuilt
-          tar -cf concord.tar .cache/concord-prebuilt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: binaries-${{ runner.os }}-concord
-          path: concord.tar
-          compression-level: 1
-          overwrite: true
-          if-no-files-found: error
-
   package:
-    needs: [client, concord]
+    needs: [client]
     runs-on: ${{ inputs.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: binaries-${{ runner.os }}-*
-          merge-multiple: true
+          name: binaries-${{ runner.os }}-client
       - shell: bash
-        run: |
-          tar -xf client.tar
-          tar -xf concord.tar
-          python3 scripts/release-core.py --check-prebuilt
+        run: tar -xf client.tar
       - if: runner.os == 'Linux'
         run: |
           if ! command -v dpkg-shlibdeps; then

@@ -82,7 +82,10 @@ if (-not $DryRun -and -not $SkipConcord) {
     if (-not $NeedSourceBuild -and -not $env:RCLASH_CONCORD_BIN) {
         & $Py.Exe @($Py.Args + @($ReleaseCore, "--check-prebuilt"))
         if ($LASTEXITCODE -ne 0) {
-            $NeedSourceBuild = $true
+            & $Py.Exe @($Py.Args + @($ReleaseCore, "--check-release-asset"))
+            if ($LASTEXITCODE -ne 0) {
+                $NeedSourceBuild = $true
+            }
         }
     }
     if ($NeedSourceBuild) {
@@ -92,7 +95,7 @@ if (-not $DryRun -and -not $SkipConcord) {
     if ($RebuildConcord) { $StageArgs += "--rebuild" }
     $StageArgs += (Join-Path $StageDir "sidecar")
     & $Py.Exe @($Py.Args + $StageArgs)
-    if ($LASTEXITCODE -ne 0) { throw "Concord build failed" }
+    if ($LASTEXITCODE -ne 0) { throw "Concord preparation failed" }
 }
 
 if ($env:RCLASH_GEODB_DIR -and (Test-Path $env:RCLASH_GEODB_DIR)) {

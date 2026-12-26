@@ -36,7 +36,6 @@ unset RCLASH_UPDATE_PRIVATE_KEY RCLASH_CONCORD_BIN RCLASH_GEODB_DIR CARGO_TARGET
 RCLASH_UPDATE_PUBLIC_KEY="$(gh variable get RCLASH_UPDATE_PUBLIC_KEY --repo "$repo")"
 [[ "$RCLASH_UPDATE_PUBLIC_KEY" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "Invalid update public key." >&2; exit 1; }
 export RCLASH_UPDATE_PUBLIC_KEY
-export RCLASH_CONCORD_FAST=1
 command -v hdiutil >/dev/null
 
 verify_bundle() {

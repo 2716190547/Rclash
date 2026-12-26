@@ -1,25 +1,64 @@
-"""Build or reuse the pinned Concord desktop engine for the native host."""
+"""Download or build the pinned Concord desktop engine for the native host."""
 from __future__ import annotations
 
 import hashlib
 import os
 from pathlib import Path, PurePosixPath
+import platform
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
 import urllib.request
+import zipfile
 
 REV = "fcd534e14290150415c52bff02509ad330499105"
 SHA256 = "a4b03af317486fc7207457485af77f7c50283320442dbc74a9a990dbf48cffc1"
+RELEASE_TAG = "v0.1.1+3"
+ASSET_VERSION = "0.1.1.3"
+# (archive_name, archive_sha256, binary_sha256) from upstream SHA256SUMS.
+PREBUILT_ASSETS = {
+    "aarch64-apple-darwin": (
+        f"concord-v{ASSET_VERSION}-aarch64-apple-darwin.tar.gz",
+        "a4c83393613c041dc7f157412319b4b63158e3cb8af8f3c922b78b63aed6dda7",
+        "63ce5f73edd5478e2ff8ca7e78c97e0e240a9b616a718733059dbdf00830b794",
+    ),
+    "x86_64-apple-darwin": (
+        f"concord-v{ASSET_VERSION}-x86_64-apple-darwin.tar.gz",
+        "20820e713e6bf90a99aee0a209d8f54f655b10b817466548f9b867061337356a",
+        "c5d2b139020c4d396a6fe09dbe576999c4ad122b89bb4a5cdf856fd9fb8",
+    ),
+    "x86_64-pc-windows-msvc": (
+        f"concord-v{ASSET_VERSION}-x86_64-pc-windows-msvc.zip",
+        "3618d6bbd71a27e94e6a42f20c8380a73c7e1ebf645b842fb8c2bbeb53881394",
+        "f1f4bdc92fa0b06cf4cd639998fe8493a400c2288c431529c981d642d58d674b",
+    ),
+    "aarch64-pc-windows-msvc": (
+        f"concord-v{ASSET_VERSION}-aarch64-pc-windows-msvc.zip",
+        "c43ee106b5871b54690944d5a02ad4c927ae315d7df02b1741342f966df4909a",
+        "2f728d214400885da74f040e6cc7a5c3ba019fb9d0cea5b4b2c5351d14a7951a",
+    ),
+    "x86_64-unknown-linux-gnu": (
+        f"concord-v{ASSET_VERSION}-x86_64-unknown-linux-gnu.tar.gz",
+        "2715bc68651ac544b02f5d8c10c9fc4aeac22cd1a024a0367e26f8e483614811",
+        "99494c8e2e63b7ffae1751477dd5ea1575e3290777be8824089998cd4cac9369",
+    ),
+    "aarch64-unknown-linux-gnu": (
+        f"concord-v{ASSET_VERSION}-aarch64-unknown-linux-gnu.tar.gz",
+        "7af21d566a705929b4e764288dcf3e52af14a5df19b38899d77230e7579c5fec",
+        "68c0c905060d3ecab303d8a3766e3943fb374873e6f6f5607a98e0e6d923e1a4",
+    ),
+}
 CA_DIGEST = "a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505"
 ROOT = Path(__file__).resolve().parents[1]
 CACHE_KEY_FILE = ROOT / "scripts" / "concord-build-cache-key"
 SOURCE = ROOT / ".cache" / (f"concord-{REV[:12]}" if os.name == "nt" else f"concord-{REV}")
 PREBUILT_DIR = ROOT / ".cache" / "concord-prebuilt" / REV[:12]
 EXE = "concord.exe" if os.name == "nt" else "concord"
+ORIGIN_FILE = ".origin"
 LICENSE_FILES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 
 
@@ -152,24 +191,138 @@ def prepare() -> None:
         ca.write_bytes(pem)
 
 
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def resolve_target(target: str | None = None) -> str | None:
+    if target:
+        return target
+    system = platform.system()
+    machine = platform.machine().lower()
+    if system == "Darwin":
+        if machine in ("arm64", "aarch64"):
+            return "aarch64-apple-darwin"
+        if machine in ("x86_64", "amd64"):
+            return "x86_64-apple-darwin"
+    elif system == "Linux":
+        if machine in ("x86_64", "amd64"):
+            return "x86_64-unknown-linux-gnu"
+        if machine in ("aarch64", "arm64"):
+            return "aarch64-unknown-linux-gnu"
+    elif system == "Windows":
+        if machine in ("amd64", "x86_64"):
+            return "x86_64-pc-windows-msvc"
+        if machine in ("arm64", "aarch64"):
+            return "aarch64-pc-windows-msvc"
+    return None
+
+
+def release_asset(target: str | None = None) -> tuple[str, str, str] | None:
+    if not RELEASE_TAG:
+        return None
+    resolved = resolve_target(target)
+    return PREBUILT_ASSETS.get(resolved) if resolved else None
+
+
+def _extract_release_members(archive: Path, out_dir: Path, mapping: dict[str, str]) -> None:
+    seen: set[str] = set()
+    if archive.name.endswith(".zip"):
+        with zipfile.ZipFile(archive, "r") as zf:
+            for info in zf.infolist():
+                if info.filename not in mapping:
+                    continue
+                if info.is_dir() or stat.S_ISLNK(info.external_attr >> 16):
+                    raise SystemExit(f"Unsafe archive entry: {info.filename}")
+                if info.filename in seen:
+                    raise SystemExit(f"Duplicate archive entry: {info.filename}")
+                seen.add(info.filename)
+                with zf.open(info, "r") as src_f, open(out_dir / mapping[info.filename], "wb") as dst_f:
+                    shutil.copyfileobj(src_f, dst_f)
+    else:
+        with tarfile.open(archive, "r:gz") as tf:
+            for member in tf.getmembers():
+                if member.name not in mapping:
+                    continue
+                if not member.isfile():
+                    raise SystemExit(f"Unsafe archive entry: {member.name}")
+                if member.name in seen:
+                    raise SystemExit(f"Duplicate archive entry: {member.name}")
+                seen.add(member.name)
+                src_f = tf.extractfile(member)
+                if src_f is None:
+                    raise SystemExit(f"Unreadable archive entry: {member.name}")
+                with src_f, open(out_dir / mapping[member.name], "wb") as dst_f:
+                    shutil.copyfileobj(src_f, dst_f)
+    missing = set(mapping) - seen
+    if missing:
+        raise SystemExit(f"Concord release archive missing files: {', '.join(sorted(missing))}")
+
+
+def download_prebuilt(target: str | None = None) -> None:
+    asset = release_asset(target)
+    if asset is None:
+        raise SystemExit(f"No prebuilt Concord release asset for target: {resolve_target(target)}")
+    filename, archive_sha256, binary_sha256 = asset
+    exe_name = "concord.exe" if filename.endswith(".zip") else "concord"
+    cache = prebuilt_dir(target)
+    cache.mkdir(parents=True, exist_ok=True)
+    url = f"https://github.com/concord-net/concord/releases/download/{RELEASE_TAG}/{filename}"
+    mapping = {exe_name: exe_name, **{name: f"Concord-{name}" for name in LICENSE_FILES}}
+    with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        tmp_dir = Path(tmp)
+        archive = tmp_dir / filename
+        _download_file(url, archive)
+        if _file_sha256(archive) != archive_sha256:
+            raise SystemExit(f"Concord release archive checksum mismatch: {filename}")
+        staged = tmp_dir / "extracted"
+        staged.mkdir()
+        _extract_release_members(archive, staged, mapping)
+        staged_exe = staged / exe_name
+        if _file_sha256(staged_exe) != binary_sha256:
+            raise SystemExit(f"Concord binary checksum mismatch: {exe_name}")
+        if exe_name != "concord.exe":
+            os.chmod(staged_exe, 0o755)
+        for dest_name in mapping.values():
+            os.replace(staged / dest_name, cache / dest_name)
+        origin_tmp = tmp_dir / ORIGIN_FILE
+        origin_tmp.write_text(f"prebuilt:{archive_sha256}\n", encoding="ascii")
+        os.replace(origin_tmp, cache / ORIGIN_FILE)
+
+
 def prebuilt_dir(target: str | None = None) -> Path:
     return PREBUILT_DIR / target if target else PREBUILT_DIR
 
 
 def prebuilt_ready(target: str | None = None) -> bool:
     cache = prebuilt_dir(target)
-    return (
+    if not (
         (cache / EXE).is_file()
         and all((cache / f"Concord-{name}").is_file() for name in LICENSE_FILES)
-    )
+    ):
+        return False
+    asset = release_asset(target)
+    if asset is None:
+        return True
+    origin_file = cache / ORIGIN_FILE
+    if origin_file.is_file():
+        return origin_file.read_text(encoding="ascii").strip() in (f"prebuilt:{asset[1]}", "source")
+    return _file_sha256(cache / EXE) == asset[2]
 
 
-def copy_to_prebuilt(bin_path: Path, license_dir: Path, target: str | None = None) -> None:
+def copy_to_prebuilt(
+    bin_path: Path, license_dir: Path, target: str | None = None, origin: str = "source"
+) -> None:
     cache = prebuilt_dir(target)
     cache.mkdir(parents=True, exist_ok=True)
     shutil.copy2(bin_path, cache / EXE)
     for name in LICENSE_FILES:
         shutil.copyfile(license_dir / name, cache / f"Concord-{name}")
+    (cache / ORIGIN_FILE).write_text(f"{origin}\n", encoding="ascii")
 
 
 def _stage_files(bin_path: Path, dest: Path, license_pairs: list[tuple[Path, Path]]) -> None:
@@ -217,6 +370,11 @@ def stage(dest: Path, rebuild: bool = False, target: str | None = None) -> None:
             stage_from_prebuilt(dest, target)
             return
 
+        if release_asset(target) is not None:
+            download_prebuilt(target)
+            stage_from_prebuilt(dest, target)
+            return
+
         cached_bin = (
             SOURCE / "target" / target / "release" / EXE
             if target
@@ -251,7 +409,10 @@ def stage(dest: Path, rebuild: bool = False, target: str | None = None) -> None:
 
 def main(argv: list[str]) -> None:
     validate_cache_key()
-    usage = "Usage: release-core.py [--target <triple>] [--check-prebuilt | --prepare [--force] | [--rebuild] <dest>]"
+    usage = (
+        "Usage: release-core.py [--target <triple>] "
+        "[--check-prebuilt | --check-release-asset | --prepare [--force] | [--rebuild] <dest>]"
+    )
     args = argv[1:]
     target: str | None = None
     filtered: list[str] = []
@@ -276,6 +437,8 @@ def main(argv: list[str]) -> None:
         raise SystemExit(usage)
     if args[0] == "--check-prebuilt":
         sys.exit(0 if prebuilt_ready(target) else 1)
+    if args[0] == "--check-release-asset":
+        sys.exit(0 if release_asset(target) is not None else 1)
     if args[0] == "--prepare":
         force = "--force" in args[1:]
         if not force and prebuilt_ready(target):

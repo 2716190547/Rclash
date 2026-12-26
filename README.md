@@ -142,7 +142,7 @@ Rust 和 Rune 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 
 ## 开发与发布
 
-[工具链](rust-toolchain.toml)固定为 Rust 1.100.0。界面复用 [Rune 共享控件](crates/rclash_rune/src/ui.rs)，配色与尺寸见[设计规范](docs/design/design-system.md)。首次打包会通过 [release-core.py](scripts/release-core.py) 下载并校验固定版本的 Concord 源码。Windows 和 Linux 构建依赖见[桌面打包工作流](.github/workflows/desktop-package.yml)。
+[工具链](rust-toolchain.toml)固定为 Rust 1.100.0。界面复用 [Rune 共享控件](crates/rclash_rune/src/ui.rs)，配色与尺寸见[设计规范](docs/design/design-system.md)。首次打包会通过 [release-core.py](scripts/release-core.py) 下载并校验固定版本的 Concord 预编译产物（Android 仍从源码编译）。Windows 和 Linux 构建依赖见[桌面打包工作流](.github/workflows/desktop-package.yml)。
 
 | macOS | Windows (PowerShell) | Linux |
 | --- | --- | --- |

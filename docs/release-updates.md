@@ -79,7 +79,7 @@ gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
 ```
 
 1. 本机从仓库变量读取更新公钥，依次运行 Apple Silicon（`arm64`）与 Intel（`x86_64`）的完整 macOS release 构建，检查应用签名与对应架构。脚本不安装、不重启，不采用个人 GeoDB 目录或自定义内核路径。DMG 供手动安装，ZIP 供应用内更新。
-2. 脚本将四份 macOS 安装包和本次所需的预览包上传到以提交 SHA 为目标的 GitHub 草稿，草稿正文暂存公钥和所有本机文件的 SHA-256。随后触发 `main` 上的 Rune release。Windows 和 Linux 各用独立的 runner 并行编译客户端与 Concord，按平台汇合打包。Linux 一完成，[发行版工作流](../.github/workflows/linux-packages.yml)就用同一份 DEB 并行构建 Arch 和 Nix，无需等待 Windows。
+2. 脚本将四份 macOS 安装包和本次所需的预览包上传到以提交 SHA 为目标的 GitHub 草稿，草稿正文暂存公钥和所有本机文件的 SHA-256。随后触发 `main` 上的 Rune release。Windows 和 Linux 在各自 runner 上编译客户端，打包阶段直接下载并校验预编译 Concord。Linux 一完成，[发行版工作流](../.github/workflows/linux-packages.yml)就用同一份 DEB 并行构建 Arch 和 Nix，无需等待 Windows。
 3. 发布任务核对草稿状态、提交、公钥及下载摘要。[签名脚本](../scripts/sign-update.py)只在 GitHub 的签名步骤读取私钥，为八份桌面包签署更新清单。Beta 额外签入最终签名后的 Android APK 和 iOS 真机 IPA，以及整数 `mobile_build`。Web、模拟器和[三份发行版附件](../packaging/linux/README.md)仅计入 `SHA256SUMS`。发布前逐项比对附件（beta 十七份，正式版十三份），含 `Rclash-update.json` 和 `SHA256SUMS`。发布时用对应版本的变更记录替换草稿正文。
 4. 含预发布标识的版本仅发布为 Pre-release。正式版同步 Gitee，并从 `website` 分支部署官网。只有开启 Beta 通道的客户端接收测试版。
 
@@ -100,14 +100,14 @@ gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
 
 ### 构建耗时与缓存
 
-Rclash 的桌面和 Android 包均不附带 Tailscale 节点动态库。当前锁定的 Concord 没有关闭该构建的选项，`scripts/release-core.py` 在准备源码时给 `crates/tsnet/build.rs` 加入条件，默认跳过可选库的 Go 编译。升级 Concord 时若上游提供了关闭选项，优先改用该选项。桌面端 Concord 预编译缓存的身份记录在 `scripts/concord-build-cache-key`，包含上游 revision 和构建版本。只有上游 revision 或会改变二进制内容的编译选项、源码补丁变化时才更新它。Android 缓存还跟踪 `scripts/build-android-core.sh` 和 `rust-toolchain.toml`。单纯修改收包与校验代码不会再触发 Concord 全量重编译。
+Rclash 的桌面和 Android 包均不附带 Tailscale 节点动态库。桌面端由 `scripts/release-core.py` 直接下载并校验锁定版本 `v0.1.1+3`（`fcd534e14290`）的上游预编译压缩包，仅提取可执行文件、`LICENSE` 与 `THIRD_PARTY_NOTICES.md`；显式传入 `--rebuild` 或锁定未发版提交时回退到源码构建。Android 暂无上游预编译库，仍由 `scripts/build-android-core.sh` 从源码编译；准备源码时会给 `crates/tsnet/build.rs` 加入条件，默认跳过可选库的 Go 编译（若上游提供关闭选项，优先改用该选项）。`scripts/concord-build-cache-key` 与 `scripts/build-android-core.sh`、`rust-toolchain.toml` 共同组成 Android 缓存键。
 
 | 场景 | 如何减少重复工作 |
 | --- | --- |
 | 本机 macOS 安装 | `./packaging/build-macos.sh --install --no-dmg` 使用开启增量编译的 `release-local`，跳过 DMG 和 ZIP。资源准备与编译并行。已有归档不会刷新。需要分发时运行不带参数的脚本，签名后同时生成 ZIP 与 DMG。 |
 | 日常 CI | 仅改网站、文档或根目录 Markdown 时跳过 Rust CI。其余变更运行预览包校验用例、共享库测试和移动端库构建。三桌面平台先构建 Rune 客户端与独立脚本运行器，再执行工作区测试。Web 与移动应用打包见上方发布步骤。 |
-| 正式发布 | macOS 保留原生和 Intel 交叉编译缓存。云端优先从 `main` 触发。客户端恢复 Rust 依赖缓存，Concord 命中预编译缓存时跳过源码构建。正式包保留 ThinLTO。 |
-| 打包与签名 | 每个平台只下载本次工作流中对应的两个二进制归档。`--package-only` 和 `-PackageOnly` 跳过客户端编译，仅供已有匹配产物的打包任务使用。发布任务只收集 `desktop-*` 最终产物和本机草稿。 |
+| 正式发布 | macOS 保留原生和 Intel 交叉编译缓存。云端优先从 `main` 触发。客户端恢复 Rust 依赖缓存，桌面端打包直接下载并校验预编译 Concord，Android 命中缓存时跳过源码构建。 |
+| 打包与签名 | 每个平台只下载本次工作流的客户端归档，打包时直接拉取预编译 Concord。`--package-only` 和 `-PackageOnly` 跳过客户端编译，仅供已有匹配产物的打包任务使用。发布任务只收集 `desktop-*` 最终产物和本机草稿。 |
 
 macOS 的 `release-local` 安装包在签名前裁剪本地符号。排查崩溃时，可使用同一次构建保存在 `target/release-local/` 下的原始可执行文件。
 
