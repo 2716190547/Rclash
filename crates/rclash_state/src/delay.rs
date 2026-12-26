@@ -81,6 +81,14 @@ impl ChainDelays {
 }
 
 impl EndpointSession {
+    /// Selection and delay completions write into the snapshot. Chain probes
+    /// also need the old groups to detect a changed route on the next refresh.
+    pub fn can_release_proxy_snapshot(&self) -> bool {
+        !self.selections.has_pending()
+            && self.delays.running.is_empty()
+            && self.chain_delays.results.is_empty()
+    }
+
     pub fn begin_chain_delay(&mut self, name: String) -> Option<ChainProbe> {
         if !is_testable(&name)
             || self.selections.has_pending()
@@ -347,6 +355,30 @@ pub fn measure_delays(
 mod tests {
     use super::*;
     use rclash_core::models::{ProxyGroup, ProxyNode};
+
+    #[test]
+    fn snapshot_is_retained_for_pending_writes_and_chain_comparisons() {
+        let mut session = EndpointSession::default();
+        let mut proxies = ProxiesSnapshot::default();
+        proxies.nodes.insert("A".into(), ProxyNode::default());
+        assert!(session.can_release_proxy_snapshot());
+        let request = session.begin_delays(&proxies, ["A"]).pop().unwrap();
+        assert!(!session.can_release_proxy_snapshot());
+        session.finish_delay(request, Some(20), &mut proxies);
+        assert!(session.can_release_proxy_snapshot());
+        session
+            .selections
+            .begin("group".into(), "A".into())
+            .unwrap();
+        assert!(!session.can_release_proxy_snapshot());
+        session.selections.reset();
+        let probe = session.begin_chain_delay("Exit".into()).unwrap();
+        assert!(!session.can_release_proxy_snapshot());
+        session.finish_chain_delay(probe, ChainProbeResult::Measured(Some(15)));
+        assert!(!session.can_release_proxy_snapshot());
+        session.chain_delays.invalidate();
+        assert!(session.can_release_proxy_snapshot());
+    }
 
     #[test]
     fn chain_probes_are_invalidated_by_selector_config_and_endpoint_changes() {

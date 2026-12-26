@@ -2610,9 +2610,9 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                         s.sync_local();
                         #[cfg(any(target_os = "android", target_os = "ios"))]
                         s.resume_updates();
-                        // On desktop, focus can follow the same reopen's visibility
-                        // refresh. Mobile resume still needs a post-suspension fetch.
-                        if !cfg!(rclash_desktop) || !s.refreshing {
+                        // Android's onStart already requested a fresh snapshot
+                        // before onResume. Avoid queuing a second full node list.
+                        if cfg!(target_os = "ios") || !s.refreshing {
                             s.refresh_snapshot();
                         }
                     }

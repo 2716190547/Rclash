@@ -17,8 +17,10 @@
         android:allowBackup="false"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <!-- Rune owns a Vulkan SurfaceView. Avoid a second HWUI renderer on the host window. -->
         <activity
             android:name=".RclashActivity"
+            android:hardwareAccelerated="false"
             android:launchMode="singleTop"
             android:exported="true"
             android:windowSoftInputMode="adjustNothing"

@@ -1,6 +1,7 @@
 package com.rclash.remote
 
 import android.app.*
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.net.VpnService
 import android.os.*
@@ -12,6 +13,32 @@ private const val CHANNEL = "rclash.vpn"
 
 class RclashActivity : RuneActivity() {
     internal var scanner: QrScanner? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var hiddenTrimReceived = false
+    private val releaseWindowMemory = Runnable {
+        // A foreground VPN service may outlive the window. Don't depend on
+        // the system notifying this Activity of the hidden UI transition.
+        if (!hiddenTrimReceived) runeView.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+        VpnBridge.purgeIdleHeap()
+    }
+
+    override fun onStart() {
+        handler.removeCallbacks(releaseWindowMemory)
+        hiddenTrimReceived = false
+        super.onStart()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && !isFinishing) {
+            handler.postDelayed(releaseWindowMemory, 1000L)
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) hiddenTrimReceived = true
+    }
 
     override fun onPause() {
         scanner?.pause()
@@ -19,6 +46,7 @@ class RclashActivity : RuneActivity() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(releaseWindowMemory)
         scanner?.finish()
         super.onDestroy()
     }
@@ -50,6 +78,7 @@ object VpnBridge {
     @Volatile var service: RclashVpn? = null
 
     private external fun register(sdk: Int)
+    external fun purgeIdleHeap()
     external fun ready(id: Long, fd: Int): Boolean
     external fun revoked(id: Long)
     external fun installFinished(id: Long, status: Int)

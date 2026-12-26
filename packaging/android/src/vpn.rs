@@ -36,6 +36,18 @@ pub extern "system" fn Java_com_rclash_remote_VpnBridge_register(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_rclash_remote_VpnBridge_purgeIdleHeap(_: JNIEnv, _: JObject) {
+    let Some(host) = crate::HOST.get() else {
+        return;
+    };
+    // Rune has dropped its hidden window caches. A full Scudo purge can be
+    // slow, so keep it off both the main thread and the VPN runtime workers.
+    host.runtime.spawn_blocking(|| {
+        rclash_core::purge_android_heap(sdk().is_ok_and(|level| level >= 34));
+    });
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_rclash_remote_VpnBridge_ready(
     _: JNIEnv,
     _: JObject,

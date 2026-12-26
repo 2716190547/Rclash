@@ -261,6 +261,12 @@ impl Client {
         }
         if !self.visible {
             self.data.release_rules();
+            #[cfg(target_os = "android")]
+            if self.session.capabilities.shares_app_process
+                && self.session.can_release_proxy_snapshot()
+            {
+                self.snapshot = None;
+            }
         }
         #[cfg(any(target_os = "android", target_os = "ios"))]
         self.data.trim_history(self.visible.then_some(self.page));
@@ -350,6 +356,12 @@ impl Client {
     }
 
     fn refresh_snapshot(&mut self) {
+        // The local controller is queried again on show. Don't repopulate
+        // a hidden Android window after a background profile update.
+        #[cfg(target_os = "android")]
+        if !self.visible && self.session.capabilities.shares_app_process {
+            return;
+        }
         if self.refreshing {
             self.followup = true;
             return;
@@ -370,6 +382,11 @@ impl Client {
                         return false;
                     };
                     state.refreshing = false;
+                    #[cfg(target_os = "android")]
+                    if !state.visible && state.session.capabilities.shares_app_process {
+                        state.followup = false;
+                        return false;
+                    }
                     state.error = update.error;
                     let initial = state.snapshot.is_none();
                     if state.session.health != prev_health || initial {

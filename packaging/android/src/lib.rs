@@ -92,7 +92,14 @@ impl AndroidHost {
         F: std::future::Future<Output = Result<(), CoreError>> + Send + 'static,
     {
         let host = HOST.get().expect("Android host initialized before client");
-        let task = self.runtime.spawn(operation(host));
+        let operation = operation(host);
+        let task = self.runtime.spawn(async move {
+            let result = operation.await;
+            // The parsed YAML, staged bytes and rollback buffer have been
+            // dropped. Return free pages even when the dashboard stays open.
+            tokio::task::spawn_blocking(rclash_core::trim_process_working_set);
+            result
+        });
         Box::pin(async move {
             task.await
                 .map_err(|_| CoreError::Transport("VPN 任务中断".into()))?

@@ -45,7 +45,12 @@ internal class QrScanner(private val owner: RclashActivity?, private val id: Lon
         try {
             val window = Dialog(owner, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen)
             dialog = window
-            window.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_SECURE)
+            // ZXing can use a TextureView. Accelerate just this dialog before show().
+            window.window?.addFlags(
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                    WindowManager.LayoutParams.FLAG_SECURE or
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+            )
             val view = DecoratedBarcodeView(window.context)
             preview = view
             view.setStatusText(if (Locale.getDefault().language == "zh")
