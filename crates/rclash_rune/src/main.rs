@@ -147,14 +147,25 @@ fn run_preview(
         config_dir: directory.path().to_owned(),
         data_dir: directory.path().join("data"),
     };
+    let secrets = Arc::new(preview::Secrets::default());
+    let startup_error = None;
+    #[cfg(debug_assertions)]
+    let startup_error = if backends.is_empty() {
+        runtime
+            .block_on(rclash_rune::preview_data::seed(&paths, secrets.clone()))
+            .err()
+            .map(|error| format!("Preview subscription: {error}"))
+    } else {
+        startup_error
+    };
     eprintln!("Rune preferences: {}", paths.preferences_file().display());
     rclash_rune::run(
         backends,
         runtime.handle().clone(),
         paths,
-        Arc::new(preview::Secrets::default()),
+        secrets,
         None,
-        None,
+        startup_error,
     );
     Ok(())
 }

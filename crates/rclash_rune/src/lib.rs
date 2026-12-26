@@ -1,4 +1,6 @@
 mod icons;
+#[cfg(all(debug_assertions, rclash_desktop))]
+pub mod preview_data;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod secrets;
 mod ui;

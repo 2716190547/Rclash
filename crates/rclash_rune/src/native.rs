@@ -1153,6 +1153,19 @@ impl Client {
     fn select(&mut self, group: String, node: String) {
         self.error = None;
         self.session.chain_delays.invalidate();
+        #[cfg(all(debug_assertions, rclash_desktop))]
+        if self.session.backend.is_none() && self.local.host.is_none() {
+            if let Some(target) = self
+                .snapshot
+                .as_mut()
+                .and_then(|s| s.groups.iter_mut().find(|g| g.name == group))
+            {
+                if target.all.contains(&node) {
+                    target.now = node;
+                }
+            }
+            return;
+        }
         if let Some(request) = self.session.selections.begin(group, node) {
             self.send(request);
         }
@@ -1872,6 +1885,9 @@ pub fn run(
         active,
         search: Default::default(),
         config: Default::default(),
+        #[cfg(all(debug_assertions, rclash_desktop))]
+        snapshot: mobile_preview.then(preview_data::snapshot),
+        #[cfg(not(all(debug_assertions, rclash_desktop)))]
         snapshot: None,
         error: None,
         exit_ip: None,
