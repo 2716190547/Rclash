@@ -122,7 +122,7 @@ Rust and Rune draw a GPU-accelerated desktop interface without bundling Chromium
 | Logs | Subscribes to core logs only while the page is open and processes entries in batches. The default buffers hold 5,000 log entries and 60 traffic samples. |
 | Main window hidden or closed | Pauses page streams and releases active connection rows, rules, and diff previews. Menu bar traffic on macOS, scheduled subscription refreshes and automatic update checks continue when enabled. |
 
-Home shows app and core memory separately. Actual usage depends on the rule set, connection count, and core. See the [stream plan](crates/rclash_backend/src/external_backend.rs), [bounded buffers](crates/rclash_core/src/buffers.rs), and [window cache management](crates/rclash_rune/src/diagnostics.rs).
+Home usually shows app and core memory separately. On Android, embedded Concord shares the app process, so Home shows its combined `VmRSS`. When the mobile app goes into the background, it keeps up to 256 recent entries each in the live and paused logs and 64 recently closed connections. See the [stream plan](crates/rclash_backend/src/external_backend.rs), [bounded buffers](crates/rclash_core/src/buffers.rs), and [window cache management](crates/rclash_rune/src/diagnostics.rs).
 
 ## Development and releases
 

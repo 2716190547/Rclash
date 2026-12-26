@@ -262,6 +262,8 @@ impl Client {
         if !self.visible {
             self.data.release_rules();
         }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        self.data.trim_history(self.visible.then_some(self.page));
         self.data.trim_caches();
         if let Some(backend) = &self.session.backend {
             backend.clear_idle_connections();

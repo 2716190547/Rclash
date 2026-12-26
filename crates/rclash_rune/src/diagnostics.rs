@@ -357,7 +357,7 @@ impl Diagnostics {
         self.selected_rule = None;
     }
 
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "ios", test))]
     pub(super) fn trim_history(&mut self, visible_page: Option<NavPage>) {
         if visible_page != Some(NavPage::Logs) {
             self.log_view.get_mut().take();
