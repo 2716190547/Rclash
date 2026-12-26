@@ -31,9 +31,7 @@
         </activity>
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
-            android:exported="false"
-            android:screenOrientation="unspecified"
-            tools:replace="android:screenOrientation" />
+            tools:node="remove" />
         <receiver android:name=".UpdateReceiver" android:exported="false" />
         <service android:name=".RclashVpn" android:exported="false"
             android:permission="android.permission.BIND_VPN_SERVICE"

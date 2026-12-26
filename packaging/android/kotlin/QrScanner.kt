@@ -1,50 +1,84 @@
 package com.rclash.remote
 
-import android.app.Activity
-import android.content.Intent
-import com.google.zxing.client.android.Intents
-import com.journeyapps.barcodescanner.ScanOptions
+import android.Manifest
+import android.app.Dialog
+import android.content.pm.PackageManager
+import android.view.WindowManager
+import com.google.zxing.BarcodeFormat
+import com.journeyapps.barcodescanner.CameraPreview
+import com.journeyapps.barcodescanner.DecoratedBarcodeView
+import com.journeyapps.barcodescanner.DefaultDecoderFactory
 import java.util.Locale
 
-// Keep only the request id across host recreation. The URL never goes into saved state.
-internal object QrScanner {
-    const val REQUEST = 4763
-    private var pending = 0L
+internal class QrScanner(private val owner: RclashActivity?, private val id: Long) : CameraPreview.StateListener {
+    companion object { const val PERMISSION = 4762 }
 
     private external fun complete(id: Long, value: ByteArray?, failed: Boolean)
 
-    fun start(owner: RclashActivity?, id: Long) {
-        if (owner == null || owner.isFinishing || owner.isDestroyed || pending != 0L) {
+    private var dialog: Dialog? = null
+    private var preview: DecoratedBarcodeView? = null
+
+    fun start() {
+        if (owner == null || owner.isFinishing || owner.isDestroyed || owner.scanner != null) {
             complete(id, null, true)
             return
         }
-        pending = id
+        owner.scanner = this
         try {
-            val prompt = if (Locale.getDefault().language == "zh")
-                "将订阅二维码放入框内，识别后确认添加" else "Frame the subscription QR code to review the link"
-            val intent = ScanOptions()
-                .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                .setOrientationLocked(false)
-                .setBeepEnabled(false)
-                .setBarcodeImageEnabled(false)
-                .setPrompt(prompt)
-                .addExtra(Intents.Scan.SHOW_MISSING_CAMERA_PERMISSION_DIALOG, false)
-                .createScanIntent(owner)
-            owner.startActivityForResult(intent, REQUEST)
-        } catch (_: Exception) {
-            finish(null, true)
+            if (owner.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                openCamera()
+            } else {
+                owner.requestPermissions(arrayOf(Manifest.permission.CAMERA), PERMISSION)
+            }
+        } catch (_: RuntimeException) {
+            finish(failed = true)
         }
     }
 
-    fun result(code: Int, data: Intent?) {
-        val value = if (code == Activity.RESULT_OK) data?.getStringExtra(Intents.Scan.RESULT) else null
-        finish(value, data?.getBooleanExtra(Intents.Scan.MISSING_CAMERA_PERMISSION, false) == true)
+    fun openCamera() {
+        if (owner == null || owner.scanner !== this || preview != null) return
+        if (owner.isFinishing || owner.isDestroyed ||
+            owner.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            finish(failed = true)
+            return
+        }
+        try {
+            val window = Dialog(owner, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen)
+            dialog = window
+            window.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_SECURE)
+            val view = DecoratedBarcodeView(window.context)
+            preview = view
+            view.setStatusText(if (Locale.getDefault().language == "zh")
+                "将订阅二维码放入框内，识别后确认添加" else "Frame the subscription QR code to review the link")
+            view.setDecoderFactory(DefaultDecoderFactory(listOf(BarcodeFormat.QR_CODE)))
+            view.barcodeView.addStateListener(this)
+            view.decodeSingle { result -> finish(result.text) }
+            window.setContentView(view)
+            window.setOnCancelListener { finish() }
+            window.show()
+            view.resume()
+        } catch (_: RuntimeException) {
+            finish(failed = true)
+        } catch (_: LinkageError) {
+            finish(failed = true)
+        }
     }
 
-    fun finish(value: String?, failed: Boolean) {
-        val id = pending
-        if (id == 0L) return
-        pending = 0
+    fun pause() {
+        if (preview != null) finish()
+    }
+
+    fun finish(value: String? = null, failed: Boolean = false) {
+        if (owner == null || owner.scanner !== this) return
+        owner.scanner = null
+        preview?.pause()
+        dialog?.dismiss()
         complete(id, value?.toByteArray(), failed)
     }
+
+    override fun cameraError(error: Exception) = finish(failed = true)
+    override fun previewSized() = Unit
+    override fun previewStarted() = Unit
+    override fun previewStopped() = Unit
+    override fun cameraClosed() = Unit
 }
