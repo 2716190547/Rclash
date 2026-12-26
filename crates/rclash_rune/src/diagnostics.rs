@@ -355,6 +355,28 @@ impl Diagnostics {
         self.selected_rule = None;
     }
 
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn trim_history(&mut self, visible_page: Option<NavPage>) {
+        if visible_page != Some(NavPage::Logs) {
+            self.log_view.get_mut().take();
+            self.logs.retain_recent(256);
+            if let Some(paused) = &mut self.paused {
+                paused.retain_recent(256);
+            }
+        }
+        if visible_page != Some(NavPage::Connections) {
+            self.cache.get_mut().take();
+            self.connections.retain_recent_closed(64);
+            if self
+                .selected_connection
+                .as_ref()
+                .is_some_and(|key| self.connections.selected_row(key).is_none())
+            {
+                self.selected_connection = None;
+            }
+        }
+    }
+
     pub(super) fn trim_for_lightweight_mode(&mut self) {
         self.trim_caches();
         self.connections = self.connections.totals_only();
@@ -881,6 +903,20 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_pressure_keeps_visible_logs_and_preserves_pause() {
+        let mut data = Diagnostics::default();
+        for _ in 0..300 {
+            data.push_log(LogEntry::default());
+        }
+        data.toggle_log_pause();
+        data.trim_history(Some(NavPage::Logs));
+        assert_eq!(data.logs.len(), 300);
+        data.trim_history(None);
+        assert_eq!(data.logs.len(), 256);
+        assert_eq!(data.paused.as_ref().unwrap().len(), 256);
+    }
 
     #[test]
     fn idle_reclaim_requires_fresh_traffic_with_both_rates_zero() {

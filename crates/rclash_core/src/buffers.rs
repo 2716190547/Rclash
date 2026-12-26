@@ -156,6 +156,12 @@ impl LogBuffer {
         self.items.shrink_to_fit();
     }
 
+    /// Keep the newest entries without lowering the normal ring capacity.
+    pub fn retain_recent(&mut self, count: usize) {
+        self.items.drain(..self.items.len().saturating_sub(count));
+        self.items.shrink_to_fit();
+    }
+
     pub fn filtered(&self, level: LogLevel, query: &str) -> VecDeque<Arc<LogEntry>> {
         self.items
             .iter()
@@ -287,6 +293,11 @@ mod tests {
             });
         }
         assert_eq!(logs.len(), LOG_BUFFER_CAP);
+        logs.retain_recent(2);
+        assert_eq!(logs.items.front().unwrap().timestamp_secs, 5198);
+        assert_eq!(logs.len(), 2);
+        logs.push(LogEntry::default());
+        assert_eq!(logs.len(), 3);
     }
 
     #[test]

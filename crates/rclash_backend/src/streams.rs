@@ -153,6 +153,12 @@ impl ConnectionsTracker {
         self.active = HashMap::new();
     }
 
+    /// Evict only from the front to preserve sequence numbers and totals.
+    pub fn retain_recent_closed(&mut self, count: usize) {
+        self.closed.drain(..self.closed.len().saturating_sub(count));
+        self.closed.shrink_to_fit();
+    }
+
     pub fn closed_count(&self) -> usize {
         self.closed.len()
     }
@@ -749,6 +755,10 @@ mod tests {
         assert_eq!(tracker.closed_count(), MAX_CLOSED_CONNECTIONS);
         assert_eq!(tracker.active.capacity(), 0);
         assert!(snapshot.iter().all(|row| row.active));
+        let last = tracker.closed.back().unwrap().key();
+        tracker.retain_recent_closed(2);
+        assert_eq!(tracker.closed_count(), 2);
+        assert!(tracker.row_for_key(&last).is_some());
         for row in &tracker.closed {
             assert_eq!(tracker.row_for_key(&row.key()), Some(row.as_ref()));
         }

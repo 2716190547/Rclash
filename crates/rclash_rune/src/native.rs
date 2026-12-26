@@ -2259,28 +2259,34 @@ fn show_window(state: &mut Client, _tx: &mut Tx) {
 #[cfg(rclash_desktop)]
 fn on_close_request(state: &mut Client, _tx: &mut Tx) -> CloseResponse {
     if state.tray_available {
-        let revision = state.window_requests.close();
+        state.window_requests.close();
         state.visible = false;
         state.foreground = false;
         state.stop_page();
         state.trim_for_lightweight_mode();
         state.sync_desktop_chrome();
-        let app = state.app.clone();
-        let hide_dock = state.preferences.macos_hide_dock_when_closed;
-        state.runtime.spawn(async move {
-            // Let the native window finish closing. A reopen supersedes this
-            // cleanup even before the next visibility event reaches the app.
-            tokio::time::sleep(Duration::from_millis(80)).await;
-            app.update_if(move |s, _| {
-                if s.window_requests.revision == revision && !s.visible && !s.app.is_visible() {
-                    if hide_dock && s.preferences.macos_hide_dock_when_closed {
-                        s.app.set_dock_icon(false);
+        // Rune releases the Linux heap off-thread after dropping the window's
+        // rendering resources, with allocator detection and cooldown.
+        #[cfg(not(target_os = "linux"))]
+        {
+            let revision = state.window_requests.revision;
+            let app = state.app.clone();
+            let hide_dock = state.preferences.macos_hide_dock_when_closed;
+            state.runtime.spawn(async move {
+                // Let the native window finish closing. A reopen supersedes this
+                // cleanup even before the next visibility event reaches the app.
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                app.update_if(move |s, _| {
+                    if s.window_requests.revision == revision && !s.visible && !s.app.is_visible() {
+                        if hide_dock && s.preferences.macos_hide_dock_when_closed {
+                            s.app.set_dock_icon(false);
+                        }
+                        rclash_core::trim_process_working_set();
                     }
-                    rclash_core::trim_process_working_set();
-                }
-                false
+                    false
+                });
             });
-        });
+        }
         CloseResponse::Close
     } else {
         // Keep a taskbar entry when the desktop has no tray host.
@@ -2324,7 +2330,9 @@ fn on_memory_warning(state: &mut Client, _tx: &mut Tx) -> bool {
     state.trim_inactive_content();
     #[cfg(target_os = "android")]
     state.trim_android_memory(true);
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(target_os = "linux")]
+    state.data.trim_history(state.visible.then_some(state.page));
+    #[cfg(any(windows, target_os = "macos"))]
     rclash_core::trim_process_working_set();
     false
 }
