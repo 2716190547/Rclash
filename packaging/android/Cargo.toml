@@ -19,5 +19,4 @@ serde_json.workspace = true
 ring.workspace = true
 hex.workspace = true
 jni = "0.21.1"
-quircs = "0.10.3"
 libloading = "0.8"

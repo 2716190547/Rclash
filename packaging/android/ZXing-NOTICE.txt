@@ -1,0 +1,10 @@
+ZXing Android Embedded 4.3.0
+https://github.com/journeyapps/zxing-android-embedded
+Copyright Journey Mobile, Inc. and contributors
+
+ZXing Core 3.5.3
+https://github.com/zxing/zxing
+Copyright ZXing authors
+
+Both libraries are distributed under the Apache License, Version 2.0.
+See ZXing-LICENSE.

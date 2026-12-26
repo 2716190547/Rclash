@@ -11,17 +11,9 @@ private const val VPN_REQUEST = 4761
 private const val CHANNEL = "rclash.vpn"
 
 class RclashActivity : RuneActivity() {
-    var scanner: QrScanner? = null
-
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        if (requestCode == QrScanner.PERMISSION) {
-            scanner?.permissionResult()
-        } else super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-    }
-
-    override fun onStop() {
-        scanner?.finish()
-        super.onStop()
+    override fun onDestroy() {
+        if (isFinishing) QrScanner.finish(null, false)
+        super.onDestroy()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,7 +23,9 @@ class RclashActivity : RuneActivity() {
 
     @Deprecated("Rune host dispatches activity results here")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == VPN_REQUEST) {
+        if (requestCode == QrScanner.REQUEST) {
+            QrScanner.result(resultCode, data)
+        } else if (requestCode == VPN_REQUEST) {
             VpnBridge.grant(this, resultCode == RESULT_OK)
         } else if (requestCode == UpdateInstaller.PERMISSION_REQUEST) {
             UpdateInstaller.resume(this)
@@ -57,7 +51,7 @@ object VpnBridge {
     fun cancelInstall(id: Long): Boolean = main.post { UpdateInstaller.cancel(id) }
 
     fun scanQr(id: Long): Boolean = main.post {
-        QrScanner(activity.get(), id).start()
+        QrScanner.start(activity.get(), id)
     }
 
     fun attach(owner: RclashActivity) {

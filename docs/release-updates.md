@@ -33,7 +33,7 @@ echo
 
 ### 移动端发布前验证
 
-Android 工作流并行构建 Rune 客户端和锁定版本的 Concord。内核缓存键包含源码锁定脚本、NDK 版本、工具链和编译脚本。Rune 通过 `--compress-native-libs` 压缩客户端原生库和 DEX，并在打包用的 Manifest 中设置 `android:extractNativeLibs="true"`。合包任务以相同的 Deflate 级别压缩 arm64 内核，加入许可文件，经 `zipalign -P 16` 对齐后输出 `unsigned.apk` 并打印包体大小。这样可减小下载体积，安装时系统会将两个原生库解压到设备存储。
+Android 工作流并行构建 Rune 客户端和锁定版本的 Concord。内核缓存键包含源码锁定脚本、NDK 版本、工具链和编译脚本。客户端通过 NDK 和 Cargo 构建 Rust 动态库，再由 Gradle 8.13（JDK 17、Android SDK 36）编译锁定的 Rune Kotlin 宿主并合并 ZXing 的 AAR 资源和清单。通过 `useLegacyPackaging` 压缩客户端原生库。合包任务压缩 arm64 内核，加入许可文件，经 `zipalign -P 16` 对齐后输出 `unsigned.apk` 并打印包体大小。这样可减小下载体积，安装时系统会将两个原生库解压到设备存储。
 
 本地签名阶段复核原生库、许可文件、版本和提交。单机从干净的 beta 提交运行 `bash scripts/build-android.sh` 可重现完整构建。
 

@@ -12,3 +12,5 @@
 /packaging/aur/*/pkg/
 /packaging/aur/*/*.deb
 /packaging/aur/*/*.pkg.tar.*
+/packaging/android/.gradle/
+/packaging/android/.kotlin/
