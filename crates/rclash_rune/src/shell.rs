@@ -1629,7 +1629,11 @@ impl<'a> Page<'a> {
             let count = providers.len();
             let compact = p.sizes.mobile;
             let mut panel = card(p)
-                .px(if compact { tk::NARROW_CARD_PX } else { tk::CARD_PX })
+                .px(if compact {
+                    tk::NARROW_CARD_PX
+                } else {
+                    tk::CARD_PX
+                })
                 .py(if compact { tk::GAP_INLINE } else { tk::ROW_PY })
                 .gap(if compact { 0. } else { tk::GAP_COMPACT })
                 .label(t.proxies_providers);
@@ -1693,7 +1697,12 @@ impl<'a> Page<'a> {
                         el().size(size, size)
                             .center()
                             .label(t.proxies_refreshing)
-                            .child(ui::spinning_icon(key, &icons::REFRESH, p.sizes.sidebar_nav_icon, color(p.accent)))
+                            .child(ui::spinning_icon(
+                                key,
+                                &icons::REFRESH,
+                                p.sizes.sidebar_nav_icon,
+                                color(p.accent),
+                            ))
                     } else {
                         icon_button(
                             key,
@@ -1705,7 +1714,9 @@ impl<'a> Page<'a> {
                             p,
                         )
                         .help(t.proxies_provider_refresh_tip)
-                        .on_press(move |client: &mut Client| client.refresh_provider(kind, target.clone()))
+                        .on_press(move |client: &mut Client| {
+                            client.refresh_provider(kind, target.clone())
+                        })
                     }
                 } else if busy {
                     ui::loading_button_base(
