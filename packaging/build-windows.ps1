@@ -80,13 +80,8 @@ if (-not $DryRun -and -not $SkipConcord) {
     $ReleaseCore = Join-Path $RootDir "scripts\release-core.py"
     $NeedSourceBuild = $RebuildConcord.IsPresent
     if (-not $NeedSourceBuild -and -not $env:RCLASH_CONCORD_BIN) {
-        & $Py.Exe @($Py.Args + @($ReleaseCore, "--check-prebuilt"))
-        if ($LASTEXITCODE -ne 0) {
-            & $Py.Exe @($Py.Args + @($ReleaseCore, "--check-release-asset"))
-            if ($LASTEXITCODE -ne 0) {
-                $NeedSourceBuild = $true
-            }
-        }
+        & $Py.Exe @($Py.Args + @($ReleaseCore, "--check-release-asset"))
+        $NeedSourceBuild = $LASTEXITCODE -ne 0
     }
     if ($NeedSourceBuild) {
         Assert-ConcordBuildToolchain

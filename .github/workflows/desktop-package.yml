@@ -11,7 +11,7 @@ on:
 permissions:
   contents: read
 
-# Desktop packaging fetches the pinned prebuilt Concord release directly.
+# Desktop packaging fetches the latest stable prebuilt Concord release directly.
 jobs:
   client:
     runs-on: ${{ inputs.os }}

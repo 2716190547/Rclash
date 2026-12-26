@@ -1,7 +1,10 @@
-"""Download or build the pinned Concord desktop engine for the native host."""
+"""Fetch the latest stable Concord desktop release, or explicitly build pinned sources."""
 from __future__ import annotations
 
+from functools import lru_cache
 import hashlib
+import json
+import re
 import os
 from pathlib import Path, PurePosixPath
 import platform
@@ -17,46 +20,17 @@ import zipfile
 
 REV = "fcd534e14290150415c52bff02509ad330499105"
 SHA256 = "a4b03af317486fc7207457485af77f7c50283320442dbc74a9a990dbf48cffc1"
-RELEASE_TAG = "v0.1.1+3"
-ASSET_VERSION = "0.1.1.3"
-# (archive_name, archive_sha256, binary_sha256) from upstream SHA256SUMS.
-PREBUILT_ASSETS = {
-    "aarch64-apple-darwin": (
-        f"concord-v{ASSET_VERSION}-aarch64-apple-darwin.tar.gz",
-        "a4c83393613c041dc7f157412319b4b63158e3cb8af8f3c922b78b63aed6dda7",
-        "63ce5f73edd5478e2ff8ca7e78c97e0e240a9b616a718733059dbdf00830b794",
-    ),
-    "x86_64-apple-darwin": (
-        f"concord-v{ASSET_VERSION}-x86_64-apple-darwin.tar.gz",
-        "20820e713e6bf90a99aee0a209d8f54f655b10b817466548f9b867061337356a",
-        "c5d2b139020c4d396a6fe09dbe576999c4ad122b89bb4a5cdf856fd9fb8",
-    ),
-    "x86_64-pc-windows-msvc": (
-        f"concord-v{ASSET_VERSION}-x86_64-pc-windows-msvc.zip",
-        "3618d6bbd71a27e94e6a42f20c8380a73c7e1ebf645b842fb8c2bbeb53881394",
-        "f1f4bdc92fa0b06cf4cd639998fe8493a400c2288c431529c981d642d58d674b",
-    ),
-    "aarch64-pc-windows-msvc": (
-        f"concord-v{ASSET_VERSION}-aarch64-pc-windows-msvc.zip",
-        "c43ee106b5871b54690944d5a02ad4c927ae315d7df02b1741342f966df4909a",
-        "2f728d214400885da74f040e6cc7a5c3ba019fb9d0cea5b4b2c5351d14a7951a",
-    ),
-    "x86_64-unknown-linux-gnu": (
-        f"concord-v{ASSET_VERSION}-x86_64-unknown-linux-gnu.tar.gz",
-        "2715bc68651ac544b02f5d8c10c9fc4aeac22cd1a024a0367e26f8e483614811",
-        "99494c8e2e63b7ffae1751477dd5ea1575e3290777be8824089998cd4cac9369",
-    ),
-    "aarch64-unknown-linux-gnu": (
-        f"concord-v{ASSET_VERSION}-aarch64-unknown-linux-gnu.tar.gz",
-        "7af21d566a705929b4e764288dcf3e52af14a5df19b38899d77230e7579c5fec",
-        "68c0c905060d3ecab303d8a3766e3943fb374873e6f6f5607a98e0e6d923e1a4",
-    ),
+RELEASES = "https://api.github.com/repos/concord-net/concord/releases"
+DESKTOP_TARGETS = {
+    f"{arch}-{system}"
+    for arch in ("x86_64", "aarch64")
+    for system in ("apple-darwin", "pc-windows-msvc", "unknown-linux-gnu")
 }
 CA_DIGEST = "a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505"
 ROOT = Path(__file__).resolve().parents[1]
 CACHE_KEY_FILE = ROOT / "scripts" / "concord-build-cache-key"
 SOURCE = ROOT / ".cache" / (f"concord-{REV[:12]}" if os.name == "nt" else f"concord-{REV}")
-PREBUILT_DIR = ROOT / ".cache" / "concord-prebuilt" / REV[:12]
+PREBUILT_DIR = ROOT / ".cache" / "concord-prebuilt"
 EXE = "concord.exe" if os.name == "nt" else "concord"
 ORIGIN_FILE = ".origin"
 LICENSE_FILES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
@@ -222,11 +196,34 @@ def resolve_target(target: str | None = None) -> str | None:
     return None
 
 
+@lru_cache(maxsize=1)
+def latest_release() -> tuple[str, dict[str, str]]:
+    data = json.loads(_download_bytes(f"{RELEASES}/latest"))
+    tag = data["tag_name"]
+    if (data["draft"] or data["prerelease"]
+            or not re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+(?:[+][0-9]+)?", tag)):
+        raise SystemExit("Expected a stable Concord release")
+    hashes = {}
+    for asset in data["assets"]:
+        digest = asset.get("digest") or ""
+        if re.fullmatch("sha256:[a-f0-9]{64}", digest):
+            hashes[asset["name"]] = digest[7:]
+    print(f"Concord desktop release: {tag}")
+    return tag, hashes
+
+
 def release_asset(target: str | None = None) -> tuple[str, str, str] | None:
-    if not RELEASE_TAG:
-        return None
     resolved = resolve_target(target)
-    return PREBUILT_ASSETS.get(resolved) if resolved else None
+    if resolved not in DESKTOP_TARGETS:
+        return None
+    tag, hashes = latest_release()
+    stem = f"concord-{tag.replace('+', '.')}-{resolved}"
+    windows = resolved.endswith("-windows-msvc")
+    archive = stem + (".zip" if windows else ".tar.gz")
+    binary = stem + (".exe" if windows else "")
+    if archive not in hashes or binary not in hashes:
+        raise SystemExit(f"Missing Concord release assets or SHA256 digests for {stem}")
+    return archive, hashes[archive], hashes[binary]
 
 
 def _extract_release_members(archive: Path, out_dir: Path, mapping: dict[str, str]) -> None:
@@ -271,7 +268,7 @@ def download_prebuilt(target: str | None = None) -> None:
     exe_name = "concord.exe" if filename.endswith(".zip") else "concord"
     cache = prebuilt_dir(target)
     cache.mkdir(parents=True, exist_ok=True)
-    url = f"https://github.com/concord-net/concord/releases/download/{RELEASE_TAG}/{filename}"
+    url = f"https://github.com/concord-net/concord/releases/download/{latest_release()[0]}/{filename}"
     mapping = {exe_name: exe_name, **{name: f"Concord-{name}" for name in LICENSE_FILES}}
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         tmp_dir = Path(tmp)
@@ -295,7 +292,10 @@ def download_prebuilt(target: str | None = None) -> None:
 
 
 def prebuilt_dir(target: str | None = None) -> Path:
-    return PREBUILT_DIR / target if target else PREBUILT_DIR
+    resolved = resolve_target(target)
+    if resolved in DESKTOP_TARGETS:
+        return PREBUILT_DIR / latest_release()[0] / resolved
+    return PREBUILT_DIR / REV[:12] / (resolved or "native")
 
 
 def prebuilt_ready(target: str | None = None) -> bool:
@@ -309,20 +309,16 @@ def prebuilt_ready(target: str | None = None) -> bool:
     if asset is None:
         return True
     origin_file = cache / ORIGIN_FILE
-    if origin_file.is_file():
-        return origin_file.read_text(encoding="ascii").strip() in (f"prebuilt:{asset[1]}", "source")
-    return _file_sha256(cache / EXE) == asset[2]
+    return (origin_file.is_file()
+            and origin_file.read_text(encoding="ascii").strip() == f"prebuilt:{asset[1]}"
+            and _file_sha256(cache / EXE) == asset[2])
 
 
-def copy_to_prebuilt(
-    bin_path: Path, license_dir: Path, target: str | None = None, origin: str = "source"
-) -> None:
-    cache = prebuilt_dir(target)
-    cache.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(bin_path, cache / EXE)
-    for name in LICENSE_FILES:
-        shutil.copyfile(license_dir / name, cache / f"Concord-{name}")
-    (cache / ORIGIN_FILE).write_text(f"{origin}\n", encoding="ascii")
+def stage_source(binary: Path, dest: Path) -> None:
+    if not all((SOURCE / name).is_file() for name in LICENSE_FILES):
+        prepare_source()
+    _stage_files(binary, dest, [(SOURCE / name, dest.parent / f"Concord-{name}")
+                               for name in LICENSE_FILES])
 
 
 def _stage_files(bin_path: Path, dest: Path, license_pairs: list[tuple[Path, Path]]) -> None:
@@ -344,35 +340,22 @@ def stage_from_prebuilt(dest: Path, target: str | None = None) -> None:
 
 
 def stage(dest: Path, rebuild: bool = False, target: str | None = None) -> None:
-    cache = prebuilt_dir(target)
+    marker = dest.parent / "Concord-version"
+    marker.unlink(missing_ok=True)
     if not rebuild:
         env_bin = os.environ.get("RCLASH_CONCORD_BIN")
         if env_bin:
             bin_path = Path(env_bin)
             if not bin_path.is_file():
                 raise SystemExit(f"RCLASH_CONCORD_BIN does not exist: {bin_path}")
-            if all((cache / f"Concord-{name}").is_file() for name in LICENSE_FILES):
-                lic_pairs = [
-                    (cache / f"Concord-{name}", dest.parent / f"Concord-{name}")
-                    for name in LICENSE_FILES
-                ]
-            else:
-                if not all((SOURCE / name).is_file() for name in LICENSE_FILES):
-                    prepare_source()
-                lic_pairs = [
-                    (SOURCE / name, dest.parent / f"Concord-{name}")
-                    for name in LICENSE_FILES
-                ]
-            _stage_files(bin_path, dest, lic_pairs)
-            return
-
-        if prebuilt_ready(target):
-            stage_from_prebuilt(dest, target)
+            stage_source(bin_path, dest)
             return
 
         if release_asset(target) is not None:
-            download_prebuilt(target)
+            if not prebuilt_ready(target):
+                download_prebuilt(target)
             stage_from_prebuilt(dest, target)
+            marker.write_text(latest_release()[0] + "\n", encoding="ascii")
             return
 
         cached_bin = (
@@ -381,8 +364,7 @@ def stage(dest: Path, rebuild: bool = False, target: str | None = None) -> None:
             else SOURCE / "target" / "release" / EXE
         )
         if cached_bin.is_file() and all((SOURCE / name).is_file() for name in LICENSE_FILES):
-            copy_to_prebuilt(cached_bin, SOURCE, target)
-            stage_from_prebuilt(dest, target)
+            stage_source(cached_bin, dest)
             return
 
     prepare()
@@ -403,8 +385,7 @@ def stage(dest: Path, rebuild: bool = False, target: str | None = None) -> None:
 
     subprocess.run(cmd, cwd=SOURCE, env=env, check=True)
     built_bin = target_dir / target / "release" / EXE if target else target_dir / "release" / EXE
-    copy_to_prebuilt(built_bin, SOURCE, target)
-    stage_from_prebuilt(dest, target)
+    stage_source(built_bin, dest)
 
 
 def main(argv: list[str]) -> None:
@@ -438,11 +419,8 @@ def main(argv: list[str]) -> None:
     if args[0] == "--check-prebuilt":
         sys.exit(0 if prebuilt_ready(target) else 1)
     if args[0] == "--check-release-asset":
-        sys.exit(0 if release_asset(target) is not None else 1)
+        sys.exit(0 if resolve_target(target) in DESKTOP_TARGETS else 1)
     if args[0] == "--prepare":
-        force = "--force" in args[1:]
-        if not force and prebuilt_ready(target):
-            return
         prepare()
         return
 
