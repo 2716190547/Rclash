@@ -574,18 +574,16 @@ impl<'a> Page<'a> {
                         .truncate_fade(),
                 );
             }
-            let title = label(
-                name.clone(),
-                if compact {
-                    p.sizes.text_label
-                } else if tight {
+            let title = if compact {
+                label(name.clone(), p.sizes.text_body, 400., color(p.text_muted))
+            } else {
+                let size = if tight {
                     p.sizes.text_section
                 } else {
                     tk::HOME_PROFILE_SIZE
-                },
-                600.,
-                color(p.text_primary),
-            )
+                };
+                label(name.clone(), size, 600., color(p.text_primary))
+            }
             .help(name);
             let note = label(note, p.sizes.text_body, 400., color(p.text_muted));
             if compact {
@@ -804,15 +802,7 @@ impl<'a> Page<'a> {
                 true,
             ));
         }
-        if s.simulating_connection() {
-            let text = if s.preferences.effective_locale() == SupportedLocale::ZhCn {
-                "模拟连接 · 不转发真实流量"
-            } else {
-                "Simulation · No traffic routed"
-            };
-            secondary =
-                secondary.child(label(text, p.sizes.text_body, 500., color(p.text_muted)).wrap());
-        } else if !cfg!(rclash_desktop) && (!connected || caps.is_managed) {
+        if !cfg!(rclash_desktop) && (!connected || caps.is_managed) {
             let zh = s.preferences.effective_locale() == SupportedLocale::ZhCn;
             let text = if s.local.host.is_none() {
                 if zh {
@@ -837,7 +827,7 @@ impl<'a> Page<'a> {
             };
             secondary =
                 secondary.child(label(text, p.sizes.text_label, 500., color(p.text_muted)).wrap());
-        } else if !show_proxy && !show_tun {
+        } else if !s.simulating_connection() && !show_proxy && !show_tun {
             secondary = secondary
                 .gap(tk::GAP_COMPACT)
                 .help(t.home_managed_externally)
@@ -856,7 +846,13 @@ impl<'a> Page<'a> {
                 ));
             }
         }
-        let controls = if horizontal {
+        let controls = if s.simulating_connection() {
+            if inline {
+                mode_selector.w(tk::HOME_MODE_W)
+            } else {
+                mode_selector
+            }
+        } else if horizontal {
             row()
                 .w_full()
                 .items_center()
@@ -914,7 +910,7 @@ impl<'a> Page<'a> {
                 tk::CONTENT_PAD
             })
             .pl(if inline { tk::CONTROL_PX } else { 0. })
-            .pr(tk::HOME_ACTION_INSET);
+            .pr(if compact { 0. } else { tk::HOME_ACTION_INSET });
         let mark_width = if compact {
             tk::HOME_MARK_W * tk::HERO_ACTION_SIZE / tk::HOME_HERO_H
         } else {
@@ -928,7 +924,9 @@ impl<'a> Page<'a> {
             .clip_soft(0.)
             .clip_rounded(p.sizes.radius_card)
             .px(inset)
-            .py(if inline {
+            .py(if compact {
+                inset
+            } else if inline {
                 tk::HOME_HERO_PAD_Y
             } else {
                 tk::ROW_PY

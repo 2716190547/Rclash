@@ -1445,7 +1445,7 @@ pub fn dock<S: 'static>(
                     .gap(tk::TRACK_INSET)
                     .child(icon_el(nav_icon(page), tk::DOCK_ICON, ink))
                     .child(
-                        label(title, p.sizes.text_small, if on { 650. } else { 500. }, ink)
+                        label(title, tk::DOCK_LABEL, if on { 650. } else { 500. }, ink)
                             .max_w_full()
                             .truncate_fade(),
                     ),
