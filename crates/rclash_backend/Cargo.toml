@@ -58,3 +58,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 tokio = { workspace = true, features = ["test-util"] }
 rcgen = "0.13"
 hyper = { version = "1.13", features = ["client", "http1", "server"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gio = "0.20"

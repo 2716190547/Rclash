@@ -112,6 +112,7 @@ EOF
     sed -n '/^Package:/,$p' debian/control
     echo "Version: $deb_version"
     echo "Depends: ${deps#shlibs:Depends=}, libvulkan1"
+    echo "Recommends: gsettings-desktop-schemas"
   } > pkg/DEBIAN/control
   deb="$DIST_DIR/Rclash-linux-x86_64.deb"
   dpkg-deb --root-owner-group -Zxz --build pkg "$deb"

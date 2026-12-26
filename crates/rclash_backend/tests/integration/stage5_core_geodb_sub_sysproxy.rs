@@ -550,6 +550,8 @@ fn crash_safe_sysproxy_recovers_multi_nic_snapshot_after_simulated_sigkill() {
             socks_server: String::new(),
             socks_port: 0,
             bypass_domains: vec!["*.corp.internal".into()],
+            #[cfg(target_os = "linux")]
+            linux: None,
         },
         NicProxySnapshot {
             interface_name: "USB 10/100 LAN".into(),
@@ -563,6 +565,8 @@ fn crash_safe_sysproxy_recovers_multi_nic_snapshot_after_simulated_sigkill() {
             socks_server: String::new(),
             socks_port: 0,
             bypass_domains: Vec::new(),
+            #[cfg(target_os = "linux")]
+            linux: None,
         },
     ];
 
@@ -991,6 +995,8 @@ fn crash_safe_sysproxy_rolls_back_on_failure_and_preserves_backup_on_port_sync()
                 socks_server: String::new(),
                 socks_port: 0,
                 bypass_domains: Vec::new(),
+                #[cfg(target_os = "linux")]
+                linux: None,
             }])
         }
         fn apply_proxy(
@@ -1051,6 +1057,8 @@ fn crash_safe_sysproxy_rolls_back_on_failure_and_preserves_backup_on_port_sync()
         socks_server: String::new(),
         socks_port: 0,
         bypass_domains: Vec::new(),
+        #[cfg(target_os = "linux")]
+        linux: None,
     }];
     let driver = Arc::new(MockSystemProxyDriver::new(initial.clone()));
     let proxy = CrashSafeSystemProxy::new(paths.clone(), driver.clone());
@@ -1081,6 +1089,8 @@ fn windows_proxy_resync_replaces_only_rclash_rules_and_restores_the_original_lis
         socks_server: String::new(),
         socks_port: 0,
         bypass_domains: vec![" *.ts.net ".into(), "100.*".into(), "<local>".into()],
+        #[cfg(target_os = "linux")]
+        linux: None,
     }];
     let driver = Arc::new(MockSystemProxyDriver::new(original.clone()));
     let proxy = CrashSafeSystemProxy::new(paths.clone(), driver.clone());
