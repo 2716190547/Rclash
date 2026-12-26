@@ -1,9 +1,9 @@
 use crate::{Client, NavPage};
 use rclash_core::{
-    config::SupportedLocale, i18n::I18nStrings, models::RoutingMode, BackendCapabilities,
+    config::SupportedLocale, i18n::I18nStrings, models::{ProxyCandidates, RoutingMode}, BackendCapabilities,
 };
 use rune::{MenuItem, TrayIcon, TrayItem, Tx};
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 
 #[cfg(target_os = "macos")]
 mod speed;
@@ -63,7 +63,7 @@ pub(super) struct TraySnapshot {
     pub mixed_port: u16,
     pub active_outbound: Option<String>,
     /// `(group_name, current_now, candidate_nodes)`.
-    pub selector_groups: Vec<(String, String, Arc<[String]>)>,
+    pub selector_groups: Vec<(String, String, ProxyCandidates)>,
     pub locale: SupportedLocale,
 }
 
@@ -198,7 +198,7 @@ pub(super) fn build_tray_menu(snapshot: &TraySnapshot) -> Vec<TrayItem> {
                 .enumerate()
                 .map(|(n_idx, node)| TrayItem::Check {
                     id: format!("select:{g_idx}:{n_idx}"),
-                    label: node.clone(),
+                    label: node.to_string(),
                     enabled: true,
                     checked: node == now,
                 })

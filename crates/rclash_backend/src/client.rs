@@ -9,7 +9,7 @@ use http::Method;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use rclash_core::models::{
     ConnectionSnapshot, ConnectionTotals, CoreConfig, CoreConfigPatch, CoreEndpoint, CoreVersion,
-    ProxiesSnapshot, ProxyItem, ProxyProvider, RuleEntry, RuleProvider,
+    ProxiesSnapshot, ProxyProvider, RuleEntry, RuleProvider,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use rclash_core::models::{LogEntry, LogLevel, MemorySample, TrafficSample};
@@ -24,7 +24,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[derive(Deserialize)]
 struct ProxiesResponse {
     #[serde(default)]
-    proxies: BTreeMap<String, ProxyItem>,
+    proxies: ProxiesSnapshot,
 }
 
 #[derive(Deserialize)]
@@ -110,7 +110,7 @@ impl MihomoClient {
 
     pub async fn get_proxies(&self) -> Result<ProxiesSnapshot, CoreError> {
         let resp: ProxiesResponse = self.get_json("/proxies").await?;
-        Ok(ProxiesSnapshot::from_mihomo_map(resp.proxies))
+        Ok(resp.proxies)
     }
 
     pub async fn select_proxy(&self, group: &str, node: &str) -> Result<(), CoreError> {
@@ -341,6 +341,41 @@ mod tests {
     }
 
     #[test]
+    fn proxy_map_shares_long_candidates_in_either_wire_order() {
+        let response: ProxiesResponse = serde_json::from_str(
+            r#"{"proxies":{
+                "香港专线一号 · Shadowsocks": {"type":"Shadowsocks"},
+                "a":{"type":"Selector","all":["香港专线一号 · Shadowsocks","新加坡专线二号 · Hysteria2"]},
+                "b":{"type":"Selector","all":["新加坡专线二号 · Hysteria2","short"]},
+                "新加坡专线二号 · Hysteria2": {"type":"Hysteria2"},
+                "short":{"type":"SS","all":null}
+            }}"#,
+        ).unwrap();
+        let snapshot = response.proxies;
+        let [a, b] = snapshot.groups.as_slice() else {
+            panic!("expected two groups")
+        };
+        for name in &*a.all {
+            let (key, node) = snapshot.nodes.get_key_value(name.as_str()).unwrap();
+            assert!(key.is_heap_allocated());
+            assert_eq!(key.as_ptr(), name.as_ptr());
+            assert!(!node.node_type.is_heap_allocated());
+        }
+        assert_eq!(a.all[1].as_ptr(), b.all[0].as_ptr());
+        assert!(!b.all[1].is_heap_allocated());
+    }
+
+    #[test]
+    fn last_proxy_map_entry_wins_even_when_changing_kind() {
+        let response: ProxiesResponse = serde_json::from_str(
+            r#"{"proxies":{"a":{"type":"Selector","now":"b"},"a":{"type":"SS"}}}"#,
+        )
+        .unwrap();
+        assert!(response.proxies.groups.is_empty());
+        assert_eq!(response.proxies.nodes["a"].node_type, "SS");
+    }
+
+    #[test]
     fn last_delay_including_timeout_wins() {
         let response: ProxiesResponse = serde_json::from_str(
             r#"{
@@ -352,9 +387,9 @@ mod tests {
         }"#,
         )
         .unwrap();
-        assert_eq!(response.proxies["a"].delay, Some(9));
+        assert_eq!(response.proxies.nodes["a"].delay, Some(9));
         for key in ["b", "c", "d", "e"] {
-            assert_eq!(response.proxies[key].delay, None);
+            assert_eq!(response.proxies.nodes[key].delay, None);
         }
     }
 

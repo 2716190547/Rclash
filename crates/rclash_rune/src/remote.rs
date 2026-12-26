@@ -460,7 +460,7 @@ impl Remote {
                 };
                 let selected = g.now == *name;
                 let group = g.name.clone();
-                let node = name.clone();
+                let node = name.to_string();
                 return line
                     .fill(color(if selected {
                         p.selection_bg()

@@ -1056,7 +1056,7 @@ impl Client {
         let is_socks = self
             .snapshot
             .as_ref()
-            .and_then(|snap| snap.nodes.get(&landing))
+            .and_then(|snap| snap.nodes.get(landing.as_str()))
             .is_some_and(|node| node.node_type.eq_ignore_ascii_case("socks5"));
         let candidates = if self.chain_block_reason(is_socks).is_none() {
             match proxy_chain::upstream_candidates(

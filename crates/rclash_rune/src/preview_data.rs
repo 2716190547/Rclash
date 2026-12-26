@@ -5,7 +5,7 @@ use rclash_backend::{
 };
 use rclash_core::{
     config::{AppPaths, Preferences, SubscriptionProxyMode},
-    models::{ProxiesSnapshot, ProxyGroup, ProxyNode},
+    models::{ProxiesSnapshot, ProxyCandidates, ProxyGroup, ProxyNode},
     CoreError,
 };
 use std::{sync::Arc, time::Duration};
@@ -42,7 +42,7 @@ pub fn snapshot() -> ProxiesSnapshot {
             );
             let alive = !(city.ends_with("伦敦") && line == 3);
             data.nodes.insert(
-                name.clone(),
+                name.clone().into(),
                 ProxyNode {
                     node_type: "Shadowsocks".into(),
                     alive,
@@ -59,17 +59,17 @@ pub fn snapshot() -> ProxiesSnapshot {
         ("日常浏览", 1),
         ("游戏加速", 2),
     ] {
-        let all: Vec<_> = names
+        let all: ProxyCandidates = names
             .iter()
             .enumerate()
             .filter(|(i, _)| line == 0 || i % 3 + 1 == line)
-            .map(|(_, name)| name.clone())
+            .map(|(_, name)| name.into())
             .collect();
         data.groups.push(ProxyGroup {
             name: name.into(),
             group_type: "Selector".into(),
-            now: all[0].clone(),
-            all: all.into(),
+            now: all[0].to_string(),
+            all,
             ..Default::default()
         });
     }
@@ -149,13 +149,13 @@ use rclash_core::models::{EndpointHealth, TrafficSample};
 use std::time::Instant;
 
 impl Client {
-    pub(super) fn measure_preview(&mut self, names: &[String]) {
+    pub(super) fn measure_preview(&mut self, names: &[impl AsRef<str>]) {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return;
         };
         let requests = self
             .session
-            .begin_delays(snapshot, names.iter().map(String::as_str));
+            .begin_delays(snapshot, names.iter().map(AsRef::as_ref));
         if requests.is_empty() {
             return;
         }

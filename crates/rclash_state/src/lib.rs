@@ -123,7 +123,7 @@ impl Selections {
         if let Some(node) = actual {
             if let Some(group) = proxies.groups.iter_mut().find(|g| g.name == request.group) {
                 group.now.clone_from(node);
-                group.delay = proxies.nodes.get(node).and_then(|n| n.delay);
+                group.delay = proxies.nodes.get(node.as_str()).and_then(|n| n.delay);
                 proxies.recompute_group_delays();
             }
         }

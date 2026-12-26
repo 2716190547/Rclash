@@ -2,7 +2,7 @@ use crate::RowIndices;
 use rclash_core::{
     config::{Preferences, ProxySortMode},
     formatting::contains_ignore_ascii_case,
-    models::{ProxiesSnapshot, ProxyGroup, ProxyResolver, RoutingMode},
+    models::{ProxiesSnapshot, ProxyCandidates, ProxyGroup, ProxyResolver, RoutingMode},
 };
 use std::{collections::HashMap, sync::Arc};
 
@@ -108,7 +108,7 @@ pub fn tray_groups(
     snapshot: &ProxiesSnapshot,
     mode: RoutingMode,
     prefs: &Preferences,
-) -> Vec<(String, String, Arc<[String]>)> {
+) -> Vec<(String, String, ProxyCandidates)> {
     home_selector_groups(snapshot, mode, prefs)
         .into_iter()
         .map(|group| (group.name.clone(), group.now.clone(), group.all.clone()))
@@ -175,7 +175,7 @@ mod tests {
                     group_type: "Selector".into(),
                     hidden: i == 0,
                     now: "node-40".into(),
-                    all: (0..41).map(|j| format!("node-{j}")).collect(),
+                    all: (0..41).map(|j| format!("node-{j}").into()).collect(),
                     ..Default::default()
                 })
                 .collect(),

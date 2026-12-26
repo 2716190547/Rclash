@@ -1033,7 +1033,7 @@ impl Page<'_> {
             .client
             .snapshot
             .as_ref()
-            .and_then(|snap| snap.nodes.get(&draft.landing))
+            .and_then(|snap| snap.nodes.get(draft.landing.as_str()))
             .is_some_and(|node| node.node_type.eq_ignore_ascii_case("socks5"));
         let blocked = self.client.chain_block_reason(is_socks);
         let mut editor = col()

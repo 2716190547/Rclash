@@ -1122,7 +1122,7 @@ impl Client {
         );
     }
 
-    fn measure(&mut self, names: &[String]) {
+    fn measure(&mut self, names: &[impl AsRef<str>]) {
         #[cfg(all(debug_assertions, rclash_desktop))]
         if self.simulating_connection() {
             self.measure_preview(names);
@@ -1135,7 +1135,7 @@ impl Client {
         };
         let requests = self
             .session
-            .begin_delays(snapshot, names.iter().map(String::as_str));
+            .begin_delays(snapshot, names.iter().map(AsRef::as_ref));
         if requests.is_empty() {
             return;
         }
@@ -1191,7 +1191,7 @@ impl Client {
                 .as_mut()
                 .and_then(|s| s.groups.iter_mut().find(|g| g.name == group))
             {
-                if target.all.contains(&node) {
+                if target.all.iter().any(|n| n == &node) {
                     target.now = node;
                     self.preview_exit();
                 }
@@ -1384,7 +1384,7 @@ impl Client {
             tray.set_menu(tray::build_tray_menu(&next));
         }
         // An unchanged menu can still point to the previous /proxies response.
-        // Always share the current snapshot's Arc<[String]> candidate lists.
+        // Always share the current snapshot's candidate lists.
         self.tray_snapshot = Some(next);
     }
 
@@ -1507,7 +1507,7 @@ impl Client {
                     .as_ref()
                     .and_then(|snap| snap.selector_groups.get(g_idx))
                     .and_then(|(group, _, nodes)| {
-                        nodes.get(n_idx).map(|node| (group.clone(), node.clone()))
+                        nodes.get(n_idx).map(|node| (group.clone(), node.to_string()))
                     });
                 let Some((group, node)) = target else {
                     return false;

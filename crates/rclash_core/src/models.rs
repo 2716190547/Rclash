@@ -343,12 +343,12 @@ fn latest_delay<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u32
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct ProxyItem {
-    pub name: String,
+    pub name: SmolStr,
     #[serde(rename = "type")]
-    pub proxy_type: String,
+    pub proxy_type: SmolStr,
     pub now: Option<String>,
     #[serde(deserialize_with = "null_as_default")]
-    pub all: Vec<String>,
+    pub all: Vec<SmolStr>,
     #[serde(rename = "history", deserialize_with = "latest_delay")]
     pub delay: Option<u32>,
     pub alive: bool,
@@ -356,12 +356,14 @@ pub struct ProxyItem {
     pub hidden: bool,
 }
 
+pub type ProxyCandidates = Arc<[SmolStr]>;
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProxyGroup {
     pub name: String,
     pub group_type: String,
     pub now: String,
-    pub all: Arc<[String]>,
+    pub all: ProxyCandidates,
     pub hidden: bool,
     pub delay: Option<u32>,
 }
@@ -374,7 +376,7 @@ impl ProxyGroup {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProxyNode {
-    pub node_type: String,
+    pub node_type: SmolStr,
     pub alive: bool,
     pub udp: bool,
     pub delay: Option<u32>,
@@ -383,7 +385,7 @@ pub struct ProxyNode {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProxiesSnapshot {
     pub groups: Vec<ProxyGroup>,
-    pub nodes: BTreeMap<String, ProxyNode>,
+    pub nodes: BTreeMap<SmolStr, ProxyNode>,
 }
 
 const MAX_GROUP_HOPS: usize = 8;
@@ -405,54 +407,79 @@ impl<'a> ResolvedProxy<'a> {
     }
 }
 
-impl ProxiesSnapshot {
-    /// Parses Mihomo `/proxies` JSON map into ordered `ProxyGroup`s and `ProxyNode`s.
-    ///
-    /// Preserves the group ordering defined in `GLOBAL.all` when present, placing `GLOBAL` last.
-    pub fn from_mihomo_map(proxies: BTreeMap<String, ProxyItem>) -> Self {
-        let mut nodes = BTreeMap::new();
-        let mut group_items = BTreeMap::new();
-        let mut candidates = HashSet::<Arc<[String]>>::new();
+// Fold the /proxies object into its final node index as Serde reads it. Only
+// groups need ordering once GLOBAL and the rest of the map have arrived.
+#[derive(Default)]
+struct SnapshotBuilder {
+    nodes: BTreeMap<SmolStr, ProxyNode>,
+    groups: BTreeMap<SmolStr, ProxyGroup>,
+    candidates: HashSet<ProxyCandidates>,
+    // Long names first seen in a group can precede their node in the wire map.
+    pending_names: HashSet<SmolStr>,
+}
 
-        for (key, item) in proxies {
-            let is_group = !item.all.is_empty() || item.now.is_some();
-            if is_group {
-                // Selectors and URL tests often list the same subscription. Share
-                // only identical ordered lists, scoped to this one response.
-                let all = if let Some(existing) = candidates.get(item.all.as_slice()) {
-                    Arc::clone(existing)
-                } else {
-                    let all: Arc<[String]> = item.all.into();
-                    candidates.insert(Arc::clone(&all));
-                    all
-                };
-                group_items.insert(
-                    key.clone(),
-                    ProxyGroup {
-                        name: if item.name.is_empty() {
-                            key.clone()
-                        } else {
-                            item.name
-                        },
-                        group_type: item.proxy_type.clone(),
-                        now: item.now.unwrap_or_default(),
-                        all,
-                        hidden: item.hidden,
-                        delay: item.delay,
-                    },
-                );
-            }
-            nodes.insert(
-                key,
-                ProxyNode {
-                    node_type: item.proxy_type,
-                    alive: item.alive,
-                    udp: item.udp,
-                    delay: item.delay,
-                },
-            );
+impl SnapshotBuilder {
+    fn candidates(&mut self, mut names: Vec<SmolStr>) -> ProxyCandidates {
+        if let Some(existing) = self.candidates.get(names.as_slice()) {
+            return existing.clone();
         }
+        for name in &mut names {
+            if name.is_heap_allocated() {
+                if let Some((known, _)) = self.nodes.get_key_value(name.as_str()) {
+                    *name = known.clone();
+                } else if let Some(known) = self.pending_names.get(name.as_str()) {
+                    *name = known.clone();
+                } else {
+                    self.pending_names.insert(name.clone());
+                }
+            }
+        }
+        let names: ProxyCandidates = names.into();
+        self.candidates.insert(names.clone());
+        names
+    }
 
+    fn insert(&mut self, mut key: SmolStr, item: ProxyItem) {
+        if !item.all.is_empty() || item.now.is_some() {
+            let group = ProxyGroup {
+                name: if item.name.is_empty() {
+                    key.to_string()
+                } else {
+                    item.name.to_string()
+                },
+                group_type: item.proxy_type.to_string(),
+                now: item.now.unwrap_or_default(),
+                all: self.candidates(item.all),
+                hidden: item.hidden,
+                delay: item.delay,
+            };
+            self.groups.insert(key.clone(), group);
+        } else if !self.groups.is_empty() {
+            // Match BTreeMap deserialization for a repeated key changing kind.
+            self.groups.remove(key.as_str());
+        }
+        if key.is_heap_allocated() {
+            if let Some(known) = self.pending_names.take(key.as_str()) {
+                key = known;
+            }
+        }
+        self.nodes.insert(
+            key,
+            ProxyNode {
+                node_type: item.proxy_type,
+                alive: item.alive,
+                udp: item.udp,
+                delay: item.delay,
+            },
+        );
+    }
+
+    fn finish(self) -> ProxiesSnapshot {
+        let Self {
+            nodes,
+            groups: mut group_items,
+            ..
+        } = self;
         let mut groups = Vec::with_capacity(group_items.len());
         let global = group_items.remove("GLOBAL");
         if let Some(global) = &global {
@@ -462,12 +489,50 @@ impl ProxiesSnapshot {
         groups.extend(group_items.into_values());
         groups.extend(global);
         for group in &mut groups {
-            group.delay = nodes.get(&group.now).and_then(|n| n.delay).or(group.delay);
+            group.delay = nodes
+                .get(group.now.as_str())
+                .and_then(|n| n.delay)
+                .or(group.delay);
         }
 
-        let mut snapshot = Self { groups, nodes };
+        let mut snapshot = ProxiesSnapshot { groups, nodes };
         snapshot.recompute_group_delays();
         snapshot
+    }
+}
+
+impl<'de> Deserialize<'de> for ProxiesSnapshot {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Proxies;
+        impl<'de> serde::de::Visitor<'de> for Proxies {
+            type Value = ProxiesSnapshot;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a Mihomo proxy map")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut builder = SnapshotBuilder::default();
+                while let Some((key, item)) = map.next_entry()? {
+                    builder.insert(key, item);
+                }
+                Ok(builder.finish())
+            }
+        }
+        deserializer.deserialize_map(Proxies)
+    }
+}
+
+impl ProxiesSnapshot {
+    pub fn from_mihomo_map(proxies: BTreeMap<String, ProxyItem>) -> Self {
+        let mut builder = SnapshotBuilder::default();
+        for (key, item) in proxies {
+            builder.insert(key.into(), item);
+        }
+        builder.finish()
     }
 
     pub fn resolve_proxy<'a>(&'a self, name: &'a str) -> ResolvedProxy<'a> {
@@ -509,7 +574,7 @@ impl ProxiesSnapshot {
         };
         for (group, delay) in self.groups.iter_mut().zip(delays) {
             group.delay = delay;
-            if let (Some(node), Some(delay)) = (self.nodes.get_mut(&group.name), delay) {
+            if let (Some(node), Some(delay)) = (self.nodes.get_mut(group.name.as_str()), delay) {
                 node.delay = Some(delay);
             }
         }
@@ -1115,10 +1180,10 @@ mod tests {
         delay: Option<u32>,
     ) -> ProxyItem {
         ProxyItem {
-            name: name.to_string(),
-            proxy_type: proxy_type.to_string(),
+            name: name.into(),
+            proxy_type: proxy_type.into(),
             now: now.map(str::to_string),
-            all: all.into_iter().map(str::to_string).collect(),
+            all: all.into_iter().map(SmolStr::from).collect(),
             delay,
             alive: true,
             udp: true,

@@ -434,7 +434,7 @@ pub async fn restore_selector_selections(
         if let Ok(current) = backend.get_proxies().await {
             for next in current.groups.iter().filter(|g| g.is_selector()) {
                 if let Some(target_node) = desired.get(&next.name) {
-                    if &next.now != target_node && next.all.contains(target_node) {
+                    if &next.now != target_node && next.all.iter().any(|n| n == target_node) {
                         let _ = backend
                             .select_proxy(next.name.clone(), target_node.clone())
                             .await;
