@@ -39,6 +39,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve stable Concord before restoring the native library
+        run: |
+          mkdir -p target/android-core
+          python3 -B scripts/release-core.py --mobile-release > target/android-core/Concord-version
       - id: core
         uses: actions/cache@v4
         with:
@@ -46,21 +50,24 @@ jobs:
             target/android-core/libconcord.so
             target/android-core/LICENSE
             target/android-core/THIRD_PARTY_NOTICES.md
-          # Keep Android build inputs while excluding unrelated desktop packaging edits.
-          key: concord-android-arm64-r28c-${{ hashFiles('scripts/concord-build-cache-key', 'scripts/build-android-core.sh', 'rust-toolchain.toml') }}
+            target/android-core/SHA256SUMS
+          key: concord-android-arm64-r28c-${{ hashFiles('target/android-core/Concord-version', 'scripts/release-core.py', 'scripts/concord-mobile-abi.rs', 'scripts/build-android-core.sh', 'rust-toolchain.toml') }}
       - if: steps.core.outputs.cache-hit != 'true'
         run: |
           rustup target add aarch64-linux-android
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           test -d "$ANDROID_NDK_HOME" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'ndk;28.2.13676358'
-          bash scripts/build-android-core.sh
+          bash scripts/build-android-core.sh --resolved
+      - run: cd target/android-core && sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: concord-android-core
           path: |
+            target/android-core/Concord-version
             target/android-core/libconcord.so
             target/android-core/LICENSE
             target/android-core/THIRD_PARTY_NOTICES.md
+            target/android-core/SHA256SUMS
           if-no-files-found: error
           retention-days: 1
           compression-level: 0

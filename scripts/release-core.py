@@ -1,4 +1,4 @@
-"""Fetch the latest stable Concord desktop release, or explicitly build pinned sources."""
+"""Fetch the latest stable Concord release, or explicitly build pinned sources."""
 from __future__ import annotations
 
 from functools import lru_cache
@@ -28,20 +28,12 @@ DESKTOP_TARGETS = {
 }
 CA_DIGEST = "a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505"
 ROOT = Path(__file__).resolve().parents[1]
-CACHE_KEY_FILE = ROOT / "scripts" / "concord-build-cache-key"
+STABLE_TAG = re.compile(r"v[0-9]+[.][0-9]+[.][0-9]+(?:[+][0-9]+)?")
 SOURCE = ROOT / ".cache" / (f"concord-{REV[:12]}" if os.name == "nt" else f"concord-{REV}")
 PREBUILT_DIR = ROOT / ".cache" / "concord-prebuilt"
 EXE = "concord.exe" if os.name == "nt" else "concord"
 ORIGIN_FILE = ".origin"
 LICENSE_FILES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
-
-
-def validate_cache_key() -> None:
-    value = CACHE_KEY_FILE.read_text(encoding="ascii").strip()
-    revision, separator, version = value.partition("-v")
-    if (revision != REV or not separator or not version.isascii() or not version.isdecimal()
-            or version.startswith("0")):
-        raise SystemExit(f"Invalid Concord build cache key in {CACHE_KEY_FILE}")
 
 
 def _download_bytes(url: str) -> bytes:
@@ -136,10 +128,10 @@ def prepare_source() -> None:
         _rename_with_retry(src, SOURCE)
 
 
-def _skip_optional_tsnet() -> None:
+def _skip_optional_tsnet(root: Path) -> None:
     # This Concord revision has no opt-out for the Go library we don't ship.
     # Keep upstream pin validation, stale output cleanup and required builds.
-    script = SOURCE / "crates/tsnet/build.rs"
+    script = root / "crates/tsnet/build.rs"
     source = script.read_bytes()
     call = b"    match build(&cargo, required) {"
     guarded = b"    if !required { return; }\n" + call
@@ -155,9 +147,13 @@ def _skip_optional_tsnet() -> None:
 
 def prepare() -> None:
     prepare_source()
-    _skip_optional_tsnet()
+    prepare_build(SOURCE)
+
+
+def prepare_build(root: Path) -> None:
+    _skip_optional_tsnet(root)
     # Same trust bundle as Concord's release build.
-    ca = SOURCE / "assets/ca-certificates.crt"
+    ca = root / "assets/ca-certificates.crt"
     if hashlib.sha256(ca.read_bytes()).hexdigest() != CA_DIGEST:
         pem = _download_bytes("https://curl.se/ca/cacert-2026-09-25.pem")
         if hashlib.sha256(pem).hexdigest() != CA_DIGEST:
@@ -201,15 +197,47 @@ def latest_release() -> tuple[str, dict[str, str]]:
     data = json.loads(_download_bytes(f"{RELEASES}/latest"))
     tag = data["tag_name"]
     if (data["draft"] or data["prerelease"]
-            or not re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+(?:[+][0-9]+)?", tag)):
+            or not STABLE_TAG.fullmatch(tag)):
         raise SystemExit("Expected a stable Concord release")
     hashes = {}
     for asset in data["assets"]:
         digest = asset.get("digest") or ""
         if re.fullmatch("sha256:[a-f0-9]{64}", digest):
             hashes[asset["name"]] = digest[7:]
-    print(f"Concord desktop release: {tag}")
+    print(f"Concord release: {tag}", file=sys.stderr)
     return tag, hashes
+
+
+def mobile_release() -> None:
+    # Resolve once before cache lookup. A moving tag cannot change the build mid-job.
+    tag, _ = latest_release()
+    url = RELEASES.removesuffix("/releases") + "/commits/" + tag.replace("+", "%2B")
+    revision = json.loads(_download_bytes(url))["sha"]
+    if not re.fullmatch("[0-9a-f]{40}", revision):
+        raise SystemExit("Invalid Concord release revision")
+    print(tag, revision)
+
+
+def prepare_mobile(manifest: Path, platform_name: str, root: Path) -> None:
+    tag, revision = manifest.read_text(encoding="ascii").split()
+    if (not STABLE_TAG.fullmatch(tag) or not re.fullmatch("[0-9a-f]{40}", revision)
+            or platform_name not in ("android", "ios") or root.exists()):
+        raise SystemExit("Invalid Concord mobile source request")
+    # GitHub's auto-generated source tarballs have no release asset digest.
+    # Verify the fetched tag (including annotated tags) against the resolved commit.
+    subprocess.run(["git", "init", "--quiet", str(root)], check=True)
+    git = ["git", "-C", str(root), "-c", "fetch.fsckObjects=true"]
+    subprocess.run(git + ["fetch", "--quiet", "--depth=1", "--no-tags",
+                          "https://github.com/concord-net/concord.git", f"refs/tags/{tag}"], check=True)
+    actual = subprocess.check_output(git + ["rev-parse", "FETCH_HEAD^{commit}"], text=True).strip()
+    if actual != revision:
+        raise SystemExit("Concord release tag changed during the build")
+    subprocess.run(git + ["checkout", "--quiet", "--detach", revision], check=True)
+    prepare_build(root)
+    # Type-check the exact host ABI as part of the upstream library build.
+    entry = root / "bins" / platform_name / "src/lib.rs"
+    with entry.open("ab") as out:
+        out.write(b"\n" + (ROOT / "scripts/concord-mobile-abi.rs").read_bytes())
 
 
 def release_asset(target: str | None = None) -> tuple[str, str, str] | None:
@@ -389,10 +417,10 @@ def stage(dest: Path, rebuild: bool = False, target: str | None = None) -> None:
 
 
 def main(argv: list[str]) -> None:
-    validate_cache_key()
     usage = (
         "Usage: release-core.py [--target <triple>] "
-        "[--check-prebuilt | --check-release-asset | --prepare [--force] | [--rebuild] <dest>]"
+        "[--check-prebuilt | --check-release-asset | --prepare | --mobile-release | "
+        "--prepare-mobile <manifest> <android|ios> <dest> | [--rebuild] <dest>]"
     )
     args = argv[1:]
     target: str | None = None
@@ -416,6 +444,12 @@ def main(argv: list[str]) -> None:
     args = filtered
     if not args:
         raise SystemExit(usage)
+    if args == ["--mobile-release"]:
+        mobile_release()
+        return
+    if args[0] == "--prepare-mobile" and len(args) == 4:
+        prepare_mobile(Path(args[1]), args[2], Path(args[3]))
+        return
     if args[0] == "--check-prebuilt":
         sys.exit(0 if prebuilt_ready(target) else 1)
     if args[0] == "--check-release-asset":

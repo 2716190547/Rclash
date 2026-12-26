@@ -27,7 +27,9 @@ if [[ ${1:-} != --assemble-only ]]; then
   cp "$out/build/outputs/apk/release/"*-release-unsigned.apk "$out/rclash_android-arm64-v8a.apk"
   [[ ${1:-} != --client-only ]] || exit 0
 fi
+(cd target/android-core; sha256sum -c SHA256SUMS)
 preview_metadata "$out/assets"
+cp target/android-core/Concord-version "$out/assets/"
 mkdir -p "$out/lib/arm64-v8a"
 cp target/android-core/libconcord.so "$out/lib/arm64-v8a/"
 cp LICENSE-APACHE "$out/assets/Android-LICENSE"
@@ -39,7 +41,7 @@ cd "$out"
 apk=rclash_android-arm64-v8a.apk
 "$(dirname "$align")/aapt" dump badging "$apk" > badging.txt
 grep -F "package: name='com.rclash.remote' versionCode='$build_number' versionName='$version'" badging.txt
-zip -q "$apk" assets/{rclash-build.json,Twemoji-NOTICE.txt,Anton-OFL.txt,Android-LICENSE,Android-NOTICE.txt,Concord-LICENSE,Concord-THIRD_PARTY_NOTICES.md}
+zip -q "$apk" assets/{rclash-build.json,Twemoji-NOTICE.txt,Anton-OFL.txt,Android-LICENSE,Android-NOTICE.txt,Concord-version,Concord-LICENSE,Concord-THIRD_PARTY_NOTICES.md}
 zip -q -9 "$apk" lib/arm64-v8a/libconcord.so
 "$align" -f -P 16 4 "$apk" unsigned.apk
 "$align" -c -P 16 4 unsigned.apk
