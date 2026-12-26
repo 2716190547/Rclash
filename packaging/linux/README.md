@@ -46,3 +46,23 @@ Nix 包通过 [autoPatchelfHook](https://github.com/NixOS/nixpkgs/blob/master/do
 4. 需要更新仓库默认版本时，从已公开版本的两份配方归档同步 `PKGBUILD`、`.SRCINFO` 和 `package.nix`，核对该版 DEB 摘要，并更新文档。Arch 的 `pkgver` 去掉预发布版本中的连字符。升级版本重置 `pkgrel`，仅修改打包时递增 `pkgrel`。
 
 工作流仅发布项目自己的附件。维护者可将公开版本的 `PKGBUILD` 和 `.SRCINFO` 提交到 AUR 对应仓库，或将 `package.nix` 放入 nixpkgs 的 `pkgs/by-name/rc/rclash-bin/`，补充维护者信息并单独提 PR。两处上游的收录状态分别确认。
+
+## 桌面集成
+
+Linux 源码构建需要 GIO 开发文件，Debian / Ubuntu 对应 `libglib2.0-dev`。GNOME 系统代理还需要 `gsettings-desktop-schemas`，KDE 需要同一桌面版本的 `kreadconfig` 和 `kwriteconfig`（后缀 6 或 5）。KDE 写入成功后通过会话 D-Bus 通知 KIO。备份记录接管前的模式、地址和绕过规则，PAC URL 保持原值。旧版备份没有记录的自动代理模式无法从备份推断。
+
+没有可用托盘宿主时，关闭主窗口会请求最小化。托盘扩展启用后可以直接使用托盘，不用重启应用。
+
+## glibc 内存对照实验
+
+默认沿用系统分配器参数。请在独立的 Linux 测试会话中对同一份发行构建分别使用下列三种启动方式。每轮使用独立进程，避开正在提供网络代理的实例。已有实例会触发单实例唤醒，无法修改它的启动参数。若系统设置过 `GLIBC_TUNABLES` 中的 `glibc.malloc.arena_max`，先确认它没有覆盖实验参数。
+
+```sh
+env -u MALLOC_ARENA_MAX rclash_app
+env MALLOC_ARENA_MAX=2 rclash_app
+env MALLOC_ARENA_MAX=4 rclash_app
+```
+
+每轮在另一个终端运行 `packaging/linux/sample-memory.sh PID > run.csv`，将 PID 替换为应用进程号。脚本每 5 秒读取该进程的内存和线程数，按 Ctrl+C 结束采样。它不会启停应用或读取订阅内容。内核进程可以单独采样。
+
+每组重复三轮，固定桌面会话、缩放、窗口大小、订阅与流量负载。记录打开概览 15 秒、150 秒、大配置与 Diff 预览、返回概览、最小化及收起到托盘 60 秒后的 PSS 和匿名页。对比各阶段中位数、峰值 RSS、重新开窗耗时与滚动流畅性。只有在驻留内存稳定下降且交互无明显退化时再选择默认参数。
