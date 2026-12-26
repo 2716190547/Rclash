@@ -1,4 +1,9 @@
 //! Desktop core validation, replacement and rollback shared by both shells.
+#[cfg(windows)]
+mod windows_tun;
+#[cfg(windows)]
+pub use windows_tun::prepare_windows_tun_service;
+
 use crate::{
     sha256_file, ConcordCliValidator, CoreSupervisor, GeoDbManager, ManagedCoreBackend,
     ManagedCoreConfig, MihomoCliValidator, MihomoClient, OverridePipeline, PipelineOutcome,

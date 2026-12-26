@@ -221,7 +221,76 @@ pub fn detect_active_verge_controller(verge_socket_override: Option<&Path>) -> O
     None
 }
 
+#[cfg(any(windows, test))]
+fn windows_tun_route(alias: &str, gateway: [u8; 4], mask: [u8; 4]) -> bool {
+    // Only a default route or a split default. A LAN prefix, a Tailscale
+    // subnet or the mere presence of a background service is not a conflict.
+    matches!(mask, [0 | 128, 0, 0, 0])
+        && (matches!(gateway, [198, 18 | 19, _, _])
+            || matches!(
+                alias.to_ascii_lowercase().as_str(),
+                "meta" | "mihomo" | "clash" | "clash verge" | "tun0"
+            ))
+}
+
+#[cfg(windows)]
+fn windows_tun_collision() -> Option<String> {
+    use windows_sys::Win32::NetworkManagement::{
+        IpHelper::{GetBestRoute, GetIfEntry2, MIB_IF_ROW2, MIB_IPFORWARDROW},
+        Ndis::IfOperStatusUp,
+    };
+    // Look up both halves of IPv4 in the routing table. No packets are sent.
+    for destination in [[8, 8, 8, 8], [223, 5, 5, 5]] {
+        let mut route = MIB_IPFORWARDROW::default();
+        // SAFETY: both IP Helper outputs point to initialized writable rows.
+        if unsafe { GetBestRoute(u32::from_ne_bytes(destination), 0, &mut route) } != 0 {
+            continue;
+        }
+        let mut interface = MIB_IF_ROW2 {
+            InterfaceIndex: route.dwForwardIfIndex,
+            ..Default::default()
+        };
+        if unsafe { GetIfEntry2(&mut interface) } != 0 || interface.OperStatus != IfOperStatusUp {
+            continue;
+        }
+        let end = interface
+            .Alias
+            .iter()
+            .position(|&v| v == 0)
+            .unwrap_or(interface.Alias.len());
+        let alias = String::from_utf16_lossy(&interface.Alias[..end]);
+        if windows_tun_route(
+            &alias,
+            route.dwForwardNextHop.to_ne_bytes(),
+            route.dwForwardMask.to_ne_bytes(),
+        ) {
+            return Some(format!(
+                "Active TUN route on {alias} (ifIndex {})",
+                interface.InterfaceIndex
+            ));
+        }
+    }
+    None
+}
+
+#[test]
+fn windows_tun_collision_requires_a_tunnel_default_route() {
+    assert!(windows_tun_route("custom", [198, 18, 0, 2], [0; 4]));
+    assert!(windows_tun_route("Meta", [0; 4], [128, 0, 0, 0]));
+    assert!(!windows_tun_route(
+        "tun0",
+        [198, 18, 0, 2],
+        [255, 255, 255, 252]
+    ));
+    assert!(!windows_tun_route("Ethernet", [192, 168, 1, 1], [0; 4]));
+    assert!(!windows_tun_route("Tailscale", [0; 4], [255, 192, 0, 0]));
+}
+
 pub fn detect_active_tun_collision() -> Option<String> {
+    #[cfg(windows)]
+    if let Some(device) = windows_tun_collision() {
+        return Some(device);
+    }
     #[cfg(target_os = "linux")]
     {
         if Path::new("/sys/class/net/Meta").exists() {

@@ -154,7 +154,7 @@ impl Client {
         let LocalStatus::Running(t) = self.local.session.status() else {
             return;
         };
-        if tunnel && caps.can_control_tun {
+        if tunnel && caps.can_control_tun && !self.service_busy {
             self.local_command(HostCommand::Tunnel(!t.tun));
         }
         if !tunnel && caps.can_control_sysproxy {
@@ -195,6 +195,10 @@ impl Client {
                         s.error = error.clone();
                     }
                     let next = s.local.session.finish(response);
+                    #[cfg(windows)]
+                    if command == HostCommand::Tunnel(true) {
+                        s.refresh_service_status_async();
+                    }
                     if matches!(&command, HostCommand::Start(_) | HostCommand::Stop) {
                         tx.animated();
                     }

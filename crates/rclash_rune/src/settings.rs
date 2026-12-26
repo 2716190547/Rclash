@@ -196,18 +196,28 @@ impl Client {
                 .detect_available_track()
                 .await;
             app.update_if(move |s, _| {
-                if s.service_running == status.service_reachable {
+                if s.service_busy || s.service_running == status.service_reachable {
                     return false;
                 }
                 s.service_running = status.service_reachable;
+                if s.service_running {
+                    s.service_notice = None;
+                }
                 true
             });
         });
     }
 
     #[cfg(rclash_desktop)]
+    fn can_manage_service(&self) -> bool {
+        self.local.host.as_ref().is_some_and(|host| {
+            !cfg!(windows) || (!self.local.session.busy() && !host.service_elevated())
+        })
+    }
+
+    #[cfg(rclash_desktop)]
     fn install_service(&mut self) {
-        if self.local.host.is_none() || self.service_busy {
+        if !self.can_manage_service() || self.service_busy {
             return;
         }
         let service_bin = std::env::current_exe()
@@ -263,8 +273,8 @@ impl Client {
                 s.service_busy = false;
                 match res {
                     Ok(()) => {
-                        s.service_running = status.is_some_and(|st| st.service_reachable);
-                        s.service_notice = None;
+                        s.service_running = status.as_ref().is_some_and(|st| st.service_reachable);
+                        s.service_notice = status.filter(|st| !st.service_reachable).map(|st| st.guidance);
                     }
                     Err(err) => s.service_notice = Some(err),
                 }
@@ -275,7 +285,7 @@ impl Client {
 
     #[cfg(rclash_desktop)]
     fn uninstall_service(&mut self) {
-        if self.local.host.is_none() || self.service_busy {
+        if !self.can_manage_service() || self.service_busy {
             return;
         }
         let cmd_args = rclash_backend::service_uninstall_command();
@@ -896,7 +906,7 @@ impl Page<'_> {
                 p,
             )
             .opacity(0.75)
-        } else if !desktop {
+        } else if !s.can_manage_service() {
             button_base(
                 "settings-install-service",
                 Some(&icons::SHIELD),
@@ -919,7 +929,7 @@ impl Page<'_> {
             )
             .help(t.settings_service_install_tip)
         };
-        let uninstall_btn = if !desktop || s.service_busy {
+        let uninstall_btn = if !s.can_manage_service() || s.service_busy {
             button_base(
                 "settings-uninstall-service",
                 Some(&icons::TRASH),

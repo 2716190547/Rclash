@@ -255,34 +255,39 @@ impl DualTrackTunManager {
         #[cfg(windows)]
         let connected = ServiceIpcClient::connect_pipe(DEFAULT_WINDOWS_PIPE).await;
 
-        if let Ok(mut client) = connected {
-            if let Ok((_, version)) = client.ping().await {
+        let probe = match connected {
+            Ok(mut client) => client.ping().await,
+            Err(err) => Err(err),
+        };
+        let error = match probe {
+            Ok((_, version)) => {
                 return TunTrackStatus {
                     track: TunPrivilegeTrack::Service,
                     service_reachable: true,
                     protocol_version: Some(version),
                     guidance: "rclash_service is active for passwordless TUN".into(),
-                };
+                }
             }
-        }
+            Err(err) => err,
+        };
 
         TunTrackStatus {
             track: TunPrivilegeTrack::Fallback,
             service_reachable: false,
             protocol_version: None,
-            guidance: fallback_guidance(),
+            guidance: fallback_guidance(error),
         }
     }
 }
 
-fn fallback_guidance() -> String {
+fn fallback_guidance(_error: CoreError) -> String {
     #[cfg(target_os = "macos")]
     {
         "Install rclash_service (LaunchDaemon) to enable TUN mode.".into()
     }
     #[cfg(target_os = "windows")]
     {
-        "Install rclash_service (Windows Service) to enable TUN mode.".into()
+        format!("RclashService unavailable. Check Settings → Privileged Service & TUN. {_error}")
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {

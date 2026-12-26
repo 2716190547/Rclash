@@ -238,6 +238,13 @@ impl DesktopHost {
             return Err(CoreError::Validation(outcome.error.unwrap_or_default()));
         }
         let binary_path = if tun {
+            if let Some(device) = detect_active_tun_collision() {
+                return Err(CoreError::Collision(device));
+            }
+            #[cfg(windows)]
+            if tunnel == Some(true) && allow_prompt {
+                rclash_backend::desktop::prepare_windows_tun_service(engine, &binary).await?;
+            }
             let status = DualTrackTunManager::default()
                 .detect_available_track()
                 .await;
@@ -247,9 +254,6 @@ impl DesktopHost {
                 } else {
                     status.guidance
                 }));
-            }
-            if let Some(device) = detect_active_tun_collision() {
-                return Err(CoreError::Collision(device));
             }
             resolve_trusted_core(engine, &binary, None, allow_prompt).await?
         } else {
