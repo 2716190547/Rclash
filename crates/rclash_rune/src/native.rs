@@ -424,8 +424,11 @@ impl Client {
         while self.page_tasks.try_join_next().is_some() {}
         self.page_tasks.spawn_on(
             async move {
-                let info =
-                    rclash_backend::telemetry::fetch_exit_ip_detail(proxy.as_deref(), Duration::from_secs(4)).await;
+                let info = rclash_backend::telemetry::fetch_exit_ip_detail(
+                    proxy.as_deref(),
+                    Duration::from_secs(4),
+                )
+                .await;
                 app.update_if(move |state, tx| {
                     if state.session.epoch != epoch || state.route_revision != route {
                         return false;

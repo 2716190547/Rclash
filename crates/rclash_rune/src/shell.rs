@@ -691,7 +691,11 @@ impl<'a> Page<'a> {
             .role("button")
             .label(address.to_owned())
             .focusable(true)
-            .help(format!("{} · {}", s.exit_ip_error.as_deref().unwrap_or(address), t.home_exit_ip_refresh_tip))
+            .help(format!(
+                "{} · {}",
+                s.exit_ip_error.as_deref().unwrap_or(address),
+                t.home_exit_ip_refresh_tip
+            ))
             .opacity(if s.exit_ip_loading { 0.6 } else { 1. })
             .on_press(|s: &mut Client| s.refresh_exit_ip())
             .child(address_label.shrink().truncate_fade());
@@ -1020,7 +1024,13 @@ impl<'a> Page<'a> {
         let selected = group.now == name;
         let resolved = snapshot.resolve_proxy(name);
         let delay = resolved.delay;
-        let failed = delay.is_none() && self.client.session.delays.failure(resolved.leaf()).is_some();
+        let failed = delay.is_none()
+            && self
+                .client
+                .session
+                .delays
+                .failure(resolved.leaf())
+                .is_some();
         let pending = self.client.session.selections.pending(&group.name) == Some(name);
         let testing = self.client.session.delays.running.contains(name);
         let key = format!("quick-{}-{name}", group.name);
@@ -1114,18 +1124,21 @@ impl<'a> Page<'a> {
             .child(select);
         if testable {
             tile = tile.child(
-                ui::icon_button_base(format!("{key}-test"), self.delay_hint(resolved.leaf(), delay, self.strings.proxies_test_single_tip))
-                    .w(if delay.is_some() || testing || pending {
-                        tk::QUICK_NODE_DELAY_W
-                    } else {
-                        p.sizes.control_h
-                    })
-                    .h(p.sizes.control_h)
-                    .center()
-                    .radius(p.sizes.radius_inner)
-                    .hover_fill(p.control_hover_bg())
-                    .child(indicator)
-                    .on_press(move |s: &mut Client| s.measure(std::slice::from_ref(&target))),
+                ui::icon_button_base(
+                    format!("{key}-test"),
+                    self.delay_hint(resolved.leaf(), delay, self.strings.proxies_test_single_tip),
+                )
+                .w(if delay.is_some() || testing || pending {
+                    tk::QUICK_NODE_DELAY_W
+                } else {
+                    p.sizes.control_h
+                })
+                .h(p.sizes.control_h)
+                .center()
+                .radius(p.sizes.radius_inner)
+                .hover_fill(p.control_hover_bg())
+                .child(indicator)
+                .on_press(move |s: &mut Client| s.measure(std::slice::from_ref(&target))),
             );
         } else if selected || pending {
             tile = tile.child(indicator);

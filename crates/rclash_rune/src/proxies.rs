@@ -22,10 +22,14 @@ impl Page<'_> {
     pub(super) fn delay_hint(&self, leaf: &str, delay: Option<u32>, action: &str) -> String {
         use rclash_state::delay::DelayFailure;
         let tests = &self.client.session.delays;
-        let Some(failure) = tests.failure(leaf).filter(|_| delay.is_none() && !tests.running.contains(leaf)) else {
+        let Some(failure) = tests
+            .failure(leaf)
+            .filter(|_| delay.is_none() && !tests.running.contains(leaf))
+        else {
             return action.to_owned();
         };
-        let zh = self.client.preferences.effective_locale() == rclash_core::config::SupportedLocale::ZhCn;
+        let zh = self.client.preferences.effective_locale()
+            == rclash_core::config::SupportedLocale::ZhCn;
         let reason = match (failure, zh) {
             (DelayFailure::Http(504), true) => "测速超时 (HTTP 504)",
             (DelayFailure::Http(504), false) => "Delay test timed out (HTTP 504)",
@@ -88,7 +92,11 @@ impl Page<'_> {
                         "{} {}",
                         self.strings.proxies_test_delay, group.name
                     ))
-                    .help(self.delay_hint(resolved.leaf(), delay, self.strings.proxies_test_active_node_tip))
+                    .help(self.delay_hint(
+                        resolved.leaf(),
+                        delay,
+                        self.strings.proxies_test_active_node_tip,
+                    ))
                     .focusable(true)
                     .min_w(40.0)
                     .px(5.0)
@@ -229,7 +237,7 @@ impl Page<'_> {
                 ))
                 .child(self.node_delay(
                     format!("proxies-grp-narrow-{}", group.name),
-            resolved.leaf(),
+                    resolved.leaf(),
                     false,
                     testing,
                     delay,
@@ -298,7 +306,9 @@ impl Page<'_> {
                 use rclash_state::delay::DelayFailure;
                 let text = match reason {
                     DelayFailure::Http(code) => format!("HTTP {code}"),
-                    DelayFailure::Transport | DelayFailure::InvalidResponse => self.strings.home_probe_failed.to_owned(),
+                    DelayFailure::Transport | DelayFailure::InvalidResponse => {
+                        self.strings.home_probe_failed.to_owned()
+                    }
                 };
                 return mono_label(text, size, 500., p.destructive_text());
             }
@@ -364,7 +374,11 @@ impl Page<'_> {
                     .key(format!("proxy-delay-{}-{name}", group.name))
                     .role("button")
                     .label(format!("{} {name}", self.strings.proxies_test_single_tip))
-                    .help(self.delay_hint(resolved.leaf(), delay, self.strings.proxies_test_single_tip))
+                    .help(self.delay_hint(
+                        resolved.leaf(),
+                        delay,
+                        self.strings.proxies_test_single_tip,
+                    ))
                     .focusable(true)
                     .min_w(if grid { 42.0 } else { 56.0 })
                     .px(6.0)

@@ -274,7 +274,9 @@ impl Client {
                 match res {
                     Ok(()) => {
                         s.service_running = status.as_ref().is_some_and(|st| st.service_reachable);
-                        s.service_notice = status.filter(|st| !st.service_reachable).map(|st| st.guidance);
+                        s.service_notice = status
+                            .filter(|st| !st.service_reachable)
+                            .map(|st| st.guidance);
                     }
                     Err(err) => s.service_notice = Some(err),
                 }
