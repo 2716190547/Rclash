@@ -1627,16 +1627,20 @@ impl<'a> Page<'a> {
                 return el();
             }
             let count = providers.len();
+            let compact = p.sizes.mobile;
             let mut panel = card(p)
-                .px(tk::CARD_PX)
-                .py(tk::ROW_PY)
-                .gap(tk::GAP_COMPACT)
-                .child(label(
+                .px(if compact { tk::NARROW_CARD_PX } else { tk::CARD_PX })
+                .py(if compact { tk::GAP_INLINE } else { tk::ROW_PY })
+                .gap(if compact { 0. } else { tk::GAP_COMPACT })
+                .label(t.proxies_providers);
+            if !compact || count > 1 {
+                panel = panel.child(label(
                     t.proxies_providers,
                     p.sizes.text_body,
                     500.0,
                     color(p.text_muted),
                 ));
+            }
             for (index, prov) in providers.iter().enumerate() {
                 let busy = self
                     .client
@@ -1646,7 +1650,7 @@ impl<'a> Page<'a> {
                 let target = prov.name.clone();
                 let mut item = row()
                     .w_full()
-                    .py(6.0)
+                    .py(if compact { 0. } else { tk::TITLE_GAP })
                     .items_center()
                     .justify_between()
                     .gap(tk::GAP_COMPACT);
@@ -1682,9 +1686,30 @@ impl<'a> Page<'a> {
                         .as_ref()
                         .and_then(|info| self.subscription_usage(info)),
                 );
-                let refresh = if busy {
+                let key = format!("prov-refresh-{}", prov.name);
+                let refresh = if compact {
+                    let size = p.sizes.control_h;
+                    if busy {
+                        el().size(size, size)
+                            .center()
+                            .label(t.proxies_refreshing)
+                            .child(ui::spinning_icon(key, &icons::REFRESH, p.sizes.sidebar_nav_icon, color(p.accent)))
+                    } else {
+                        icon_button(
+                            key,
+                            &icons::REFRESH,
+                            format!("{} · {}", t.proxies_refresh, prov.name),
+                            size,
+                            p.sizes.sidebar_nav_icon,
+                            p.selection_text(),
+                            p,
+                        )
+                        .help(t.proxies_provider_refresh_tip)
+                        .on_press(move |client: &mut Client| client.refresh_provider(kind, target.clone()))
+                    }
+                } else if busy {
                     ui::loading_button_base(
-                        format!("prov-refresh-{}", prov.name),
+                        key,
                         &icons::REFRESH,
                         t.proxies_refreshing,
                         p.sizes.control_h,
@@ -1693,7 +1718,7 @@ impl<'a> Page<'a> {
                     )
                 } else {
                     button(
-                        format!("prov-refresh-{}", prov.name),
+                        key,
                         Some(&icons::REFRESH),
                         t.proxies_refresh,
                         p.sizes.control_h,
