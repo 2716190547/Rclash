@@ -38,6 +38,8 @@ pub(crate) mod tk {
     pub const PROFILES_SPLIT_W: f32 = 780.0;
     pub const PROFILE_LIST_MIN_W: f32 = 272.0;
     pub const PROFILE_LIST_MAX_W: f32 = 360.0;
+    pub const PROFILE_EDITOR_H: f32 = 360.0;
+    pub const PROFILE_EDITOR_SPLIT_H: f32 = 560.0;
     pub const DNS_EDITOR_H: f32 = 240.0;
 }
 

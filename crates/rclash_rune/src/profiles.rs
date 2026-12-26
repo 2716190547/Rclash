@@ -27,6 +27,7 @@ use rclash_core::{
 };
 use rclash_state::managed::{HostCommand, LocalStatus};
 use rune::{col, el, row, text, text_input, El, TextEdit, TextStyle};
+use rune_kit_core::{ScrollBar, ScrollBarStyle};
 #[cfg(rclash_desktop)]
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -2247,8 +2248,18 @@ impl Page<'_> {
         if let Some(group) = overrides {
             section_body = section_body.child(group);
         }
+        let scroll_columns = cfg!(windows) && split;
+        let column_bar = ScrollBarStyle::native(color(p.text_muted), color(p.text_primary));
+        let section_h = (available - p.sizes.control_h - tk::GAP_COMPACT).max(p.sizes.control_h);
         if editor_visible {
-            section_body = section_body.child(self.editor_panel(can_edit, split, card_px));
+            let editor_h = if scroll_columns {
+                section_h
+            } else if split {
+                tk::PROFILE_EDITOR_SPLIT_H
+            } else {
+                tk::PROFILE_EDITOR_H
+            };
+            section_body = section_body.child(self.editor_panel(can_edit, editor_h, card_px));
         } else if section != ProfileSection::GlobalOverrides {
             let prompt_text = match (selected_profile, section) {
                 (Some(prof), ProfileSection::File) => prof.name.clone(),
@@ -2291,11 +2302,12 @@ impl Page<'_> {
         }
         // The page can scroll past the subscription form. Keep the last row within
         // the viewport so neither the list border nor the tabs can scroll under the header.
-        let scroll_columns = cfg!(windows) && split;
         if scroll_columns {
             section_body = section_body
-                .max_h((available - p.sizes.control_h - tk::GAP_COMPACT).max(p.sizes.control_h))
-                .scroll(rune::ScrollSpec::default());
+                .max_h(section_h)
+                .scroll(rune::ScrollSpec::default())
+                // Keep the track for overrides and Diff beside the editor's own thumb.
+                .scroll_bar_styled(column_bar.gutter());
         }
         let right_panel = col()
             .w_full()
@@ -2326,7 +2338,8 @@ impl Page<'_> {
                 .key("profile-list-scroll")
                 .max_h(available.max(p.sizes.control_h))
                 .clip_rounded(p.sizes.radius_card)
-                .scroll(rune::ScrollSpec::default());
+                .scroll(rune::ScrollSpec::default())
+                .scroll_bar_styled(column_bar.inside());
         }
         let left_panel = if split {
             col().w(list_width).shrink().child(profiles_list_card)
@@ -2948,7 +2961,7 @@ impl Page<'_> {
         panel
     }
 
-    fn editor_panel(&self, can_edit: bool, split: bool, card_px: f32) -> El {
+    fn editor_panel(&self, can_edit: bool, editor_h: f32, card_px: f32) -> El {
         let p = self.palette;
         let t = self.strings;
         let lib = &self.client.profiles;
@@ -3057,38 +3070,49 @@ impl Page<'_> {
             )
             .help(t.profiles_open_external_tip),
         );
-        let editor_card = card(p)
+        let field = text_input(&lib.yaml, TextStyle::new(p.sizes.text_body, 400.0).mono())
+            .key("profile-editor")
+            .on_unmount_any(ui::trim_unmounted_view)
+            .transition(rune::Transition::none())
             .w_full()
-            .min_h(340.0)
-            .h(if split { 560.0 } else { 360.0 })
+            .grow(1.)
+            .label(lang_badge)
+            .placeholder(lang_badge, color(p.text_muted))
+            .return_inserts_newline(true)
+            .color(color(p.text_primary))
+            .fill(color(p.surface))
+            .padding(tk::GAP_TOOLBAR)
+            .focus_border(color(p.accent))
+            .on_edit(|s: &mut Client| {
+                s.profiles.yaml_dirty = true;
+                &mut s.profiles.yaml
+            });
+        // The viewport owns the height constraint. The field needs its full
+        // wrapped height for caret reveal and drag selection across the edge.
+        let viewport = col()
+            .key(format!("profile-editor-scroll-{}", lib.yaml.model_id()))
+            .w_full()
+            .flex_basis(0.)
+            .grow(1.)
+            .min_h(0.)
+            .scroll(rune::ScrollSpec::default())
+            .child(field);
+        let scrollbar = ScrollBarStyle::native(color(p.text_muted), color(p.text_primary)).inside();
+        let scrollbar = if cfg!(windows) {
+            scrollbar.always_visible()
+        } else {
+            scrollbar
+        };
+        let editor_card = card(p)
+            .h(editor_h)
             .clip_rounded(p.sizes.radius_card)
             .child(toolbar_actions)
-            .child(
-                text_input(&lib.yaml, TextStyle::new(p.sizes.text_body, 400.0).mono())
-                    .key("profile-editor")
-                    .on_unmount_any(ui::trim_unmounted_view)
-                    .transition(rune::Transition::none())
-                    .w_full()
-                    .flex_basis(0.0)
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .label(lang_badge)
-                    .placeholder(lang_badge, color(p.text_muted))
-                    .return_inserts_newline(true)
-                    .color(color(p.text_primary))
-                    .fill(color(p.surface))
-                    .padding(tk::GAP_TOOLBAR)
-                    .focus_border(color(p.accent))
-                    .on_edit(|s: &mut Client| {
-                        s.profiles.yaml_dirty = true;
-                        &mut s.profiles.yaml
-                    }),
-            );
+            .child(scrollbar.fill_viewport(viewport));
 
-        let mut panel = col().w_full().gap(tk::GAP_CARD).child(editor_card);
+        let mut panel = col().w_full().child(editor_card);
         if let Some((ok, message)) = &lib.pipeline_notice {
             panel = panel.child(
-                card(p).px(card_px).py(tk::ROW_PY).child(
+                card(p).mt(tk::GAP_CARD).px(card_px).py(tk::ROW_PY).child(
                     label(
                         message.clone(),
                         p.sizes.text_small,
@@ -3111,7 +3135,7 @@ impl Page<'_> {
             .w_full()
             .animated_height_auto(show_diff, motion::REFLOW);
         if show_diff {
-            diff_container = diff_container.child(self.diff_preview());
+            diff_container = diff_container.child(self.diff_preview().mt(tk::GAP_CARD));
         }
         panel.child(diff_container)
     }

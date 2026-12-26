@@ -2103,6 +2103,7 @@ fn shell_region(region: El) -> El {
 
 struct HeaderLayout {
     top: f32,
+    sidebar_top: f32,
     height: f32,
     left: f32,
     right: f32,
@@ -2118,23 +2119,29 @@ fn header_layout(
 ) -> HeaderLayout {
     // Rune already accounts for zoom in the view's caption insets.
     let leading = (chrome.leading - sidebar_w).max(0.);
-    // Keep the brand and the page on the same row, even when left-hand
-    // controls (e.g. traffic lights) need a row of their own.
+    // Left-hand controls (e.g. traffic lights) can displace both rows.
     let brand_blocked = sidebar_w > 0.
         && chrome.leading > 0.
         && sidebar_w - chrome.leading < tk::SIDEBAR_MIN_EXPANDED_W;
-    // Windows caption buttons own the top row. Use the full content width below it.
-    let separate = (cfg!(windows) && chrome.trailing > 0.)
+    // Windows caption buttons only occupy the right side of the window.
+    let windows_caption = cfg!(windows) && chrome.trailing > 0.;
+    let separate = windows_caption
         || brand_blocked
         || (leading + chrome.trailing > 0.
             && content_w - leading - chrome.trailing < tk::NARROW_PAGE_W);
     let controls = chrome.leading > 0. || chrome.trailing > 0.;
     if separate || !controls {
+        let top = if separate {
+            chrome.height
+        } else {
+            tk::PAGE_TOP_PAD
+        };
         return HeaderLayout {
-            top: if separate {
-                chrome.height
+            top,
+            sidebar_top: if windows_caption && chrome.leading == 0. {
+                0.
             } else {
-                tk::PAGE_TOP_PAD
+                top
             },
             height: sizes.header_h,
             left: pad,
@@ -2150,6 +2157,7 @@ fn header_layout(
     };
     HeaderLayout {
         top,
+        sidebar_top: top,
         height: chrome.height,
         left: pad + leading,
         right: if chrome.trailing > 0. {
@@ -2513,7 +2521,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
             .child(
                 col()
                     .w_full()
-                    .pt(top_pad)
+                    .pt(top + bar.sidebar_top)
                     .pb(tk::GAP_COMPACT)
                     .gap(tk::TITLE_GAP)
                     .child(Page::sidebar_brand(palette, page.strings, collapsed, &bar))
@@ -2587,9 +2595,11 @@ mod header_tests {
             );
             if cfg!(windows) {
                 assert_eq!(bar.top, chrome.height);
+                assert_eq!(bar.sidebar_top, 0.);
                 assert_eq!(bar.right, tk::CONTENT_PAD);
             } else {
                 assert_eq!(bar.top, tk::PAGE_TOP_PAD);
+                assert_eq!(bar.sidebar_top, bar.top);
                 assert_eq!(bar.right, chrome.trailing + tk::GAP_TOOLBAR);
             }
             let mut rt = Runtime::new(
@@ -2604,6 +2614,7 @@ mod header_tests {
                     let header = col()
                         .grow(1.)
                         .flex_basis(0.)
+                        .pt(bar.top)
                         .pl(bar.left)
                         .pr(bar.right)
                         .child(page_header(
@@ -2615,8 +2626,7 @@ mod header_tests {
                         ));
                     row()
                         .w_full()
-                        .pt(bar.top)
-                        .child(col().w(tk::SIDEBAR_W).child(brand))
+                        .child(col().w(tk::SIDEBAR_W).pt(bar.sidebar_top).child(brand))
                         .child(header)
                 },
                 (tk::SIDEBAR_W + 900., 100.),
@@ -2632,7 +2642,11 @@ mod header_tests {
                 assert!(y - tk::NATIVE_SIZES.control_h / 2. >= chrome.height);
             }
             for key in ["sidebar-brand-static", "sidebar-collapse"] {
-                assert_eq!(rt.find(key).unwrap().1, y, "{key} zoom={zoom}");
+                let center = rt.state.sidebar_top + rt.state.height / 2.;
+                assert!(
+                    (rt.find(key).unwrap().1 - center).abs() < 0.01,
+                    "{key} zoom={zoom}"
+                );
             }
             let gap = tk::SIDEBAR_W + 900. - (x + tk::NATIVE_SIZES.control_h / 2.);
             assert!(
@@ -2670,6 +2684,7 @@ mod header_tests {
             tk::CONTENT_PAD,
         );
         assert_eq!(compact.top, chrome.height);
+        assert_eq!(compact.sidebar_top, chrome.height);
         assert_eq!(compact.left, tk::CONTENT_PAD);
         let no_sidebar = header_layout(tk::NATIVE_SIZES, chrome, 0., 600., tk::CONTENT_PAD);
         assert_eq!(no_sidebar.left, chrome.leading + tk::CONTENT_PAD);

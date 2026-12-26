@@ -42,7 +42,7 @@ iOS 和 Android 使用独立的共享尺寸，单位为逻辑点。正文、标�
 | `CONTROL_PX` | `12px` | 按钮与胶囊左右内边距 |
 | `CHECK_SIZE` | `16px` | 复选框尺寸 |
 | `HEADER_H` | `40px` | 页头基准高度。与系统窗口按钮同行时，页头与侧栏品牌行使用 Rune 返回的 `chrome.height`，标题和操作控件垂直居中。页头操作区与右侧系统按钮之间保留 `GAP_TOOLBAR`（12px） |
-| `PAGE_TOP_PAD` | `16px` | 无窗口按钮或仅右侧有同行按钮时在安全区下方留白。Windows 右侧窗口按钮独占一行，按 `chrome.height` 预留高度，页头操作区右缘对齐正文。左侧窗口按钮挤占侧栏品牌区时，品牌和页头一起移至按钮下方 |
+| `PAGE_TOP_PAD` | `16px` | 无窗口按钮或仅右侧有同行按钮时在安全区下方留白。Windows 页头按 `chrome.height` 避开右侧窗口按钮，操作区右缘对齐正文。左侧无窗口按钮时，侧栏品牌行从顶部安全区下沿开始。左侧窗口按钮挤占侧栏品牌区时，品牌和页头一起移至按钮下方 |
 | `HERO_ACTION_SIZE` | `64px` | `render_play_pause_button` 主操作按钮边长 |
 | `HERO_ACTION_RADIUS` | `15px` | `render_play_pause_button` 静止态圆角 |
 | `HERO_ACTION_ICON` | `28px` | `render_play_pause_button` 中心实心图标边长 |
@@ -72,6 +72,7 @@ iOS 和 Android 使用独立的共享尺寸，单位为逻辑点。正文、标�
 | `SIDEBAR_BRAND_TEXT` | `15.5px` | 侧栏顶部品牌字样字号 |
 | `SIDEBAR_NAV_ICON` | `17.5px` | 侧栏导航项图标尺寸 |
 | `SIDEBAR_TOGGLE_ICON` | `16.5px` | 侧栏折叠切换按钮图标尺寸 |
+| `PROFILE_EDITOR_H` / `PROFILE_EDITOR_SPLIT_H` | `360px` / `560px` | 配置编辑器单栏与双栏默认高度。Windows 双栏使用标签页下方可用高度，正文独立滚动，溢出时常显可拖动的滚动条 |
 | `TABLE_ROW_H` | `32px` | Connections / Rules 虚拟化表格行高 |
 
 ### 2.2 应用扩展 Tokens（`crates/rclash_rune/src/tokens.rs`）
