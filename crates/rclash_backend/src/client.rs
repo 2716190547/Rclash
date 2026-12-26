@@ -87,7 +87,13 @@ impl MihomoClient {
         &self.transport
     }
 
-    async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, CoreError> {
+    async fn get_json<T: DeserializeOwned + Send + 'static>(
+        &self,
+        path: &str,
+    ) -> Result<T, CoreError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.transport.get_json(path).await;
+        #[cfg(target_arch = "wasm32")]
         decode_json(self.transport.request(Method::GET, path, None).await)
     }
 

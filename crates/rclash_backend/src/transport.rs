@@ -1,4 +1,5 @@
-use bytes::Bytes;
+use crate::subscription::MAX_FETCH_BYTES;
+use bytes::{Buf, Bytes};
 use futures::stream::{BoxStream, StreamExt};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Body;
@@ -12,12 +13,14 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
+use serde::de::DeserializeOwned;
+use std::io::{BufReader, Read};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
-use tokio::sync::Mutex;
+use tokio::sync::{mpsc, Mutex};
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, HOST};
@@ -219,38 +222,100 @@ fn load_pem_certs(path: &Path, roots: &mut RootCertStore) -> Result<(), CoreErro
 const MAX_HTTP_POOL_SIZE: usize = 6;
 const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_ERROR_BYTES: usize = 4096;
+const JSON_BUFFER_LIMIT: usize = 128 * 1024;
 
-async fn read_controller_body<BodyType: Body<Data = Bytes> + Unpin>(
-    mut body: BodyType,
-    status: StatusCode,
-) -> Result<(Bytes, bool), BodyType::Error> {
-    let limit = if status.is_success() {
-        crate::subscription::MAX_FETCH_BYTES
-    } else {
-        MAX_ERROR_BYTES
-    };
-    if status.is_success() && body.size_hint().lower() > limit as u64 {
-        return Ok((Bytes::new(), true));
-    }
+fn response_too_large() -> CoreError {
+    CoreError::Validation(format!(
+        "Controller response exceeds size limit ({MAX_FETCH_BYTES} bytes)"
+    ))
+}
+
+// Keep single-frame responses zero-copy. Return the rest of the crossing
+// frame so the JSON reader can continue even for chunked HTTP/1.1 bodies.
+async fn read_prefix<B: Body<Data = Bytes> + Unpin>(
+    body: &mut B,
+    limit: usize,
+) -> Result<(Bytes, Option<Bytes>), B::Error> {
     let mut bytes = Vec::new();
     while let Some(frame) = body.frame().await {
-        let Ok(data) = frame?.into_data() else {
+        let Ok(mut data) = frame?.into_data() else {
             continue;
         };
         let remaining = limit - bytes.len();
         if data.len() > remaining {
-            if status.is_success() {
-                return Ok((Bytes::new(), true));
-            }
-            bytes.extend_from_slice(&data[..remaining]);
-            return Ok((bytes.into(), true));
+            let rest = data.split_off(remaining);
+            bytes.extend_from_slice(&data);
+            return Ok((bytes.into(), Some(rest)));
         }
         if bytes.is_empty() && body.is_end_stream() {
-            return Ok((data, false));
+            return Ok((data, None));
         }
         bytes.extend_from_slice(&data);
     }
-    Ok((bytes.into(), false))
+    Ok((bytes.into(), None))
+}
+
+struct JsonChunks {
+    current: Bytes,
+    next: mpsc::Receiver<Bytes>,
+}
+
+impl Read for JsonChunks {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        while self.current.is_empty() {
+            let Some(next) = self.next.blocking_recv() else {
+                return Ok(0);
+            };
+            self.current = next;
+        }
+        let n = buf.len().min(self.current.len());
+        self.current.copy_to_slice(&mut buf[..n]);
+        Ok(n)
+    }
+}
+
+// Only transport errors belong to the HTTP retry loop. A decoder error or
+// a size violation must never be retried as a lost connection.
+async fn read_json_body<T: DeserializeOwned + Send + 'static, B: Body<Data = Bytes> + Unpin>(
+    mut body: B,
+) -> Result<Result<T, CoreError>, B::Error> {
+    let (prefix, rest) = read_prefix(&mut body, JSON_BUFFER_LIMIT).await?;
+    let Some(rest) = rest else {
+        return Ok(
+            serde_json::from_slice(&prefix).map_err(|e| CoreError::Serialization(e.to_string()))
+        );
+    };
+
+    // Large /proxies, /connections and /rules responses can be many MiB.
+    // Keep at most two frames queued. Cancellation or timeout drops the sender,
+    // so a blocking decoder waiting for the next chunk always sees EOF.
+    let mut total = prefix.len();
+    let (tx, next) = mpsc::channel(2);
+    let decoding = tokio::task::spawn_blocking(move || {
+        serde_json::from_reader::<_, T>(BufReader::new(JsonChunks {
+            current: prefix,
+            next,
+        }))
+    });
+    let mut chunks = futures::stream::iter([Ok(rest)]).chain(body.into_data_stream());
+    while let Some(chunk) = chunks.next().await {
+        let data = chunk?;
+        if data.len() > MAX_FETCH_BYTES - total {
+            return Ok(Err(response_too_large()));
+        }
+        total += data.len();
+        if tx.send(data).await.is_err() {
+            break;
+        }
+    }
+    drop(tx);
+    Ok(match decoding.await {
+        Ok(result) => result.map_err(|e| CoreError::Serialization(e.to_string())),
+        Err(error) => Err(CoreError::Transport(error.to_string())),
+    })
 }
 
 /// Unified HTTP/HTTPS + WebSocket + UDS + Named Pipe Mihomo transport.
@@ -411,6 +476,35 @@ impl MihomoTransport {
         path_and_query: &str,
         body: Option<Vec<u8>>,
     ) -> Result<Bytes, CoreError> {
+        self.request_with(method, path_and_query, body, |mut response| async move {
+            let (bytes, rest) = read_prefix(&mut response, MAX_FETCH_BYTES).await?;
+            Ok(if rest.is_some() {
+                Err(response_too_large())
+            } else {
+                Ok(bytes)
+            })
+        })
+        .await
+    }
+
+    pub(crate) async fn get_json<T: DeserializeOwned + Send + 'static>(
+        &self,
+        path: &str,
+    ) -> Result<T, CoreError> {
+        self.request_with(Method::GET, path, None, read_json_body::<T, _>)
+            .await
+    }
+
+    async fn request_with<T, F>(
+        &self,
+        method: Method,
+        path_and_query: &str,
+        body: Option<Vec<u8>>,
+        read_success: impl Fn(hyper::body::Incoming) -> F,
+    ) -> Result<T, CoreError>
+    where
+        F: std::future::Future<Output = Result<Result<T, CoreError>, hyper::Error>>,
+    {
         let uri_path = format!("{}{path_and_query}", self.base_path);
         let secret = self.endpoint.secret.as_deref().filter(|s| !s.is_empty());
 
@@ -441,37 +535,38 @@ impl MihomoTransport {
             let response_res = tokio::time::timeout(HTTP_REQUEST_TIMEOUT, async {
                 let resp = sender.send_request(req).await?;
                 let status = resp.status();
-                let (bytes, truncated) = read_controller_body(resp.into_body(), status).await?;
-                Ok::<_, hyper::Error>((status, bytes, truncated))
+                let mut body = resp.into_body();
+                if status.is_success() {
+                    if body.size_hint().lower() > MAX_FETCH_BYTES as u64 {
+                        return Ok::<_, hyper::Error>((Err(response_too_large()), false));
+                    }
+                    let result = read_success(body).await?;
+                    let reusable = result.is_ok();
+                    return Ok((result, reusable));
+                }
+                let (bytes, rest) = read_prefix(&mut body, MAX_ERROR_BYTES).await?;
+                let error = if status == StatusCode::UNAUTHORIZED {
+                    CoreError::Unauthorized
+                } else {
+                    CoreError::HttpStatus {
+                        status: status.as_u16(),
+                        body: String::from_utf8_lossy(&bytes).into_owned(),
+                    }
+                };
+                Ok((Err(error), rest.is_none()))
             })
             .await
             .map_err(|_| CoreError::Transport("http request timed out".into()))?;
 
             match response_res {
-                Ok((status, bytes, truncated)) => {
-                    if truncated && status.is_success() {
-                        return Err(CoreError::Validation(format!(
-                            "Controller response exceeds size limit ({} bytes)",
-                            crate::subscription::MAX_FETCH_BYTES
-                        )));
-                    }
-                    if !truncated {
+                Ok((result, reusable)) => {
+                    if reusable {
                         let mut pool = self.pool.lock().await;
                         if pool.len() < MAX_HTTP_POOL_SIZE {
                             pool.push(sender);
                         }
                     }
-
-                    if status == StatusCode::UNAUTHORIZED {
-                        return Err(CoreError::Unauthorized);
-                    }
-                    if !status.is_success() {
-                        return Err(CoreError::HttpStatus {
-                            status: status.as_u16(),
-                            body: String::from_utf8_lossy(&bytes).into_owned(),
-                        });
-                    }
-                    return Ok(bytes);
+                    return result;
                 }
                 Err(err) if attempt == 0 && (idempotent || err.is_closed()) => {
                     continue;
@@ -569,22 +664,67 @@ mod tests {
                 Ok(Frame::data(Bytes::from_static(extra))),
             ]))
         };
-        let normal = read_controller_body(chunks(b"bc"), StatusCode::OK)
+        let normal = read_prefix(&mut chunks(b"bc"), MAX_ERROR_BYTES)
             .await
             .unwrap();
-        assert_eq!(normal, (Bytes::from_static(b"abc"), false));
-        let exact =
-            read_controller_body(chunks(&[0; MAX_ERROR_BYTES - 1]), StatusCode::BAD_REQUEST)
-                .await
-                .unwrap();
-        assert!(!exact.1);
-        let (prefix, truncated) =
-            read_controller_body(chunks(&[0; MAX_ERROR_BYTES]), StatusCode::BAD_REQUEST)
-                .await
-                .unwrap();
-        assert!(truncated);
+        assert_eq!(normal, (Bytes::from_static(b"abc"), None));
+        let exact = read_prefix(&mut chunks(&[0; MAX_ERROR_BYTES - 1]), MAX_ERROR_BYTES)
+            .await
+            .unwrap();
+        assert!(exact.1.is_none());
+        let (prefix, truncated) = read_prefix(&mut chunks(&[0; MAX_ERROR_BYTES]), MAX_ERROR_BYTES)
+            .await
+            .unwrap();
+        assert_eq!(truncated.unwrap().len(), 1);
         assert_eq!(prefix.len(), MAX_ERROR_BYTES);
         assert_eq!(prefix[0], b'a');
+    }
+
+    #[tokio::test]
+    async fn streamed_totals_consume_the_entire_array_and_trailing_counters() {
+        use http_body_util::StreamBody;
+        use hyper::body::Frame;
+        use rclash_core::models::ConnectionTotals;
+
+        let json = format!(
+            r#"{{"connections":[{}{{"id":"last"}}],"downloadTotal":42,"memory":17}}"#,
+            r#"{"metadata":{"host":"跨帧.example"},"chains":["a","b"]},"#.repeat(5_000),
+        );
+        assert!(json.len() > JSON_BUFFER_LIMIT);
+        let body = StreamBody::new(futures::stream::iter(json.as_bytes().chunks(4093).map(
+            |part| Ok::<_, std::convert::Infallible>(Frame::data(Bytes::copy_from_slice(part))),
+        )));
+        let totals = read_json_body::<ConnectionTotals, _>(body)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(totals.active_count, 5_001);
+        assert_eq!(totals.download_total, 42);
+        assert_eq!(totals.memory, Some(17));
+    }
+
+    #[tokio::test]
+    async fn large_json_rejects_trailing_garbage_and_propagates_transport_errors() {
+        use http_body_util::StreamBody;
+        use hyper::body::Frame;
+
+        let prefix = Bytes::from(format!("42{}", " ".repeat(JSON_BUFFER_LIMIT)));
+        let body = StreamBody::new(futures::stream::iter([
+            Ok::<_, std::convert::Infallible>(Frame::data(prefix.clone())),
+            Ok(Frame::data(Bytes::from_static(b"false"))),
+        ]));
+        assert!(matches!(
+            read_json_body::<u64, _>(body).await,
+            Ok(Err(CoreError::Serialization(_)))
+        ));
+        let broken = StreamBody::new(futures::stream::iter([
+            Ok(Frame::data(prefix)),
+            Err("lost"),
+        ]));
+        assert!(matches!(
+            read_json_body::<u64, _>(broken).await,
+            Err("lost")
+        ));
     }
 
     #[test]
