@@ -183,6 +183,8 @@ pub(super) struct Library {
     name: TextEdit,
     url: TextEdit,
     #[cfg(any(target_os = "android", target_os = "ios"))]
+    scanning: bool,
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     scanned_origin: Option<(u64, String)>,
     yaml: TextEdit,
     yaml_dirty: bool,
@@ -248,6 +250,8 @@ impl Library {
             sub_options: None,
             name: TextEdit::default(),
             url: TextEdit::default().secure(),
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            scanning: false,
             #[cfg(any(target_os = "android", target_os = "ios"))]
             scanned_origin: None,
             yaml,
@@ -1266,6 +1270,11 @@ impl Client {
 
     pub(super) fn refresh_due_subscription(&mut self) -> bool {
         let library = &self.profiles;
+        // Leave the publication slot free for the scanner's single result.
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if library.scanning {
+            return false;
+        }
         if library.locked || library.busy || !self.local.can_activate() {
             return false;
         }
@@ -1384,6 +1393,10 @@ impl Client {
         }
     }
 
+    fn add_subscription(&mut self) {
+        self.change_profiles(Change::Download(self.subscription_draft()));
+    }
+
     fn subscription_draft(&self) -> SubscriptionRequest {
         SubscriptionRequest::add(
             self.profiles.name.text.clone(),
@@ -1429,7 +1442,11 @@ impl Client {
         );
         let chaining = matches!(&change, Change::Chain(..));
         let allowed = match &change {
-            Change::Download(_) if adding => self.can_manage_profiles(),
+            // Returning from the camera can start a read-only VPN status query.
+            // Adding a profile doesn't modify the running core.
+            Change::Download(_) if adding => self.can_manage_profiles()
+                || (cfg!(any(target_os = "android", rclash_ios_device))
+                    && matches!(self.local.session.pending_command(), Some(HostCommand::Query))),
             Change::Delete(id) if self.profiles.is_inactive(id) => self.can_manage_profiles(),
             Change::Delete(_) | Change::DisableScript(..) => self.local.can_edit(),
             Change::Activate(_) | Change::Download(_) | Change::Schedule(..) | Change::Chain(_) => {
@@ -1978,7 +1995,7 @@ impl Page<'_> {
             .input(&lib.url, "subscription-url", t.profiles_sub_url_placeholder)
             .min_w(200.0)
             .on_edit(|s: &mut Client| &mut s.profiles.url);
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         let sub_url = sub_url.disabled(adding);
         #[cfg(any(target_os = "android", target_os = "ios"))]
         let sub_url = row()
@@ -1993,9 +2010,9 @@ impl Page<'_> {
                     "scan-subscription",
                     &icons::SCAN,
                     if zh {
-                        "扫描订阅二维码"
+                        "扫码并添加订阅"
                     } else {
-                        "Scan subscription QR code"
+                        "Scan and add subscription"
                     },
                     p.sizes.control_h,
                     p.sizes.sidebar_nav_icon,
@@ -2042,7 +2059,7 @@ impl Page<'_> {
             ui::loading_button_base(
                 "add-subscription-btn",
                 &icons::LOADER,
-                if cfg!(target_os = "android") {
+                if cfg!(any(target_os = "android", target_os = "ios")) {
                     if zh {
                         "正在获取订阅…"
                     } else {
@@ -2063,7 +2080,7 @@ impl Page<'_> {
                 p.sizes.control_h,
                 ButtonKind::Primary,
                 p,
-                |s| s.change_profiles(Change::Download(s.subscription_draft())),
+                Client::add_subscription,
             );
             if lib.busy || !s.can_manage_profiles() {
                 btn.disabled(true).opacity(0.5)

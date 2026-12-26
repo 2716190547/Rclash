@@ -58,7 +58,7 @@
 | iOS | `ios-arm64-unsigned.ipa`、`ios-simulator-arm64.zip` | 真机 IPA 内含 Concord 和 Packet Tunnel 扩展。[签名安装](docs/release-updates.md#ios-vpn)后添加配置，在「概览」启动并允许添加 VPN。仅接管 IPv4。Apple Silicon 模拟器仅支持配置和远程端点。 |
 | Web | `web-wasm.zip` | 用支持 `application/wasm` 的 HTTP 服务托管，建议 HTTPS 同源部署。连接已有控制器，手动刷新状态、切换模式和节点、查看连接与规则。 |
 
-在 Android 和 iOS 的「配置与端点 → 配置与覆写」中，点「＋」展开添加表单。没有配置时表单直接显示。点订阅链接旁的扫码图标，可在本机识别 HTTP(S) 订阅或 `clash://install-config` 二维码。核对来源后点「添加订阅」才会下载。取消扫码或拒绝相机权限会保留原输入，也可手动粘贴链接。
+在 Android 和 iOS 的「配置与端点 → 配置与覆写」中，点「＋」展开添加表单。没有配置时表单直接显示。点订阅链接旁的扫码图标，识别到 HTTP(S) 订阅或 `clash://install-config` 二维码后自动下载并添加。请只扫描可信来源的二维码。取消扫码或拒绝相机权限会保留原输入，也可手动粘贴链接。
 
 Android 和 iOS 真机连接 VPN 时也可以添加多份订阅和本地配置。新增配置不会切换当前连接。在订阅卡片的「更多」中点删除图标并确认。删除正在使用的配置前，请先启用另一份配置或断开 VPN。
 

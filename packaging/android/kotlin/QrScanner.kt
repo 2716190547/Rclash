@@ -49,7 +49,7 @@ internal class QrScanner(private val owner: RclashActivity?, private val id: Lon
             val view = DecoratedBarcodeView(window.context)
             preview = view
             view.setStatusText(if (Locale.getDefault().language == "zh")
-                "将订阅二维码放入框内，识别后确认添加" else "Frame the subscription QR code to review the link")
+                "将订阅二维码放入框内，识别后自动添加" else "Scan a subscription QR code to add it automatically")
             view.setDecoderFactory(DefaultDecoderFactory(listOf(BarcodeFormat.QR_CODE)))
             view.barcodeView.addStateListener(this)
             view.decodeSingle { result -> finish(result.text) }

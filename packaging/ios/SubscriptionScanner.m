@@ -15,6 +15,8 @@ typedef void (*ScanResult)(int64_t, const uint8_t *, size_t, bool);
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.blackColor;
+    self.navigationItem.title = [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"]
+        ? @"扫码后自动添加订阅" : @"Scan to add subscription";
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(cancel)];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(background:)

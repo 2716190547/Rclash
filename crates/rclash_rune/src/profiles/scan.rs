@@ -18,6 +18,7 @@ impl Client {
         if pending.is_some() || self.profiles.busy || !self.can_manage_profiles() {
             return;
         }
+        self.profiles.scanning = true;
         *pending = Some((id, self.app.clone()));
         drop(pending);
         #[cfg(target_os = "android")]
@@ -39,13 +40,13 @@ pub fn scan_finished(id: i64, result: Option<String>, failed: bool) {
     else {
         return;
     };
-    if !failed && result.is_none() {
-        return;
-    }
     app.update(move |client, _| {
-        if client.page != NavPage::Profiles
+        client.profiles.scanning = false;
+        if (!failed && result.is_none())
+            || client.page != NavPage::Profiles
             || client.profiles_tab != ProfilesTab::Managed
             || client.profiles.locked
+            || client.profiles.busy
         {
             return;
         }
@@ -53,11 +54,12 @@ pub fn scan_finished(id: i64, result: Option<String>, failed: bool) {
         let library = &mut client.profiles;
         if let Some((url, origin)) = result
             .as_deref()
+            .filter(|_| !failed)
             .and_then(rclash_backend::subscription::scanned_subscription)
         {
             library.url = TextEdit::new(url).secure();
             library.scanned_origin = Some((library.url.content_revision(), origin));
-            library.error = None;
+            client.add_subscription();
         } else {
             library.error = Some(
                 match (failed, zh) {
