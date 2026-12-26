@@ -132,6 +132,26 @@ enum ConfirmDelete {
     Override(Option<String>, String),
 }
 
+// Rune can share Rc<str> with the text element on every view rebuild.
+pub(super) struct DiffView {
+    summary: String,
+    patch: std::rc::Rc<str>,
+    truncated: bool,
+}
+
+impl From<rclash_backend::DiffPreview> for DiffView {
+    fn from(diff: rclash_backend::DiffPreview) -> Self {
+        Self {
+            summary: format!(
+                "+{} / -{} · {} hunks",
+                diff.added_lines, diff.removed_lines, diff.total_hunks
+            ),
+            patch: diff.unified_patch.into(),
+            truncated: diff.truncated,
+        }
+    }
+}
+
 pub(super) struct Library {
     store: ProfileStore,
     pub(super) index: ProfileIndex,
@@ -3047,10 +3067,6 @@ impl Page<'_> {
         let Some(diff) = self.client.diff_preview.as_ref() else {
             return el();
         };
-        let summary = format!(
-            "+{} / -{} · {} hunks",
-            diff.added_lines, diff.removed_lines, diff.total_hunks
-        );
         let p = self.palette;
         let mut panel = card(p)
             .padding(tk::CARD_PX)
@@ -3067,7 +3083,7 @@ impl Page<'_> {
                         color(p.text_primary),
                     ))
                     .child(mono_label(
-                        summary,
+                        diff.summary.clone(),
                         p.sizes.text_small,
                         500.0,
                         color(p.text_muted),
@@ -3084,7 +3100,7 @@ impl Page<'_> {
                         stick_bottom: false,
                     })
                     .child(
-                        text(diff.unified_patch.clone())
+                        text(diff.patch.clone())
                             .on_unmount_any(ui::trim_unmounted_view)
                             .w_full()
                             .wrap()

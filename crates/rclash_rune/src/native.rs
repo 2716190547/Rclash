@@ -163,7 +163,7 @@ struct Client {
     geodb_busy: bool,
     #[cfg(rclash_desktop)]
     geodb_error: Option<String>,
-    diff_preview: Option<rclash_backend::DiffPreview>,
+    diff_preview: Option<profiles::DiffView>,
     diff_busy: bool,
     #[cfg(rclash_desktop)]
     core_settings: settings::CoreSettings,
@@ -676,13 +676,15 @@ impl Client {
         if self.diff_busy || !self.visible || self.page != NavPage::Profiles {
             return;
         }
-        let Some(profile) = self.profiles.index.active_profile_or_first().cloned() else {
+        let Some(profile) = self.profiles.index.active_profile_or_first() else {
             self.error = Some("Active profile is required for Diff".into());
             return;
         };
         let store = rclash_backend::ProfileStore::new(self.profiles.paths());
         let revision = self.page_revision;
         let profile_id = profile.id.clone();
+        let base = store.profile_file_path(profile);
+        let runtime = store.paths().runtime_config_file();
         self.diff_busy = true;
         self.diff_preview = None;
         let app = self.app.clone();
@@ -690,13 +692,7 @@ impl Client {
         self.page_tasks.spawn_on(
             async move {
                 let diff = tokio::task::spawn_blocking(move || {
-                    let runtime = store
-                        .read_runtime_config()
-                        .ok_or_else(|| "Runtime config is unavailable".to_owned())?;
-                    let base = store
-                        .read_profile_yaml(&profile)
-                        .map_err(|error| error.to_string())?;
-                    Ok::<_, String>(rclash_backend::compute_yaml_diff(&base, &runtime))
+                    rclash_backend::diff::preview_yaml_files(&base, &runtime)
                 })
                 .await;
                 app.update_if(move |state, _| {
@@ -714,7 +710,7 @@ impl Client {
                         return false;
                     }
                     match diff {
-                        Ok(Ok(preview)) => state.diff_preview = Some(preview),
+                        Ok(Ok(preview)) => state.diff_preview = Some(preview.into()),
                         Ok(Err(error)) => state.error = Some(error),
                         Err(error) => state.error = Some(error.to_string()),
                     }

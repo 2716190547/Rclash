@@ -1,5 +1,10 @@
 use similar::TextDiff;
-use std::fmt::Write;
+use std::{
+    fmt::Write,
+    fs::File,
+    io::{self, Read},
+    path::Path,
+};
 
 pub const MAX_SYNC_DIFF_BYTES: usize = 1_048_576;
 pub const MAX_SYNC_DIFF_LINES: usize = 15_000;
@@ -13,6 +18,31 @@ pub struct DiffPreview {
     pub truncated: bool,
     pub added_lines: usize,
     pub removed_lines: usize,
+}
+
+// One extra UTF-8 scalar lets compute_yaml_diff detect truncation and
+// discard a partial last line without reading either file in full.
+fn read_preview_input(path: &Path) -> io::Result<String> {
+    const LIMIT: usize = MAX_SYNC_DIFF_BYTES + 4;
+    let file = File::open(path)?;
+    let mut bytes = Vec::with_capacity(file.metadata()?.len().min(LIMIT as u64) as usize);
+    file.take(LIMIT as u64).read_to_end(&mut bytes)?;
+    if bytes.len() == LIMIT {
+        if let Err(err) = std::str::from_utf8(&bytes) {
+            if err.error_len().is_none() {
+                bytes.truncate(err.valid_up_to());
+            }
+        }
+    }
+    String::from_utf8(bytes).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
+}
+
+pub fn preview_yaml_files(base: &Path, runtime: &Path) -> Result<DiffPreview, String> {
+    let runtime =
+        read_preview_input(runtime).map_err(|_| "Runtime config is unavailable".to_owned())?;
+    let base =
+        read_preview_input(base).map_err(|error| rclash_core::CoreError::Io(error).to_string())?;
+    Ok(compute_yaml_diff(&base, &runtime))
 }
 
 /// Computes a unified diff compatible with `gpui_component::diff::DiffFile::parse`,
@@ -100,4 +130,20 @@ pub fn compute_yaml_diff(base_yaml: &str, runtime_yaml: &str) -> DiffPreview {
         added_lines,
         removed_lines,
     }
+}
+
+#[test]
+fn bounded_file_preview_matches_full_input_across_utf8_and_line_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    let runtime = dir.path().join("runtime");
+    std::fs::write(&base, "a: 1\n").unwrap();
+    let text = format!("a: 22\n{}", "界".repeat(MAX_SYNC_DIFF_BYTES));
+    std::fs::write(&runtime, &text).unwrap();
+    let prefix = read_preview_input(&runtime).unwrap();
+    assert!(prefix.len() > MAX_SYNC_DIFF_BYTES && prefix.len() <= MAX_SYNC_DIFF_BYTES + 4);
+    assert!(text.starts_with(&prefix));
+    let preview = preview_yaml_files(&base, &runtime).unwrap();
+    assert!(preview.truncated);
+    assert_eq!(preview, compute_yaml_diff("a: 1\n", &text));
 }
