@@ -312,7 +312,7 @@ impl ProfileStore {
             overrides: Vec::new(),
             proxy_chains: Default::default(),
         };
-        if index.active_profile_id.is_none() {
+        if index.profiles.is_empty() {
             index.active_profile_id = Some(id);
         }
         index.profiles.push(profile);
@@ -400,7 +400,7 @@ impl ProfileStore {
             overrides: Vec::new(),
             proxy_chains: Default::default(),
         };
-        if index.active_profile_id.is_none() {
+        if index.profiles.is_empty() {
             index.active_profile_id = Some(id);
         }
         index.profiles.push(profile);

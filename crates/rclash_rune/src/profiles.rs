@@ -295,6 +295,12 @@ impl Library {
             .or_else(|| self.index.active_profile_or_first())
     }
 
+    fn is_inactive(&self, id: &str) -> bool {
+        self.index
+            .active_profile_or_first()
+            .is_some_and(|active| active.id != id)
+    }
+
     fn editing_is_js(&self) -> bool {
         let Some(EditTarget::Override(profile_id, id)) = &self.editing else {
             return false;
@@ -344,6 +350,17 @@ impl Library {
     }
 
     fn sync_editor_after_index_change(&mut self, changed: Option<&str>) {
+        if let Some((target, _)) = &self.sub_options {
+            if !self
+                .index
+                .profiles
+                .iter()
+                .any(|profile| &profile.id == target)
+            {
+                self.sub_options = None;
+                self.edit_agent = AgentDraft::default();
+            }
+        }
         if let Some(EditTarget::Profile(id)) = &self.editing {
             if changed == Some(id.as_str()) {
                 if self.yaml_dirty {
@@ -401,6 +418,47 @@ fn refresh_invalidates_only_clean_editors_and_never_loads_yaml() {
     library.sync_editor_after_index_change(Some(&profile.id));
     assert!(library.editing.is_none());
     assert!(library.yaml.text.is_empty());
+}
+
+#[cfg(all(test, rclash_desktop))]
+#[tokio::test]
+async fn deleting_an_inactive_subscription_keeps_the_original_with_the_same_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = AppPaths {
+        config_dir: temp.path().into(),
+        data_dir: temp.path().into(),
+    };
+    let secrets = Arc::new(crate::secrets::FileSecrets::load(&paths).unwrap());
+    let mut library = Library::open(paths, secrets.clone());
+    let add = |library: &mut Library| {
+        library
+            .store
+            .create_subscription_profile(
+                &mut library.index,
+                "Subscription",
+                "https://example.invalid/sub",
+                DEFAULT_LOCAL_YAML,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+    };
+    let first = add(&mut library);
+    library.index.active_profile_id = None;
+    let second = add(&mut library);
+    assert!(!library.is_inactive(&first.id));
+    assert!(library.is_inactive(&second.id));
+    library.sub_options = Some((second.id.clone(), SubscriptionProxyMode::Direct));
+    Change::Delete(second.id)
+        .apply(&library.store, &mut library.index, secrets, None)
+        .await
+        .unwrap();
+    library.sync_editor_after_index_change(None);
+    assert!(library.sub_options.is_none());
+    let saved = library.store.try_load_index().unwrap();
+    assert_eq!(saved.active_profile_or_first(), Some(&first));
+    assert_eq!(saved.profiles, [first]);
 }
 
 enum Change {
@@ -620,8 +678,13 @@ impl Client {
         );
     }
 
+    fn can_manage_profiles(&self) -> bool {
+        !self.profiles.locked
+            && (self.local.can_edit() || (cfg!(target_os = "android") && self.local.can_activate()))
+    }
+
     pub(super) fn create_local_profile(&mut self) {
-        if self.profiles.busy || self.profiles.locked || !self.local.can_edit() {
+        if self.profiles.busy || !self.can_manage_profiles() {
             return;
         }
         let next_idx = self.profiles.index.profiles.len() + 1;
@@ -862,8 +925,16 @@ impl Client {
         }
     }
 
+    fn can_save_profile_edit(&self) -> bool {
+        let library = &self.profiles;
+        !library.busy
+            && self.can_manage_profiles()
+            && (self.local.can_edit()
+                || matches!(&library.editing, Some(EditTarget::Profile(id)) if library.is_inactive(id)))
+    }
+
     pub(super) fn save_profile_edit(&mut self) {
-        if self.profiles.busy || self.profiles.locked || !self.local.can_edit() {
+        if !self.can_save_profile_edit() {
             return;
         }
         if self.profiles.yaml_conflict {
@@ -1265,7 +1336,7 @@ impl Client {
     }
 
     fn save_subscription_options(&mut self, id: String, mode: SubscriptionProxyMode) {
-        if self.profiles.busy || self.profiles.locked || !self.local.can_edit() {
+        if self.profiles.busy || !self.can_manage_profiles() {
             return;
         }
         let ua = self.profiles.edit_agent.value().to_owned();
@@ -1339,7 +1410,6 @@ impl Client {
             ),
             other => other,
         };
-        let library = &mut self.profiles;
         let activating = match &change {
             Change::Activate(id) => Some(id.clone()),
             _ => None,
@@ -1356,17 +1426,20 @@ impl Client {
             Change::Download(request) if matches!(request.task, SubscriptionTask::Add(_))
         );
         let chaining = matches!(&change, Change::Chain(..));
-        let allowed = self.local.can_edit()
-            || ((activating.is_some()
-                || refreshing.is_some()
-                || chaining
-                || matches!(&change, Change::Schedule(..)))
-                && self.local.can_activate());
+        let allowed = match &change {
+            Change::Download(_) if adding => self.can_manage_profiles(),
+            Change::Delete(id) if self.profiles.is_inactive(id) => self.can_manage_profiles(),
+            Change::Delete(_) | Change::DisableScript(..) => self.local.can_edit(),
+            Change::Activate(_) | Change::Download(_) | Change::Schedule(..) | Change::Chain(_) => {
+                self.local.can_activate()
+            }
+        };
         let host = if (refreshing.is_some() || chaining) && !self.local.can_edit() {
             self.local.host.clone()
         } else {
             None
         };
+        let library = &mut self.profiles;
         if library.locked || library.busy || !allowed {
             return;
         }
@@ -1659,7 +1732,7 @@ impl Page<'_> {
 
     fn can_create_profile(&self) -> bool {
         let s = self.client;
-        s.profiles_tab == ProfilesTab::Managed && s.local.can_edit() && !s.profiles.locked
+        s.profiles_tab == ProfilesTab::Managed && s.can_manage_profiles()
     }
 
     pub(super) fn profile_add_action(&self) -> Option<El> {
@@ -1779,18 +1852,18 @@ impl Page<'_> {
             .flex_wrap()
             .items_center()
             .gap(tk::GAP_COMPACT)
-            .child(button::<Client>(
-                "new-local-profile",
-                None,
-                t.profiles_new_local,
-                p.sizes.control_h,
-                ButtonKind::Secondary,
-                p,
-                |s| {
-                    s.profile_create_open = false;
-                    s.create_local_profile();
-                },
-            ));
+            .child(
+                button::<Client>(
+                    "new-local-profile",
+                    None,
+                    t.profiles_new_local,
+                    p.sizes.control_h,
+                    ButtonKind::Secondary,
+                    p,
+                    Client::create_local_profile,
+                )
+                .disabled(lib.busy),
+            );
         if matches!(lib.task, Some(PendingTask::Import)) {
             bar = bar.child(ui::loading_button_base(
                 "profiles-import-busy",
@@ -1928,7 +2001,7 @@ impl Page<'_> {
                     p,
                 )
                 .on_press(Client::scan_subscription)
-                .disabled(lib.busy || !s.local.can_edit()),
+                .disabled(lib.busy || !s.can_manage_profiles()),
             );
         let advanced_btn = button::<Client>(
             "subscription-advanced",
@@ -1990,7 +2063,7 @@ impl Page<'_> {
                 p,
                 |s| s.change_profiles(Change::Download(s.subscription_draft())),
             );
-            if lib.busy || !s.local.can_edit() {
+            if lib.busy || !s.can_manage_profiles() {
                 btn.disabled(true).opacity(0.5)
             } else {
                 btn
@@ -2034,7 +2107,7 @@ impl Page<'_> {
                 .unwrap_or(s.preferences.subscription_proxy_mode)
                 != SubscriptionProxyMode::ViaProxy
             && !lib.busy
-            && s.local.can_edit()
+            && s.can_manage_profiles()
         {
             add_bar = add_bar
                 .child(
@@ -2132,8 +2205,9 @@ impl Page<'_> {
         };
         let mut body = col().w_full().gap(tk::GAP_CARD);
 
-        let show_create = self.can_create_profile()
-            && (s.profile_create_open || matches!(lib.task, Some(PendingTask::Import)));
+        let can_create = self.can_create_profile();
+        let show_create =
+            can_create && (s.profile_create_open || matches!(lib.task, Some(PendingTask::Import)));
         if !narrow {
             let mut create_collapse = col()
                 .key("profiles-create-collapse")
@@ -2178,7 +2252,7 @@ impl Page<'_> {
 
         let editing = narrow && lib.workspace_open;
         let empty = lib.index.profiles.is_empty();
-        if !narrow || (!editing && can_edit && (empty || show_create)) {
+        if !narrow || (!editing && can_create && (empty || show_create)) {
             body = body.child(self.add_subscription_card(card_px, narrow));
         }
 
@@ -2275,7 +2349,7 @@ impl Page<'_> {
 
         if narrow && !editing {
             if !empty {
-                body = body.child(self.profiles_list_card(can_edit, can_activate, split, narrow));
+                body = body.child(self.profiles_list_card(can_activate, split, narrow));
             }
             let global = ui::setting_row(
                 t.profiles_global_overrides,
@@ -2385,7 +2459,7 @@ impl Page<'_> {
             } else {
                 tk::PROFILE_EDITOR_H
             };
-            section_body = section_body.child(self.editor_panel(can_edit, editor_h, card_px));
+            section_body = section_body.child(self.editor_panel(editor_h, card_px));
         } else if section != ProfileSection::GlobalOverrides {
             let prompt_text = match (selected_profile, section) {
                 (Some(prof), ProfileSection::File) => prof.name.clone(),
@@ -2458,7 +2532,7 @@ impl Page<'_> {
             }
             return body.child(right_panel);
         }
-        let mut profiles_list_card = self.profiles_list_card(can_edit, can_activate, split, narrow);
+        let mut profiles_list_card = self.profiles_list_card(can_activate, split, narrow);
         if scroll_columns {
             profiles_list_card = profiles_list_card
                 .key("profile-list-scroll")
@@ -2595,17 +2669,12 @@ impl Page<'_> {
         )
     }
 
-    fn profiles_list_card(
-        &self,
-        can_edit: bool,
-        can_activate: bool,
-        split: bool,
-        narrow: bool,
-    ) -> El {
+    fn profiles_list_card(&self, can_activate: bool, split: bool, narrow: bool) -> El {
         let p = self.palette;
         let t = self.strings;
         let s = self.client;
         let lib = &s.profiles;
+        let can_manage = s.can_manage_profiles();
         let action_h = if narrow { p.sizes.control_h } else { 26. };
         let active_id = lib
             .index
@@ -2633,6 +2702,11 @@ impl Page<'_> {
         for prof in &lib.index.profiles {
             let id = prof.id.clone();
             let is_active = active_id == Some(prof.id.as_str());
+            let can_delete = if is_active {
+                s.local.can_edit()
+            } else {
+                can_manage
+            };
             let is_selected = selected_id == Some(prof.id.as_str());
             let is_sub = matches!(prof.kind, ProfileKind::Subscription { .. });
             let status_btn = if is_active {
@@ -2713,7 +2787,7 @@ impl Page<'_> {
                 .sub_options
                 .as_ref()
                 .and_then(|(target, mode)| (target == &id).then_some(*mode));
-            if is_sub && (can_edit || (narrow && can_activate)) {
+            if is_sub && (can_manage || (narrow && can_activate)) {
                 let target = id.clone();
                 let more = if zh { "更多操作" } else { "More actions" };
                 let icon = if narrow && draft.is_some() {
@@ -2749,8 +2823,9 @@ impl Page<'_> {
                 .on_press(move |s: &mut Client| {
                     s.profiles.confirm = Some(ConfirmDelete::Profile(target.clone()));
                 })
+                .disabled(lib.busy)
             };
-            if can_edit && !(narrow && is_sub) {
+            if can_delete && !(narrow && is_sub) {
                 actions = actions.child(delete_button());
             }
             let usage = match &prof.kind {
@@ -2803,7 +2878,7 @@ impl Page<'_> {
             if can_activate && (!narrow || draft.is_some()) {
                 item = item.children(self.schedule_controls(prof, narrow));
             }
-            if let Some(draft) = draft.filter(|_| is_sub && can_edit) {
+            if let Some(draft) = draft.filter(|_| is_sub && can_manage) {
                 let mode_row = self.subscription_modes(
                     "edit-sub-proxy-mode",
                     ["edit-mode-auto", "edit-mode-direct", "edit-mode-via"],
@@ -2829,22 +2904,44 @@ impl Page<'_> {
                             .w_full()
                             .items_center()
                             .justify_between()
-                            .children(narrow.then(delete_button))
-                            .child(button::<Client>(
-                                format!("save-sub-opts-{id}"),
-                                None,
-                                t.profiles_save,
-                                action_h,
-                                ButtonKind::Primary,
-                                p,
-                                move |s| {
-                                    s.save_subscription_options(save_id.clone(), draft);
-                                },
-                            )),
+                            .children((narrow && can_delete).then(delete_button))
+                            .child(
+                                button::<Client>(
+                                    format!("save-sub-opts-{id}"),
+                                    None,
+                                    t.profiles_save,
+                                    action_h,
+                                    ButtonKind::Primary,
+                                    p,
+                                    move |s| {
+                                        s.save_subscription_options(save_id.clone(), draft);
+                                    },
+                                )
+                                .disabled(lib.busy),
+                            ),
                     );
             }
 
-            if matches!(&lib.confirm, Some(ConfirmDelete::Profile(target)) if target == &id) {
+            if can_manage && !can_delete && (!is_sub || draft.is_some() || !narrow) {
+                item = item.child(
+                    label(
+                        if zh {
+                            "正在使用此配置。删除前请先切换配置或断开 VPN。"
+                        } else {
+                            "Switch profiles or disconnect the VPN before deleting this profile."
+                        },
+                        p.sizes.text_small,
+                        400.,
+                        color(p.text_muted),
+                    )
+                    .w_full()
+                    .wrap(),
+                );
+            }
+
+            if can_delete
+                && matches!(&lib.confirm, Some(ConfirmDelete::Profile(target)) if target == &id)
+            {
                 let target = id.clone();
                 item = item
                     .child(el().w_full().h(1.0).fill(p.hairline()))
@@ -3087,7 +3184,7 @@ impl Page<'_> {
         panel
     }
 
-    fn editor_panel(&self, can_edit: bool, editor_h: f32, card_px: f32) -> El {
+    fn editor_panel(&self, editor_h: f32, card_px: f32) -> El {
         let p = self.palette;
         let t = self.strings;
         let lib = &self.client.profiles;
@@ -3145,7 +3242,7 @@ impl Page<'_> {
             })
             .border_sides([0.0, 0.0, 1.0, 0.0], p.hairline())
             .child(badge(p, lang_badge, p.control_bg(), color(p.text_muted)))
-            .child(if can_edit && !lib.busy && !lib.locked {
+            .child(if self.client.can_save_profile_edit() {
                 save
             } else {
                 save.disabled(true).opacity(0.5)

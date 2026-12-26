@@ -60,6 +60,8 @@ Choose a [beta release](https://github.com/2716190547/Rclash/releases) and check
 
 On Android and iOS, open **Profiles** and tap **+**. The form opens automatically if you have no profiles. Tap the scan icon next to the subscription URL to read an HTTP(S) or `clash://install-config` QR code on your device. Check the origin and tap **Add Subscription** to download. Cancelling or denying camera access keeps the existing input. You can also paste a link.
 
+On Android, you can add subscriptions and local profiles while the VPN is connected. Adding a profile keeps the current connection in place. To remove a subscription, open **More actions** on its card, tap the trash icon and confirm. Before deleting the active profile, switch to another profile or disconnect the VPN.
+
 On Android, cancel a pending download to keep your input. If system DNS still fails after a retry for an HTTPS subscription, you can select **Retry once with AliDNS**. Only this import uses AliDNS to resolve the original hostname. The DNS query excludes the URL path and token.
 
 Mobile builds do not run JavaScript overrides. A connected remote endpoint does not indicate that a VPN is active on your device. The following instructions cover desktop builds.

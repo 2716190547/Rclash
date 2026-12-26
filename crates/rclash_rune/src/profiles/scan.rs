@@ -15,7 +15,7 @@ impl Client {
     pub(super) fn scan_subscription(&mut self) {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let mut pending = PENDING.lock().unwrap();
-        if pending.is_some() || self.profiles.busy || !self.local.can_edit() {
+        if pending.is_some() || self.profiles.busy || !self.can_manage_profiles() {
             return;
         }
         *pending = Some((id, self.app.clone()));
