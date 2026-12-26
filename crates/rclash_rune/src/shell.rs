@@ -1603,10 +1603,10 @@ impl<'a> Page<'a> {
         home.child(hero).child(traffic.grow(1.)).child(lower)
     }
 
-    fn profiles(&self, width: f32, narrow: bool) -> El {
+    fn profiles(&self, width: f32, available: f32, narrow: bool) -> El {
         let s = self.client;
         let body = match s.profiles_tab {
-            ProfilesTab::Managed => self.managed_profiles(width, narrow),
+            ProfilesTab::Managed => self.managed_profiles(width, available, narrow),
             ProfilesTab::Endpoints => self.endpoints(width),
         };
         // The nested profile section only animates when switched on its own.
@@ -2079,7 +2079,9 @@ fn header_layout(
     let brand_blocked = sidebar_w > 0.
         && chrome.leading > 0.
         && sidebar_w - chrome.leading < tk::SIDEBAR_MIN_EXPANDED_W;
-    let separate = brand_blocked
+    // Windows caption buttons own the top row. Use the full content width below it.
+    let separate = (cfg!(windows) && chrome.trailing > 0.)
+        || brand_blocked
         || (leading + chrome.trailing > 0.
             && content_w - leading - chrome.trailing < tk::NARROW_PAGE_W);
     let controls = chrome.leading > 0. || chrome.trailing > 0.;
@@ -2096,8 +2098,7 @@ fn header_layout(
             sidebar_left: 0.,
         };
     }
-    // Trailing-only controls (e.g. Windows caption buttons) sit at y = 0 in the corner.
-    // Keep the top page padding while still reserving trailing space for the buttons.
+    // Other frames with trailing-only buttons keep their inline clearance.
     let top = if chrome.leading == 0. && chrome.trailing > 0. {
         tk::PAGE_TOP_PAD
     } else {
@@ -2250,7 +2251,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         }
         NavPage::Profiles => {
             page.palette.compact_controls = content_narrow && palette.sizes.mobile;
-            let profiles = page.profiles(inner, content_narrow);
+            let profiles = page.profiles(inner, available, content_narrow);
             if profile_detail {
                 profiles
             } else if content_narrow {
@@ -2527,7 +2528,7 @@ mod header_tests {
     use rune::{ChromeInsets, Env, Runtime};
 
     #[test]
-    fn caption_and_action_centres_follow_view_zoom() {
+    fn header_actions_clear_caption_buttons_at_each_zoom() {
         for zoom in [0.8_f32, 1., 1.25, 1.5] {
             let height = tk::NATIVE_SIZES.header_h * zoom.max(1.);
             let chrome = ChromeInsets::new(0., 138., height).zoomed(zoom);
@@ -2538,8 +2539,13 @@ mod header_tests {
                 900.,
                 tk::CONTENT_PAD,
             );
-            assert_eq!(bar.top, tk::PAGE_TOP_PAD);
-            assert_eq!(bar.right, chrome.trailing + tk::GAP_TOOLBAR);
+            if cfg!(windows) {
+                assert_eq!(bar.top, chrome.height);
+                assert_eq!(bar.right, tk::CONTENT_PAD);
+            } else {
+                assert_eq!(bar.top, tk::PAGE_TOP_PAD);
+                assert_eq!(bar.right, chrome.trailing + tk::GAP_TOOLBAR);
+            }
             let mut rt = Runtime::new(
                 bar,
                 |bar: &HeaderLayout, _| {
@@ -2573,16 +2579,18 @@ mod header_tests {
             rt.frame(0.);
             let (x, y) = rt.find("action").unwrap();
             assert!(
-                ((y - rt.state.top) * zoom - height / 2.).abs() < 0.01,
+                (y - rt.state.top - rt.state.height / 2.).abs() < 0.01,
                 "zoom={zoom}, y={y}"
             );
+            if cfg!(windows) {
+                assert!(y - tk::NATIVE_SIZES.control_h / 2. >= chrome.height);
+            }
             for key in ["sidebar-brand-static", "sidebar-collapse"] {
                 assert_eq!(rt.find(key).unwrap().1, y, "{key} zoom={zoom}");
             }
-            let gap =
-                tk::SIDEBAR_W + 900. - chrome.trailing - (x + tk::NATIVE_SIZES.control_h / 2.);
+            let gap = tk::SIDEBAR_W + 900. - (x + tk::NATIVE_SIZES.control_h / 2.);
             assert!(
-                (gap - tk::GAP_TOOLBAR).abs() < 0.01,
+                (gap - rt.state.right).abs() < 0.01,
                 "zoom={zoom}, gap={gap}"
             );
         }

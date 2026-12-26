@@ -1909,7 +1909,7 @@ impl Page<'_> {
         add_bar
     }
 
-    pub(super) fn managed_profiles(&self, width: f32, narrow: bool) -> El {
+    pub(super) fn managed_profiles(&self, width: f32, available: f32, narrow: bool) -> El {
         let t = self.strings;
         let p = self.palette;
         let s = self.client;
@@ -2210,6 +2210,14 @@ impl Page<'_> {
             }
             section_body = section_body.child(card(p).px(card_px).py(tk::ROW_PY).child(open_row));
         }
+        // The page can scroll past the subscription form. Keep the last row within
+        // the viewport so neither the list border nor the tabs can scroll under the header.
+        let scroll_columns = cfg!(windows) && split;
+        if scroll_columns {
+            section_body = section_body
+                .max_h((available - p.sizes.control_h - tk::GAP_COMPACT).max(p.sizes.control_h))
+                .scroll(rune::ScrollSpec::default());
+        }
         let right_panel = col()
             .w_full()
             .gap(tk::GAP_COMPACT)
@@ -2233,7 +2241,14 @@ impl Page<'_> {
             }
             return body.child(right_panel);
         }
-        let profiles_list_card = self.profiles_list_card(can_edit, can_activate, split, narrow);
+        let mut profiles_list_card = self.profiles_list_card(can_edit, can_activate, split, narrow);
+        if scroll_columns {
+            profiles_list_card = profiles_list_card
+                .key("profile-list-scroll")
+                .max_h(available.max(p.sizes.control_h))
+                .clip_rounded(p.sizes.radius_card)
+                .scroll(rune::ScrollSpec::default());
+        }
         let left_panel = if split {
             col().w(list_width).shrink().child(profiles_list_card)
         } else {
