@@ -126,7 +126,9 @@ fn restore_gnome(settings: Settings, prev: Option<&NicProxySnapshot>) -> Result<
         (n.socks_server.as_str(), n.socks_port),
     ];
     // The old CLI parser could store the empty GVariant array as a literal item.
-    let bypass = if n.linux.is_none() && n.bypass_domains == ["@as []"] {
+    let bypass = if n.linux.is_none()
+        && matches!(n.bypass_domains.as_slice(), [item] if item == "@as [" || item == "@as []")
+    {
         &[][..]
     } else {
         n.bypass_domains.as_slice()
