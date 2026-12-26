@@ -8,6 +8,15 @@
 - [上传环](https://github.com/anomalyco/rune/pull/11449) 从 256 KiB 起步，单块最多 2 MiB，超过 1 MiB 的写入走临时分配。空闲回收池由最多四个 4 MiB 块改为最多两块。持续绘制约 30 秒触发软回收，最多保留一个 256 KiB 空闲块。停止绘制约 2 秒或窗口不可见时，完整回收清空空闲池。[回收流程](https://github.com/anomalyco/rune/pull/11301) 等待相应 GPU fence 完成才复用或释放上传资源，并释放三类 DEFAULT 堆中的空块。独显上的 DEFAULT 堆节省量不能直接折算成进程工作集。
 - [窗口生命周期](../../crates/rclash_rune/src/native.rs) 沿用最小化 30 秒后释放 GPU、恢复时重建的策略。有托盘时关闭窗口会释放表面，其他窗口仍共享设备时 Rune 可保留渲染器。驱动模块仍在进程内不代表设备仍被持有。关闭后已有工作集整理，需同时观察提交量和资源生命周期。
 
+## 打开窗口时的分配
+
+以下数值来自代码中的分配参数。实际工作集变化需要在同一台 Windows 设备上测量。
+
+- [窗口](../../crates/rclash_rune/src/native.rs)在 Windows 上设置 `frame_latency(1)`，DX12 交换链从三张缓冲减到两张。默认 1100 × 800 逻辑像素、SDR 每像素 4 字节时，少一张缓冲对应约 3.36 MiB（100% 缩放）或 7.55 MiB（150% 缩放）的像素数据。用 PIX 核对交换链，同时观察长列表滚动和拖动窗口时的帧间隔。
+- Windows 上优先用 `Consolas` 显示辅助数字和代码，缺少字体时保留 Rune 的 `ui-monospace`。用 VMMap 比较首次打开概览、显示带国旗的节点和打开 YAML 后的字体映射驻留页。[节点图标索引](../../crates/rclash_rune/build.rs)在构建时生成，首次显示图标时无需遍历所有 SVG。
+- Rune 的空闲工作线程可在约 10 秒后全部退出。[Windows 清单](../../packaging/windows/rclash.manifest)在[支持的系统](https://learn.microsoft.com/en-us/windows/win32/sbscs/application-manifests#heaptype)上启用 Segment Heap。比较开窗峰值、15 秒和 150 秒时的私有工作集及提交量，区分启动分配和持续占用。
+- [概览订阅](../../crates/rclash_backend/src/transport.rs)的两个 WebSocket 读取缓冲各从 128 KiB 减至 4 KiB，合计少预留 248 KiB，大帧仍可扩容。[代理快照](../../crates/rclash_core/src/models.rs)中的相同有序候选列表共用一份，托盘随快照更新引用。可用多个策略组复用同一订阅的配置对照首次开窗和托盘重开。
+
 ## 同机对照
 
 1. 用相同驱动、窗口像素尺寸、DPI、界面缩放、配置和负载分别运行两个 release 构建。记录启动后 150 秒的概览、连续切页后、停止交互 5 秒、最小化 35 秒、恢复、关闭到托盘及重开后的读数。概览有持续更新，另选无更新的静态页面测试空闲回收。重复三轮，检查是否逐轮增长、黑屏或卡顿。
