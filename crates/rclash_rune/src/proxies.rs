@@ -19,6 +19,27 @@ use rclash_state::proxies as shared;
 use rune::{col, el, row, Color, Curve, Easing, El, GrowthSpec, ScrollSpec};
 
 impl Page<'_> {
+    pub(super) fn delay_hint(&self, leaf: &str, delay: Option<u32>, action: &str) -> String {
+        use rclash_state::delay::DelayFailure;
+        let tests = &self.client.session.delays;
+        let Some(failure) = tests.failure(leaf).filter(|_| delay.is_none() && !tests.running.contains(leaf)) else {
+            return action.to_owned();
+        };
+        let zh = self.client.preferences.effective_locale() == rclash_core::config::SupportedLocale::ZhCn;
+        let reason = match (failure, zh) {
+            (DelayFailure::Http(504), true) => "测速超时 (HTTP 504)",
+            (DelayFailure::Http(504), false) => "Delay test timed out (HTTP 504)",
+            (DelayFailure::Http(503), true) => "内核测速失败 (HTTP 503)",
+            (DelayFailure::Http(503), false) => "Core delay test failed (HTTP 503)",
+            (DelayFailure::Http(status), _) => return format!("HTTP {status} · {action}"),
+            (DelayFailure::Transport, true) => "控制器连接失败",
+            (DelayFailure::Transport, false) => "Controller connection failed",
+            (DelayFailure::InvalidResponse, true) => "未返回有效延迟",
+            (DelayFailure::InvalidResponse, false) => "No valid delay returned",
+        };
+        format!("{reason} · {action}")
+    }
+
     fn group_tab(
         &self,
         resolver: &rclash_core::models::ProxyResolver<'_>,
@@ -52,6 +73,7 @@ impl Page<'_> {
         };
         let mut delay_el = self.node_delay(
             format!("proxies-grp-{}", group.name),
+            resolved.leaf(),
             false,
             testing,
             delay,
@@ -66,7 +88,7 @@ impl Page<'_> {
                         "{} {}",
                         self.strings.proxies_test_delay, group.name
                     ))
-                    .help(self.strings.proxies_test_active_node_tip)
+                    .help(self.delay_hint(resolved.leaf(), delay, self.strings.proxies_test_active_node_tip))
                     .focusable(true)
                     .min_w(40.0)
                     .px(5.0)
@@ -207,6 +229,7 @@ impl Page<'_> {
                 ))
                 .child(self.node_delay(
                     format!("proxies-grp-narrow-{}", group.name),
+            resolved.leaf(),
                     false,
                     testing,
                     delay,
@@ -254,6 +277,7 @@ impl Page<'_> {
     fn node_delay(
         &self,
         key: String,
+        leaf: &str,
         pending: bool,
         testing: bool,
         delay: Option<u32>,
@@ -268,6 +292,16 @@ impl Page<'_> {
                 ui::alpha(p.accent, 0.42),
                 self.client.reduce_motion(),
             );
+        }
+        if delay.is_none() {
+            if let Some(reason) = self.client.session.delays.failure(leaf) {
+                use rclash_state::delay::DelayFailure;
+                let text = match reason {
+                    DelayFailure::Http(code) => format!("HTTP {code}"),
+                    DelayFailure::Transport | DelayFailure::InvalidResponse => self.strings.home_probe_failed.to_owned(),
+                };
+                return mono_label(text, size, 500., p.destructive_text());
+            }
         }
         mono_label(format_delay(delay), size, 500.0, p.delay_color(delay))
     }
@@ -285,7 +319,8 @@ impl Page<'_> {
         let selected = group.now == name;
         let pending = self.client.session.selections.pending(&group.name) == Some(name);
         let testing = self.client.session.delays.running.contains(name);
-        let delay = snapshot.resolve_node_delay(name);
+        let resolved = snapshot.resolve_proxy(name);
+        let delay = resolved.delay;
         let kind = node.map_or("Proxy", |node| node.node_type.as_str());
         let udp = if node.is_some_and(|node| node.udp) {
             " · UDP"
@@ -317,6 +352,7 @@ impl Page<'_> {
         let measure_name = name.to_owned();
         let delay_val = self.node_delay(
             format!("proxy-delay-{}-{name}", group.name),
+            resolved.leaf(),
             pending,
             testing,
             delay,
@@ -328,7 +364,7 @@ impl Page<'_> {
                     .key(format!("proxy-delay-{}-{name}", group.name))
                     .role("button")
                     .label(format!("{} {name}", self.strings.proxies_test_single_tip))
-                    .help(self.strings.proxies_test_single_tip)
+                    .help(self.delay_hint(resolved.leaf(), delay, self.strings.proxies_test_single_tip))
                     .focusable(true)
                     .min_w(if grid { 42.0 } else { 56.0 })
                     .px(6.0)

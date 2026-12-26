@@ -151,12 +151,16 @@ impl EndpointSession {
         if let Err(err) = &snapshot.proxies {
             error.get_or_insert_with(|| redact_secrets(&err.to_string()));
         }
+        let proxies = snapshot.proxies.ok().filter(|_| !stale);
+        if let Some(snapshot) = &proxies {
+            self.delays.reconcile_failures(snapshot);
+        }
         Some(RestoredSnapshot {
             config: snapshot
                 .config
                 .ok()
                 .filter(|_| !stale_mode && self.pending_mode().is_none()),
-            proxies: snapshot.proxies.ok().filter(|_| !stale),
+            proxies,
             error,
             retry,
         })

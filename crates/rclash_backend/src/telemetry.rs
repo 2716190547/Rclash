@@ -41,26 +41,44 @@ impl ExitIpInfo {
 }
 
 pub async fn fetch_exit_ip(proxy_addr: Option<&str>, timeout: Duration) -> Option<ExitIpInfo> {
+    fetch_exit_ip_detail(proxy_addr, timeout).await.ok()
+}
+
+/// Keep each failed attempt separate. Never include the source's response body.
+pub async fn fetch_exit_ip_detail(
+    proxy_addr: Option<&str>,
+    timeout: Duration,
+) -> Result<ExitIpInfo, String> {
     let proxy_mode = if proxy_addr.is_some() {
         SubscriptionProxyMode::ViaProxy
     } else {
         SubscriptionProxyMode::Direct
     };
-    for url in [
-        "http://ip-api.com/json/?fields=status,countryCode,isp,org,hosting,query",
-        "https://api.ip.sb/geoip",
+    let mut failures = Vec::new();
+    for (host, url) in [
+        (
+            "ip-api.com",
+            "http://ip-api.com/json/?fields=status,countryCode,isp,org,hosting,query",
+        ),
+        ("api.ip.sb", "https://api.ip.sb/geoip"),
     ] {
         let request = fetch_url(url, "Rclash/1.0", proxy_mode, proxy_addr);
-        let Ok(Ok(response)) = tokio::time::timeout(timeout, request).await else {
-            continue;
+        let reason = match tokio::time::timeout(timeout, request).await {
+            Err(_) => format!("timeout ({} ms)", timeout.as_millis()),
+            Ok(Err(err)) => rclash_core::buffers::redact_secrets(&err.to_string())
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(160)
+                .collect(),
+            Ok(Ok(response)) if response.status != 200 => format!("HTTP {}", response.status),
+            Ok(Ok(response)) => match ExitIpInfo::parse(&response.body) {
+                Some(info) => return Ok(info),
+                None => "invalid IP response".into(),
+            },
         };
-        if response.status == 200 {
-            if let Some(info) = ExitIpInfo::parse(&response.body) {
-                return Some(info);
-            }
-        }
+        failures.push(format!("{host} · {reason}"));
     }
-    None
+    Err(failures.join(" / "))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

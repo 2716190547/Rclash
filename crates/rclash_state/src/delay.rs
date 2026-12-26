@@ -20,8 +20,17 @@ pub fn is_testable(name: &str) -> bool {
         && !is_info_pseudo_node(name)
 }
 
+/// Keep only the failure category, never a controller response body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DelayFailure {
+    Http(u16),
+    Transport,
+    InvalidResponse,
+}
+
 #[derive(Default)]
 pub struct DelayTests {
+    failures: HashMap<Arc<str>, DelayFailure>,
     pub running: HashSet<Arc<str>>,
     latest: HashMap<Arc<str>, u64>,
     revision: u64,
@@ -165,6 +174,19 @@ pub fn chain_delay_label(
 }
 
 impl DelayTests {
+    pub(crate) fn reconcile_failures(&mut self, proxies: &ProxiesSnapshot) {
+        self.failures.retain(|leaf, _| {
+            proxies
+                .nodes
+                .get(leaf.as_ref())
+                .is_some_and(|node| node.delay.is_none())
+        });
+    }
+
+    pub fn failure(&self, leaf: &str) -> Option<DelayFailure> {
+        self.failures.get(leaf).copied()
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -212,6 +234,15 @@ impl EndpointSession {
         delay: Option<u32>,
         proxies: &mut ProxiesSnapshot,
     ) {
+        self.finish_delay_result(request, Ok(delay.unwrap_or_default()), proxies);
+    }
+
+    pub fn finish_delay_result(
+        &mut self,
+        request: DelayRequest,
+        result: Result<u32, CoreError>,
+        proxies: &mut ProxiesSnapshot,
+    ) {
         let DelayRequest {
             name,
             leaf,
@@ -227,7 +258,27 @@ impl EndpointSession {
         self.delays.revision = self.delays.revision.wrapping_add(1);
         let resolved = proxies.resolve_proxy(&name).leaf();
         if resolved == leaf.as_deref().unwrap_or(&name) {
-            let delay = delay.filter(|&ms| ms > 0);
+            let (delay, failure) = match result {
+                Ok(ms) if ms > 0 => (Some(ms), None),
+                Err(CoreError::HttpStatus { status, .. }) => {
+                    (None, Some(DelayFailure::Http(status)))
+                }
+                Err(CoreError::Unauthorized) => (None, Some(DelayFailure::Http(401))),
+                Err(CoreError::Transport(_) | CoreError::Io(_)) => {
+                    (None, Some(DelayFailure::Transport))
+                }
+                _ => (None, Some(DelayFailure::InvalidResponse)),
+            };
+            // Group probes describe the leaf selected at dispatch. Its own
+            // direct test takes precedence if both were requested.
+            let target = leaf.as_ref().unwrap_or(&name);
+            if self.delays.latest.get(target) == Some(&id) {
+                if let Some(failure) = failure {
+                    self.delays.failures.insert(target.clone(), failure);
+                } else {
+                    self.delays.failures.remove(target);
+                }
+            }
             if let Some(group) = proxies.groups.iter_mut().find(|g| g.name == name.as_ref()) {
                 group.delay = delay;
             }
@@ -325,6 +376,23 @@ mod tests {
         let probe = session.begin_chain_delay("Exit".into()).unwrap();
         session.disconnect();
         assert!(!session.finish_chain_delay(probe, ChainProbeResult::Measured(Some(40))));
+    }
+
+    #[test]
+    fn delay_error_tracks_leaf_and_clears_on_success() {
+        let mut session = EndpointSession::default();
+        let mut proxies = ProxiesSnapshot::default();
+        proxies.nodes.insert("A".into(), ProxyNode::default());
+        let request = session.begin_delays(&proxies, ["A"]).pop().unwrap();
+        let error = CoreError::HttpStatus {
+            status: 504,
+            body: "private response".into(),
+        };
+        session.finish_delay_result(request, Err(error), &mut proxies);
+        assert_eq!(session.delays.failure("A"), Some(DelayFailure::Http(504)));
+        let retry = session.begin_delays(&proxies, ["A"]).pop().unwrap();
+        session.finish_delay_result(retry, Ok(21), &mut proxies);
+        assert_eq!(session.delays.failure("A"), None);
     }
 
     #[test]

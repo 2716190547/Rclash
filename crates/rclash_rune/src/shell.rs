@@ -628,7 +628,7 @@ impl<'a> Page<'a> {
         let exit = s.exit_ip.as_ref();
         let address = exit
             .map(|info| info.ip.as_str())
-            .unwrap_or(if s.exit_ip_failed {
+            .unwrap_or(if s.exit_ip_error.is_some() {
                 t.home_exit_retry
             } else {
                 t.home_exit_loading
@@ -652,6 +652,7 @@ impl<'a> Page<'a> {
             .flatten()
             .collect::<Vec<_>>()
             .join(" · ");
+        let details = s.exit_ip_error.clone().unwrap_or(details);
         let summary = if compact && org.is_some() {
             [org, kind]
                 .into_iter()
@@ -690,7 +691,7 @@ impl<'a> Page<'a> {
             .role("button")
             .label(address.to_owned())
             .focusable(true)
-            .help(format!("{address} · {}", t.home_exit_ip_refresh_tip))
+            .help(format!("{} · {}", s.exit_ip_error.as_deref().unwrap_or(address), t.home_exit_ip_refresh_tip))
             .opacity(if s.exit_ip_loading { 0.6 } else { 1. })
             .on_press(|s: &mut Client| s.refresh_exit_ip())
             .child(address_label.shrink().truncate_fade());
@@ -1017,7 +1018,9 @@ impl<'a> Page<'a> {
     ) -> El {
         let p = self.palette;
         let selected = group.now == name;
-        let delay = snapshot.resolve_node_delay(name);
+        let resolved = snapshot.resolve_proxy(name);
+        let delay = resolved.delay;
+        let failed = delay.is_none() && self.client.session.delays.failure(resolved.leaf()).is_some();
         let pending = self.client.session.selections.pending(&group.name) == Some(name);
         let testing = self.client.session.delays.running.contains(name);
         let key = format!("quick-{}-{name}", group.name);
@@ -1040,6 +1043,8 @@ impl<'a> Page<'a> {
                 format!("{key}-delay-{ms}"),
                 0.,
             )
+        } else if failed {
+            icon_el(&icons::GAUGE, p.sizes.text_section, p.destructive_text())
         } else if selected {
             icon_el(&icons::CHECK, p.sizes.text_section, p.selection_text())
         } else {
@@ -1109,7 +1114,7 @@ impl<'a> Page<'a> {
             .child(select);
         if testable {
             tile = tile.child(
-                ui::icon_button_base(format!("{key}-test"), self.strings.proxies_test_single_tip)
+                ui::icon_button_base(format!("{key}-test"), self.delay_hint(resolved.leaf(), delay, self.strings.proxies_test_single_tip))
                     .w(if delay.is_some() || testing || pending {
                         tk::QUICK_NODE_DELAY_W
                     } else {

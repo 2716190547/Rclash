@@ -140,7 +140,7 @@ struct Client {
     error: Option<String>,
     exit_ip: Option<ExitIpInfo>,
     exit_ip_loading: bool,
-    exit_ip_failed: bool,
+    exit_ip_error: Option<String>,
     service_probes: Vec<ServiceProbeEntry>,
     app_memory: rclash_backend::ProcessMemory,
     connected_at: Option<Instant>,
@@ -305,7 +305,7 @@ impl Client {
         self.error = None;
         self.exit_ip = None;
         self.exit_ip_loading = false;
-        self.exit_ip_failed = false;
+        self.exit_ip_error = None;
         for probe in &mut self.service_probes {
             probe.status = ServiceProbeStatus::Idle;
             probe.generation = 0;
@@ -398,7 +398,7 @@ impl Client {
         if !matches!(self.session.health, EndpointHealth::Connected) {
             return;
         }
-        if self.exit_ip.is_none() && !self.exit_ip_failed {
+        if self.exit_ip.is_none() && self.exit_ip_error.is_none() {
             self.refresh_exit_ip();
         }
         self.probe_services(|probe| probe.status == ServiceProbeStatus::Idle);
@@ -420,20 +420,25 @@ impl Client {
         let route = self.route_revision;
         let app = self.app.clone();
         self.exit_ip_loading = true;
-        self.exit_ip_failed = false;
+        self.exit_ip_error = None;
         while self.page_tasks.try_join_next().is_some() {}
         self.page_tasks.spawn_on(
             async move {
                 let info =
-                    rclash_backend::fetch_exit_ip(proxy.as_deref(), Duration::from_secs(4)).await;
+                    rclash_backend::telemetry::fetch_exit_ip_detail(proxy.as_deref(), Duration::from_secs(4)).await;
                 app.update_if(move |state, tx| {
                     if state.session.epoch != epoch || state.route_revision != route {
                         return false;
                     }
                     tx.animated();
                     state.exit_ip_loading = false;
-                    state.exit_ip_failed = info.is_none();
-                    state.exit_ip = info;
+                    match info {
+                        Ok(info) => state.exit_ip = Some(info),
+                        Err(reason) => {
+                            state.exit_ip = None;
+                            state.exit_ip_error = Some(reason);
+                        }
+                    }
                     true
                 });
             },
@@ -529,7 +534,7 @@ impl Client {
         // Keep the previous mark dimmed during refresh so a country change
         // can crossfade directly instead of collapsing and reopening.
         self.exit_ip_loading = false;
-        self.exit_ip_failed = false;
+        self.exit_ip_error = None;
         for probe in &mut self.service_probes {
             probe.status = ServiceProbeStatus::Idle;
         }
@@ -1178,7 +1183,7 @@ impl Client {
                                 state.error =
                                     Some(rclash_core::buffers::redact_secrets(&err.to_string()));
                             }
-                            state.session.finish_delay(request, result.ok(), snapshot);
+                            state.session.finish_delay_result(request, result, snapshot);
                         }
                         tx.animated();
                         snapshot.recompute_group_delays();
@@ -1947,7 +1952,7 @@ pub fn run(
         error: None,
         exit_ip: None,
         exit_ip_loading: false,
-        exit_ip_failed: false,
+        exit_ip_error: None,
         service_probes: ServiceProbeEntry::default_probes(),
         #[cfg(target_os = "linux")]
         app_memory: rclash_backend::ProcessMemory::Resident(0),
@@ -2322,7 +2327,7 @@ fn on_power(state: &mut Client, event: rune::PowerEvent, _tx: &mut Tx) {
     if let Some(backend) = &state.session.backend {
         backend.clear_idle_connections();
     }
-    state.exit_ip_failed = false;
+    state.exit_ip_error = None;
     let host = state.local.host.clone();
     let app = state.app.clone();
     state.runtime.spawn(async move {
