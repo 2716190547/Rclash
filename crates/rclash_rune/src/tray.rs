@@ -1,9 +1,15 @@
 use crate::{Client, NavPage};
 use rclash_core::{
-    config::SupportedLocale, i18n::I18nStrings, models::{ProxyCandidates, RoutingMode}, BackendCapabilities,
+    config::SupportedLocale,
+    i18n::I18nStrings,
+    models::{ProxyCandidates, RoutingMode},
+    BackendCapabilities,
 };
-use rune::{MenuItem, TrayIcon, TrayItem, Tx};
-use std::path::Path;
+use rune::{MenuItem, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, Weak},
+};
 
 #[cfg(target_os = "macos")]
 mod speed;
@@ -78,6 +84,99 @@ impl TraySnapshot {
         } else {
             TrayIconMode::Off
         }
+    }
+}
+
+// macOS and Windows ask synchronously before showing the menu. Some Linux
+// hosts read the DBus menu without AboutToShow, so publish eagerly there.
+struct FirstMenu {
+    tray: Weak<Tray>,
+    snapshot: Arc<TraySnapshot>,
+}
+
+pub(super) struct DesktopTray {
+    pub handle: Arc<Tray>,
+    pub snapshot: Arc<TraySnapshot>,
+    first: Arc<Mutex<Option<FirstMenu>>>,
+}
+
+impl DesktopTray {
+    pub fn new(
+        initial: TraySnapshot,
+        on_event: impl Fn(TrayEvent) + Send + Sync + 'static,
+    ) -> Option<Self> {
+        let spec = TraySpec::new(
+            "dev.rclash.app",
+            "Rclash",
+            tray_icon_for_mode(initial.icon_mode(), None),
+        )
+        .tooltip(build_tray_tooltip(&initial))
+        .menu(build_tray_menu(&initial))
+        .menu_on_primary_click(true);
+        let snapshot = Arc::new(initial);
+        let first = Arc::new(Mutex::new(cfg!(any(target_os = "macos", windows)).then(
+            || FirstMenu {
+                tray: Weak::new(),
+                snapshot: snapshot.clone(),
+            },
+        )));
+        let pending = first.clone();
+        let handle = Arc::new(
+            Tray::new(spec, move |event| {
+                if matches!(event, TrayEvent::MenuOpened) {
+                    // Publish before Rune copies the items. An AppHandle update
+                    // alone would arrive one opening too late on Windows.
+                    let mut slot = pending.lock().unwrap();
+                    if let Some(menu) = slot.take() {
+                        if let Some(tray) = menu.tray.upgrade() {
+                            tray.set_menu(build_tray_menu(&menu.snapshot));
+                        }
+                    }
+                }
+                on_event(event);
+            })
+            .ok()?,
+        );
+        if let Some(menu) = first.lock().unwrap().as_mut() {
+            menu.tray = Arc::downgrade(&handle);
+        }
+        Some(Self {
+            handle,
+            snapshot,
+            first,
+        })
+    }
+
+    pub fn sync(&mut self, next: TraySnapshot, speed: Option<&[String; 2]>) {
+        // Also replace equal snapshots so the tray shares the newest candidate lists.
+        let prev = std::mem::replace(&mut self.snapshot, Arc::new(next));
+        let next = &self.snapshot;
+        let deferred = if let Some(menu) = self.first.lock().unwrap().as_mut() {
+            menu.snapshot = next.clone();
+            true
+        } else {
+            false
+        };
+        if prev == *next {
+            return;
+        }
+        if prev.icon_mode() != next.icon_mode() {
+            let _ = self
+                .handle
+                .set_icon(tray_icon_for_mode(next.icon_mode(), speed));
+        }
+        self.handle.set_tooltip(build_tray_tooltip(next));
+        if !deferred {
+            self.handle.set_menu(build_tray_menu(next));
+        }
+    }
+}
+
+impl Drop for DesktopTray {
+    fn drop(&mut self) {
+        // Finish any first-open callback before dropping the UI's strong
+        // handle. On Windows dropping the last handle joins the tray thread.
+        self.first.lock().unwrap().take();
     }
 }
 

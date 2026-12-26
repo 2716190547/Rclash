@@ -15,7 +15,7 @@ use rclash_state::{
 };
 use rune::{App, AppHandle, AppSpec, Key, KeyEvent, Tx};
 #[cfg(rclash_desktop)]
-use rune::{CloseResponse, QuitCleanup, Tray, TrayEvent, TraySpec};
+use rune::{CloseResponse, QuitCleanup, TrayEvent};
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -182,10 +182,8 @@ struct Client {
     #[cfg(rclash_desktop)]
     launch_at_login: bool,
     #[cfg(rclash_desktop)]
-    tray: Option<Arc<Tray>>,
+    tray: Option<tray::DesktopTray>,
     tray_available: bool,
-    #[cfg(rclash_desktop)]
-    tray_snapshot: Option<tray::TraySnapshot>,
     #[cfg(rclash_desktop)]
     menu_snapshot: Option<tray::AppMenuSnapshot>,
     #[cfg(rclash_desktop)]
@@ -1364,25 +1362,13 @@ impl Client {
     }
 
     fn sync_tray(&mut self) {
-        let Some(tray) = self.tray.as_ref() else {
+        if !self.tray_available {
             return;
-        };
-        let next = self.tray_snapshot();
-        if self.tray_snapshot.as_ref() != Some(&next) {
-            let prev_mode = self.tray_snapshot.as_ref().map(tray::TraySnapshot::icon_mode);
-            let next_mode = next.icon_mode();
-            if prev_mode != Some(next_mode) {
-                let _ = tray.set_icon(tray::tray_icon_for_mode(
-                    next_mode,
-                    self.last_speed_rows.as_ref(),
-                ));
-            }
-            tray.set_tooltip(tray::build_tray_tooltip(&next));
-            tray.set_menu(tray::build_tray_menu(&next));
         }
-        // An unchanged menu can still point to the previous /proxies response.
-        // Always share the current snapshot's candidate lists.
-        self.tray_snapshot = Some(next);
+        let next = self.tray_snapshot();
+        if let Some(tray) = &mut self.tray {
+            tray.sync(next, self.last_speed_rows.as_ref());
+        }
     }
 
     fn sync_app_menus(&mut self) {
@@ -1411,11 +1397,8 @@ impl Client {
         let Some(tray) = self.tray.as_ref() else {
             return;
         };
-        let mode = self
-            .tray_snapshot
-            .as_ref()
-            .map(tray::TraySnapshot::icon_mode)
-            .unwrap_or_default();
+        let mode = tray.snapshot.icon_mode();
+        let tray = &tray.handle;
         if tray
             .set_icon(tray::tray_icon_for_mode(mode, rows.as_ref()))
             .is_ok()
@@ -1500,9 +1483,9 @@ impl Client {
                     return false;
                 };
                 let target = self
-                    .tray_snapshot
+                    .tray
                     .as_ref()
-                    .and_then(|snap| snap.selector_groups.get(g_idx))
+                    .and_then(|tray| tray.snapshot.selector_groups.get(g_idx))
                     .and_then(|(group, _, nodes)| {
                         nodes.get(n_idx).map(|node| (group.clone(), node.to_string()))
                     });
@@ -1762,7 +1745,6 @@ pub fn run(
     let (
         geodb_statuses,
         import_sources,
-        initial_tray_for_client,
         client_tray,
         tray_available,
         start_foreground,
@@ -1800,15 +1782,8 @@ pub fn run(
         let tray = if mobile_preview {
             None
         } else {
-            Tray::new(
-                TraySpec::new(
-                    "dev.rclash.app",
-                    "Rclash",
-                    tray::tray_icon_for_mode(initial_tray_snapshot.icon_mode(), None),
-                )
-                .tooltip(tray::build_tray_tooltip(&initial_tray_snapshot))
-                .menu(tray::build_tray_menu(&initial_tray_snapshot))
-                .menu_on_primary_click(true),
+            tray::DesktopTray::new(
+                initial_tray_snapshot,
                 move |event| match event {
                     TrayEvent::Activate { .. } => {
                         open_from_tray();
@@ -1829,8 +1804,6 @@ pub fn run(
                     _ => {}
                 },
             )
-            .ok()
-            .map(Arc::new)
         };
         let tray_available = tray.is_some();
         if silent_start && tray_available {
@@ -1850,7 +1823,6 @@ pub fn run(
         (
             geodb_statuses,
             import_sources,
-            initial_tray_snapshot,
             client_tray,
             tray_available,
             start_foreground,
@@ -1968,8 +1940,6 @@ pub fn run(
         #[cfg(rclash_desktop)]
         tray: client_tray,
         tray_available,
-        #[cfg(rclash_desktop)]
-        tray_snapshot: Some(initial_tray_for_client),
         #[cfg(rclash_desktop)]
         menu_snapshot: None,
         #[cfg(rclash_desktop)]
