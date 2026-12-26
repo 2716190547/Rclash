@@ -96,10 +96,11 @@ Rclash copies subscriptions and local YAML files while the other client keeps ru
 - **Clash Verge / Rev** also imports Merge, JavaScript and rule overrides. If both versions are installed, automatic discovery prefers Rev. Choose the older folder manually to import from it.
 - **FlClash** imports standard subscription URLs and local profiles. Custom profiles, encrypted subscriptions, extra scripts and app-specific rules are skipped.
 
-**Already running a core?** Add its HTTP or HTTPS controller under **Profiles → Core Endpoints**. The beta.7 desktop packages bundle [Concord fcd534e](https://github.com/concord-net/concord/tree/fcd534e14290150415c52bff02509ad330499105). Use Settings to download Mihomo, meow-rs, or clash-rs, or select a local executable. Supply any GeoDB files required by your routing rules separately.
+**Already running a core?** Add its HTTP or HTTPS controller under **Profiles → Core Endpoints**. Desktop packages bundle the [stable release of Concord](https://github.com/concord-net/concord/releases/latest). Use Settings to download Mihomo, meow-rs, or clash-rs, or select a local executable. Supply any GeoDB files required by your routing rules separately.
 
 ## Everyday use
 
+- **Update Concord** in **Settings → Local core** to see the installed version, latest version and release notes. Rclash checks for stable releases every six hours. It downloads updates and briefly restarts the active local core automatically in ordinary user mode. When TUN or the privileged service is active, click **Install update** after the download and approve any administrator prompt. If the switch fails, Rclash tries to restart the previous core. Custom paths and environment overrides are excluded.
 - **Manage profiles** — Import from Clash Verge, Clash Verge Rev or FlClash. Apply YAML merges and JavaScript overrides globally or per profile, and preview the diff before applying changes.
 - **Switch routes** — Pin groups, test one node or a whole group, then check the outbound IP and service availability on Home.
 - **Inspect connections** — Search by domain and compare matched rules, proxy chains, and live transfer rates. Pause and filter logs for more detail.
@@ -120,7 +121,7 @@ Home shows app and core memory separately. Actual usage depends on the rule set,
 
 ## Development and releases
 
-The [toolchain](rust-toolchain.toml) pins Rust 1.100.0. The UI uses [shared Rune components](crates/rclash_rune/src/ui.rs) and follows the [design system](docs/design/design-system.md). The first build uses [release-core.py](scripts/release-core.py) to download and verify the pinned Concord prebuilt archive (Android still builds from source). The [desktop workflow](.github/workflows/desktop-package.yml) lists platform dependencies.
+The [toolchain](rust-toolchain.toml) pins Rust 1.100.0. The UI uses [shared Rune components](crates/rclash_rune/src/ui.rs) and follows the [design system](docs/design/design-system.md). Desktop builds use [release-core.py](scripts/release-core.py) to fetch the latest stable Concord release and verify SHA256 digests for both the archive and the executable. Android still builds from pinned source. The [desktop workflow](.github/workflows/desktop-package.yml) lists platform dependencies.
 
 | macOS | Windows (PowerShell) | Linux |
 | --- | --- | --- |

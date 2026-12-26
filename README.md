@@ -96,10 +96,11 @@ Android 添加订阅时可点「取消」保留输入。系统 DNS 重试后仍�
 - **Clash Verge / Rev** 支持迁移 Merge、JavaScript 和规则等覆写。新旧版并存时优先检测 Rev，也可手动选择旧版目录。
 - **FlClash** 保留普通订阅地址和本地配置。自定义配置、加密订阅、额外脚本及应用内附加规则不随配置迁移。
 
-**已有自己的内核？** 在「配置与端点」中添加 HTTP/HTTPS 控制端点即可。beta.7 桌面包仅附带 [Concord fcd534e](https://github.com/concord-net/concord/tree/fcd534e14290150415c52bff02509ad330499105)，也可在设置中下载 Mihomo、meow-rs、clash-rs 或指定本地可执行文件。发布包不含 GeoDB，使用地理分流规则时请按配置补齐数据文件。
+**已有自己的内核？** 在「配置与端点」中添加 HTTP/HTTPS 控制端点即可。桌面包附带 [Concord 稳定版](https://github.com/concord-net/concord/releases/latest)，也可在设置中下载 Mihomo、meow-rs、clash-rs 或指定本地可执行文件。发布包不含 GeoDB，使用地理分流规则时请按配置补齐数据文件。
 
 ## 日常使用
 
+- **更新 Concord**　在「设置 → 本地内核」查看当前版本、最新版本和更新说明。稳定版每 6 小时自动检查一次。普通托管模式下会自动下载并短暂重启内核。启用 TUN 或仍由特权服务托管时，下载后需点「安装更新」，按提示授权。切换失败会尝试恢复原内核。自定义通道和环境变量指定的内核不参与自动更新。
 - **管理配置**　在「配置与覆写」选择配置，分别查看配置文件、单配置覆写和全局覆写。可叠加 YAML 合并和 JavaScript 脚本，应用前预览差异。
 - **macOS TUN**　Concord 由系统服务托管时，开关 TUN 会原地重载配置，保留混合端口和系统代理设置。关闭 TUN 后，当前内核仍由服务托管。下次启动内核时，若 TUN 保持关闭，将使用普通用户权限。
 - **菜单栏网速**　macOS 默认只显示状态图标。在「设置 → 托盘与窗口」打开「macOS 菜单栏实时网速」，即可在图标旁分两行查看上传和下载速度。
@@ -148,7 +149,7 @@ Rust 和 Rune 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 
 ## 开发与发布
 
-[工具链](rust-toolchain.toml)固定为 Rust 1.100.0。界面复用 [Rune 共享控件](crates/rclash_rune/src/ui.rs)，配色与尺寸见[设计规范](docs/design/design-system.md)。首次打包会通过 [release-core.py](scripts/release-core.py) 下载并校验固定版本的 Concord 预编译产物（Android 仍从源码编译）。Windows 和 Linux 构建依赖见[桌面打包工作流](.github/workflows/desktop-package.yml)。
+[工具链](rust-toolchain.toml)固定为 Rust 1.100.0。界面复用 [Rune 共享控件](crates/rclash_rune/src/ui.rs)，配色与尺寸见[设计规范](docs/design/design-system.md)。桌面打包默认通过 [release-core.py](scripts/release-core.py) 获取 Concord 最新稳定版，分别校验预编译压缩包与可执行文件的 SHA256。Android 仍从固定源码编译。Windows 和 Linux 构建依赖见[桌面打包工作流](.github/workflows/desktop-package.yml)。
 
 | macOS | Windows (PowerShell) | Linux |
 | --- | --- | --- |

@@ -88,7 +88,7 @@ gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
 从 `v0.2.8-beta.3` 起提供独立的 `Rclash-<tag>-macos-x86_64.{dmg,zip}`，不与 `arm64` 合并为 Universal 包。在 Apple Silicon Mac 上直接交叉构建：
 
 1. **前置工具链**（仅首次）：执行 `rustup +1.100.0 target add x86_64-apple-darwin`，使用 Xcode 的 `clang -arch x86_64`。
-2. **构建与缓存**：[build-macos.sh](../packaging/build-macos.sh) 支持 `--target x86_64-apple-darwin`，显式设置 `MACOSX_DEPLOYMENT_TARGET=13.0`（与 `Info.plist` 的 `LSMinimumSystemVersion` 对齐），产物输出到 `dist/macos/x86_64/Rclash.app` 与 `dist/macos/Rclash-macos-x86_64.{dmg,zip}`，并拒绝在 `arm64` 宿主机上 `--install`。 [release-core.py](../scripts/release-core.py) 按目标架构隔离 `.cache/concord-prebuilt/<rev>/<target>/` 缓存，避免覆盖 `arm64`。
+2. **构建与缓存**：[build-macos.sh](../packaging/build-macos.sh) 支持 `--target x86_64-apple-darwin`，显式设置 `MACOSX_DEPLOYMENT_TARGET=13.0`（与 `Info.plist` 的 `LSMinimumSystemVersion` 对齐），产物输出到 `dist/macos/x86_64/Rclash.app` 与 `dist/macos/Rclash-macos-x86_64.{dmg,zip}`，并拒绝在 `arm64` 宿主机上 `--install`。 [release-core.py](../scripts/release-core.py) 按目标架构隔离 `.cache/concord-prebuilt/<tag>/<target>/` 缓存，避免覆盖 `arm64`。
 3. **自动更新与发布**：[app_update.rs](../crates/rclash_backend/src/app_update.rs) 与 [app_updater.rs](../crates/rclash_backend/src/app_updater.rs) 已接入 `("macos", "x86_64") => "macos-x86_64.zip"`；[release-macos.sh](../scripts/release-macos.sh)、[release-draft.py](../scripts/release-draft.py)、[release.yml](../.github/workflows/release.yml)、[sign-update.py](../scripts/sign-update.py) 与 [mirror-gitee.py](../scripts/mirror-gitee.py) 使用四份 macOS 包和八份桌面包的命名约定。
 4. **验收范围**：本机可借 Rosetta 2 做基础启动冒烟测试，GPU 渲染、TUN 与特权服务仍需在 Intel Mac 实机验收。
 
@@ -100,7 +100,11 @@ gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
 
 ### 构建耗时与缓存
 
-Rclash 的桌面和 Android 包均不附带 Tailscale 节点动态库。桌面端由 `scripts/release-core.py` 直接下载并校验锁定版本 `v0.1.1+3`（`fcd534e14290`）的上游预编译压缩包，仅提取可执行文件、`LICENSE` 与 `THIRD_PARTY_NOTICES.md`；显式传入 `--rebuild` 或锁定未发版提交时回退到源码构建。Android 暂无上游预编译库，仍由 `scripts/build-android-core.sh` 从源码编译；准备源码时会给 `crates/tsnet/build.rs` 加入条件，默认跳过可选库的 Go 编译（若上游提供关闭选项，优先改用该选项）。`scripts/concord-build-cache-key` 与 `scripts/build-android-core.sh`、`rust-toolchain.toml` 共同组成 Android 缓存键。
+桌面打包默认由 `scripts/release-core.py` 查询 Concord 官方 GitHub 最新稳定版。脚本从同一份发布元数据读取目标平台压缩包和独立可执行文件的 SHA256，分别校验下载和解压结果。缓存按完整标签与平台隔离，复用前会重新核对二进制摘要。缺少目标文件或摘要时打包失败。包内的 `Concord-version` 保存完整标签，包括 `+3` 这类数字构建号。使用 `--rebuild` 编译固定源码或通过 `RCLASH_CONCORD_BIN` 指定文件时，脚本不写入官方标签。
+
+桌面端的 Concord 稳定版独立于 Rclash 应用更新通道。程序在启动一分钟后首次检查，随后每六小时检查一次。下载文件先按 GitHub 发布元数据中的 SHA256 校验，存放在按摘要命名的目录。切换前用候选内核验证运行配置。特权服务继续使用原槽位，用户确认安装并授权后才同步到备用槽位。新内核通过控制器版本、混合端口和 TUN 状态检查后才写入 `concord-current.json`。切换失败会尝试重启旧内核。后续启动优先使用版本较新的随包内核或已验证的下载版本。
+
+桌面和 Android 包均不附带 Tailscale 节点动态库。Android 暂无上游预编译库，仍由 `scripts/build-android-core.sh` 从固定源码编译。准备源码时会给 `crates/tsnet/build.rs` 加入条件，默认跳过可选库的 Go 编译（若上游提供关闭选项，优先改用该选项）。`scripts/concord-build-cache-key` 与 `scripts/build-android-core.sh`、`rust-toolchain.toml` 共同组成 Android 缓存键。
 
 | 场景 | 如何减少重复工作 |
 | --- | --- |
