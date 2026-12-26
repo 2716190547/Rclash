@@ -203,14 +203,22 @@ pub mod motion {
     pub const MORPH: Spring = Spring::from_omega_zeta(12., 1.);
 }
 
+// The dashboard updates every second, so a page change may never be
+// followed by the two idle seconds Rune needs for its normal rest pass.
+pub fn trim_unmounted_view(tx: &mut rune::Tx) {
+    tx.request_cold_trim();
+    tx.live_only();
+}
+
 /// Animate the keyed page once. Its children mount whole and leave with it.
 pub fn page_body(body: El) -> El {
-    body.transition(Transition::asymmetric(
-        Transition::opacity().combined(Transition::offset(0., 5.)),
-        Transition::none(),
-    ))
-    .transition_motion(motion::page_enter(), Curve::Instant)
-    .frame_motion(Curve::Instant)
+    body.on_unmount_any(trim_unmounted_view)
+        .transition(Transition::asymmetric(
+            Transition::opacity().combined(Transition::offset(0., 5.)),
+            Transition::none(),
+        ))
+        .transition_motion(motion::page_enter(), Curve::Instant)
+        .frame_motion(Curve::Instant)
 }
 
 pub fn content_fade_transition() -> Transition {

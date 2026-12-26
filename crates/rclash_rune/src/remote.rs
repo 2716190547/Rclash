@@ -19,7 +19,7 @@ use rclash_core::{
     CoreError,
 };
 use rclash_state::{proxies, RowIndices};
-use rune::{col, el, row, App, AppHandle, AppSpec, Cx, El, GrowthSpec, ScrollSpec, TextEdit};
+use rune::{col, el, row, AppHandle, AppSpec, Cx, El, GrowthSpec, ScrollSpec, TextEdit};
 use std::sync::Arc;
 
 enum Request {
@@ -75,7 +75,7 @@ struct Remote {
 }
 
 pub fn run_remote() {
-    let app = App::new(AppSpec::without_init(
+    let app = crate::client_app(AppSpec::without_init(
         "Rclash",
         tk::WINDOW_DEFAULT_SIZE,
         view,

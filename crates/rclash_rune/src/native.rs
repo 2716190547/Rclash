@@ -265,9 +265,7 @@ impl Client {
         self.rules_query = Default::default();
         self.logs_query = Default::default();
         self.diff_preview = None;
-        self.chain_manager_open = false;
-        self.chain_manager_candidates.clear();
-        self.chain_manager_candidates.shrink_to_fit();
+        self.close_chain_manager();
         self.data.trim_for_lightweight_mode();
         self.profiles.trim_for_lightweight_mode();
         if let Some(backend) = &self.session.backend {
@@ -285,8 +283,7 @@ impl Client {
         self.followup = false;
         self.snapshot = None;
         self.profiles.chain = None;
-        self.chain_manager_open = false;
-        self.chain_manager_candidates.clear();
+        self.close_chain_manager();
         self.dns_report = None;
         self.runtime_report = None;
         self.config = CoreConfig {
@@ -1717,14 +1714,14 @@ pub fn run(
     if host.is_some() {
         record_desktop_panics(paths.config_dir.join("panic-diagnostic.txt"));
     }
-    let app = App::new(spec)
+    let app = client_app(spec)
         .on_rest(on_rest)
         .on_memory_warning(on_memory_warning)
         .on_active_trim(on_active_trim);
-    // DX12 allocates latency + 1 full-size buffers. Keep two and retire
-    // Rune's idle startup workers once their burst of work has finished.
-    #[cfg(windows)]
-    let app = app.frame_latency(1).task_pool_keep_threads(0);
+    // Request two swapchain images on DX12/Vulkan (subject to surface limits).
+    // Metal keeps three to avoid blocking continuous scrolling on scanout.
+    #[cfg(any(windows, target_os = "linux"))]
+    let app = app.frame_latency(1);
     #[cfg(any(target_os = "ios", target_os = "android"))]
     let app = app.on_back_gesture(|s, event, _| {
         if s.settings_section.is_none() || s.command_palette_open {

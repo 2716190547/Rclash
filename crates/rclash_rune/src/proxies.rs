@@ -926,7 +926,7 @@ impl Page<'_> {
                     "chain-manager-close".into(),
                     self.strings.cancel,
                     false,
-                    |s| s.chain_manager_open = false,
+                    Client::close_chain_manager,
                 )),
         );
         if let Some(reason) = s.chain_block_reason(true) {
@@ -979,10 +979,7 @@ impl Page<'_> {
                             format!("saved-chain-edit-{landing}"),
                             labels.edit,
                             false,
-                            move |s| {
-                                s.chain_manager_open = false;
-                                s.open_chain(target.clone());
-                            },
+                            move |s| s.open_chain(target.clone()),
                         )),
                 );
             }
@@ -1006,10 +1003,7 @@ impl Page<'_> {
                     format!("chain-landing-{name}"),
                     name,
                     false,
-                    move |s| {
-                        s.chain_manager_open = false;
-                        s.open_chain(target.clone());
-                    },
+                    move |s| s.open_chain(target.clone()),
                 ));
             }
             body = body.child(choices);

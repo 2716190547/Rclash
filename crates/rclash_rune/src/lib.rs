@@ -5,6 +5,14 @@ pub mod preview_data;
 pub mod secrets;
 mod ui;
 
+fn client_app<S: 'static>(spec: rune::AppSpec<S>) -> rune::App<S> {
+    // Leave live rows and overscan alone. Only cache a short scroll-back
+    // window, and let Rune's native workers retire after the startup burst.
+    rune::App::new(spec)
+        .virtual_row_cold_budget(128 << 10, 64)
+        .task_pool_keep_threads(0)
+}
+
 fn build_label() -> String {
     let platform = match std::env::consts::OS {
         "macos" => "macOS",

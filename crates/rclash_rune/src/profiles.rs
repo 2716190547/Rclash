@@ -772,7 +772,7 @@ impl Client {
         self.profile_section = ProfileSection::File;
         match self.profiles.store.read_profile_yaml(profile) {
             Ok(content) => {
-                self.profiles.yaml = TextEdit::new(&content);
+                self.profiles.yaml = TextEdit::new(content);
                 self.profiles.yaml_dirty = false;
                 self.profiles.yaml_conflict = false;
                 self.profiles.editing = Some(EditTarget::Profile(id));
@@ -807,7 +807,7 @@ impl Client {
         };
         match self.profiles.store.read_override_source(override_item) {
             Ok(content) => {
-                self.profiles.yaml = TextEdit::new(&content);
+                self.profiles.yaml = TextEdit::new(content);
                 self.profiles.yaml_dirty = false;
                 self.profiles.yaml_conflict = false;
                 self.profiles.editing = Some(EditTarget::Override(profile_id, id));
@@ -1021,9 +1021,14 @@ impl Client {
         None
     }
 
+    pub(super) fn close_chain_manager(&mut self) {
+        self.chain_manager_open = false;
+        self.chain_manager_candidates = Vec::new();
+    }
+
     pub(super) fn toggle_chain_manager(&mut self) {
         if self.chain_manager_open {
-            self.chain_manager_open = false;
+            self.close_chain_manager();
             return;
         }
         self.chain_manager_open = true;
@@ -1045,6 +1050,7 @@ impl Client {
     }
 
     pub(super) fn open_chain(&mut self, landing: String) {
+        self.close_chain_manager();
         let Some((profile_id, existing_upstream)) = self.chain_profile().map(|profile| {
             (
                 profile.id.clone(),
@@ -2987,6 +2993,7 @@ impl Page<'_> {
             .child(
                 text_input(&lib.yaml, TextStyle::new(p.sizes.text_body, 400.0).mono())
                     .key("profile-editor")
+                    .on_unmount_any(ui::trim_unmounted_view)
                     .transition(rune::Transition::none())
                     .w_full()
                     .flex_basis(0.0)
@@ -3078,6 +3085,7 @@ impl Page<'_> {
                     })
                     .child(
                         text(diff.unified_patch.clone())
+                            .on_unmount_any(ui::trim_unmounted_view)
                             .w_full()
                             .wrap()
                             .font(TextStyle::new(p.sizes.text_small, 400.0).mono())
