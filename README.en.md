@@ -102,6 +102,9 @@ Rclash copies subscriptions and local YAML files while the other client keeps ru
 
 - **Update Concord** in **Settings → Local core** to see the installed version, latest version and release notes. Rclash checks for stable releases every six hours. It downloads updates and briefly restarts the active local core automatically in ordinary user mode. When TUN or the privileged service is active, click **Install update** after the download and approve any administrator prompt. If the switch fails, Rclash tries to restart the previous core. Custom paths and environment overrides are excluded.
 - **Manage profiles** — Import from Clash Verge, Clash Verge Rev or FlClash. Apply YAML merges and JavaScript overrides globally or per profile, and preview the diff before applying changes.
+- **Windows TUN** checks for conflicting IPv4 tunnel routes and checks the privileged service when you turn it on manually. Approve the UAC prompt to install the service, repair a stopped service, or update an outdated service or core. A ready service and core require no repeat prompt. If a route conflict appears, use the adapter name to identify the other tunnel.
+- **Windows and Linux tray icons** use the active theme accent for System Proxy and TUN. TUN adds a badge in the lower right. On Windows, left-click to open the main window and right-click for the menu.
+- **Troubleshoot failed probes** by reading the lookup errors under the outbound IP on Home and hovering over a node’s delay button. Concord returns HTTP 504 for a timeout and HTTP 503 for a failed test. Include the core version, actual mixed port and first redacted error when reporting a problem.
 - **Switch routes** — Pin groups, test one node or a whole group, then check the outbound IP and service availability on Home.
 - **Inspect connections** — Search by domain and compare matched rules, proxy chains, and live transfer rates. Pause and filter logs for more detail.
 
