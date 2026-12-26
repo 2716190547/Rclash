@@ -68,7 +68,7 @@ pub fn connection_drawer_width(page_width: f32) -> f32 {
 pub const DOCK_HEIGHT: f32 = 56.;
 pub const DOCK_MARGIN: f32 = 12.;
 pub const DOCK_INSET: f32 = 5.;
-pub const DOCK_ICON: f32 = 24.;
+pub const DOCK_ICON: f32 = 20.;
 pub const DOCK_LABEL: f32 = 11.;
 pub const DOCK_SHADOW_BLUR: f32 = 18.;
 
