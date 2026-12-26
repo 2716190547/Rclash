@@ -2,8 +2,8 @@ use crate::{
     icons,
     shell::{tk, Page},
     ui::{
-        badge, button, color, icon_button, label, mono_label, segmented, setting_group,
-        setting_row, ButtonKind,
+        badge, button, button_base, color, icon_button, label, mono_label, press_feel, segmented,
+        setting_group, setting_row, ButtonKind,
     },
     Client,
 };
@@ -73,12 +73,21 @@ impl Client {
         let app = self.app.clone();
         self.runtime.spawn(async move {
             let resolved_custom = custom_path.clone();
-            let resolved = tokio::task::spawn_blocking(move || {
-                resolve_core_binary_for_engine(&paths, engine, channel, resolved_custom.as_deref())
+            let (resolved, tag) = tokio::task::spawn_blocking(move || {
+                let resolved = resolve_core_binary_for_engine(
+                    &paths,
+                    engine,
+                    channel,
+                    resolved_custom.as_deref(),
+                );
+                let tag = resolved
+                    .as_ref()
+                    .filter(|_| engine == CoreEngine::Concord && channel == CoreChannel::Stable)
+                    .and_then(|b| rclash_backend::concord::installed_tag(&paths, &b.path));
+                (resolved, tag)
             })
             .await
-            .ok()
-            .flatten();
+            .unwrap_or_default();
             app.update_if(move |state, _| {
                 if state.preferences.core_engine != engine
                     || state.preferences.core_channel != channel
@@ -86,7 +95,9 @@ impl Client {
                 {
                     return false;
                 }
-                if state.core_settings.resolved == resolved {
+                if let Some(tag) = tag {
+                    state.concord.current = Some(tag);
+                } else if state.core_settings.resolved == resolved {
                     return false;
                 }
                 state.core_settings.resolved = resolved;
@@ -123,7 +134,7 @@ impl Client {
         draft.engine = engine;
         // A binary selected for one engine must never be reused for another.
         draft.path = TextEdit::default();
-        if draft.channel == CoreChannel::Custom || !engine.supports_release_download() {
+        if draft.channel == CoreChannel::Custom || !engine.uses_manifest_downloader() {
             draft.channel = CoreChannel::Stable;
         }
     }
@@ -201,6 +212,7 @@ impl Client {
         self.preferences = prefs;
         self.session.chain_delays.invalidate();
         self.core_download_status = None;
+        self.concord = Default::default();
         self.reload_core_settings();
     }
 }
@@ -268,19 +280,33 @@ impl Page<'_> {
             320.,
             Client::select_engine,
         );
-        let channel = self.core_choice(
-            "settings-channel",
-            t.settings_core_channel,
-            if editable {
-                draft.channel
+        let selected_channel = if editable {
+            draft.channel
+        } else {
+            prefs.core_channel
+        };
+        let channel =
+            if draft.engine == CoreEngine::Concord && selected_channel != CoreChannel::Alpha {
+                self.core_choice(
+                    "settings-channel",
+                    t.settings_core_channel,
+                    selected_channel,
+                    [channels[0], channels[2]],
+                    width,
+                    240.,
+                    Client::select_channel,
+                )
             } else {
-                prefs.core_channel
-            },
-            channels,
-            width,
-            240.,
-            Client::select_channel,
-        );
+                self.core_choice(
+                    "settings-channel",
+                    t.settings_core_channel,
+                    selected_channel,
+                    channels,
+                    width,
+                    240.,
+                    Client::select_channel,
+                )
+            };
         let mut rows = vec![
             status,
             setting_row(t.settings_core_engine, "", engine, p),
@@ -386,6 +412,9 @@ impl Page<'_> {
             );
         }
         rows.push(self.core_source(changed));
+        if !changed && s.concord_enabled() {
+            rows.push(self.concord_release());
+        }
         let bypass_input = self
             .input(
                 &draft.bypass,
@@ -460,6 +489,141 @@ impl Page<'_> {
         }
     }
 
+    fn concord_release(&self) -> El {
+        let s = self.client;
+        let p = self.palette;
+        let t = self.strings;
+        let u = &s.concord;
+        let zh = s.preferences.effective_locale() == rclash_core::config::SupportedLocale::ZhCn;
+        let current = u
+            .current
+            .as_deref()
+            .or_else(|| {
+                s.session
+                    .version
+                    .as_ref()
+                    .filter(|_| s.session.capabilities.is_managed)
+                    .map(|v| v.version.as_str())
+            })
+            .filter(|version| !version.is_empty());
+        let mut description = current
+            .map(|v| format!("{} {v}", t.settings_core_version))
+            .unwrap_or_default();
+        let installing = matches!(
+            s.local.session.pending_command(),
+            Some(HostCommand::InstallConcord(_))
+        );
+        let mut actions = row()
+            .max_w_full()
+            .items_center()
+            .flex_wrap()
+            .gap(tk::GAP_COMPACT);
+        if let Some(release) = &u.latest {
+            if !description.is_empty() {
+                description.push_str(" · ");
+            }
+            description.push_str(&format!(
+                "{} {}",
+                if zh { "最新" } else { "Latest" },
+                release.tag
+            ));
+            let url = rclash_backend::concord::notes_url(release);
+            actions = actions.child(
+                press_feel(button_base(
+                    "concord-notes",
+                    Some(&icons::ARROW_UP_RIGHT),
+                    t.update_notes,
+                    p.sizes.control_h,
+                    ButtonKind::Secondary,
+                    p,
+                ))
+                .on_press(move |_: &mut Client, tx: &mut rune::Tx| {
+                    let _ = tx.open_url(&url);
+                }),
+            );
+        }
+        let running = matches!(s.local.session.status(), LocalStatus::Running(_));
+        let status = if let Some(error) = &u.error {
+            error.as_str()
+        } else if installing {
+            t.update_installing
+        } else if u.ready && !running {
+            if zh {
+                "已下载，启动本机内核后可安装"
+            } else {
+                "Downloaded. Start the local core to install."
+            }
+        } else if u.ready {
+            if zh {
+                "已验证，安装会短暂重启内核，可能需要管理员授权"
+            } else {
+                "Verified. Installing briefly restarts the core and may require administrator access."
+            }
+        } else if u.latest.is_some() && !u.available() {
+            t.update_current
+        } else if zh {
+            "每 6 小时自动检查稳定版"
+        } else {
+            "Checks for stable releases every 6 hours"
+        };
+        if !description.is_empty() {
+            description.push('\n');
+        }
+        description.push_str(status);
+        if !u.notes.is_empty() && u.available() {
+            description.push('\n');
+            description.push_str(&u.notes);
+        }
+        if u.checking || installing {
+            actions = actions.child(self.settings_loading(
+                "concord-checking",
+                if installing {
+                    t.update_installing
+                } else {
+                    t.update_checking
+                },
+            ));
+        } else if !s.core_download_busy {
+            actions = actions.child(button(
+                "concord-check",
+                None,
+                t.update_check,
+                p.sizes.control_h,
+                ButtonKind::Secondary,
+                p,
+                |s: &mut Client| {
+                    s.check_concord(false);
+                },
+            ));
+            if u.available() {
+                actions = actions.child(
+                    button(
+                        "concord-install",
+                        Some(&icons::DOWNLOAD),
+                        if u.ready {
+                            t.update_install
+                        } else {
+                            t.update_download_package
+                        },
+                        p.sizes.control_h,
+                        ButtonKind::Secondary,
+                        p,
+                        |s: &mut Client| s.download_concord(false),
+                    )
+                    .disabled(
+                        u.ready
+                            && (!running
+                                || s.local.session.busy()
+                                || s.service_busy
+                                || s.app_update_busy
+                                || s.profiles.is_busy()),
+                    ),
+                );
+            }
+        }
+        setting_row("Concord", description, actions, p)
+    }
+
     fn core_source(&self, changed: bool) -> El {
         let p = self.palette;
         let t = self.strings;
@@ -490,7 +654,7 @@ impl Page<'_> {
         } else if !changed
             && !s.local.session.busy()
             && !s.profiles.is_busy()
-            && prefs.core_engine.supports_release_download()
+            && prefs.core_engine.uses_manifest_downloader()
             && prefs.core_channel != CoreChannel::Custom
         {
             actions = actions.child(button(

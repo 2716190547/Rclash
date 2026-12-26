@@ -10,6 +10,8 @@ pub mod app_updater;
 pub mod autostart;
 pub mod client;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub mod concord;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod core_supervisor;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod desktop;

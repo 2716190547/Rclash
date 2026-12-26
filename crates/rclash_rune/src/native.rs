@@ -23,6 +23,8 @@ use std::{
 };
 use tokio::{runtime::Handle, task::JoinSet};
 
+#[cfg(rclash_desktop)]
+mod concord_updates;
 mod connection;
 #[cfg(rclash_desktop)]
 pub mod desktop;
@@ -169,6 +171,8 @@ struct Client {
     core_settings: settings::CoreSettings,
     #[cfg(rclash_desktop)]
     core_download_busy: bool,
+    #[cfg(rclash_desktop)]
+    concord: concord_updates::Updates,
     #[cfg(rclash_desktop)]
     core_download_status: Option<String>,
     #[cfg(rclash_desktop)]
@@ -973,7 +977,7 @@ impl Client {
                     .ok_or_else(|| rclash_core::CoreError::NotFound("Managed core".into()))?;
                     let running = host.running_binary_path().await;
                     stage
-                        .prepare_core(&preferences, &core.path, running.as_deref())
+                        .prepare_core(&preferences, &paths, &core.path, running.as_deref())
                         .await?;
                     // Staging can take time, so confirm takeover and the local port again.
                     verify_update_proxy(host.as_ref(), &preferences).await?;
@@ -1029,7 +1033,7 @@ impl Client {
 
     #[cfg(rclash_desktop)]
     fn download_core(&mut self) {
-        if self.core_download_busy || !self.preferences.core_engine.supports_release_download() {
+        if self.core_download_busy || !self.preferences.core_engine.uses_manifest_downloader() {
             return;
         }
         let engine = self.preferences.core_engine;
@@ -1495,7 +1499,9 @@ impl Client {
                     .as_ref()
                     .and_then(|tray| tray.snapshot.selector_groups.get(g_idx))
                     .and_then(|(group, _, nodes)| {
-                        nodes.get(n_idx).map(|node| (group.clone(), node.to_string()))
+                        nodes
+                            .get(n_idx)
+                            .map(|node| (group.clone(), node.to_string()))
                     });
                 let Some((group, node)) = target else {
                     return false;
@@ -1962,6 +1968,8 @@ pub fn run(
         #[cfg(rclash_desktop)]
         core_download_busy: false,
         #[cfg(rclash_desktop)]
+        concord: Default::default(),
+        #[cfg(rclash_desktop)]
         app_update_busy: false,
         #[cfg(rclash_desktop)]
         app_update_status: None,
@@ -2009,7 +2017,10 @@ pub fn run(
             #[cfg(target_os = "android")]
             s.restore_apk();
             #[cfg(rclash_desktop)]
-            s.start_app_updates();
+            {
+                s.start_app_updates();
+                s.start_concord_updates();
+            }
             if !s.endpoints.is_empty()
                 && (cfg!(rclash_desktop)
                     || s.preferences.active_endpoint_id.as_deref()

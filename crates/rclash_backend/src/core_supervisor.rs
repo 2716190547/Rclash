@@ -312,6 +312,24 @@ pub fn resolve_core_binary_with_context_for_engine(
     }
 
     let exe_name = engine.executable_name();
+    let bundled = bundled_search_dirs
+        .iter()
+        .flat_map(|ancestor| {
+            [
+                ancestor.join(&exe_name),
+                ancestor.join("sidecar").join(&exe_name),
+                ancestor.join("Resources").join("sidecar").join(&exe_name),
+            ]
+        })
+        .find(|path| path.is_file());
+    if engine == CoreEngine::Concord && channel == CoreChannel::Stable {
+        if let Some(path) = crate::concord::preferred_download(paths, bundled.as_deref()) {
+            return Some(ResolvedCoreBinary {
+                path,
+                source: CoreBinarySource::Downloaded(channel),
+            });
+        }
+    }
     let channel_name = engine_channel_file_name(engine, channel);
 
     let channel_bin = paths.cores_dir().join(channel_name);
@@ -330,31 +348,10 @@ pub fn resolve_core_binary_with_context_for_engine(
         });
     }
 
-    for ancestor in bundled_search_dirs {
-        let direct = ancestor.join(&exe_name);
-        if direct.is_file() {
-            return Some(ResolvedCoreBinary {
-                path: direct,
-                source: CoreBinarySource::Bundled,
-            });
-        }
-        let sidecar = ancestor.join("sidecar").join(&exe_name);
-        if sidecar.is_file() {
-            return Some(ResolvedCoreBinary {
-                path: sidecar,
-                source: CoreBinarySource::Bundled,
-            });
-        }
-        let macos_resources = ancestor.join("Resources").join("sidecar").join(&exe_name);
-        if macos_resources.is_file() {
-            return Some(ResolvedCoreBinary {
-                path: macos_resources,
-                source: CoreBinarySource::Bundled,
-            });
-        }
-    }
-
-    None
+    bundled.map(|path| ResolvedCoreBinary {
+        path,
+        source: CoreBinarySource::Bundled,
+    })
 }
 
 /// Pure helper resolving `mihomo` binary with explicit env override & bundle search directories.
@@ -977,7 +974,7 @@ fn extract_first_exe_from_zip_for_engine(
 }
 
 fn concord_release_unavailable() -> CoreError {
-    CoreError::Unsupported("Concord is available as a bundled or custom core".into())
+    CoreError::Unsupported("Use the dedicated Concord stable updater".into())
 }
 
 impl CoreReleaseManager {
@@ -988,7 +985,7 @@ impl CoreReleaseManager {
         proxy_addr: Option<&str>,
         proxy_mode: SubscriptionProxyMode,
     ) -> Result<CoreReleaseAsset, CoreError> {
-        if !engine.supports_release_download() {
+        if !engine.uses_manifest_downloader() {
             return Err(concord_release_unavailable());
         }
         let manifest_url = match channel {

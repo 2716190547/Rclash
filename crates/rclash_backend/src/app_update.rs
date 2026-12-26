@@ -251,7 +251,7 @@ fn verify(
 }
 
 // Retry via the other route with a fresh output. Never buffer a whole installer in memory.
-async fn fetch<W: Write>(
+pub(crate) async fn fetch<W: Write>(
     url: &str,
     proxy: Option<&str>,
     limit: u64,

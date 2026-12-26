@@ -3,14 +3,15 @@ use futures::{future::BoxFuture, stream::BoxStream};
 use rclash_backend::{
     core_supervisor::is_port_available,
     desktop::{
-        prepare_config, resolve_trusted_core, restore_selector_selections, validator, ManagedLaunch,
+        prepare_config, resolve_trusted_core, restore_selector_selections, validator,
+        LaunchRuntime, ManagedLaunch,
     },
     detect_active_tun_collision, managed_controller_endpoint, resolve_core_binary_for_engine,
     CrashSafeSystemProxy, DualTrackTunManager, GeoDbManager, ManagedCoreBackend, ManagedCoreConfig,
     OsSystemProxyDriver, OverridePipeline, ProfileStore, RuntimeInjection,
 };
 use rclash_core::{
-    config::{AppPaths, CoreEngine, DnsPreferences, Preferences},
+    config::{AppPaths, ConcordRelease, CoreChannel, CoreEngine, DnsPreferences, Preferences},
     models::TrafficTakeover,
     traits::CoreBackend,
     CoreError,
@@ -181,7 +182,7 @@ impl DesktopHost {
         allow_prompt: bool,
     ) -> Result<(), CoreError> {
         let _guard = self.operations.lock().await;
-        let mut current = self.current();
+        let current = self.current();
         if tunnel.is_some() && current.is_none() {
             return Err(CoreError::NotFound("Running managed core".into()));
         }
@@ -266,10 +267,111 @@ impl DesktopHost {
             elevated: tun,
             socket: None,
             proxy_backup: self.proxy.current_backup_json(),
+            runtime: LaunchRuntime::Profile(pipeline.stage(&outcome)?),
         };
+        self.replace_locked(launch, current, &p, !id.is_empty())
+            .await
+    }
+
+    async fn upgrade_concord(&self, release: &ConcordRelease) -> Result<(), CoreError> {
+        let _guard = self.operations.lock().await;
+        let p = self.prefs();
+        let engine = CoreEngine::Concord;
+        if p.core_engine != engine
+            || p.core_channel != CoreChannel::Stable
+            || std::env::var_os(engine.env_override_var()).is_some()
+        {
+            return Err(CoreError::Unsupported(
+                "Concord stable is no longer selected".into(),
+            ));
+        }
+        let old = self
+            .current()
+            .ok_or_else(|| CoreError::NotFound("Running Concord".into()))?;
+        let config = old.get_configs().await?;
+        let tun = config
+            .tun
+            .ok_or_else(|| CoreError::Validation("Missing Concord TUN state".into()))?
+            .enable;
+        let elevated = old.is_service_elevated();
+        if config.mixed_port != p.managed_mixed_port || (tun && !elevated) {
+            return Err(CoreError::Validation(
+                "Managed core settings changed".into(),
+            ));
+        }
+        let binary = rclash_backend::concord::verified_binary(&self.paths, release)?;
+        let engine_version = old.get_version().await?.version;
+        let installed = resolve_core_binary_for_engine(&self.paths, engine, p.core_channel, None)
+            .and_then(|resolved| {
+                rclash_backend::concord::installed_tag(&self.paths, &resolved.path)
+            });
+        if rclash_backend::concord::newer(&engine_version, &release.tag)
+            || installed.is_some_and(|tag| !rclash_backend::concord::newer(&release.tag, &tag))
+        {
+            return Err(CoreError::Validation(
+                "Concord is already current or newer".into(),
+            ));
+        }
+        let runtime_config_path = self.paths.runtime_config_file();
+        // Reuse the exact live YAML and endpoint. Do not re-run subscription scripts on update.
+        let yaml = std::fs::read_to_string(&runtime_config_path)?;
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            validator(engine, Some(&binary))
+                .validate(&self.paths.runtime_dir(), &runtime_config_path),
+        )
+        .await
+        .map_err(|_| CoreError::Validation("Concord configuration check timed out".into()))??;
+        let running = old
+            .running_binary_path()
+            .await
+            .ok_or_else(|| CoreError::NotFound("Current Concord binary".into()))?;
+        let binary_path = if elevated {
+            resolve_trusted_core(engine, &binary, Some(&running), true).await?
+        } else {
+            binary
+        };
+        rclash_backend::verify_sha256_file(&binary_path, &release.sha256)?;
+        if std::fs::read_to_string(&runtime_config_path)? != yaml {
+            return Err(CoreError::Validation(
+                "Runtime configuration changed".into(),
+            ));
+        }
+        let controller_endpoint = old
+            .endpoint()
+            .cloned()
+            .ok_or_else(|| CoreError::NotFound("Current controller".into()))?;
+        let launch = ManagedLaunch {
+            config: ManagedCoreConfig {
+                engine,
+                paths: self.paths.clone(),
+                binary_path,
+                runtime_config_path,
+                controller_endpoint,
+            },
+            mixed_port: p.managed_mixed_port,
+            elevated,
+            socket: None,
+            proxy_backup: self.proxy.current_backup_json(),
+            runtime: LaunchRuntime::ConcordUpdate {
+                release,
+                tun,
+                yaml: &yaml,
+            },
+        };
+        self.replace_locked(launch, Some(old), &p, false).await
+    }
+
+    async fn replace_locked(
+        &self,
+        launch: ManagedLaunch<'_>,
+        mut current: Option<Backend>,
+        p: &Preferences,
+        starting: bool,
+    ) -> Result<(), CoreError> {
         let previous = current.clone();
         let result = launch
-            .replace(&pipeline, &outcome, &mut current, engine, port)
+            .replace(&mut current, p.core_engine, p.managed_mixed_port)
             .await;
         let core = match result {
             Ok(core) => core,
@@ -282,7 +384,11 @@ impl DesktopHost {
                     .zip(current.as_ref())
                     .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
                 {
-                    self.publish(current).await;
+                    self.publish(current.clone()).await;
+                    if let Some(restored) = current {
+                        restore_selector_selections(restored.as_ref(), &p.selected_proxies, None)
+                            .await;
+                    }
                 }
                 return Err(err);
             }
@@ -290,11 +396,11 @@ impl DesktopHost {
         // ManagedLaunch has already verified the mixed port. Let the glyph
         // settle while the host finishes takeover, without publishing a
         // backend that might still have to be rolled back.
-        if previous.is_none() && !id.is_empty() {
+        if previous.is_none() && starting {
             let _ = self.sender.send(HostEvent::CoreReady);
         }
         if previous.is_none() && p.sysproxy_enabled {
-            if let Err(error) = self.set_proxy(&p, true) {
+            if let Err(error) = self.set_proxy(p, true) {
                 core.stop_managed().await?;
                 return Err(error);
             }
@@ -418,6 +524,13 @@ impl ManagedHost for DesktopHost {
     fn start(&self, id: String) -> BoxFuture<'_, Result<(), CoreError>> {
         Box::pin(async move { self.launch(&id, None, true).await })
     }
+    fn service_elevated(&self) -> bool {
+        self.current()
+            .is_some_and(|core| core.is_service_elevated())
+    }
+    fn install_concord(&self, release: ConcordRelease) -> BoxFuture<'_, Result<(), CoreError>> {
+        Box::pin(async move { self.upgrade_concord(&release).await })
+    }
     fn set_tunnel(&self, enabled: bool) -> BoxFuture<'_, Result<(), CoreError>> {
         Box::pin(self.launch("", Some(enabled), true))
     }
@@ -465,11 +578,8 @@ impl ManagedHost for DesktopHost {
                 return Ok(());
             };
             core.client().transport().clear_idle_pool();
-            let _ = tokio::time::timeout(
-                Duration::from_secs(2),
-                core.client().flush_dns_cache(),
-            )
-            .await;
+            let _ =
+                tokio::time::timeout(Duration::from_secs(2), core.client().flush_dns_cache()).await;
             if self.proxy.is_dirty() {
                 let p = self.prefs();
                 let needs_refresh = cfg!(target_os = "windows")

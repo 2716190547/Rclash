@@ -5,7 +5,7 @@ use crate::{
     RuntimeInjection, ServiceIpcClient, SubprocessScriptEngine, YamlSyntaxValidator,
 };
 use rclash_core::{
-    config::{AppPaths, CoreEngine, ProfileIndex},
+    config::{AppPaths, ConcordRelease, CoreEngine, ProfileIndex},
     models::{CoreEndpoint, EndpointTransport, ProxiesSnapshot},
     traits::CoreBackend,
     CoreError,
@@ -143,12 +143,23 @@ pub async fn prepare_config(
     }
 }
 
+pub enum LaunchRuntime<'a> {
+    Profile(crate::override_pipeline::RuntimeUpdate<'a>),
+    // Both versions use the same validated file. No write or file rollback is needed.
+    ConcordUpdate {
+        release: &'a ConcordRelease,
+        tun: bool,
+        yaml: &'a str,
+    },
+}
+
 pub struct ManagedLaunch<'a> {
     pub config: ManagedCoreConfig,
     pub mixed_port: u16,
     pub elevated: bool,
     pub socket: Option<&'a std::path::Path>,
     pub proxy_backup: Option<String>,
+    pub runtime: LaunchRuntime<'a>,
 }
 
 impl ManagedLaunch<'_> {
@@ -156,8 +167,6 @@ impl ManagedLaunch<'_> {
     /// before stopping anything. Never re-run scripts during recovery.
     pub async fn replace(
         self,
-        pipeline: &OverridePipeline,
-        outcome: &PipelineOutcome,
         current: &mut Option<Arc<ManagedCoreBackend>>,
         previous_engine: CoreEngine,
         previous_port: u16,
@@ -182,41 +191,84 @@ impl ManagedLaunch<'_> {
         } else {
             None
         };
-        let update = pipeline.stage(outcome)?;
-        if current.is_some() && update.previous().is_none() {
-            return Err(CoreError::Validation(
-                "Missing previous runtime configuration".into(),
-            ));
-        }
+        let yaml = match &self.runtime {
+            LaunchRuntime::Profile(update) => {
+                if current.is_some() && update.previous().is_none() {
+                    return Err(CoreError::Validation(
+                        "Missing previous runtime configuration".into(),
+                    ));
+                }
+                update.yaml()
+            }
+            LaunchRuntime::ConcordUpdate { yaml, .. } => *yaml,
+        };
+        let paths = self.config.paths.clone();
         let result = async {
             if let Some(old) = current.take() {
                 old.stop_managed().await?;
             }
-            launch_managed_backend(
+            let managed = launch_managed_backend(
                 self.config,
                 self.mixed_port,
                 self.elevated,
                 self.socket,
-                update.yaml(),
+                yaml,
                 self.proxy_backup.clone(),
             )
-            .await
+            .await?;
+            if let LaunchRuntime::ConcordUpdate { release, tun, .. } = &self.runtime {
+                let confirm = async {
+                    let version = managed.get_version().await?.version;
+                    if !crate::concord::matches_controller(&version, &release.tag)
+                        || managed.get_configs().await?.tun.map(|v| v.enable) != Some(*tun)
+                    {
+                        return Err(CoreError::Validation(format!(
+                            "Concord did not confirm {} and tun.enable={tun}",
+                            release.tag
+                        )));
+                    }
+                    Ok(())
+                };
+                let checked = tokio::time::timeout(Duration::from_secs(3), confirm)
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(CoreError::Transport(
+                            "Concord confirmation timed out".into(),
+                        ))
+                    })
+                    .and_then(|()| crate::concord::commit(&paths, release));
+                if let Err(error) = checked {
+                    managed.stop_managed().await?;
+                    return Err(error);
+                }
+            }
+            Ok(managed)
         }
         .await;
         match result {
             Ok(managed) => {
-                if let Err(err) = update.confirm() {
-                    eprintln!("[rclash] could not save rollback config: {err}");
+                if let LaunchRuntime::Profile(update) = self.runtime {
+                    if let Err(err) = update.confirm() {
+                        eprintln!("[rclash] could not save rollback config: {err}");
+                    }
                 }
                 Ok(managed)
             }
             Err(err) => {
-                let previous_yaml = update
-                    .previous()
-                    .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
-                update.rollback().map_err(|restore| {
-                    CoreError::Transport(format!("{err}. Runtime restore failed: {restore}"))
-                })?;
+                let previous_yaml = match self.runtime {
+                    LaunchRuntime::Profile(update) => {
+                        let previous = update
+                            .previous()
+                            .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
+                        update.rollback().map_err(|restore| {
+                            CoreError::Transport(format!(
+                                "{err}. Runtime restore failed: {restore}"
+                            ))
+                        })?;
+                        previous
+                    }
+                    LaunchRuntime::ConcordUpdate { yaml, .. } => Some(yaml.to_owned()),
+                };
                 if let (Some((config, elevated)), Some(yaml)) = (previous, previous_yaml) {
                     *current = Some(
                         launch_managed_backend(

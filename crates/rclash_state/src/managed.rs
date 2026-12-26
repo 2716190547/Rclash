@@ -2,7 +2,10 @@
 //! window lifetime participates in deciding whether traffic is taken over.
 use futures::{future::BoxFuture, stream::BoxStream};
 use rclash_core::{
-    buffers::redact_secrets, config::DnsPreferences, models::TrafficTakeover, CoreError,
+    buffers::redact_secrets,
+    config::{ConcordRelease, DnsPreferences},
+    models::TrafficTakeover,
+    CoreError,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -28,6 +31,7 @@ pub enum HostCommand {
     Stop,
     SystemProxy(bool),
     Tunnel(bool),
+    InstallConcord(ConcordRelease),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +55,12 @@ pub trait ManagedHost: Send + Sync {
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     fn running_binary_path(&self) -> BoxFuture<'_, Option<std::path::PathBuf>> {
         Box::pin(async { None })
+    }
+    fn service_elevated(&self) -> bool {
+        false
+    }
+    fn install_concord(&self, _release: ConcordRelease) -> BoxFuture<'_, Result<(), CoreError>> {
+        Box::pin(async { Err(CoreError::Unsupported("Concord updates".into())) })
     }
     fn set_system_proxy(&self, _enabled: bool) -> BoxFuture<'_, Result<(), CoreError>> {
         Box::pin(async { Err(CoreError::Unsupported("System proxy".into())) })
@@ -145,6 +155,7 @@ impl LocalRequest {
             HostCommand::Apply(id, dns) => host.apply(id, dns).await,
             HostCommand::SystemProxy(enabled) => host.set_system_proxy(enabled).await,
             HostCommand::Tunnel(enabled) => host.set_tunnel(enabled).await,
+            HostCommand::InstallConcord(release) => host.install_concord(release).await,
             HostCommand::Stop => host.stop().await,
         };
         // Even a failed operation may have partially changed the OS state.
@@ -213,7 +224,10 @@ impl LocalSession {
             HostCommand::Apply(id, _) => {
                 !id.is_empty() && matches!(self.status, LocalStatus::Running(_))
             }
-            HostCommand::Stop | HostCommand::SystemProxy(_) | HostCommand::Tunnel(_) => {
+            HostCommand::InstallConcord(_)
+            | HostCommand::Stop
+            | HostCommand::SystemProxy(_)
+            | HostCommand::Tunnel(_) => {
                 matches!(self.status, LocalStatus::Running(_))
             }
         };
@@ -347,6 +361,36 @@ mod tests {
             assert!(session.begin(command).is_none());
         }
         assert!(session.finish(block_on(request.execute(host))).is_none());
+    }
+
+    #[test]
+    fn failed_core_update_keeps_observed_takeover_and_serializes_commands() {
+        let mut session = LocalSession::default();
+        let host = Host::default();
+        let update = HostCommand::InstallConcord(ConcordRelease {
+            tag: "v0.1.1+3".into(),
+            sha256: "a".repeat(64),
+        });
+        issue(
+            &mut session,
+            &host,
+            HostCommand::Query,
+            LocalStatus::Stopped,
+        );
+        assert!(session.begin(update.clone()).is_none());
+        let running = LocalStatus::Running(TrafficTakeover {
+            tun: true,
+            system_proxy: true,
+        });
+        issue(&mut session, &host, HostCommand::Query, running);
+        let request = session.begin(update).unwrap();
+        assert!(session.begin(HostCommand::Tunnel(false)).is_none());
+        assert!(session.begin(HostCommand::Stop).is_none());
+        // The default host rejects the install and still reports its old core.
+        assert!(session.finish(block_on(request.execute(&host))).is_none());
+        assert!(session.error().is_some());
+        assert_eq!(session.status(), running);
+        assert!(!session.busy());
     }
 
     #[test]

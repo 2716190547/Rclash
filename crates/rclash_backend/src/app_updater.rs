@@ -275,13 +275,33 @@ impl Stage {
     pub async fn prepare_core(
         &self,
         prefs: &Preferences,
+        paths: &AppPaths,
         core: &Path,
         running: Option<&Path>,
     ) -> Result<(), CoreError> {
         use crate::desktop::{resolve_trusted_core, sync_trusted_core};
-        let binary = match core.strip_prefix(&self.live) {
-            Ok(path) => self.bundle.join(path),
-            Err(_) => core.to_owned(),
+        use rclash_core::config::{CoreChannel, CoreEngine};
+        // Resolve against the staged bundle too. It may supersede a previously
+        // downloaded Concord, which otherwise masks the new service executable.
+        let binary = if prefs.core_engine == CoreEngine::Concord
+            && prefs.core_channel == CoreChannel::Stable
+            && std::env::var_os(CoreEngine::Concord.env_override_var()).is_none()
+        {
+            crate::resolve_core_binary_with_context_for_engine(
+                paths,
+                prefs.core_engine,
+                prefs.core_channel,
+                None,
+                None,
+                &[self.bundle.clone(), self.bundle.join("Contents")],
+            )
+            .ok_or_else(|| CoreError::NotFound("Concord missing from update".into()))?
+            .path
+        } else {
+            match core.strip_prefix(&self.live) {
+                Ok(path) => self.bundle.join(path),
+                Err(_) => core.to_owned(),
+            }
         };
         if !binary.is_file() {
             return Err(CoreError::NotFound("Core missing from update".into()));
@@ -455,6 +475,7 @@ fn cleanup_windows_install(backup: &Path, version: &str) {
         "Uninstall.exe",
         "Anton-OFL.txt",
         "Twemoji-NOTICE.txt",
+        "Concord-version",
         "Concord-LICENSE",
         "Concord-THIRD_PARTY_NOTICES.md",
         "sidecar/concord.exe",

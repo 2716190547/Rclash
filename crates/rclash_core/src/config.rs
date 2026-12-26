@@ -127,6 +127,13 @@ pub enum CoreEngine {
     Concord,
 }
 
+/// Identifies the exact upstream executable, including the numeric release build.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConcordRelease {
+    pub tag: String,
+    pub sha256: String,
+}
+
 impl CoreEngine {
     pub const ALL: [Self; 4] = [Self::Mihomo, Self::Meow, Self::ClashRs, Self::Concord];
 
@@ -170,7 +177,7 @@ impl CoreEngine {
         }
     }
 
-    pub fn supports_release_download(self) -> bool {
+    pub fn uses_manifest_downloader(self) -> bool {
         self != Self::Concord
     }
 

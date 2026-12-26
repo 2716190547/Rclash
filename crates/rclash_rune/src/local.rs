@@ -201,6 +201,16 @@ impl Client {
                     let select = (detached || matches!(command, HostCommand::Start(_)))
                         && epoch == s.session.epoch;
                     let reconnected = s.reconcile_backend(select, command == HostCommand::Stop);
+                    #[cfg(rclash_desktop)]
+                    if let HostCommand::InstallConcord(release) = &command {
+                        s.concord.error = error.clone();
+                        s.concord.ready = false;
+                        if error.is_none() {
+                            s.concord.current = Some(release.tag.clone());
+                            s.core_download_status = Some(release.tag.clone());
+                        }
+                        s.refresh_core_source_async();
+                    }
                     if let HostCommand::Apply(_, Some(dns)) = &command {
                         // Persist only a policy acknowledged by the host. On failure
                         // leave the draft editable and the saved preference intact.
@@ -225,6 +235,11 @@ impl Client {
                             _ => {}
                         }
                         s.save_preferences();
+                    }
+                    #[cfg(rclash_desktop)]
+                    if matches!(command, HostCommand::Start(_)) && error.is_none() && next.is_none()
+                    {
+                        s.activate_concord(true);
                     }
                     s.sync_desktop_chrome();
                     if !s.finish_profile_apply(error) {
