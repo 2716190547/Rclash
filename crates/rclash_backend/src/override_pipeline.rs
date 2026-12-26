@@ -260,30 +260,19 @@ impl OverridePipeline {
         script_engine: &SubprocessScriptEngine,
         validator: &V,
     ) -> PipelineOutcome {
-        let candidate = crate::profile_sync::Candidate {
-            original: index.clone(),
-            index: index.clone(),
-            yaml,
-            id: profile.id.clone(),
-            changed: false,
-        };
-        self.clone_with_candidate(Some(candidate))
-            .prepare(
-                index,
-                profile,
-                injection,
-                #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-                script_engine,
-                validator,
-            )
-            .await
-    }
-
-    fn clone_with_candidate(&self, candidate: Option<crate::profile_sync::Candidate>) -> Self {
-        Self {
-            candidate,
-            store: self.store.clone(),
+        if let Err(error) = self.store.ensure_layout() {
+            return rejected(error.to_string(), Vec::new(), String::new());
         }
+        self.prepare_source(
+            index,
+            profile,
+            yaml,
+            injection,
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            script_engine,
+            validator,
+        )
+        .await
     }
 
     /// Injects managed runtime settings into already merged YAML, then validates it.
@@ -308,6 +297,7 @@ impl OverridePipeline {
             Ok(yaml) => yaml,
             Err(error) => return rejected(error.to_string(), Vec::new(), source.to_owned()),
         };
+        drop(doc);
         let runtime_dir = self.store.paths().runtime_dir();
         let candidate = match tempfile::Builder::new()
             .suffix(".yaml")
@@ -480,6 +470,28 @@ impl OverridePipeline {
             }
         };
 
+        self.prepare_source(
+            index,
+            profile,
+            base_yaml,
+            injection,
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+            script_engine,
+            validator,
+        )
+        .await
+    }
+
+    async fn prepare_source<V: ConfigValidator + ?Sized>(
+        &self,
+        index: &ProfileIndex,
+        profile: &Profile,
+        base_yaml: String,
+        injection: &RuntimeInjection,
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        script_engine: &SubprocessScriptEngine,
+        validator: &V,
+    ) -> PipelineOutcome {
         let mut doc = match self.merge_profile(index, profile, &base_yaml) {
             Ok(doc) => doc,
             Err(err) => return rejected(err.to_string(), Vec::new(), base_yaml),
@@ -550,6 +562,8 @@ impl OverridePipeline {
                 return rejected(e.to_string(), console_logs, base_yaml);
             }
         };
+
+        drop(doc);
 
         // Keep the exact bytes under validation private to this invocation.
         let runtime_dir = self.store.paths().runtime_dir();

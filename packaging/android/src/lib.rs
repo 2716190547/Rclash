@@ -136,7 +136,7 @@ impl AndroidHost {
         }
         injection.allow_lan = false;
         let pipeline = OverridePipeline::new(self.store.clone());
-        let outcome = if let Some(yaml) = candidate {
+        let mut outcome = if let Some(yaml) = candidate {
             pipeline
                 .prepare_candidate(&index, profile, yaml, &injection, &YamlSyntaxValidator)
                 .await
@@ -149,6 +149,7 @@ impl AndroidHost {
                 .prepare(&index, profile, &injection, &YamlSyntaxValidator)
                 .await
         };
+        outcome.base_yaml = String::new();
         let staged = pipeline.stage(&outcome)?;
         let core = match lock.as_mut() {
             Some(core) => core,

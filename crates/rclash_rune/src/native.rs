@@ -232,6 +232,8 @@ impl Client {
         } else {
             self.stop_page();
             self.trim_inactive_content();
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            self.runtime.spawn_blocking(rclash_core::trim_process_working_set);
         }
         #[cfg(rclash_desktop)]
         self.sync_tray_traffic();

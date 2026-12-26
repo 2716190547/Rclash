@@ -21,13 +21,23 @@ pub use error::CoreError;
 /// Hints the OS allocator / memory manager to release unused physical pages.
 /// Intended for idle, tray, and memory-warning transitions rather than hot ticks.
 pub fn trim_process_working_set() {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         extern "C" {
             fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
         }
         unsafe {
             let _ = malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        extern "C" {
+            fn mallopt(option: i32, value: i32) -> i32;
+        }
+        const M_PURGE: i32 = -101;
+        unsafe {
+            let _ = mallopt(M_PURGE, 0);
         }
     }
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
