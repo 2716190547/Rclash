@@ -74,6 +74,16 @@ pub(super) struct TraySnapshot {
 }
 
 impl TraySnapshot {
+    fn same_menu(&self, other: &Self) -> bool {
+        self.locale == other.locale
+            && self.routing_mode == other.routing_mode
+            && self.connected == other.connected
+            && self.capabilities == other.capabilities
+            && self.sysproxy_enabled == other.sysproxy_enabled
+            && self.tun_enabled == other.tun_enabled
+            && self.selector_groups == other.selector_groups
+    }
+
     pub fn icon_mode(&self) -> TrayIconMode {
         if !self.connected {
             TrayIconMode::Off
@@ -157,7 +167,12 @@ impl DesktopTray {
         } else {
             false
         };
-        if prev == *next {
+        let same_menu = prev.same_menu(next);
+        if same_menu
+            && prev.is_reconnecting == next.is_reconnecting
+            && prev.active_outbound == next.active_outbound
+            && prev.mixed_port == next.mixed_port
+        {
             return;
         }
         if prev.icon_mode() != next.icon_mode() {
@@ -166,7 +181,7 @@ impl DesktopTray {
                 .set_icon(tray_icon_for_mode(next.icon_mode(), speed));
         }
         self.handle.set_tooltip(build_tray_tooltip(next));
-        if !deferred {
+        if !deferred && !same_menu {
             self.handle.set_menu(build_tray_menu(next));
         }
     }
@@ -613,4 +628,19 @@ pub(super) fn open_path_in_file_manager(path: &Path) {
     let _ = std::process::Command::new("explorer").arg(path).spawn();
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+}
+
+#[test]
+fn tooltip_changes_do_not_rebuild_selector_menus() {
+    let initial = TraySnapshot::default();
+    let mut next = TraySnapshot {
+        mixed_port: 7890,
+        active_outbound: Some("node".into()),
+        is_reconnecting: true,
+        ..initial.clone()
+    };
+    assert!(initial.same_menu(&next));
+    next.selector_groups
+        .push(("group".into(), "node".into(), Default::default()));
+    assert!(!initial.same_menu(&next));
 }

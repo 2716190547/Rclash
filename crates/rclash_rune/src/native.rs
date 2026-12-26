@@ -1787,31 +1787,58 @@ pub fn run(
         let tray = if mobile_preview {
             None
         } else {
-            tray::DesktopTray::new(
-                initial_tray_snapshot,
-                move |event| match event {
-                    TrayEvent::Activate { .. } => {
-                        open_from_tray();
-                    }
-                    TrayEvent::MenuOpened => {
-                        tray_handle.update_if(|s, _| {
+            tray::DesktopTray::new(initial_tray_snapshot, move |event| match event {
+                #[cfg(target_os = "linux")]
+                TrayEvent::HostChanged(_) => {
+                    tray_handle.update_if(|s, tx| {
+                        // Read the current result in case a shell restart queued both edges.
+                        let Some(tray) = &mut s.tray else {
+                            return false;
+                        };
+                        let Some(shown) = tray.handle.host_shown() else {
+                            return false;
+                        };
+                        s.tray_available = shown;
+                        if shown {
                             s.sync_tray();
-                            false
-                        });
-                    }
-                    TrayEvent::Menu(id) if id == "open" => {
-                        open_from_tray();
-                    }
-                    TrayEvent::Menu(id) if id == "quit" => tray_handle.request_quit(),
-                    TrayEvent::Menu(id) => {
-                        tray_handle.update_if(move |s, _| s.handle_tray_menu(&id));
-                    }
-                    _ => {}
-                },
-            )
+                        } else {
+                            // Drop candidate lists and Rune's D-Bus menu tree together.
+                            tray.sync(tray::TraySnapshot::default(), None);
+                            if !s.visible && !s.app.is_visible() {
+                                show_window(s, tx);
+                            }
+                        }
+                        true
+                    });
+                }
+                TrayEvent::Activate { .. } => {
+                    open_from_tray();
+                }
+                TrayEvent::MenuOpened => {
+                    tray_handle.update_if(|s, _| {
+                        s.sync_tray();
+                        false
+                    });
+                }
+                TrayEvent::Menu(id) if id == "open" => {
+                    open_from_tray();
+                }
+                TrayEvent::Menu(id) if id == "quit" => tray_handle.request_quit(),
+                TrayEvent::Menu(id) => {
+                    tray_handle.update_if(move |s, _| s.handle_tray_menu(&id));
+                }
+                _ => {}
+            })
         };
-        let tray_available = tray.is_some();
-        if silent_start && tray_available {
+        // Linux probes the host asynchronously. A pending probe can start
+        // windowless, but must not advertise the tray or build node menus yet.
+        #[cfg(target_os = "linux")]
+        let host_shown = tray.as_ref().and_then(|t| t.handle.host_shown());
+        #[cfg(not(target_os = "linux"))]
+        let host_shown = Some(tray.is_some());
+        let tray_available = host_shown == Some(true);
+        let start_foreground = !silent_start || tray.is_none() || host_shown == Some(false);
+        if !start_foreground {
             app = app.windowless();
             #[cfg(target_os = "macos")]
             if preferences.macos_hide_dock_when_closed {
@@ -1823,7 +1850,6 @@ pub fn run(
             }
         }
         let client_tray = tray;
-        let start_foreground = !(silent_start && tray_available);
         let launch_at_login = host.is_some() && is_launch_at_login_enabled();
         (
             geodb_statuses,
@@ -2251,6 +2277,9 @@ fn on_close_request(state: &mut Client, _tx: &mut Tx) -> CloseResponse {
         });
         CloseResponse::Close
     } else {
+        // Keep a taskbar entry when the desktop has no tray host.
+        #[cfg(target_os = "linux")]
+        state.app.minimize();
         CloseResponse::Defer
     }
 }
