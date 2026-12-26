@@ -809,9 +809,9 @@ impl<'a> Page<'a> {
             let zh = s.preferences.effective_locale() == SupportedLocale::ZhCn;
             let text = if s.local.host.is_none() {
                 if zh {
-                    "iOS 暂未接入系统 VPN · 可使用远程端点"
+                    "此构建仅支持远程端点，使用本机 VPN 需安装已签名的真机版"
                 } else {
-                    "Local VPN unavailable on iOS · Add a remote endpoint"
+                    "Remote endpoints only. Local VPN requires a signed device build."
                 }
             } else if takeover.is_some_and(|t| t.tun) {
                 if zh {

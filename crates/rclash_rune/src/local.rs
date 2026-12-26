@@ -187,9 +187,11 @@ impl Client {
                         return false;
                     }
                     let error = response.error().map(redact_secrets);
-                    // Returning from Android's VPN dialog can queue a focus query.
+                    // Returning from the system VPN dialog can queue a focus query.
                     // Preserve a denied grant across that automatic refresh.
-                    if cfg!(target_os = "android") && matches!(command, HostCommand::Start(_)) {
+                    if cfg!(any(target_os = "android", rclash_ios_device))
+                        && matches!(command, HostCommand::Start(_))
+                    {
                         s.error = error.clone();
                     }
                     let next = s.local.session.finish(response);

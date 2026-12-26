@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import plistlib
+import re
 import sys
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
@@ -70,8 +71,7 @@ def verify_preview(path, tag, sha):
         elif path.suffix == ".apk":
             metadata = "assets/rclash-build.json"
             required = {"AndroidManifest.xml", "classes.dex", "lib/arm64-v8a/librclash_android.so",
-                        "lib/arm64-v8a/libconcord.so", "assets/Concord-LICENSE",
-                        "assets/Concord-THIRD_PARTY_NOTICES.md"}
+                        "lib/arm64-v8a/libconcord.so"}
         else:
             root = "Payload/Rclash.app/" if path.suffix == ".ipa" else "Rclash.app/"
             metadata = root + "rclash-build.json"
@@ -85,6 +85,29 @@ def verify_preview(path, tag, sha):
                     or platform not in info.get("CFBundleSupportedPlatforms", [])):
                 raise SystemExit(f"Wrong iOS version, build number or platform in {path.name}")
             required = {root + info["CFBundleExecutable"]}
+            if path.suffix == ".ipa":
+                plugin = root + "PlugIns/PacketTunnel.appex/"
+                ext_plist = plugin + "Info.plist"
+                if ext_plist not in names or archive.getinfo(ext_plist).file_size > 1024 * 1024:
+                    raise SystemExit("Missing or oversized Packet Tunnel Info.plist")
+                ext = plistlib.loads(archive.read(ext_plist))
+                if (ext.get("CFBundleIdentifier") != info["CFBundleIdentifier"] + ".PacketTunnel"
+                        or ext.get("CFBundleExecutable") != "PacketTunnel"
+                        or any(ext.get(k) != info[k] for k in ("CFBundleVersion", "CFBundleShortVersionString",
+                                                               "CFBundleSupportedPlatforms"))
+                        or ext.get("NSExtension") != {
+                            "NSExtensionPointIdentifier": "com.apple.networkextension.packet-tunnel",
+                            "NSExtensionPrincipalClass": "PacketTunnel"}):
+                    raise SystemExit("Invalid iOS Packet Tunnel extension")
+                required.add(plugin + "PacketTunnel")
+        if path.suffix in (".ipa", ".apk"):
+            base = str(PurePosixPath(metadata).parent) + "/"
+            required.update(base + name for name in ("Concord-LICENSE", "Concord-THIRD_PARTY_NOTICES.md"))
+            version_file = base + "Concord-version"
+            if (version_file not in names or archive.getinfo(version_file).file_size > 256
+                    or not re.fullmatch(rb"v[0-9]+[.][0-9]+[.][0-9]+(?:[+][0-9]+)? [a-f0-9]{40}\n",
+                                        archive.read(version_file))):
+                raise SystemExit("Missing or invalid mobile Concord release")
         required.update(str(PurePosixPath(metadata).with_name(notice))
                         for notice in ("Anton-OFL.txt", "Twemoji-NOTICE.txt"))
         if metadata not in names or archive.getinfo(metadata).file_size > 4096:

@@ -680,7 +680,9 @@ impl Client {
 
     fn can_manage_profiles(&self) -> bool {
         !self.profiles.locked
-            && (self.local.can_edit() || (cfg!(target_os = "android") && self.local.can_activate()))
+            && (self.local.can_edit()
+                || (cfg!(any(target_os = "android", rclash_ios_device))
+                    && self.local.can_activate()))
     }
 
     pub(super) fn create_local_profile(&mut self) {

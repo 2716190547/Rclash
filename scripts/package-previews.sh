@@ -39,6 +39,7 @@ package_ios() {
     (cd "$dest"; zip -qry "$work/simulator.zip" Rclash.app)
     mv "$work/simulator.zip" "$prefix-ios-simulator-arm64.zip"
   else
+    bash scripts/build-ios-tunnel.sh "$app"
     (cd "$work"; zip -qry device.ipa Payload)
     mv "$work/device.ipa" "$prefix-ios-arm64-unsigned.ipa"
   fi

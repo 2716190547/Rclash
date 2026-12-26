@@ -472,7 +472,8 @@ impl Page<'_> {
         let lan_ip_text = s.lan_ip.as_deref().unwrap_or("—");
         let lan_copied = s.lan_ip_copied_until.is_some();
         let can_patch = s.session.capabilities.allow_runtime_config_patch
-            && !(cfg!(target_os = "android") && s.session.capabilities.is_managed);
+            && !(cfg!(any(target_os = "android", rclash_ios_device))
+                && s.session.capabilities.is_managed);
         let lan_copy = if let Some(ip) = s.lan_ip.clone() {
             icon_button(
                 "settings-copy-lan-ip",

@@ -214,6 +214,9 @@ mod preview {
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
 fn main() {
+    #[cfg(rclash_ios_device)]
+    rclash_rune::run_mobile(|paths, _| Some(rclash_rune::ios_vpn::host(paths)));
+    #[cfg(not(rclash_ios_device))]
     rclash_rune::run_mobile(|_, _| None);
 }
 

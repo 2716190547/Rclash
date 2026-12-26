@@ -12,6 +12,18 @@ fn main() {
     if os == "windows" {
         embed_windows_resources();
     }
+    println!("cargo:rustc-check-cfg=cfg(rclash_ios_device)");
+    if os == "ios" && std::env::var("TARGET").unwrap() == "aarch64-apple-ios" {
+        println!("cargo:rustc-cfg=rclash_ios_device");
+        let bridge = "../../packaging/ios/VPNManager.m";
+        println!("cargo:rerun-if-changed={bridge}");
+        cc::Build::new()
+            .file(bridge)
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .compile("rclash_vpn");
+        println!("cargo:rustc-link-lib=framework=NetworkExtension");
+    }
     if os == "ios" {
         let source = "../../packaging/ios/SubscriptionScanner.m";
         println!("cargo:rerun-if-changed={source}");

@@ -132,8 +132,9 @@ pub fn validate(inj: &RuntimeInjection) -> Result<(), CoreError> {
 pub(super) fn apply(root: &mut Mapping, inj: &RuntimeInjection) -> Result<(), CoreError> {
     let follow = inj.dns.strategy == DnsStrategy::Follow;
     let tun_on = inj.tun_enable == Some(true);
-    // Android's VPN descriptor is attached separately, with tun.enable=false.
-    let vpn = tun_on || (cfg!(target_os = "android") && inj.tun_enable == Some(false));
+    // The mobile VPN descriptor is attached separately, with tun.enable=false.
+    let vpn = tun_on
+        || (cfg!(any(target_os = "android", target_os = "ios")) && inj.tun_enable == Some(false));
     if follow && !vpn {
         return Ok(());
     }

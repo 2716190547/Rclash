@@ -27,6 +27,18 @@ impl ExternalCoreBackend {
         Ok(backend)
     }
 
+    /// The Packet Tunnel extension owns its own process and the system routes.
+    #[cfg(target_os = "ios")]
+    pub fn ios_tunnel(endpoint: CoreEndpoint) -> Result<Self, CoreError> {
+        let mut backend = Self::new(endpoint)?;
+        backend.capabilities = BackendCapabilities {
+            can_control_sysproxy: false,
+            can_control_tun: false,
+            ..BackendCapabilities::managed()
+        };
+        Ok(backend)
+    }
+
     pub fn client(&self) -> &Arc<MihomoClient> {
         &self.client
     }

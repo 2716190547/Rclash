@@ -39,16 +39,35 @@ class PreviewTests(unittest.TestCase):
             path = Path(directory) / "ios.ipa"
             for build, notice, error in (("2", True, "build number"),
                                          ("3", False, "Twemoji-NOTICE"),
+                                         ("3", True, "Invalid iOS Packet Tunnel"),
+                                         ("3", True, "PacketTunnel.appex/PacketTunnel"),
                                          ("3", True, None)):
                 with self.subTest(build=build, notice=notice):
                     root = "Payload/Rclash.app/"
                     with ZipFile(path, "w") as archive:
                         archive.writestr(root + "Info.plist", plistlib.dumps({
+                            "CFBundleIdentifier": "com.rclash.remote",
                             "CFBundleExecutable": "Rclash",
                             "CFBundleVersion": build,
                             "CFBundleShortVersionString": "0.2.8",
                             "CFBundleSupportedPlatforms": ["iPhoneOS"],
                         }))
+                        plugin = root + "PlugIns/PacketTunnel.appex/"
+                        archive.writestr(plugin + "Info.plist", plistlib.dumps({
+                            "CFBundleIdentifier": ("wrong.extension" if error == "Invalid iOS Packet Tunnel"
+                                                   else "com.rclash.remote.PacketTunnel"),
+                            "CFBundleExecutable": "PacketTunnel",
+                            "CFBundleVersion": build,
+                            "CFBundleShortVersionString": "0.2.8",
+                            "CFBundleSupportedPlatforms": ["iPhoneOS"],
+                            "NSExtension": {"NSExtensionPointIdentifier": "com.apple.networkextension.packet-tunnel",
+                                            "NSExtensionPrincipalClass": "PacketTunnel"},
+                        }))
+                        if error != "PacketTunnel.appex/PacketTunnel":
+                            archive.writestr(plugin + "PacketTunnel", "binary")
+                        archive.writestr(root + "Concord-version", f"v0.1.1+3 {sha}\n")
+                        archive.writestr(root + "Concord-LICENSE", "license")
+                        archive.writestr(root + "Concord-THIRD_PARTY_NOTICES.md", "notice")
                         archive.writestr(root + "Rclash", "binary")
                         archive.writestr(root + "rclash-build.json", metadata)
                         archive.writestr(root + "Anton-OFL.txt", "license")

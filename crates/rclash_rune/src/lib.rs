@@ -46,6 +46,8 @@ pub(crate) mod tk {
 #[cfg(not(target_arch = "wasm32"))]
 include!("native.rs");
 
+#[cfg(rclash_ios_device)]
+pub mod ios_vpn;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 mod mobile;
 #[cfg(any(target_os = "ios", target_os = "android"))]

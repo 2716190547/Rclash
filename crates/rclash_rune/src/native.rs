@@ -643,7 +643,9 @@ impl Client {
         if self.local.session.busy() {
             return;
         }
-        if self.endpoints.is_empty() || (cfg!(target_os = "android") && self.local.host.is_some()) {
+        if self.endpoints.is_empty()
+            || (cfg!(any(target_os = "android", rclash_ios_device)) && self.local.host.is_some())
+        {
             self.profiles_tab = if self.local.host.is_some() {
                 profiles::ProfilesTab::Managed
             } else {
