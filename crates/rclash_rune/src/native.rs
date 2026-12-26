@@ -1630,6 +1630,15 @@ pub fn run(
     {
         spec.families = ("Inter, PingFang SC", "ui-monospace, PingFang SC");
     }
+    // The dashboard already uses mono for traffic totals. Rune's ui-monospace
+    // loads the faces of Cascadia Mono, Consolas and Courier New together.
+    // Keep that fallback on Windows installations without the standard face.
+    #[cfg(windows)]
+    if std::env::var_os("SystemRoot")
+        .is_some_and(|root| PathBuf::from(root).join(r"Fonts\consola.ttf").is_file())
+    {
+        spec.families.1 = "Consolas";
+    }
     #[cfg(all(debug_assertions, rclash_desktop))]
     if host.is_none() {
         // Rune preview scenes only change the isolated fixture state.
@@ -1714,6 +1723,10 @@ pub fn run(
         .on_rest(on_rest)
         .on_memory_warning(on_memory_warning)
         .on_active_trim(on_active_trim);
+    // DX12 allocates latency + 1 full-size buffers. Keep two and retire
+    // Rune's idle startup workers once their burst of work has finished.
+    #[cfg(windows)]
+    let app = app.frame_latency(1).task_pool_keep_threads(0);
     #[cfg(any(target_os = "ios", target_os = "android"))]
     let app = app.on_back_gesture(|s, event, _| {
         if s.settings_section.is_none() || s.command_palette_open {

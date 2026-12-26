@@ -10,9 +10,10 @@ fn main() {
     }
 
     let resource = "../../packaging/windows/rclash.rc";
-    let icons = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/windows");
+    let resources = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/windows");
     println!("cargo:rerun-if-changed={resource}");
-    println!("cargo:rerun-if-changed={icons}/rclash.ico");
+    println!("cargo:rerun-if-changed={resources}/rclash.ico");
+    println!("cargo:rerun-if-changed={resources}/rclash.manifest");
     let version = env!("CARGO_PKG_VERSION");
     let numeric = version.split('-').next().unwrap_or(version);
     let defines = [
@@ -22,7 +23,7 @@ fn main() {
     embed_resource::compile_for(
         resource,
         [env!("CARGO_PKG_NAME")],
-        embed_resource::ParamsMacrosAndIncludeDirs(defines, [icons]),
+        embed_resource::ParamsMacrosAndIncludeDirs(defines, [resources]),
     )
     .manifest_required()
     .expect("failed to embed Rclash Windows resources");

@@ -1,5 +1,7 @@
-// Application icon and version for both desktop clients.
+// Resources for the desktop client.
+#define RT_MANIFEST 24
 1 ICON "rclash.ico"
+1 RT_MANIFEST "rclash.manifest"
 
 #define STRINGIFY_IMPL(x) #x
 #define STRINGIFY(x) STRINGIFY_IMPL(x)
