@@ -84,6 +84,8 @@ Android 主窗口由 Rune 在独立的 Vulkan 表面绘制，关闭宿主窗口�
 
 Android 从概览退到后台时，如果内置内核最近一帧流量含累计值、距今不足 3 秒且上下行速率均为零，客户端会请求本机 Concord 通过 `core.releaseMemory` 回收共享网络缓冲和空闲堆页。没有新鲜样本或流量活跃时只请求归还空闲堆页，不增加后台轮询。系统内存告警时直接尝试回收本机共享缓冲，不要求流量空闲。内核未初始化、锁忙、请求失败或等待超过 200 ms 时，直接请求分配器归还空闲页。
 
+Android 在 VPN 连接且流量空闲时，以系统 `dumpsys meminfo` 的 `TOTAL PSS` 为准，目标是前台概览低于 120 MiB、后台低于 50 MiB。两种状态各稳定 60 秒后，分别运行 `python3 scripts/android-memory.py foreground` 和 `python3 scripts/android-memory.py background`。[采样脚本](../../scripts/android-memory.py)按传入的状态选择目标，不检测或切换界面。每次间隔 5 秒，共采样三次，输出同一 PID 的中位数。基线版本也用同一脚本测量，不用旧版概览的 RSS 推算节省量。
+
 用同一台真机、相同的构建参数、订阅和连接负载各测三轮。记录冷启动、加载大配置的峰值、回到概览 60 秒后、退到后台 60 秒后和再次进入前台的占用，分阶段比较中位数。另做一轮反复打开和关闭扫码，观察关闭后占用是否持续增长。
 
 - Android 记录概览的「运行内存」，同时用 `adb shell dumpsys meminfo com.rclash.remote` 记录各阶段的 `TOTAL RSS`（系统提供时）、`TOTAL PSS`、`Native Heap` 和 `Graphics`。概览的 `smaps_rollup` PSS 只覆盖进程映射，系统可能另外统计图形资源。仅比较同一来源、同一指标的读数。用 Android Studio Memory Profiler 观察短时峰值。前后台切换期间保持 VPN 连接，核对流量能否继续通过。
