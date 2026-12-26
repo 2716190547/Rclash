@@ -3,8 +3,16 @@ on:
   workflow_dispatch:
     inputs:
       publish_tag:
-        description: 'Publish a staged Rune draft from main (vX.Y.Z or vX.Y.Z-beta.N). Empty builds Windows/Linux including Arch and Nix without publishing.'
+        description: 'Publish a staged Rune draft from main (vX.Y.Z or vX.Y.Z-beta.N). Empty builds without publishing; platform input selects what to build.'
         type: string
+      platform:
+        description: 'Platforms to build when not publishing (publish_tag and tag pushes always build all).'
+        type: choice
+        options:
+          - windows
+          - linux
+          - all
+        default: windows
   push:
     tags: ['v*']
 permissions:
@@ -40,18 +48,21 @@ jobs:
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
           fi
   linux:
+    if: github.event_name == 'push' || inputs.publish_tag != '' || inputs.platform == 'linux' || inputs.platform == 'all'
     needs: version
     uses: ./.github/workflows/desktop-package.yml
     with:
       os: ubuntu-24.04
       public_key: ${{ needs.version.outputs.public_key }}
   windows:
+    if: github.event_name == 'push' || inputs.publish_tag != '' || inputs.platform != 'linux'
     needs: version
     uses: ./.github/workflows/desktop-package.yml
     with:
       os: windows-latest
       public_key: ${{ needs.version.outputs.public_key }}
   distributions:
+    if: github.event_name == 'push' || inputs.publish_tag != '' || inputs.platform == 'linux' || inputs.platform == 'all'
     needs: [version, linux]
     uses: ./.github/workflows/linux-packages.yml
     with:

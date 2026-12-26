@@ -112,7 +112,7 @@ gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
 
 ### 分步操作与恢复
 
-- 仅打本机包用 `./packaging/build-macos.sh`。在 Rune release 留空 `publish_tag` 可以构建 Windows、Linux、Arch 和 Nix 产物，不会签名或发布。单独运行 Linux distribution packages 可重打仓库配方固定的公开版本。
+- 仅打本机包用 `./packaging/build-macos.sh`。在 Rune release 留空 `publish_tag` 时，`platform` 默认 `windows` 只构建 Windows 产物，`linux` 只构建 Linux、Arch 和 Nix 产物，`all` 构建全部桌面产物，均不会签名或发布。填写 `publish_tag` 或推送标签发布时始终构建全部平台。单独运行 Linux distribution packages 可重打仓库配方固定的公开版本。
 - `./scripts/release-macos.sh --stage-only` 只上传草稿。随后在同一提交上手动运行 Rune release 并填写 `publish_tag`，或推送对应的版本标签。两种方式选其一。单独推标签无法生成 macOS 包。
 - 草稿完整但触发失败时，可从 `main` 手动触发。云端任务中断时优先重跑原任务的失败步骤，保留已上传且摘要相同的附件。不要修改草稿正文或手动发布。若草稿不完整、版本或摘要不符，先检查对应提交和文件，仅在确认未发布后清理错误草稿，已发布标签不得重用。
 
