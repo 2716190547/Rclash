@@ -1,6 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use smol_str::SmolStr;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -412,10 +412,20 @@ impl ProxiesSnapshot {
     pub fn from_mihomo_map(proxies: BTreeMap<String, ProxyItem>) -> Self {
         let mut nodes = BTreeMap::new();
         let mut group_items = BTreeMap::new();
+        let mut candidates = HashSet::<Arc<[String]>>::new();
 
         for (key, item) in proxies {
             let is_group = !item.all.is_empty() || item.now.is_some();
             if is_group {
+                // Selectors and URL tests often list the same subscription. Share
+                // only identical ordered lists, scoped to this one response.
+                let all = if let Some(existing) = candidates.get(item.all.as_slice()) {
+                    Arc::clone(existing)
+                } else {
+                    let all: Arc<[String]> = item.all.into();
+                    candidates.insert(Arc::clone(&all));
+                    all
+                };
                 group_items.insert(
                     key.clone(),
                     ProxyGroup {
@@ -426,7 +436,7 @@ impl ProxiesSnapshot {
                         },
                         group_type: item.proxy_type.clone(),
                         now: item.now.unwrap_or_default(),
-                        all: item.all.into(),
+                        all,
                         hidden: item.hidden,
                         delay: item.delay,
                     },
@@ -1139,6 +1149,30 @@ mod tests {
         assert_eq!(row.process_label(), "Safari (/Applications/Safari.app)");
         assert_eq!(row.source_label(), "192.0.2.8:49152");
         assert_eq!(row.destination_label(), "[2001:db8::8]:443");
+    }
+
+    #[test]
+    fn groups_share_only_identical_ordered_candidates() {
+        let snapshot = ProxiesSnapshot::from_mihomo_map(BTreeMap::from([
+            (
+                "A".into(),
+                make_item("A", "Selector", Some("x"), vec!["x", "y"], None),
+            ),
+            (
+                "B".into(),
+                make_item("B", "URLTest", Some("y"), vec!["x", "y"], None),
+            ),
+            (
+                "C".into(),
+                make_item("C", "Selector", Some("y"), vec!["y", "x"], None),
+            ),
+        ]));
+        let [a, b, c] = snapshot.groups.as_slice() else {
+            panic!("expected three groups");
+        };
+        assert!(Arc::ptr_eq(&a.all, &b.all));
+        assert_ne!(a.now, b.now);
+        assert_eq!(c.all.as_ref(), ["y", "x"]);
     }
 
     #[test]
