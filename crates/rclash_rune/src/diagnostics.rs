@@ -819,8 +819,13 @@ impl Client {
                         if s.page_revision != revision || s.session.epoch != epoch {
                             return false;
                         }
+                        // Windows publishes the latest traffic and counters
+                        // together on the uptime tick instead of per stream.
+                        let on_tick = cfg!(windows)
+                            && s.page == NavPage::Home
+                            && s.connected_at.is_some();
                         let changed = match apply(s, item, received_at, tx) {
-                            Ok(changed) => changed,
+                            Ok(changed) => changed && !on_tick,
                             Err(err) => {
                                 s.data.error = Some(redact_secrets(&err.to_string()));
                                 true

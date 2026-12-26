@@ -1252,6 +1252,45 @@ impl<'a> Page<'a> {
         let rows = group.all.len().div_ceil(columns);
         let step = tk::QUICK_NODE_H + tk::GAP_COMPACT;
         let height = rows.clamp(1, tk::QUICK_NODE_ROWS) as f32 * step - tk::GAP_COMPACT;
+        let list = col()
+            .w_full()
+            .growth(GrowthSpec::default())
+            .virtual_rows_key_with(
+                rows,
+                step,
+                move |_: &Client, index, emit| {
+                    ui::emit_group_row_key(b'q', group_hash, columns, index, emit)
+                },
+                move |client: &Client, index| {
+                    let Some(snapshot) = client.snapshot.as_ref() else {
+                        return row();
+                    };
+                    let Some(group) = snapshot.groups.iter().find(|g| g.name == row_group) else {
+                        return row();
+                    };
+                    let page = Page::new(client, t, p);
+                    let mut line = row().w_full().h(step).items_start().gap(tk::GAP_TOOLBAR);
+                    for slot in 0..columns {
+                        line = line.child(match group.all.get(index * columns + slot) {
+                            Some(name) => page.quick_node_tile(snapshot, group, name),
+                            None => el().flex_basis(0.).grow(1.),
+                        });
+                    }
+                    line
+                },
+            );
+        let list = if cfg!(windows) {
+            // Only constrain the viewport, not the growth stack. Mount the
+            // visible rows and one guard row together on a window remount.
+            list.key("quick-rows")
+                // The row key depends only on these two values and the index.
+                .virtual_rows_version((group_hash, columns))
+                .virtual_keep_mounted_up_to(tk::QUICK_NODE_ROWS)
+                .virtual_overscan(0.25, 0.1)
+                .virtual_fill(rune::VirtualFill::Eager)
+        } else {
+            list.h(height).virtual_overscan(0.5, 0.25)
+        };
         let grid = col()
             .key(format!("quick-scroll-{group_name}"))
             .w_full()
@@ -1259,39 +1298,7 @@ impl<'a> Page<'a> {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .child(
-                col()
-                    .w_full()
-                    .h(height)
-                    .growth(GrowthSpec::default())
-                    .virtual_rows_key_with(
-                        rows,
-                        step,
-                        move |_: &Client, index, emit| {
-                            ui::emit_group_row_key(b'q', group_hash, columns, index, emit)
-                        },
-                        move |client: &Client, index| {
-                            let Some(snapshot) = client.snapshot.as_ref() else {
-                                return row();
-                            };
-                            let Some(group) = snapshot.groups.iter().find(|g| g.name == row_group)
-                            else {
-                                return row();
-                            };
-                            let page = Page::new(client, t, p);
-                            let mut line =
-                                row().w_full().h(step).items_start().gap(tk::GAP_TOOLBAR);
-                            for slot in 0..columns {
-                                line = line.child(match group.all.get(index * columns + slot) {
-                                    Some(name) => page.quick_node_tile(snapshot, group, name),
-                                    None => el().flex_basis(0.).grow(1.),
-                                });
-                            }
-                            line
-                        },
-                    )
-                    .virtual_overscan(0.5, 0.25),
-            );
+            .child(list);
         let mut toolbar = row()
             .w_full()
             .min_h(p.sizes.control_h)
@@ -1639,30 +1646,35 @@ impl<'a> Page<'a> {
         let strings = self.strings;
         let palette = self.palette;
         let data = &self.client.data;
+        // On Windows keep both cards in the page layout. A probe completion or
+        // timer tick must not rebuild a child in isolation during a remount.
+        let runtime_height = 2. * (tk::CARD_PX + 1.)
+            + palette.sizes.control_h
+            + tk::GAP_TOOLBAR
+            + 2. * tk::HOME_RATE_LINE_H;
         if connected {
-            // Each probe finishes independently during the power morph.
             let stacked = narrow || width < tk::HOME_STATUS_W;
-            status = status.child(
+            let probes = if cfg!(windows) {
+                self.home_service_probes(stacked)
+            } else {
                 data.probe_region
                     .view("home-probes", move |client: &Client, _| {
                         Page::new(client, strings, palette).home_service_probes(stacked)
                     })
                     .w_full()
-                    .transition(rune::Transition::none()),
-            );
+            };
+            status = status.child(probes.transition(rune::Transition::none()));
         }
-        // Keep the region's outer size stable when a counter gains a digit.
-        let runtime = data
-            .runtime_region
-            .view("home-counters", move |client: &Client, _| {
-                Page::new(client, strings, palette).home_runtime()
-            })
-            .w_full()
-            .h(2. * (tk::CARD_PX + 1.)
-                + palette.sizes.control_h
-                + tk::GAP_TOOLBAR
-                + 2. * tk::HOME_RATE_LINE_H);
-        status = status.child(runtime);
+        let runtime = if cfg!(windows) {
+            self.home_runtime().min_h(runtime_height)
+        } else {
+            data.runtime_region
+                .view("home-counters", move |client: &Client, _| {
+                    Page::new(client, strings, palette).home_runtime()
+                })
+                .w_full()
+        };
+        status = status.child(runtime.h(runtime_height));
         let lower = if let Some(group) = group {
             let grid = self.home_quick_nodes(group, two_columns, inset);
             if split {
@@ -1684,7 +1696,18 @@ impl<'a> Page<'a> {
         };
         // A stop switches the dashboard in one commit. Do not leave exiting
         // cards over the expanded chart or animate its axes from stale samples.
-        let lower = lower.key("home-lower").transition(rune::Transition::none());
+        let lower = if cfg!(windows) {
+            // Never reuse the old status-only column as the new grid parent.
+            let key = match (group.is_some(), split) {
+                (false, _) => "home-status-only",
+                (true, true) => "home-split",
+                (true, false) => "home-stacked",
+            };
+            lower.key(key).instant_changes()
+        } else {
+            lower.key("home-lower")
+        }
+        .transition(rune::Transition::none());
         let (traffic, lower) = if connected {
             (traffic, lower)
         } else {
