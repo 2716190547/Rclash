@@ -2211,6 +2211,18 @@ fn header_layout(
     }
 }
 
+pub(super) fn palette_spec(
+    prefs: &rclash_core::config::Preferences,
+    system_dark: bool,
+) -> PaletteSpec {
+    let dark = match prefs.theme_mode {
+        ThemeMode::System => system_dark,
+        ThemeMode::Light => false,
+        ThemeMode::Dark => true,
+    };
+    PaletteSpec::resolve_with_custom(&prefs.palette, dark, &prefs.custom_theme)
+}
+
 pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     cx.press_cursor(rune::Cursor::Pointer);
     let prefs = &client.preferences;
@@ -2218,20 +2230,21 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     let system_motion = cx.system_reduced_motion();
     client.system_reduce_motion.set(system_motion);
     cx.reduced_motion(prefs.reduce_motion || system_motion);
-    let dark = match prefs.theme_mode {
-        ThemeMode::System => cx.system_dark(),
-        ThemeMode::Light => false,
-        ThemeMode::Dark => true,
-    };
+    let system_dark = cx.system_dark();
+    #[cfg(any(windows, target_os = "linux"))]
+    if client.system_dark.replace(system_dark) != system_dark
+        && prefs.theme_mode == ThemeMode::System
+    {
+        client.app.update_if(|state, _| {
+            state.sync_tray();
+            false
+        });
+    }
     // Rune already reports logical window dimensions at the current zoom.
     let [top, right, bottom, left] = cx.safe_area();
     let (window_width, window_height) = cx.window_size();
     let width = window_width - left - right;
-    let palette = Palette::from(PaletteSpec::resolve_with_custom(
-        &prefs.palette,
-        dark,
-        &prefs.custom_theme,
-    ));
+    let palette = Palette::from(palette_spec(prefs, system_dark));
     #[cfg(all(debug_assertions, rclash_desktop))]
     let palette = Palette {
         sizes: client.size_preview.sizes(width),

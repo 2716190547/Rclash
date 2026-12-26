@@ -202,6 +202,8 @@ struct Client {
     command_palette_open: bool,
     command_query: rune::TextEdit,
     system_reduce_motion: std::cell::Cell<bool>,
+    #[cfg(any(windows, target_os = "linux"))]
+    system_dark: std::cell::Cell<bool>,
     profiles_tab: profiles::ProfilesTab,
     profile_create_open: bool,
     profile_section: profiles::ProfileSection,
@@ -1355,6 +1357,13 @@ impl Client {
             0
         };
         tray::TraySnapshot {
+            #[cfg(any(windows, target_os = "linux"))]
+            accent: {
+                let c = shell::palette_spec(&self.preferences, self.system_dark.get()).accent;
+                [c.r, c.g, c.b]
+            },
+            #[cfg(target_os = "macos")]
+            accent: [0; 3],
             routing_mode: self.config.mode,
             capabilities: self.session.capabilities,
             connected,
@@ -1419,12 +1428,9 @@ impl Client {
         let Some(tray) = self.tray.as_ref() else {
             return;
         };
-        let mode = tray.snapshot.icon_mode();
+        let icon = tray.snapshot.icon(rows.as_ref());
         let tray = &tray.handle;
-        if tray
-            .set_icon(tray::tray_icon_for_mode(mode, rows.as_ref()))
-            .is_ok()
-        {
+        if tray.set_icon(icon).is_ok() {
             match &rows {
                 Some([up, down]) => tray.set_accessibility_label(format!("Rclash {up} {down}")),
                 None => tray.set_accessibility_label("Rclash"),
@@ -2008,6 +2014,8 @@ pub fn run(
         command_palette_open: false,
         command_query: Default::default(),
         system_reduce_motion: Default::default(),
+        #[cfg(any(windows, target_os = "linux"))]
+        system_dark: Default::default(),
         profiles_tab: profiles::ProfilesTab::Managed,
         profile_create_open: false,
         profile_section: profiles::ProfileSection::File,

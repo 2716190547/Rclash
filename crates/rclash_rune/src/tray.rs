@@ -23,9 +23,14 @@ pub(super) enum TrayIconMode {
 }
 
 /// Official Rclash small-companion tray icon (44×44 @2x template mask on macOS, 32×32 RGBA elsewhere).
-pub(super) fn tray_icon_for_mode(mode: TrayIconMode, speed: Option<&[String; 2]>) -> TrayIcon {
+fn tray_icon_for_mode(
+    mode: TrayIconMode,
+    accent: [u8; 3],
+    speed: Option<&[String; 2]>,
+) -> TrayIcon {
     #[cfg(target_os = "macos")]
     {
+        let _ = accent;
         const OFF: &[u8] = include_bytes!("../assets/tray-template-off-44.alpha");
         const SYS: &[u8] = include_bytes!("../assets/tray-template-44.alpha");
         const TUN: &[u8] = include_bytes!("../assets/tray-template-tun-44.alpha");
@@ -54,12 +59,23 @@ pub(super) fn tray_icon_for_mode(mode: TrayIconMode, speed: Option<&[String; 2]>
             TrayIconMode::SystemProxy => SYS,
             TrayIconMode::Tun => TUN,
         };
-        TrayIcon::rgba(32, 32, rgba.to_vec())
+        let mut pixels = rgba.to_vec();
+        if mode != TrayIconMode::Off {
+            // Rune takes straight RGBA. Keep the antialiased silhouette and
+            // the transparent cutout of the TUN badge at every accent.
+            for pixel in pixels.chunks_exact_mut(4) {
+                if pixel[3] != 0 {
+                    pixel[..3].copy_from_slice(&accent);
+                }
+            }
+        }
+        TrayIcon::rgba(32, 32, pixels)
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct TraySnapshot {
+    pub accent: [u8; 3],
     pub routing_mode: RoutingMode,
     pub capabilities: BackendCapabilities,
     pub connected: bool,
@@ -74,6 +90,18 @@ pub(super) struct TraySnapshot {
 }
 
 impl TraySnapshot {
+    pub(super) fn icon(&self, speed: Option<&[String; 2]>) -> TrayIcon {
+        tray_icon_for_mode(self.icon_mode(), self.accent, speed)
+    }
+
+    fn same_icon(&self, other: &Self) -> bool {
+        let mode = self.icon_mode();
+        mode == other.icon_mode()
+            && (cfg!(target_os = "macos")
+                || mode == TrayIconMode::Off
+                || self.accent == other.accent)
+    }
+
     fn same_menu(&self, other: &Self) -> bool {
         self.locale == other.locale
             && self.routing_mode == other.routing_mode
@@ -115,14 +143,10 @@ impl DesktopTray {
         initial: TraySnapshot,
         on_event: impl Fn(TrayEvent) + Send + Sync + 'static,
     ) -> Option<Self> {
-        let spec = TraySpec::new(
-            "dev.rclash.app",
-            "Rclash",
-            tray_icon_for_mode(initial.icon_mode(), None),
-        )
-        .tooltip(build_tray_tooltip(&initial))
-        .menu(build_tray_menu(&initial))
-        .menu_on_primary_click(!cfg!(windows));
+        let spec = TraySpec::new("dev.rclash.app", "Rclash", initial.icon(None))
+            .tooltip(build_tray_tooltip(&initial))
+            .menu(build_tray_menu(&initial))
+            .menu_on_primary_click(!cfg!(windows));
         let snapshot = Arc::new(initial);
         let first = Arc::new(Mutex::new(cfg!(any(target_os = "macos", windows)).then(
             || FirstMenu {
@@ -167,6 +191,9 @@ impl DesktopTray {
         } else {
             false
         };
+        if !prev.same_icon(next) {
+            let _ = self.handle.set_icon(next.icon(speed));
+        }
         let same_menu = prev.same_menu(next);
         if same_menu
             && prev.is_reconnecting == next.is_reconnecting
@@ -174,11 +201,6 @@ impl DesktopTray {
             && prev.mixed_port == next.mixed_port
         {
             return;
-        }
-        if prev.icon_mode() != next.icon_mode() {
-            let _ = self
-                .handle
-                .set_icon(tray_icon_for_mode(next.icon_mode(), speed));
         }
         self.handle.set_tooltip(build_tray_tooltip(next));
         if !deferred && !same_menu {
@@ -643,4 +665,42 @@ fn tooltip_changes_do_not_rebuild_selector_menus() {
     next.selector_groups
         .push(("group".into(), "node".into(), Default::default()));
     assert!(!initial.same_menu(&next));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn tray_accent_changes_only_active_pixels_and_keeps_tun_badge() {
+    let mut a = TraySnapshot {
+        connected: true,
+        accent: [240, 70, 50],
+        ..Default::default()
+    };
+    let mut b = TraySnapshot {
+        accent: [30, 150, 230],
+        ..a.clone()
+    };
+    assert!(a.same_icon(&b));
+    assert_eq!(a.icon(None), b.icon(None));
+    a.sysproxy_enabled = true;
+    b.sysproxy_enabled = true;
+    let proxy = a.icon(None);
+    for tun in [false, true] {
+        a.tun_enabled = tun;
+        b.tun_enabled = tun;
+        assert!(!a.same_icon(&b));
+        assert!(a.same_menu(&b));
+        let first = a.icon(None);
+        let second = b.icon(None);
+        assert_ne!(first, second);
+        if tun {
+            assert_ne!(first, proxy);
+        }
+        for (left, right) in first.rgba.chunks_exact(4).zip(second.rgba.chunks_exact(4)) {
+            assert_eq!(left[3], right[3]);
+            if left[3] != 0 {
+                assert_eq!(left[..3], a.accent);
+                assert_eq!(right[..3], b.accent);
+            }
+        }
+    }
 }
