@@ -15,7 +15,7 @@ use rclash_core::{
     formatting::format_delay,
     models::{ProxiesSnapshot, ProxyGroup},
 };
-use rclash_state::{proxies as shared, ProviderKind};
+use rclash_state::proxies as shared;
 use rune::{col, el, row, Color, Curve, Easing, El, GrowthSpec, ScrollSpec};
 
 impl Page<'_> {
@@ -830,7 +830,9 @@ impl Page<'_> {
         let resolver = snapshot.batch_resolver();
         let group_panel = self.group_panel(&resolver, &groups, &selected.name, split, height);
         let nodes = self.node_panel(snapshot, &resolver, selected, nodes_width);
-        let providers = self.providers(ProviderKind::Proxy);
+        let providers =
+            (!p.sizes.mobile && width >= tk::NARROW_PAGE_W && !s.data.proxy_providers.is_empty())
+                .then(|| self.proxy_providers());
         if split {
             row()
                 .w_full()
@@ -851,7 +853,7 @@ impl Page<'_> {
                         })
                         .gap(tk::GAP_CARD)
                         .child(group_panel)
-                        .child(providers),
+                        .children(providers),
                 )
                 .child(
                     col()
@@ -871,7 +873,7 @@ impl Page<'_> {
                 .gap(tk::GAP_TOOLBAR)
                 .child(group_panel)
                 .child(nodes)
-                .children((!s.data.proxy_providers.is_empty()).then(|| {
+                .children(providers.map(|panel| {
                     col()
                         .key("proxy-providers-scroll")
                         .w_full()
@@ -880,7 +882,7 @@ impl Page<'_> {
                         .scroll(ScrollSpec {
                             stick_bottom: false,
                         })
-                        .child(providers)
+                        .child(panel)
                 }))
         }
     }

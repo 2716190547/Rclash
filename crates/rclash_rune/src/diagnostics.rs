@@ -730,20 +730,23 @@ impl Client {
                 },
             );
         }
-        if self.page == NavPage::Proxies {
+        if cfg!(rclash_desktop) && self.page == NavPage::Proxies {
             let revision = self.page_revision;
             let app = self.app.clone();
-            self.page_tasks.spawn_on(async move {
-                if let Ok(providers) = backend.get_proxy_providers().await {
-                    app.update_if(move |state, _| {
-                        if state.page_revision != revision || state.session.epoch != epoch {
-                            return false;
-                        }
-                        state.data.proxy_providers = providers;
-                        true
-                    });
-                }
-            }, &self.runtime);
+            self.page_tasks.spawn_on(
+                async move {
+                    if let Ok(providers) = backend.get_proxy_providers().await {
+                        app.update_if(move |state, _| {
+                            if state.page_revision != revision || state.session.epoch != epoch {
+                                return false;
+                            }
+                            state.data.proxy_providers = providers;
+                            true
+                        });
+                    }
+                },
+                &self.runtime,
+            );
         } else if self.page == NavPage::Rules {
             let app = self.app.clone();
             let revision = self.page_revision;
