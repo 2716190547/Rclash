@@ -588,19 +588,23 @@ impl<'a> Page<'a> {
             )
             .help(name);
             let note = label(note, p.sizes.text_body, 400., color(p.text_muted));
+            if compact {
+                return (
+                    col()
+                        .flex_basis(0.)
+                        .grow(1.)
+                        .min_w(0.)
+                        .gap(tk::GAP_COMPACT)
+                        .child(line)
+                        .child(note.w_full().wrap()),
+                    Some(title.w_full().wrap()),
+                );
+            }
             return (
                 stack
                     .child(line)
-                    .child(if compact {
-                        title.w_full().wrap()
-                    } else {
-                        title.truncate_fade()
-                    })
-                    .child(if compact {
-                        note.w_full().wrap()
-                    } else {
-                        note.truncate_fade()
-                    }),
+                    .child(title.truncate_fade())
+                    .child(note.truncate_fade()),
                 None,
             );
         }
@@ -744,7 +748,7 @@ impl<'a> Page<'a> {
         let horizontal = !inline && width >= tk::HOME_CONTROLS_INLINE_W;
         let compact = width < tk::HOME_MARK_COMPACT_BELOW;
         let power_state = s.power_state();
-        let (status, compact_exit) = self.home_status(width, power_state);
+        let (status, compact_details) = self.home_status(width, power_state);
         let mode = s.session.pending_mode().unwrap_or(s.config.mode);
         let mode_selector = segmented::<Client, RoutingMode>(
             "home-mode-segments",
@@ -895,7 +899,7 @@ impl<'a> Page<'a> {
                 },
             ));
 
-        let height = if compact && compact_exit.is_some() {
+        let height = if compact && compact_details.is_some() {
             tk::HERO_ACTION_SIZE
         } else {
             tk::HOME_HERO_H
@@ -911,10 +915,14 @@ impl<'a> Page<'a> {
             })
             .pl(if inline { tk::CONTROL_PX } else { 0. })
             .pr(tk::HOME_ACTION_INSET);
-        if !compact && width >= tk::HOME_MODE_W {
-            top = top.child(crate::connection::mark(s, power_state, tk::HOME_MARK_W, p));
-        }
-        top = top.child(status);
+        let mark_width = if compact {
+            tk::HOME_MARK_W * tk::HERO_ACTION_SIZE / tk::HOME_HERO_H
+        } else {
+            tk::HOME_MARK_W
+        };
+        top = top
+            .child(crate::connection::mark(s, power_state, mark_width, p))
+            .child(status);
         let mut hero = card(p)
             .key("home-hero")
             .clip_soft(0.)
@@ -930,7 +938,7 @@ impl<'a> Page<'a> {
             hero.child(top.child(controls).child(el().pl(inset).child(power_slot)))
         } else {
             hero.child(top.child(power_slot))
-                .children(compact_exit)
+                .children(compact_details)
                 .child(controls)
         };
         if let Some(error) = s
@@ -1404,16 +1412,19 @@ impl<'a> Page<'a> {
         let id = probe.id;
         let mark = icons::service_mark(id, tk::SERVICE_ICON_SIZE, color(p.text_primary))
             .unwrap_or_else(|| label(probe.badge, p.sizes.text_small, 600., p.selection_text()));
-        let mut name = label(probe.name, p.sizes.text_label, 400., color(p.text_primary))
+        let name = label(probe.name, p.sizes.text_label, 400., color(p.text_primary))
             .min_w(0.)
             .truncate_fade();
-        if !stacked {
-            name = name.flex_basis(0.).grow(1.);
-        }
         let tile = if stacked {
-            col().w_full().py(tk::GAP_COMPACT).items_center()
+            col().py(tk::GAP_COMPACT).child(
+                row()
+                    .items_center()
+                    .gap(tk::TITLE_GAP)
+                    .child(mark)
+                    .child(name.shrink()),
+            )
         } else {
-            row()
+            row().child(mark).child(name.flex_basis(0.).grow(1.))
         };
         press_feel(
             tile.key(format!("service-probe-{id}"))
@@ -1428,7 +1439,7 @@ impl<'a> Page<'a> {
                 .grow(1.)
                 .min_w(0.)
                 .min_h(if stacked {
-                    tk::HOME_SERVICE_ROW_H + p.sizes.control_h
+                    tk::HERO_ACTION_SIZE
                 } else {
                     tk::HOME_SERVICE_ROW_H
                 })
@@ -1440,8 +1451,6 @@ impl<'a> Page<'a> {
                 .continuous_corners()
                 .fill(color(p.surface))
                 .hover_fill(p.control_hover_bg())
-                .child(mark)
-                .child(name)
                 .child(status),
         )
         .on_press(move |s: &mut Client| s.probe_services(|probe| probe.id == id))
@@ -1479,8 +1488,7 @@ impl<'a> Page<'a> {
             ))
             .on_press(|s: &mut Client| s.probe_services(|_| true));
         let mut grid = col().w_full().gap(tk::GAP_COMPACT);
-        let columns = if stacked { 1 } else { 2 };
-        for chunk in self.client.service_probes.chunks(columns) {
+        for chunk in self.client.service_probes.chunks(2) {
             let mut line = row().w_full().gap(tk::GAP_COMPACT);
             for probe in chunk {
                 line = line.child(self.home_service_tile(probe, stacked));
@@ -1534,7 +1542,7 @@ impl<'a> Page<'a> {
         let data = &self.client.data;
         if connected {
             // Each probe finishes independently during the power morph.
-            let stacked = width < tk::HOME_STATUS_W;
+            let stacked = narrow || width < tk::HOME_STATUS_W;
             status = status.child(
                 data.probe_region
                     .view("home-probes", move |client: &Client, _| {
