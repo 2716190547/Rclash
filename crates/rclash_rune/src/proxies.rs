@@ -468,7 +468,8 @@ impl Page<'_> {
         tile.child(body)
     }
 
-    fn node_toolbar(&self, group: &ProxyGroup) -> El {
+    fn node_toolbar(&self, group: &ProxyGroup, width: f32) -> El {
+        let compact = width < tk::NARROW_PAGE_W;
         let p = self.palette;
         let t = self.strings;
         let prefs = &self.client.preferences;
@@ -478,7 +479,7 @@ impl Page<'_> {
                 "node-search",
                 t.proxies_search_placeholder,
             )
-            .min_w(150.0)
+            .min_w(if compact { 0. } else { 150. })
             .max_w(240.0)
             .on_edit(|s: &mut Client| &mut s.search);
         let hide_active = prefs.hide_unavailable_proxies;
@@ -523,7 +524,7 @@ impl Page<'_> {
                 ("proxy-view-grid", ProxyViewMode::Grid, t.proxies_view_grid),
                 ("proxy-view-list", ProxyViewMode::List, t.proxies_view_list),
             ],
-            false,
+            compact,
             p,
             |s, mode| {
                 s.preferences.proxy_view_mode = mode;
@@ -550,7 +551,7 @@ impl Page<'_> {
                     t.proxies_sort_name,
                 ),
             ],
-            false,
+            compact,
             p,
             |s, mode| {
                 s.preferences.proxy_sort_mode = mode;
@@ -578,6 +579,26 @@ impl Page<'_> {
             move |s| s.measure(&names),
         )
         .help(t.proxies_test_group_tip);
+        if compact {
+            return col()
+                .w_full()
+                .gap(tk::GAP_COMPACT)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(tk::GAP_COMPACT)
+                        .child(search.flex_basis(0.).grow(1.))
+                        .child(hide),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(tk::GAP_COMPACT)
+                        .child(view.flex_basis(0.).grow(2.).min_w(0.))
+                        .child(sort.flex_basis(0.).grow(3.).min_w(0.)),
+                )
+                .child(test.w_full().center());
+        }
         row()
             .w_full()
             .flex_wrap()
@@ -721,7 +742,7 @@ impl Page<'_> {
             .grow(1.0)
             .min_h(0.0)
             .gap(tk::GAP_TOOLBAR)
-            .child(self.node_toolbar(group));
+            .child(self.node_toolbar(group, width));
         if let Some(draft) = &self.client.profiles.chain {
             panel = panel.child(self.chain_editor(draft));
         }

@@ -437,7 +437,7 @@ impl<'a> Page<'a> {
             .flex_basis(0.)
             .grow(1.)
             .min_w(0.)
-            .h(tk::HOME_HERO_H)
+            .min_h(tk::HOME_HERO_H)
             .justify_between();
         if starting {
             let dot_ink = color(p.accent);
@@ -469,11 +469,11 @@ impl<'a> Page<'a> {
                 .items_center()
                 .gap(tk::GAP_COMPACT)
                 .child(badge)
-                .child(
+                .children((!compact).then(|| {
                     label(core_note, p.sizes.text_body, 400., color(p.text_muted))
                         .shrink()
-                        .truncate_fade(),
-                );
+                        .truncate_fade()
+                }));
             let skel = row()
                 .items_center()
                 .gap(tk::GAP_COMPACT)
@@ -567,31 +567,40 @@ impl<'a> Page<'a> {
             } else {
                 self.local_status()
             };
-            line = line.child(
-                label(core_note, p.sizes.text_body, 400., color(p.text_muted))
-                    .shrink()
-                    .truncate_fade(),
-            );
+            if !compact {
+                line = line.child(
+                    label(core_note, p.sizes.text_body, 400., color(p.text_muted))
+                        .shrink()
+                        .truncate_fade(),
+                );
+            }
+            let title = label(
+                name.clone(),
+                if compact {
+                    p.sizes.text_label
+                } else if tight {
+                    p.sizes.text_section
+                } else {
+                    tk::HOME_PROFILE_SIZE
+                },
+                600.,
+                color(p.text_primary),
+            )
+            .help(name);
+            let note = label(note, p.sizes.text_body, 400., color(p.text_muted));
             return (
                 stack
                     .child(line)
-                    .child(
-                        label(
-                            name.clone(),
-                            if tight {
-                                p.sizes.text_section
-                            } else {
-                                tk::HOME_PROFILE_SIZE
-                            },
-                            600.,
-                            color(p.text_primary),
-                        )
-                        .help(name)
-                        .truncate_fade(),
-                    )
-                    .child(
-                        label(note, p.sizes.text_body, 400., color(p.text_muted)).truncate_fade(),
-                    ),
+                    .child(if compact {
+                        title.w_full().wrap()
+                    } else {
+                        title.truncate_fade()
+                    })
+                    .child(if compact {
+                        note.w_full().wrap()
+                    } else {
+                        note.truncate_fade()
+                    }),
                 None,
             );
         }
@@ -902,13 +911,8 @@ impl<'a> Page<'a> {
             })
             .pl(if inline { tk::CONTROL_PX } else { 0. })
             .pr(tk::HOME_ACTION_INSET);
-        if width >= tk::HOME_MODE_W {
-            let mark_w = if compact {
-                tk::HOME_MARK_W * tk::HERO_ACTION_SIZE / tk::HOME_HERO_H
-            } else {
-                tk::HOME_MARK_W
-            };
-            top = top.child(crate::connection::mark(s, power_state, mark_w, p));
+        if !compact && width >= tk::HOME_MODE_W {
+            top = top.child(crate::connection::mark(s, power_state, tk::HOME_MARK_W, p));
         }
         top = top.child(status);
         let mut hero = card(p)

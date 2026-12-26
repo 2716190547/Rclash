@@ -149,6 +149,38 @@ use rclash_core::models::{EndpointHealth, TrafficSample};
 use std::time::Instant;
 
 impl Client {
+    pub(super) fn measure_preview(&mut self, names: &[String]) {
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return;
+        };
+        let requests = self
+            .session
+            .begin_delays(snapshot, names.iter().map(String::as_str));
+        if requests.is_empty() {
+            return;
+        }
+        let epoch = self.session.epoch;
+        let app = self.app.clone();
+        self.runtime.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(650)).await;
+            app.update_if(move |s, tx| {
+                if !s.simulating_connection() || s.session.epoch != epoch {
+                    return false;
+                }
+                let Some(snapshot) = s.snapshot.as_mut() else {
+                    return false;
+                };
+                for request in requests {
+                    let delay = snapshot.resolve_node_delay(&request.name);
+                    s.session.finish_delay(request, delay, snapshot);
+                }
+                snapshot.recompute_group_delays();
+                tx.animated();
+                true
+            });
+        });
+    }
+
     pub(super) fn toggle_preview(&mut self) {
         self.error = None;
         if self.session.health != EndpointHealth::Disconnected {

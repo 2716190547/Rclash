@@ -1123,6 +1123,11 @@ impl Client {
     }
 
     fn measure(&mut self, names: &[String]) {
+        #[cfg(all(debug_assertions, rclash_desktop))]
+        if self.simulating_connection() {
+            self.measure_preview(names);
+            return;
+        }
         let (Some(backend), Some(snapshot)) =
             (self.session.backend.clone(), self.snapshot.as_ref())
         else {

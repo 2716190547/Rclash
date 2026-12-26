@@ -2142,24 +2142,21 @@ impl Page<'_> {
                 el()
             };
 
-            let mut top_row = row()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .gap(6.0)
-                .child(
-                    label(
-                        prof.name.clone(),
-                        p.sizes.text_label,
-                        500.0,
-                        color(p.text_primary),
-                    )
-                    .flex_basis(0.0)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .truncate_fade(),
-                )
-                .child(status_btn);
+            let name = label(
+                prof.name.clone(),
+                p.sizes.text_label,
+                500.0,
+                color(p.text_primary),
+            );
+            let mut top_row = row().w_full().items_center().justify_between().gap(6.0);
+            let heading = if narrow || split {
+                top_row = top_row.flex_wrap();
+                Some(name.w_full().wrap())
+            } else {
+                top_row = top_row.child(name.flex_basis(0.).grow(1.).min_w(0.).truncate_fade());
+                None
+            };
+            top_row = top_row.child(status_btn);
 
             if is_sub && can_activate {
                 let target = id.clone();
@@ -2303,6 +2300,7 @@ impl Page<'_> {
                     p.hover_bg()
                 })
                 .on_press(move |s: &mut Client| s.begin_profile_edit(select_id.clone()))
+                .children(heading)
                 .child(top_row);
 
             if let Some(labels) = schedule::labels(prof, locale).filter(|_| can_activate) {
@@ -2365,7 +2363,7 @@ impl Page<'_> {
                             color(p.text_muted),
                         )
                         .w_full()
-                        .truncate_fade(),
+                        .wrap(),
                     );
             }
 
@@ -2675,9 +2673,14 @@ impl Page<'_> {
         let lib = &self.client.profiles;
         let lang_badge = if lib.editing_is_js() { "JS" } else { "YAML" };
         let toolbar_actions = row()
+            .w_full()
+            .px(tk::GAP_TOOLBAR)
+            .py(tk::GAP_COMPACT)
             .flex_wrap()
             .items_center()
-            .gap(6.0)
+            .gap(tk::GAP_COMPACT)
+            .border_sides([0.0, 0.0, 1.0, 0.0], p.hairline())
+            .child(badge(p, lang_badge, p.control_bg(), color(p.text_muted)))
             .child(
                 if can_edit && !lib.busy && !lib.locked && lib.editing.is_some() {
                     button::<Client>(
@@ -2748,19 +2751,7 @@ impl Page<'_> {
             .min_h(340.0)
             .h(if split { 560.0 } else { 360.0 })
             .clip_rounded(p.sizes.radius_card)
-            .child(
-                row()
-                    .w_full()
-                    .px(12.0)
-                    .py(8.0)
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(8.0)
-                    .border_sides([0.0, 0.0, 1.0, 0.0], p.hairline())
-                    .child(badge(p, lang_badge, p.control_bg(), color(p.text_muted)))
-                    .child(toolbar_actions),
-            )
+            .child(toolbar_actions)
             .child(
                 text_input(&lib.yaml, TextStyle::new(p.sizes.text_body, 400.0).mono())
                     .key("profile-editor")
