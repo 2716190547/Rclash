@@ -3,12 +3,10 @@
 use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream};
 use rclash_backend::{
-    ExternalCoreBackend, OverridePipeline, ProfileStore, RuntimeInjection, YamlSyntaxValidator,
+    override_pipeline::MobileProfile, ExternalCoreBackend, OverridePipeline, ProfileStore,
 };
 use rclash_core::{
-    config::{
-        ensure_secure_dir, write_atomic_secure, AppPaths, CoreEngine, DnsPreferences, Preferences,
-    },
+    config::{ensure_secure_dir, write_atomic_secure, AppPaths, DnsPreferences, Preferences},
     models::{CoreEndpoint, EndpointTransport, TlsMode, TrafficTakeover},
     traits::CoreBackend,
     CoreError,
@@ -141,8 +139,7 @@ impl Host {
         &self,
         id: String,
         starting: bool,
-        candidate: Option<String>,
-        merged: Option<String>,
+        source: MobileProfile,
         dns: Option<DnsPreferences>,
     ) -> Result<(), CoreError> {
         let _guard = self.operations.lock().await;
@@ -173,36 +170,8 @@ impl Host {
         }
         let backend = controller(&session)?;
         let prefs = Preferences::load_or_default(&self.store.paths().preferences_file());
-        let index = self.store.try_load_index()?;
-        let profile = index
-            .profiles
-            .iter()
-            .find(|p| p.id == id)
-            .ok_or_else(|| CoreError::NotFound("配置不存在".into()))?;
-        if rclash_backend::override_pipeline::has_script_overrides(&index, profile) {
-            return Err(CoreError::Unsupported("请先停用 JS 覆写".into()));
-        }
-        let mut injection = RuntimeInjection::managed(&prefs, false);
-        injection.engine = CoreEngine::Concord;
-        injection.allow_lan = false;
-        if let Some(dns) = dns {
-            injection.dns = dns;
-        }
         let pipeline = OverridePipeline::new(self.store.clone());
-        let mut outcome = if let Some(yaml) = candidate {
-            pipeline
-                .prepare_candidate(&index, profile, yaml, &injection, &YamlSyntaxValidator)
-                .await
-        } else if let Some(yaml) = merged {
-            pipeline
-                .prepare_raw(&yaml, &injection, &YamlSyntaxValidator)
-                .await
-        } else {
-            pipeline
-                .prepare(&index, profile, &injection, &YamlSyntaxValidator)
-                .await
-        };
-        outcome.base_yaml = String::new();
+        let outcome = pipeline.prepare_mobile(&id, source, &prefs, dns)?;
         if request(STATUS).await? == starting {
             return Err(CoreError::Validation("VPN 状态已改变".into()));
         }
@@ -261,20 +230,24 @@ impl ManagedHost for Host {
             .map(|b| b as Arc<dyn CoreBackend>)
     }
     fn start(&self, id: String) -> BoxFuture<'_, Result<(), CoreError>> {
-        Box::pin(self.install(id, true, None, None, None))
+        Box::pin(self.install(id, true, MobileProfile::Saved, None))
     }
     fn apply(
         &self,
         id: String,
         dns: Option<DnsPreferences>,
     ) -> BoxFuture<'_, Result<(), CoreError>> {
-        Box::pin(self.install(id, false, None, None, dns))
+        Box::pin(self.install(id, false, MobileProfile::Saved, dns))
     }
-    fn apply_candidate(&self, id: String, yaml: String) -> BoxFuture<'_, Result<(), CoreError>> {
-        Box::pin(self.install(id, false, Some(yaml), None, None))
+    fn apply_candidate(
+        &self,
+        id: String,
+        yaml: Arc<String>,
+    ) -> BoxFuture<'_, Result<(), CoreError>> {
+        Box::pin(self.install(id, false, MobileProfile::Candidate(yaml), None))
     }
     fn apply_chain_config(&self, id: String, yaml: String) -> BoxFuture<'_, Result<(), CoreError>> {
-        Box::pin(self.install(id, false, None, Some(yaml), None))
+        Box::pin(self.install(id, false, MobileProfile::Merged(yaml), None))
     }
     fn stop(&self) -> BoxFuture<'_, Result<(), CoreError>> {
         Box::pin(async move {

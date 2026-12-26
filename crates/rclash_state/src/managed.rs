@@ -77,7 +77,7 @@ pub trait ManagedHost: Send + Sync {
     fn apply_candidate(
         &self,
         _profile: String,
-        _yaml: String,
+        _yaml: std::sync::Arc<String>,
     ) -> BoxFuture<'_, Result<(), CoreError>> {
         Box::pin(async {
             Err(CoreError::Unsupported(

@@ -221,7 +221,9 @@ impl Library {
         let locked = result.is_err();
         let error = result.as_ref().err().map(ToString::to_string);
         let index = result.unwrap_or_default();
-        let selected_profile_id = index.active_profile_or_first().map(|profile| profile.id.clone());
+        let selected_profile_id = index
+            .active_profile_or_first()
+            .map(|profile| profile.id.clone());
         let editing = None;
         let yaml = TextEdit::default();
         Self {
@@ -403,10 +405,16 @@ const DRAFT_CONFLICT: &str = "订阅文件已更新。请复制草稿后重新�
 #[test]
 fn refresh_invalidates_only_clean_editors_and_never_loads_yaml() {
     let temp = tempfile::tempdir().unwrap();
-    let paths = AppPaths { config_dir: temp.path().into(), data_dir: temp.path().into() };
+    let paths = AppPaths {
+        config_dir: temp.path().into(),
+        data_dir: temp.path().into(),
+    };
     let secrets = Arc::new(crate::secrets::FileSecrets::load(&paths).unwrap());
     let mut library = Library::open(paths, secrets);
-    let profile = library.store.create_local_profile(&mut library.index, "example", DEFAULT_LOCAL_YAML).unwrap();
+    let profile = library
+        .store
+        .create_local_profile(&mut library.index, "example", DEFAULT_LOCAL_YAML)
+        .unwrap();
     library.sync_editor_after_index_change(Some(&profile.id));
     assert!(library.editing.is_none());
     assert!(library.yaml.text.is_empty());
@@ -492,11 +500,12 @@ impl Change {
                     let candidate = download.candidate(store, index)?;
                     let id = candidate.id.clone();
                     let changed = candidate.changed;
-                    if let Some(host) = host.filter(|_| (changed || reapply_unchanged)
-                        && index
-                            .active_profile_or_first()
-                            .is_some_and(|profile| profile.id == id))
-                    {
+                    if let Some(host) = host.filter(|_| {
+                        (changed || reapply_unchanged)
+                            && index
+                                .active_profile_or_first()
+                                .is_some_and(|profile| profile.id == id)
+                    }) {
                         if !matches!(
                             host.status().await?,
                             rclash_state::managed::LocalStatus::Running(_)
@@ -508,7 +517,8 @@ impl Change {
                         let profile = candidate.index.active_profile_or_first().unwrap();
                         if !candidate.changed {
                             host.apply(id.clone(), None).await?;
-                        } else if profile.proxy_chains.is_empty() {
+                        } else if profile.proxy_chains.is_empty() || !cfg!(rclash_desktop) {
+                            // Mobile hosts inject the saved chain while parsing the download.
                             host.apply_candidate(id.clone(), candidate.yaml.clone())
                                 .await?;
                         } else {
@@ -1550,12 +1560,12 @@ impl Client {
                                 s.refresh_snapshot();
                             }
                             #[cfg(any(target_os = "android", target_os = "ios"))]
-                            {
+                            if s.visible {
                                 let active = s.profiles.index.active_profile_or_first().map(|p| &p.id);
                                 let previous = previous_index.active_profile_or_first().map(|p| &p.id);
-                                let refreshed = refreshing.is_some() && refreshing.as_ref() == active;
-                                if s.session.backend.is_none() && s.visible && s.page == super::NavPage::Proxies
-                                    && (active != previous || (refreshed && changed.is_some()))
+                                let refreshed = changed.is_some() && changed.as_ref() == active;
+                                if s.session.backend.is_none() && s.page == super::NavPage::Proxies
+                                    && (active != previous || refreshed)
                                 {
                                     s.sync_page();
                                 } else if refreshed && s.session.capabilities.is_managed {

@@ -1,5 +1,9 @@
 use crate::proxy_chain;
 pub mod dns;
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+mod mobile;
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+pub use mobile::MobileProfile;
 mod offline_proxies;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use crate::script_engine::SubprocessScriptEngine;
@@ -41,29 +45,29 @@ impl ConfigValidator for YamlSyntaxValidator {
             let raw = fs::read_to_string(candidate_file)?;
             let val: Value = serde_yaml_ng::from_str(&raw)
                 .map_err(|e| CoreError::Validation(format!("invalid YAML: {e}")))?;
-            let Some(map) = val.as_mapping() else {
-                return Err(CoreError::Validation(
-                    "runtime config root must be a YAML mapping".into(),
-                ));
-            };
-            let has_port = map.contains_key(Value::String("mixed-port".into()))
-                || map.contains_key(Value::String("port".into()));
-            if !has_port {
-                return Err(CoreError::Validation(
-                    "runtime config missing mixed-port or port".into(),
-                ));
-            }
-            if map
-                .get(Value::String("invalid-force-fail".into()))
-                .and_then(|v| v.as_bool())
-                == Some(true)
-            {
-                return Err(CoreError::Validation(
-                    "candidate rejected by validator (invalid-force-fail)".into(),
-                ));
-            }
-            Ok(())
+            Self::validate_doc(&val)
         })
+    }
+}
+
+impl YamlSyntaxValidator {
+    fn validate_doc(val: &Value) -> Result<(), CoreError> {
+        let Some(map) = val.as_mapping() else {
+            return Err(CoreError::Validation(
+                "runtime config root must be a YAML mapping".into(),
+            ));
+        };
+        if !map.contains_key("mixed-port") && !map.contains_key("port") {
+            return Err(CoreError::Validation(
+                "runtime config missing mixed-port or port".into(),
+            ));
+        }
+        if map.get("invalid-force-fail").and_then(Value::as_bool) == Some(true) {
+            return Err(CoreError::Validation(
+                "candidate rejected by validator (invalid-force-fail)".into(),
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -463,7 +467,7 @@ impl OverridePipeline {
             .filter(|candidate| candidate.id == profile.id)
             .map_or_else(
                 || self.store.read_profile_yaml(profile),
-                |candidate| Ok(candidate.yaml.clone()),
+                |candidate| Ok(candidate.yaml.as_ref().clone()),
             ) {
             Ok(raw) => raw,
             Err(e) => {

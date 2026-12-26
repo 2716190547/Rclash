@@ -838,28 +838,62 @@ impl SubscriptionFetchResult {
                 "Invalid subscription directory".into(),
             ));
         }
-        let previous = match std::fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_file() => Some(std::fs::read(&path)?),
+        let changed = match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => {
+                meta.len() != self.yaml.len() as u64
+                    || !matches_subscription_file(&path, self.yaml.as_bytes())?
+            }
             Ok(_) => return Err(CoreError::Validation("Invalid subscription file".into())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
             Err(e) => return Err(e.into()),
         };
-        let changed = previous.as_deref() != Some(self.yaml.as_bytes());
         if changed {
             profile.updated_at = Some(now);
-        }
-        if changed {
             crate::OverridePipeline::new(store.clone())
                 .validate_candidate(&staged, profile_id, &self.yaml)?;
         }
         Ok(crate::profile_sync::Candidate {
             original: index.clone(),
             index: staged,
-            yaml: self.yaml,
+            yaml: self.yaml.into(),
             id: profile_id.to_owned(),
             changed,
         })
     }
+}
+
+// Compare bytes without keeping a second subscription in memory during refresh.
+fn matches_subscription_file(path: &std::path::Path, mut expected: &[u8]) -> std::io::Result<bool> {
+    use std::io::{BufRead, BufReader};
+    let mut reader = BufReader::new(std::fs::File::open(path)?);
+    loop {
+        let bytes = reader.fill_buf()?;
+        if bytes.is_empty() {
+            return Ok(expected.is_empty());
+        }
+        let Some(rest) = expected.strip_prefix(bytes) else {
+            return Ok(false);
+        };
+        expected = rest;
+        let len = bytes.len();
+        reader.consume(len);
+    }
+}
+
+#[test]
+fn subscription_comparison_checks_the_tail_and_both_lengths() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("subscription.yaml");
+    let mut bytes = vec![b'x'; 64 * 1024 + 1];
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(matches_subscription_file(&path, &bytes).unwrap());
+    bytes.push(b'x');
+    assert!(!matches_subscription_file(&path, &bytes).unwrap());
+    bytes.pop();
+    *bytes.last_mut().unwrap() = b'y';
+    assert!(!matches_subscription_file(&path, &bytes).unwrap());
+    bytes.pop();
+    assert!(!matches_subscription_file(&path, &bytes).unwrap());
 }
 
 fn parse_content_disposition_filename(header: &str) -> Option<String> {

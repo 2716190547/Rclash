@@ -7,7 +7,7 @@ mod vpn;
 use concord::Core;
 use futures::{future::BoxFuture, stream::BoxStream};
 use rclash_backend::{
-    ExternalCoreBackend, OverridePipeline, ProfileStore, RuntimeInjection, YamlSyntaxValidator,
+    override_pipeline::MobileProfile, ExternalCoreBackend, OverridePipeline, ProfileStore,
 };
 use rclash_core::{
     config::{write_atomic_secure, DnsPreferences, Preferences},
@@ -114,8 +114,7 @@ impl AndroidHost {
         &self,
         id: String,
         starting: bool,
-        candidate: Option<String>,
-        merged: Option<String>,
+        source: MobileProfile,
         dns: Option<DnsPreferences>,
     ) -> Result<(), CoreError> {
         let mut lock = self.core.lock().await;
@@ -125,35 +124,8 @@ impl AndroidHost {
         }
         let paths = self.store.paths();
         let prefs = Preferences::load_or_default(&paths.preferences_file());
-        let index = self.store.try_load_index()?;
-        let profile = index
-            .profiles
-            .iter()
-            .find(|p| p.id == id)
-            .ok_or_else(|| CoreError::NotFound("配置不存在".into()))?;
-        if rclash_backend::override_pipeline::has_script_overrides(&index, profile) {
-            return Err(CoreError::Unsupported("请先停用 JS 覆写".into()));
-        }
-        let mut injection = RuntimeInjection::managed(&prefs, false);
-        if let Some(dns) = dns {
-            injection.dns = dns;
-        }
-        injection.allow_lan = false;
         let pipeline = OverridePipeline::new(self.store.clone());
-        let mut outcome = if let Some(yaml) = candidate {
-            pipeline
-                .prepare_candidate(&index, profile, yaml, &injection, &YamlSyntaxValidator)
-                .await
-        } else if let Some(yaml) = merged {
-            pipeline
-                .prepare_raw(&yaml, &injection, &YamlSyntaxValidator)
-                .await
-        } else {
-            pipeline
-                .prepare(&index, profile, &injection, &YamlSyntaxValidator)
-                .await
-        };
-        outcome.base_yaml = String::new();
+        let outcome = pipeline.prepare_mobile(&id, source, &prefs, dns)?;
         let staged = pipeline.stage(&outcome)?;
         let core = match lock.as_mut() {
             Some(core) => core,
@@ -224,7 +196,12 @@ impl AndroidHost {
         if let Some(id) = grant {
             *self.running.lock().unwrap() = Some((id, backend));
         }
-        staged.confirm()
+        // The core already accepted the update. A backup failure must not leave
+        // the library pointing at the old subscription while the VPN uses the new one.
+        if let Err(error) = staged.confirm() {
+            eprintln!("Cannot save last good VPN configuration: {error}");
+        }
+        Ok(())
     }
 }
 
@@ -233,20 +210,24 @@ impl ManagedHost for AndroidHost {
         self.current().map(|(_, b)| b as Arc<dyn CoreBackend>)
     }
     fn start(&self, id: String) -> BoxFuture<'_, Result<(), CoreError>> {
-        self.submit(|host| host.apply_profile(id, true, None, None, None))
+        self.submit(|host| host.apply_profile(id, true, MobileProfile::Saved, None))
     }
     fn apply(
         &self,
         id: String,
         dns: Option<DnsPreferences>,
     ) -> BoxFuture<'_, Result<(), CoreError>> {
-        self.submit(|host| host.apply_profile(id, false, None, None, dns))
+        self.submit(|host| host.apply_profile(id, false, MobileProfile::Saved, dns))
     }
-    fn apply_candidate(&self, id: String, yaml: String) -> BoxFuture<'_, Result<(), CoreError>> {
-        self.submit(|host| host.apply_profile(id, false, Some(yaml), None, None))
+    fn apply_candidate(
+        &self,
+        id: String,
+        yaml: Arc<String>,
+    ) -> BoxFuture<'_, Result<(), CoreError>> {
+        self.submit(|host| host.apply_profile(id, false, MobileProfile::Candidate(yaml), None))
     }
     fn apply_chain_config(&self, id: String, yaml: String) -> BoxFuture<'_, Result<(), CoreError>> {
-        self.submit(|host| host.apply_profile(id, false, None, Some(yaml), None))
+        self.submit(|host| host.apply_profile(id, false, MobileProfile::Merged(yaml), None))
     }
     fn stop(&self) -> BoxFuture<'_, Result<(), CoreError>> {
         self.submit(|host| async move {

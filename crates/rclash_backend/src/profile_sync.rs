@@ -195,7 +195,8 @@ impl SubscriptionRequest {
 pub struct Candidate {
     pub(crate) original: ProfileIndex,
     pub index: ProfileIndex,
-    pub yaml: String,
+    // Share the download with the VPN task until the host accepts it and we can publish.
+    pub yaml: Arc<String>,
     pub id: String,
     pub changed: bool,
 }

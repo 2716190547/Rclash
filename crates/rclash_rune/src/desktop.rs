@@ -558,8 +558,15 @@ impl ManagedHost for DesktopHost {
     ) -> BoxFuture<'_, Result<(), CoreError>> {
         Box::pin(async move { self.reload(&id, None, None, dns).await })
     }
-    fn apply_candidate(&self, id: String, yaml: String) -> BoxFuture<'_, Result<(), CoreError>> {
-        Box::pin(async move { self.reload(&id, Some(yaml), None, None).await })
+    fn apply_candidate(
+        &self,
+        id: String,
+        yaml: Arc<String>,
+    ) -> BoxFuture<'_, Result<(), CoreError>> {
+        Box::pin(async move {
+            self.reload(&id, Some(Arc::unwrap_or_clone(yaml)), None, None)
+                .await
+        })
     }
     fn apply_chain_config(&self, id: String, yaml: String) -> BoxFuture<'_, Result<(), CoreError>> {
         Box::pin(async move { self.reload(&id, None, Some(yaml), None).await })
