@@ -227,7 +227,7 @@ impl Client {
         }
         self.visible = visible;
         if visible {
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_os = "android")))]
             {
                 self.app_memory = rclash_backend::current_process_memory();
             }
@@ -323,7 +323,7 @@ impl Client {
             probe.generation = 0;
         }
         self.connected_at = None;
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "android"))]
         self.start_home_timer();
         self.sync_desktop_chrome();
     }
@@ -1973,9 +1973,9 @@ pub fn run(
         exit_ip_loading: false,
         exit_ip_error: None,
         service_probes: ServiceProbeEntry::default_probes(),
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         app_memory: rclash_backend::ProcessMemory::Resident(0),
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         app_memory: rclash_backend::current_process_memory(),
         connected_at: None,
         route_revision: 0,
@@ -2056,7 +2056,7 @@ pub fn run(
             {
                 s.connect(s.active);
             } else {
-                #[cfg(any(windows, target_os = "linux"))]
+                #[cfg(any(windows, target_os = "linux", target_os = "android"))]
                 s.start_home_timer();
             }
             s.sync_desktop_chrome();

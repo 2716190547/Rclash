@@ -1313,7 +1313,7 @@ impl<'a> Page<'a> {
 
     fn runtime_metric(
         &self,
-        title: &'static str,
+        title: impl Into<String>,
         value: String,
         divider: bool,
         help: Option<String>,
@@ -1353,13 +1353,21 @@ impl<'a> Page<'a> {
             t.home_memory_app
         };
         let bytes = s.app_memory.bytes();
-        let app_memory = if bytes > 0 {
+        #[cfg(target_os = "android")]
+        let memory_title = match s.app_memory {
+            rclash_backend::ProcessMemory::Proportional { .. } => format!("{memory_title} · PSS"),
+            _ if bytes > 0 => format!("{memory_title} · RSS"),
+            _ => memory_title.to_owned(),
+        };
+        let app_memory = if bytes > 0 && cfg!(target_os = "android") {
+            format!("{:.0} MiB", bytes as f64 / 1_048_576.)
+        } else if bytes > 0 {
             format_bytes_compact(bytes)
         } else {
             "—".to_owned()
         };
         let zh = s.preferences.effective_locale() == SupportedLocale::ZhCn;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         let app_help = (bytes > 0).then(|| {
             let mut metrics = match s.app_memory {
                 rclash_backend::ProcessMemory::Proportional {
@@ -1386,7 +1394,7 @@ impl<'a> Page<'a> {
             metrics.push(format!("PID {}", std::process::id()));
             metrics.join(" · ")
         });
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         let app_help = (cfg!(windows) && bytes > 0).then(|| {
             let private = matches!(
                 s.app_memory,

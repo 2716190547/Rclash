@@ -62,7 +62,7 @@ Rune 与 rune-kit-core 在 [workspace](../../Cargo.toml) 锁定同一提交，�
 
 - [Rune 客户端](../../crates/rclash_rune/src/lib.rs)将离屏虚拟行的缓存预算设为 128 KiB、最多 64 行。可见行和预渲染行沿用原设置。页面、YAML 编辑器或 Diff 预览卸载时请求回收闲置布局和缓存。预算只约束对应的缓存，无法直接换算成进程内存降幅。
 - [原生传输层](../../crates/rclash_backend/src/transport.rs)对超过 128 KiB 的控制器 JSON 响应分段解码。各端在解码[代理快照](../../crates/rclash_core/src/models.rs)时直接建立节点索引，复用相同的候选列表和长节点名。macOS 和 Windows 推迟到首次展开托盘时创建节点菜单，Linux 在 Rune 确认托盘宿主可用后预先创建菜单，宿主消失时释放节点菜单。
-- [进程内存读数](../../crates/rclash_backend/src/telemetry.rs)在 macOS 优先取 `phys_footprint`，Windows 优先取 `PrivateWorkingSetSize`，不可用时回退至 `WorkingSetSize`，Linux 在概览可见时每 5 秒从 `smaps_rollup` 读取 PSS，共享页按比例分摊，悬浮提示补充 RSS、USS（私有干净页和脏页之和）、Pss_Anon 和 PID。Linux 读取失败时和 Android 均取 `VmRSS`。分别在同一设备上对比相同构建参数、窗口像素尺寸、缩放、订阅和连接负载下的两个版本。单独记录内核进程和 GPU 资源。Windows 另见[驱动与工作集复测](windows-memory.md)。
+- [进程内存读数](../../crates/rclash_backend/src/telemetry.rs)在 macOS 优先取 `phys_footprint`，Windows 优先取 `PrivateWorkingSetSize`，不可用时回退至 `WorkingSetSize`，Linux 和 Android 在概览可见时每 5 秒从 `smaps_rollup` 读取 PSS，共享页按比例分摊，悬浮提示补充 RSS、USS（私有干净页和脏页之和）、Pss_Anon 和 PID。两端读取失败时均取 `VmRSS`。分别在同一设备上对比相同构建参数、窗口像素尺寸、缩放、订阅和连接负载下的两个版本。单独记录内核进程和 GPU 资源。Windows 另见[驱动与工作集复测](windows-memory.md)。
 
 Linux 由 Rune 处理空闲堆回收。收到系统内存压力通知时，非当前页保留最近 256 条日志、暂停快照中的最近 256 条和最近 64 条已关闭连接。切回页面后恢复正常的历史容量。分配器参数对比见 [Linux 内存实验](../../packaging/linux/README.md#glibc-内存对照实验)。
 
@@ -70,7 +70,7 @@ Linux 由 Rune 处理空闲堆回收。收到系统内存压力通知时，非�
 
 ### 移动端内存对比
 
-Android 的内置 Concord 和界面共用一个进程。概览只显示一项「运行内存」，每秒读取一次该进程的 `VmRSS`，跳过重复的 `/memory` 订阅。切换到外部控制器后，应用与内核内存分开显示。合并读数本身不代表驻留内存下降。
+Android 的内置 Concord 和界面共用一个进程。概览只显示一项「运行内存」，跳过重复的 `/memory` 订阅。即使未连接，概览也会在后台线程采样进程内存。标题注明 PSS 或 RSS，单位为 MiB。切到其他页面或隐藏窗口时停止采样。切换到外部控制器后，应用与内核内存分开显示。合并读数本身不代表驻留内存下降。
 
 Android 和 iOS 在内存中检查合并并注入运行参数后的 YAML 文档，省去写入临时文件再读回解析的开销。启动 VPN 时，客户端在等待内核和授权前释放原始配置文本。内核仍需接受暂存的配置，失败时恢复原文件。
 
@@ -82,7 +82,7 @@ Android 从概览退到后台时，如果内置内核最近一帧流量含累计
 
 用同一台真机、相同的构建参数、订阅和连接负载各测三轮。记录冷启动、加载大配置的峰值、回到概览 60 秒后、退到后台 60 秒后和再次进入前台的占用，分阶段比较中位数。另做一轮反复打开和关闭扫码，观察关闭后占用是否持续增长。
 
-- Android 记录概览的「运行内存」，同时用 `adb shell dumpsys meminfo com.rclash.remote` 记录各阶段的 `TOTAL RSS`（系统提供时）、`TOTAL PSS`、`Native Heap` 和 `Graphics`。分别比较各项读数，避免直接用 PSS 和概览的 RSS 计算降幅。用 Android Studio Memory Profiler 观察短时峰值。前后台切换期间保持 VPN 连接，核对流量能否继续通过。
+- Android 记录概览的「运行内存」，同时用 `adb shell dumpsys meminfo com.rclash.remote` 记录各阶段的 `TOTAL RSS`（系统提供时）、`TOTAL PSS`、`Native Heap` 和 `Graphics`。概览的 `smaps_rollup` PSS 只覆盖进程映射，系统可能另外统计图形资源。仅比较同一来源、同一指标的读数。用 Android Studio Memory Profiler 观察短时峰值。前后台切换期间保持 VPN 连接，核对流量能否继续通过。
 - iOS 用 Instruments 的 Allocations 和 VM Tracker 观察分配峰值及驻留变化。当前 iOS 版可对比配置编辑、远程端点和扫码场景。
 
 ## 5. 验收边界

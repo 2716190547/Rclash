@@ -167,7 +167,7 @@ pub enum ProcessMemory {
     Resident(u64),
     PhysicalFootprint(u64),
     PrivateWorkingSet(u64),
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(any(target_os = "linux", target_os = "android", test))]
     Proportional {
         pss: u64,
         rss: u64,
@@ -180,7 +180,7 @@ impl ProcessMemory {
     pub fn bytes(self) -> u64 {
         match self {
             Self::Resident(n) | Self::PhysicalFootprint(n) | Self::PrivateWorkingSet(n) => n,
-            #[cfg(any(target_os = "linux", test))]
+            #[cfg(any(target_os = "linux", target_os = "android", test))]
             Self::Proportional { pss, .. } => pss,
         }
     }
@@ -196,7 +196,7 @@ impl ProcessMemory {
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "android", test))]
 fn parse_rollup(text: &str) -> Option<ProcessMemory> {
     let bytes = |key: &str| {
         let mut fields = text
@@ -273,7 +273,6 @@ pub fn current_process_memory() -> ProcessMemory {
     }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
-        #[cfg(target_os = "linux")]
         if let Some(memory) = std::fs::read_to_string("/proc/self/smaps_rollup")
             .ok()
             .and_then(|rollup| parse_rollup(&rollup))
@@ -381,7 +380,7 @@ impl MemoryClock {
 mod memory_tests {
     use super::*;
     #[test]
-    fn linux_rollup_uses_exact_keys_and_allows_older_kernels() {
+    fn rollup_uses_exact_keys_and_allows_older_kernels() {
         let counters =
             "Pss_Anon: 10 kB\nRss: 25 kB\nPss: 15 kB\nPrivate_Clean: 3 kB\nPrivate_Dirty: 5 kB";
         assert_eq!(
@@ -396,6 +395,8 @@ mod memory_tests {
         assert_eq!(parse_rollup("Rss: 12 kB\nPss: 8 kB").unwrap().bytes(), 8192);
         assert_eq!(parse_rollup("Rss: 12 kB\nPss_Anon: 4 kB"), None);
         assert_eq!(parse_rollup("Rss: 12 kB\nPss: 15 kB"), None);
+        assert_eq!(parse_rollup("Rss: 12 kB\nPss: 0 kB"), None);
+        assert_eq!(parse_rollup("Rss: 12 kB\nPss: 1 MB"), None);
     }
 
     #[test]

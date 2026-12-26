@@ -599,16 +599,16 @@ impl Client {
             async move {
                 let period = Duration::from_secs(1);
                 let mut timer = tokio::time::interval(period);
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "android"))]
                 let mut next_sample = None;
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(not(any(target_os = "linux", target_os = "android")))]
                 timer.tick().await; // Other platforms sampled synchronously on show.
                 timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 loop {
                     let _tick = timer.tick().await;
                     // smaps_rollup walks page tables. Keep it off the UI thread and
                     // independent of the one-second uptime and stale-data clock.
-                    #[cfg(target_os = "linux")]
+                    #[cfg(any(target_os = "linux", target_os = "android"))]
                     let memory = if next_sample.is_none_or(|due| _tick >= due) {
                         next_sample = Some(_tick + Duration::from_secs(5));
                         tokio::task::spawn_blocking(rclash_backend::current_process_memory)
@@ -617,7 +617,7 @@ impl Client {
                     } else {
                         None
                     };
-                    #[cfg(not(target_os = "linux"))]
+                    #[cfg(not(any(target_os = "linux", target_os = "android")))]
                     let memory = Some(rclash_backend::current_process_memory());
                     app.update_if(move |s, tx| {
                         if s.page_revision != revision {
@@ -654,7 +654,7 @@ impl Client {
         }
         if !self.visible || self.snapshot.is_none() {
             // The process counter is independent of controller availability.
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "android"))]
             self.start_home_timer();
             return;
         }
