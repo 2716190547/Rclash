@@ -1322,11 +1322,12 @@ impl<'a> Page<'a> {
         let p = self.palette;
         let t = self.strings;
         let s = self.client;
-        let core_memory = s
-            .data
-            .memory
-            .map(|memory| format_bytes_compact(memory.inuse))
-            .unwrap_or_else(|| "—".to_owned());
+        let shared = s.session.capabilities.shares_app_process;
+        let memory_title = if shared {
+            t.home_memory_runtime
+        } else {
+            t.home_memory_app
+        };
         let app_memory = if s.app_memory_bytes > 0 {
             format_bytes_compact(s.app_memory_bytes)
         } else {
@@ -1374,8 +1375,15 @@ impl<'a> Page<'a> {
                 row()
                     .w_full()
                     .gap(tk::GAP_COMPACT)
-                    .child(self.runtime_metric(t.home_memory_app, app_memory, false))
-                    .child(self.runtime_metric(t.home_memory_core, core_memory, true))
+                    .child(self.runtime_metric(memory_title, app_memory, false))
+                    .children((!shared).then(|| {
+                        let core_memory = s
+                            .data
+                            .memory
+                            .map(|memory| format_bytes_compact(memory.inuse))
+                            .unwrap_or_else(|| "—".to_owned());
+                        self.runtime_metric(t.home_memory_core, core_memory, true)
+                    }))
                     .child(self.runtime_metric(
                         t.home_active_connections,
                         s.data.connections.active_count().to_string(),

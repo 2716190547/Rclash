@@ -257,6 +257,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     home_probe_testing: "Verificando…",
     home_probe_idle: "Não testado",
     home_memory_app: "Aplicativo",
+    home_memory_runtime: "Memória",
     home_memory_core: "Núcleo",
     home_no_proxy_groups: "Nenhum grupo de proxy",
     home_copied: "Copiado",

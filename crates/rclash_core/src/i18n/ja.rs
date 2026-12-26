@@ -257,6 +257,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     home_probe_testing: "確認中…",
     home_probe_idle: "未測定",
     home_memory_app: "アプリ",
+    home_memory_runtime: "メモリ",
     home_memory_core: "コア",
     home_no_proxy_groups: "プロキシグループなし",
     home_copied: "コピー済み",

@@ -231,7 +231,8 @@ impl Client {
             self.sync_page();
         } else {
             #[cfg(target_os = "android")]
-            let idle = self.session.capabilities.is_managed && self.data.traffic_idle(Instant::now());
+            let idle = self.session.capabilities.shares_app_process
+                && self.data.traffic_idle(Instant::now());
             self.stop_page();
             self.trim_inactive_content();
             #[cfg(target_os = "android")]

@@ -5,6 +5,7 @@ use crate::models::CoreEndpoint;
 pub struct BackendCapabilities {
     pub is_managed: bool,
     pub is_remote: bool,
+    pub shares_app_process: bool,
     pub can_manage_profiles: bool,
     pub can_control_sysproxy: bool,
     pub can_control_tun: bool,
@@ -16,6 +17,7 @@ impl BackendCapabilities {
         Self {
             is_managed: false,
             is_remote: endpoint.transport.is_remote(),
+            shares_app_process: false,
             can_manage_profiles: false,
             can_control_sysproxy: false,
             can_control_tun: false,
@@ -29,10 +31,20 @@ impl BackendCapabilities {
         Self {
             is_managed: true,
             is_remote: false,
+            shares_app_process: false,
             can_manage_profiles: true,
             can_control_sysproxy: true,
             can_control_tun: true,
             allow_runtime_config_patch: true,
+        }
+    }
+
+    pub fn embedded_android() -> Self {
+        Self {
+            shares_app_process: true,
+            can_control_sysproxy: false,
+            can_control_tun: false,
+            ..Self::managed()
         }
     }
 }
@@ -44,7 +56,7 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn capabilities_three_modes() {
+    fn controller_capabilities() {
         let local_verge = CoreEndpoint {
             id: "verge".into(),
             name: "Clash Verge".into(),
@@ -58,6 +70,7 @@ mod tests {
         };
         let caps = BackendCapabilities::for_external_endpoint(&local_verge);
         assert!(!caps.is_managed);
+        assert!(!caps.shares_app_process);
         assert!(!caps.is_remote);
         assert!(!caps.can_manage_profiles);
         assert!(!caps.can_control_sysproxy);
@@ -79,16 +92,24 @@ mod tests {
         let remote_caps = BackendCapabilities::for_external_endpoint(&remote_nas);
         assert!(!remote_caps.is_managed);
         assert!(remote_caps.is_remote);
+        assert!(!remote_caps.shares_app_process);
         assert!(!remote_caps.can_control_sysproxy);
         assert!(!remote_caps.can_control_tun);
         assert!(remote_caps.allow_runtime_config_patch);
 
         let managed = BackendCapabilities::managed();
         assert!(managed.is_managed);
+        assert!(!managed.shares_app_process);
         assert!(!managed.is_remote);
         assert!(managed.can_manage_profiles);
         assert!(managed.can_control_sysproxy);
         assert!(managed.can_control_tun);
         assert!(managed.allow_runtime_config_patch);
+
+        let embedded = BackendCapabilities::embedded_android();
+        assert!(embedded.is_managed);
+        assert!(embedded.shares_app_process);
+        assert!(!embedded.can_control_sysproxy);
+        assert!(!embedded.can_control_tun);
     }
 }

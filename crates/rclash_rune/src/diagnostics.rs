@@ -634,25 +634,30 @@ impl Client {
                 s.update_tray_speed(item.as_ref().ok().copied());
                 Ok(s.data.push_traffic(item?, at))
             });
-            self.subscribe(epoch, backend.subscribe_memory(), |s, item, at, tx| {
-                let data = &mut s.data;
-                let sample = item?;
-                if data
-                    .memory_clock
-                    .observe(Some(sample.inuse), true, at)
-                    .is_none()
-                {
-                    return Ok(false);
-                }
-                let previous = data.memory.replace(sample).map(|previous| previous.inuse);
-                Ok(previous != Some(sample.inuse) && data.refresh_runtime(tx))
-            });
+            if !self.session.capabilities.shares_app_process {
+                self.subscribe(epoch, backend.subscribe_memory(), |client, item, at, tx| {
+                    let data = &mut client.data;
+                    let sample = item?;
+                    if data
+                        .memory_clock
+                        .observe(Some(sample.inuse), true, at)
+                        .is_none()
+                    {
+                        return Ok(false);
+                    }
+                    let previous = data.memory.replace(sample).map(|previous| previous.inuse);
+                    Ok(previous != Some(sample.inuse) && data.refresh_runtime(tx))
+                });
+            }
             self.subscribe(
                 epoch,
                 connection_totals_samples(backend.clone()),
                 |s, item, at, tx| {
+                    let mut totals = item?;
+                    if s.session.capabilities.shares_app_process {
+                        totals.memory = None;
+                    }
                     let data = &mut s.data;
-                    let totals = item?;
                     let (count, up, down) = data.connections.totals();
                     let memory = data.memory.map(|sample| sample.inuse);
                     data.apply_connection_totals(totals, at);

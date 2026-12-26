@@ -257,6 +257,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     home_probe_testing: "Đang kiểm tra...",
     home_probe_idle: "Chưa được kiểm tra",
     home_memory_app: "ứng dụng",
+    home_memory_runtime: "Bộ nhớ",
     home_memory_core: "Cốt lõi",
     home_no_proxy_groups: "Không có nhóm proxy",
     home_copied: "Đã sao chép",
