@@ -574,20 +574,38 @@ impl Client {
         self.page_tasks.spawn_on(
             async move {
                 let period = Duration::from_secs(1);
-                let mut timer =
-                    tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+                let mut timer = tokio::time::interval(period);
+                #[cfg(target_os = "linux")]
+                let mut next_sample = None;
+                #[cfg(not(target_os = "linux"))]
+                timer.tick().await; // Other platforms sampled synchronously on show.
                 timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 loop {
-                    timer.tick().await;
-                    let memory = rclash_backend::current_process_memory();
+                    let _tick = timer.tick().await;
+                    // smaps_rollup walks page tables. Keep it off the UI thread and
+                    // independent of the one-second uptime and stale-data clock.
+                    #[cfg(target_os = "linux")]
+                    let memory = if next_sample.is_none_or(|due| _tick >= due) {
+                        next_sample = Some(_tick + Duration::from_secs(5));
+                        tokio::task::spawn_blocking(rclash_backend::current_process_memory)
+                            .await
+                            .ok()
+                    } else {
+                        None
+                    };
+                    #[cfg(not(target_os = "linux"))]
+                    let memory = Some(rclash_backend::current_process_memory());
                     app.update_if(move |s, tx| {
                         if s.page_revision != revision {
                             return false;
                         }
-                        let previous = std::mem::replace(&mut s.app_memory, memory);
+                        let previous = s.app_memory;
+                        if let Some(sample) = memory {
+                            s.app_memory = sample;
+                        }
                         let stale_cleared = s.data.memory_clock.stale(Instant::now())
                             && s.data.memory.take().is_some();
-                        if memory == previous && !stale_cleared && s.connected_at.is_none() {
+                        if s.app_memory == previous && !stale_cleared && s.connected_at.is_none() {
                             return false;
                         }
                         s.data.refresh_runtime(tx)
@@ -606,8 +624,8 @@ impl Client {
             self.refresh_core_source_async();
         }
         if !self.visible || self.snapshot.is_none() {
-            // The Windows process counter is independent of controller availability.
-            #[cfg(windows)]
+            // The process counter is independent of controller availability.
+            #[cfg(any(windows, target_os = "linux"))]
             self.start_home_timer();
             return;
         }

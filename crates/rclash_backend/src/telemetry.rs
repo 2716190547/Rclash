@@ -149,12 +149,21 @@ pub enum ProcessMemory {
     Resident(u64),
     PhysicalFootprint(u64),
     PrivateWorkingSet(u64),
+    #[cfg(any(target_os = "linux", test))]
+    Proportional {
+        pss: u64,
+        rss: u64,
+        private: Option<u64>,
+        anon: Option<u64>,
+    },
 }
 
 impl ProcessMemory {
     pub fn bytes(self) -> u64 {
         match self {
             Self::Resident(n) | Self::PhysicalFootprint(n) | Self::PrivateWorkingSet(n) => n,
+            #[cfg(any(target_os = "linux", test))]
+            Self::Proportional { pss, .. } => pss,
         }
     }
 
@@ -167,6 +176,32 @@ impl ProcessMemory {
             Self::Resident(working_set as u64)
         }
     }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_rollup(text: &str) -> Option<ProcessMemory> {
+    let bytes = |key: &str| {
+        let mut fields = text
+            .lines()
+            .find_map(|line| line.strip_prefix(key))?
+            .split_whitespace();
+        let kib = fields.next()?.parse::<u64>().ok()?;
+        (fields.next()? == "kB").then_some(())?;
+        kib.checked_mul(1024)
+    };
+    let pss = bytes("Pss:")?;
+    let rss = bytes("Rss:")?;
+    if pss == 0 || pss > rss {
+        return None;
+    }
+    Some(ProcessMemory::Proportional {
+        pss,
+        rss,
+        private: bytes("Private_Clean:")
+            .zip(bytes("Private_Dirty:"))
+            .and_then(|(clean, dirty)| clean.checked_add(dirty)),
+        anon: bytes("Pss_Anon:"),
+    })
 }
 
 pub fn current_process_memory() -> ProcessMemory {
@@ -220,6 +255,13 @@ pub fn current_process_memory() -> ProcessMemory {
     }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
+        #[cfg(target_os = "linux")]
+        if let Some(memory) = std::fs::read_to_string("/proc/self/smaps_rollup")
+            .ok()
+            .and_then(|rollup| parse_rollup(&rollup))
+        {
+            return memory;
+        }
         let bytes = std::fs::read_to_string("/proc/self/status")
             .ok()
             .and_then(|status| {
@@ -320,6 +362,24 @@ impl MemoryClock {
 #[cfg(test)]
 mod memory_tests {
     use super::*;
+    #[test]
+    fn linux_rollup_uses_exact_keys_and_allows_older_kernels() {
+        let counters =
+            "Pss_Anon: 10 kB\nRss: 25 kB\nPss: 15 kB\nPrivate_Clean: 3 kB\nPrivate_Dirty: 5 kB";
+        assert_eq!(
+            parse_rollup(counters),
+            Some(ProcessMemory::Proportional {
+                pss: 15 * 1024,
+                rss: 25 * 1024,
+                private: Some(8 * 1024),
+                anon: Some(10 * 1024)
+            })
+        );
+        assert_eq!(parse_rollup("Rss: 12 kB\nPss: 8 kB").unwrap().bytes(), 8192);
+        assert_eq!(parse_rollup("Rss: 12 kB\nPss_Anon: 4 kB"), None);
+        assert_eq!(parse_rollup("Rss: 12 kB\nPss: 15 kB"), None);
+    }
+
     #[test]
     fn windows_memory_distinguishes_private_pages_from_legacy_working_sets() {
         assert_eq!(

@@ -1341,6 +1341,34 @@ impl<'a> Page<'a> {
             "—".to_owned()
         };
         let zh = s.preferences.effective_locale() == SupportedLocale::ZhCn;
+        #[cfg(target_os = "linux")]
+        let app_help = (bytes > 0).then(|| {
+            let mut metrics = match s.app_memory {
+                rclash_backend::ProcessMemory::Proportional {
+                    pss,
+                    rss,
+                    private,
+                    anon,
+                } => {
+                    let mut metrics = vec![format!(
+                        "PSS {} · RSS {}",
+                        format_bytes_compact(pss),
+                        format_bytes_compact(rss)
+                    )];
+                    if let Some(n) = private {
+                        metrics.push(format!("USS {}", format_bytes_compact(n)));
+                    }
+                    if let Some(n) = anon {
+                        metrics.push(format!("Pss_Anon {}", format_bytes_compact(n)));
+                    }
+                    metrics
+                }
+                _ => vec![format!("RSS {}", format_bytes_compact(bytes))],
+            };
+            metrics.push(format!("PID {}", std::process::id()));
+            metrics.join(" · ")
+        });
+        #[cfg(not(target_os = "linux"))]
         let app_help = (cfg!(windows) && bytes > 0).then(|| {
             let private = matches!(
                 s.app_memory,
@@ -1407,7 +1435,9 @@ impl<'a> Page<'a> {
                             .memory
                             .map(|memory| format_bytes_compact(memory.inuse))
                             .unwrap_or_else(|| "—".to_owned());
-                        let help = (cfg!(windows) && s.data.memory.is_some()).then(|| {
+                        let help = (cfg!(any(windows, target_os = "linux"))
+                            && s.data.memory.is_some())
+                        .then(|| {
                             let source = if zh {
                                 "内核上报"
                             } else {
