@@ -17,6 +17,11 @@ use tokio::net::TcpStream;
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 
+#[cfg(any(target_os = "android", test))]
+mod android_dns;
+#[cfg(target_os = "android")]
+pub use android_dns::RESOLVE as ANDROID_SUBSCRIPTION_RESOLVER;
+
 const MAX_REDIRECTS: usize = 5;
 /// Limits both the wait for response headers and every pause between body chunks.
 /// A slow but steady download still completes; a silent server fails instead of hanging.
@@ -305,15 +310,18 @@ pub(crate) async fn get_response(
     url: &str,
     user_agent: &str,
     proxy_addr: Option<&str>,
+    subscription: Option<SubscriptionFetcher>,
 ) -> Result<hyper::Response<hyper::body::Incoming>, CoreError> {
     let parsed = parse_url(url)?;
     let proxy = proxy_addr.map(proxy_host_port).filter(|p| !p.is_empty());
     let response = async {
-        let stream = match proxy {
-            Some(proxy) => TcpStream::connect(proxy)
+        let stream = match (proxy, subscription) {
+            (Some(proxy), _) => TcpStream::connect(proxy)
                 .await
                 .map_err(|e| failure("Proxy TCP", &e))?,
-            None => {
+            #[cfg(target_os = "android")]
+            (None, Some(options)) => android_dns::connect(&parsed, options).await?,
+            (None, _) => {
                 let addresses = tokio::net::lookup_host((parsed.host.as_str(), parsed.port))
                     .await
                     .map_err(|err| failure("DNS", &err))?
@@ -342,8 +350,9 @@ async fn send_once(
     user_agent: &str,
     proxy_addr: Option<&str>,
     max_bytes: usize,
+    subscription: Option<SubscriptionFetcher>,
 ) -> Result<(StatusCode, BTreeMap<String, String>, Vec<u8>), CoreError> {
-    let resp = get_response(url, user_agent, proxy_addr).await?;
+    let resp = get_response(url, user_agent, proxy_addr, subscription).await?;
     let status = resp.status();
     let mut headers = BTreeMap::new();
     for (k, v) in resp.headers() {
@@ -463,11 +472,14 @@ async fn fetch_following_redirects(
     proxy_addr: Option<&str>,
     route: FetchRoute,
     max_bytes: usize,
+    subscription: Option<SubscriptionFetcher>,
 ) -> Result<HttpFetchResponse, CoreError> {
+    #[cfg(target_os = "android")]
+    let mut subscription = subscription;
     let mut current = url.to_string();
     for step in 0..=MAX_REDIRECTS {
         let (status, headers, body) =
-            send_once(&current, user_agent, proxy_addr, max_bytes).await?;
+            send_once(&current, user_agent, proxy_addr, max_bytes, subscription).await?;
         if matches!(
             status,
             StatusCode::MOVED_PERMANENTLY
@@ -477,7 +489,15 @@ async fn fetch_following_redirects(
                 | StatusCode::PERMANENT_REDIRECT
         ) {
             if let Some(location) = headers.get("location") {
-                current = redirect_url(&current, location)?;
+                let next = redirect_url(&current, location)?;
+                // Permission for encrypted DNS is scoped to the original hostname.
+                #[cfg(target_os = "android")]
+                if let Some(options) = &mut subscription {
+                    if parse_url(&current)?.host != parse_url(&next)?.host {
+                        options.redirected = true;
+                    }
+                }
+                current = next;
                 continue;
             }
         }
@@ -532,10 +552,11 @@ async fn fetch_download(
     user_agent: &str,
     proxy_mode: SubscriptionProxyMode,
     proxy_addr: Option<&str>,
-    subscription: Option<SupportedLocale>,
+    subscription: Option<SubscriptionFetcher>,
     max_bytes: usize,
 ) -> Result<HttpFetchResponse, CoreError> {
-    let zh = subscription == Some(SupportedLocale::ZhCn);
+    let locale = subscription.map(|options| options.locale);
+    let zh = locale == Some(SupportedLocale::ZhCn);
     let ua = if user_agent.trim().is_empty() {
         "clash.meta/Rclash"
     } else {
@@ -544,6 +565,7 @@ async fn fetch_download(
 
     let proxy = proxy_addr.filter(|addr| !proxy_host_port(addr).is_empty());
     let mut failures = Vec::new();
+    let mut dns_failure = None;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
     let mut retried = false;
     'routes: for route in [FetchRoute::Direct, FetchRoute::ViaProxy] {
@@ -565,7 +587,8 @@ async fn fetch_download(
             }
         };
         loop {
-            let attempt = fetch_following_redirects(url, ua, address, route, max_bytes);
+            let attempt =
+                fetch_following_redirects(url, ua, address, route, max_bytes, subscription);
             let Ok(result) = tokio::time::timeout_at(deadline, attempt).await else {
                 failures.push(format!("{route:?}: download deadline exceeded"));
                 break 'routes;
@@ -573,6 +596,13 @@ async fn fetch_download(
             match result {
                 Ok(response) => return Ok(response),
                 Err(error) => {
+                    if matches!(error, CoreError::SubscriptionDns { .. }) {
+                        if proxy_mode == SubscriptionProxyMode::Direct || proxy.is_none() {
+                            return Err(error);
+                        }
+                        dns_failure = Some(error);
+                        break;
+                    }
                     let label = match (zh, route) {
                         (true, FetchRoute::Direct) => "直连",
                         (true, FetchRoute::ViaProxy) => "本地代理",
@@ -626,7 +656,17 @@ async fn fetch_download(
             }
         }
     }
-    let hint = match subscription {
+    if let Some(CoreError::SubscriptionDns {
+        message,
+        can_retry_encrypted,
+    }) = dns_failure
+    {
+        return Err(CoreError::SubscriptionDns {
+            message: format!("{message} {}", failures.join(" / ")),
+            can_retry_encrypted,
+        });
+    }
+    let hint = match locale {
         Some(SupportedLocale::ZhCn) => "请检查订阅权限、抓取方式和 User-Agent。",
         Some(_) => "Check subscription access, proxy mode and User-Agent.",
         None => "Check network, access and local proxy settings.",
@@ -638,12 +678,18 @@ async fn fetch_download(
 }
 
 /// Fetches and validates remote Mihomo subscription profiles.
-#[derive(Debug, Clone, Default)]
-pub struct SubscriptionFetcher;
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SubscriptionFetcher {
+    pub(crate) locale: SupportedLocale,
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) encrypted: bool,
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) redirected: bool,
+}
 
 impl SubscriptionFetcher {
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 
     pub async fn fetch(
@@ -653,24 +699,12 @@ impl SubscriptionFetcher {
         proxy_mode: SubscriptionProxyMode,
         proxy_addr: Option<&str>,
     ) -> Result<SubscriptionFetchResult, CoreError> {
-        self.fetch_localized(url, user_agent, proxy_mode, proxy_addr, SupportedLocale::En)
-            .await
-    }
-
-    pub(crate) async fn fetch_localized(
-        &self,
-        url: &str,
-        user_agent: &str,
-        proxy_mode: SubscriptionProxyMode,
-        proxy_addr: Option<&str>,
-        locale: SupportedLocale,
-    ) -> Result<SubscriptionFetchResult, CoreError> {
         let resp = fetch_download(
             url,
             user_agent,
             proxy_mode,
             proxy_addr,
-            Some(locale),
+            Some(*self),
             MAX_FETCH_BYTES,
         )
         .await?;
@@ -911,7 +945,10 @@ mod tests {
                 "",
                 mode,
                 Some(&addr),
-                subscription.then_some(SupportedLocale::ZhCn),
+                subscription.then_some(SubscriptionFetcher {
+                    locale: SupportedLocale::ZhCn,
+                    ..Default::default()
+                }),
                 MAX_FETCH_BYTES,
             )
             .await;

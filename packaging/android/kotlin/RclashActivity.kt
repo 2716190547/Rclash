@@ -50,6 +50,9 @@ object VpnBridge {
 
     fun cancelInstall(id: Long): Boolean = main.post { UpdateInstaller.cancel(id) }
 
+    fun resolveSubscription(host: String, encrypted: Boolean): String =
+        SubscriptionDns.resolve(host, encrypted)
+
     fun scanQr(id: Long): Boolean = main.post {
         QrScanner.start(activity.get(), id)
     }

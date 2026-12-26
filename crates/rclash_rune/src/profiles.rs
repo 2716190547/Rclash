@@ -173,6 +173,10 @@ pub(super) struct Library {
     pub(super) workspace_open: bool,
     add_advanced: bool,
     add_mode: Option<SubscriptionProxyMode>,
+    #[cfg(target_os = "android")]
+    cancel_add: Option<tokio::sync::oneshot::Sender<()>>,
+    #[cfg(target_os = "android")]
+    dns_retry: Option<(u64, u64)>,
     add_agent: AgentDraft,
     edit_agent: AgentDraft,
     sub_options: Option<(String, SubscriptionProxyMode)>,
@@ -235,6 +239,10 @@ impl Library {
             workspace_open: false,
             add_advanced: false,
             add_mode: None,
+            #[cfg(target_os = "android")]
+            cancel_add: None,
+            #[cfg(target_os = "android")]
+            dns_retry: None,
             add_agent: AgentDraft::default(),
             edit_agent: AgentDraft::default(),
             sub_options: None,
@@ -301,6 +309,11 @@ impl Library {
             None => self.index.global_overrides.iter().find(|o| o.id == *id),
         };
         item.is_some_and(|o| o.kind == OverrideKind::JsScript)
+    }
+
+    #[cfg(target_os = "android")]
+    fn url_revision(&self) -> (u64, u64) {
+        (self.url.model_id(), self.url.content_revision())
     }
 
     fn clear_sub_inputs(&mut self) {
@@ -1298,6 +1311,20 @@ impl Client {
         }
     }
 
+    fn subscription_draft(&self) -> SubscriptionRequest {
+        SubscriptionRequest::add(
+            self.profiles.name.text.clone(),
+            &self.profiles.url.text,
+            &self.preferences,
+        )
+        .with_options(
+            self.profiles
+                .add_mode
+                .unwrap_or(self.preferences.subscription_proxy_mode),
+            self.profiles.add_agent.value(),
+        )
+    }
+
     fn change_profiles(&mut self, change: Change) {
         self.begin_change(change, false);
     }
@@ -1356,6 +1383,15 @@ impl Client {
         };
         library.confirm = None;
         library.error = None;
+        #[cfg(target_os = "android")]
+        let add_request = {
+            library.dns_retry = None;
+            adding.then(|| {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                library.cancel_add = Some(tx);
+                (rx, library.url_revision())
+            })
+        };
         let previous_index = library.index.clone();
         let mut index = previous_index.clone();
         let store = library.store.clone();
@@ -1364,7 +1400,28 @@ impl Client {
         while library.tasks.try_join_next().is_some() {}
         library.tasks.spawn_on(
             async move {
-                let result = change.apply(&store, &mut index, secrets, host).await;
+                let operation = change.apply(&store, &mut index, secrets, host);
+                #[cfg(not(target_os = "android"))]
+                let result = operation.await;
+                #[cfg(target_os = "android")]
+                let (result, revision) = if let Some((cancel, revision)) = add_request {
+                    // Adding publishes synchronously after download. Cancellation can
+                    // only win before publication, and leaves the form intact.
+                    tokio::select! {
+                        biased;
+                        _ = cancel => {
+                            app.update(|s, _| {
+                                s.profiles.busy = false;
+                                s.profiles.task = None;
+                                s.profiles.cancel_add = None;
+                            });
+                            return;
+                        }
+                        result = operation => (result, Some(revision)),
+                    }
+                } else {
+                    (operation.await, None)
+                };
                 if let (Err(_), Some(id)) = (&result, &refreshing) {
                     let _ = ScheduleChange::Failed(schedule::now()).save(&store, &mut index, id);
                 }
@@ -1373,6 +1430,13 @@ impl Client {
                     library.busy = false;
                     library.task = None;
                     library.index = index;
+                    #[cfg(target_os = "android")]
+                    {
+                        library.cancel_add = None;
+                        if matches!(&result, Err(CoreError::SubscriptionDns { can_retry_encrypted: true, .. })) {
+                            library.dns_retry = revision;
+                        }
+                    }
                     match result {
                         Ok(changed) => {
                             if adding {
@@ -1839,6 +1903,8 @@ impl Page<'_> {
             .input(&lib.url, "subscription-url", t.profiles_sub_url_placeholder)
             .min_w(200.0)
             .on_edit(|s: &mut Client| &mut s.profiles.url);
+        #[cfg(target_os = "android")]
+        let sub_url = sub_url.disabled(adding);
         #[cfg(any(target_os = "android", target_os = "ios"))]
         let sub_url = row()
             .items_center()
@@ -1879,11 +1945,37 @@ impl Page<'_> {
                 s.profiles.add_advanced = !s.profiles.add_advanced;
             },
         );
+        #[cfg(target_os = "android")]
+        let advanced_btn = if adding {
+            button::<Client>(
+                "cancel-subscription-add",
+                None,
+                t.cancel,
+                p.sizes.control_h,
+                ButtonKind::Secondary,
+                p,
+                |s| {
+                    if let Some(cancel) = s.profiles.cancel_add.take() {
+                        let _ = cancel.send(());
+                    }
+                },
+            )
+        } else {
+            advanced_btn
+        };
         let add_btn = if adding {
             ui::loading_button_base(
                 "add-subscription-btn",
                 &icons::LOADER,
-                t.profiles_sub_add,
+                if cfg!(target_os = "android") {
+                    if zh {
+                        "正在获取订阅…"
+                    } else {
+                        "Fetching…"
+                    }
+                } else {
+                    t.profiles_sub_add
+                },
                 p.sizes.control_h,
                 ButtonKind::Primary,
                 p,
@@ -1896,20 +1988,7 @@ impl Page<'_> {
                 p.sizes.control_h,
                 ButtonKind::Primary,
                 p,
-                |s| {
-                    let request = SubscriptionRequest::add(
-                        s.profiles.name.text.clone(),
-                        &s.profiles.url.text,
-                        &s.preferences,
-                    )
-                    .with_options(
-                        s.profiles
-                            .add_mode
-                            .unwrap_or(s.preferences.subscription_proxy_mode),
-                        s.profiles.add_agent.value(),
-                    );
-                    s.change_profiles(Change::Download(request));
-                },
+                |s| s.change_profiles(Change::Download(s.subscription_draft())),
             );
             if lib.busy || !s.local.can_edit() {
                 btn.disabled(true).opacity(0.5)
@@ -1946,6 +2025,53 @@ impl Page<'_> {
                 .w_full()
                 .wrap(),
             );
+        }
+        #[cfg(target_os = "android")]
+        if lib.dns_retry == Some(lib.url_revision())
+            && lib.error.is_some()
+            && lib
+                .add_mode
+                .unwrap_or(s.preferences.subscription_proxy_mode)
+                != SubscriptionProxyMode::ViaProxy
+            && !lib.busy
+            && s.local.can_edit()
+        {
+            add_bar = add_bar
+                .child(
+                    button::<Client>(
+                        "subscription-dns-retry",
+                        None,
+                        if zh {
+                            "用阿里公共 DNS 重试一次"
+                        } else {
+                            "Retry once with AliDNS"
+                        },
+                        p.sizes.control_h,
+                        ButtonKind::Tinted,
+                        p,
+                        |s| {
+                            if s.profiles.dns_retry == Some(s.profiles.url_revision()) {
+                                let request = s.subscription_draft().retry_with_encrypted_dns();
+                                s.change_profiles(Change::Download(request));
+                            }
+                        },
+                    )
+                    .w_full(),
+                )
+                .child(
+                    label(
+                        if zh {
+                            "仅向阿里公共 DNS 发送域名，查询不包含链接路径和令牌。"
+                        } else {
+                            "Only the hostname is sent to AliDNS, never the full URL or token."
+                        },
+                        p.sizes.text_small,
+                        400.,
+                        color(p.text_muted),
+                    )
+                    .w_full()
+                    .wrap(),
+                );
         }
         if lib.add_advanced {
             let sub_name = self

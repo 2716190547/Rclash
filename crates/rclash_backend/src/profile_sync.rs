@@ -84,7 +84,7 @@ pub struct SubscriptionRequest {
     source: String,
     user_agent: String,
     mode: SubscriptionProxyMode,
-    locale: rclash_core::config::SupportedLocale,
+    fetcher: SubscriptionFetcher,
     proxy: Option<String>,
     original: Option<Profile>,
 }
@@ -103,7 +103,10 @@ impl SubscriptionRequest {
             source: url.trim().to_owned(),
             user_agent: prefs.subscription_user_agent.clone(),
             mode: prefs.subscription_proxy_mode,
-            locale: prefs.effective_locale(),
+            fetcher: SubscriptionFetcher {
+                locale: prefs.effective_locale(),
+                ..Default::default()
+            },
             proxy: None,
             original: None,
         }
@@ -146,6 +149,12 @@ impl SubscriptionRequest {
         self
     }
 
+    #[cfg(target_os = "android")]
+    pub fn retry_with_encrypted_dns(mut self) -> Self {
+        self.fetcher.encrypted = true;
+        self
+    }
+
     pub fn with_proxy(mut self, proxy: Option<String>) -> Self {
         self.proxy = proxy;
         self
@@ -171,14 +180,9 @@ impl SubscriptionRequest {
             }
             SubscriptionTask::Refresh(_) | SubscriptionTask::Add(_) => self.source.clone(),
         };
-        let fetched = SubscriptionFetcher::new()
-            .fetch_localized(
-                &url,
-                &self.user_agent,
-                self.mode,
-                self.proxy.as_deref(),
-                self.locale,
-            )
+        let fetched = self
+            .fetcher
+            .fetch(&url, &self.user_agent, self.mode, self.proxy.as_deref())
             .await?;
         Ok(SubscriptionDownload {
             request: self,

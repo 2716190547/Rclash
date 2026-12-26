@@ -12,6 +12,12 @@ pub enum CoreError {
     #[error("{0}")]
     InterruptedDownload(String),
 
+    #[error("{message}")]
+    SubscriptionDns {
+        message: String,
+        can_retry_encrypted: bool,
+    },
+
     #[error("transport error: {0}")]
     Transport(String),
 

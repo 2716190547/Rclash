@@ -30,8 +30,8 @@ fi
 preview_metadata "$out/assets"
 mkdir -p "$out/lib/arm64-v8a"
 cp target/android-core/libconcord.so "$out/lib/arm64-v8a/"
-cp LICENSE-APACHE "$out/assets/ZXing-LICENSE"
-cp packaging/android/ZXing-NOTICE.txt "$out/assets/"
+cp LICENSE-APACHE "$out/assets/Android-LICENSE"
+cp packaging/android/Android-NOTICE.txt "$out/assets/"
 cp target/android-core/LICENSE "$out/assets/Concord-LICENSE"
 cp target/android-core/THIRD_PARTY_NOTICES.md "$out/assets/Concord-THIRD_PARTY_NOTICES.md"
 align=$(find "$ANDROID_HOME/build-tools" -name zipalign | sort -V | tail -1)
@@ -39,7 +39,7 @@ cd "$out"
 apk=rclash_android-arm64-v8a.apk
 "$(dirname "$align")/aapt" dump badging "$apk" > badging.txt
 grep -F "package: name='com.rclash.remote' versionCode='$build_number' versionName='$version'" badging.txt
-zip -q "$apk" assets/{rclash-build.json,Twemoji-NOTICE.txt,Anton-OFL.txt,ZXing-LICENSE,ZXing-NOTICE.txt,Concord-LICENSE,Concord-THIRD_PARTY_NOTICES.md}
+zip -q "$apk" assets/{rclash-build.json,Twemoji-NOTICE.txt,Anton-OFL.txt,Android-LICENSE,Android-NOTICE.txt,Concord-LICENSE,Concord-THIRD_PARTY_NOTICES.md}
 zip -q -9 "$apk" lib/arm64-v8a/libconcord.so
 "$align" -f -P 16 4 "$apk" unsigned.apk
 "$align" -c -P 16 4 unsigned.apk

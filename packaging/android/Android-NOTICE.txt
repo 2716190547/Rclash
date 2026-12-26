@@ -1,0 +1,15 @@
+ZXing Android Embedded 4.3.0
+https://github.com/journeyapps/zxing-android-embedded
+Copyright Journey Mobile, Inc. and contributors
+
+ZXing Core 3.5.3
+https://github.com/zxing/zxing
+Copyright ZXing authors
+
+OkHttp DNS over HTTPS 4.12.0, OkHttp and Okio
+https://github.com/square/okhttp
+https://github.com/square/okio
+Copyright Square, Inc. and contributors
+
+These libraries are distributed under the Apache License, Version 2.0.
+See Android-LICENSE.

@@ -1,6 +1,6 @@
 //! One process-wide bridge. Never retain an Activity or a thread-local JNIEnv.
 use jni::{
-    objects::{GlobalRef, JObject, JValue},
+    objects::{GlobalRef, JObject, JString, JValue},
     sys::{jint, jlong},
     JNIEnv, JavaVM,
 };
@@ -81,6 +81,37 @@ fn invoke(name: &str, signature: &str, argument: JValue) -> bool {
         }
     }
 }
+
+pub fn resolve_subscription(host: &str, encrypted: bool) -> Vec<std::net::IpAddr> {
+    let Some(b) = BRIDGE.get() else {
+        return Vec::new();
+    };
+    let Ok(mut env) = b.vm.attach_current_thread() else {
+        return Vec::new();
+    };
+    let result: jni::errors::Result<String> = env.with_local_frame(4, |env| {
+        let name = env.new_string(host)?;
+        let value = env
+            .call_method(
+                &b.instance,
+                "resolveSubscription",
+                "(Ljava/lang/String;Z)Ljava/lang/String;",
+                &[JValue::Object(&name), JValue::Bool(encrypted as u8)],
+            )?
+            .l()?;
+        let value = JString::from(value);
+        let addresses = env.get_string(&value)?;
+        Ok(addresses.into())
+    });
+    match result {
+        Ok(addresses) => addresses.lines().filter_map(|ip| ip.parse().ok()).collect(),
+        Err(_) => {
+            let _ = env.exception_clear();
+            Vec::new()
+        }
+    }
+}
+
 pub fn scan_qr(id: i64) -> bool {
     invoke("scanQr", "(J)Z", JValue::Long(id))
 }

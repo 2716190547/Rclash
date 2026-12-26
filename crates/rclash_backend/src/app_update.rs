@@ -262,7 +262,7 @@ async fn fetch<W: Write>(
         let request = async {
             let mut current = url.to_owned();
             for _ in 0..=5 {
-                let response = get_response(&current, "Rclash-Updater", route).await?;
+                let response = get_response(&current, "Rclash-Updater", route, None).await?;
                 if response.status().is_redirection() {
                     let location = response
                         .headers()

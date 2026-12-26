@@ -35,6 +35,8 @@ struct AndroidHost {
 }
 
 fn start() {
+    let _ =
+        rclash_backend::subscription::ANDROID_SUBSCRIPTION_RESOLVER.set(vpn::resolve_subscription);
     let _ = rclash_rune::SCAN_QR.set(vpn::scan_qr);
     let _ = rclash_rune::INSTALL_APK
         .set(|version, package| Box::pin(vpn::install_update(version, package)));
