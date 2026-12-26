@@ -195,7 +195,7 @@ impl<'a> Page<'a> {
                     color(p.text_primary),
                     p,
                 )
-                .on_press(|s: &mut Client| s.app.close()),
+                .on_press(|s: &mut Client| s.enter_lightweight()),
             )
         } else {
             actions

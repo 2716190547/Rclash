@@ -45,7 +45,7 @@ mod windows_memory;
 use rclash_core::navigation::NavPage;
 
 #[cfg(rclash_desktop)]
-const MINIMIZED_GPU_DELAY: Duration = Duration::from_secs(if cfg!(windows) { 10 } else { 30 });
+const GPU_RELEASE_DELAY: Duration = Duration::from_secs(if cfg!(windows) { 10 } else { 30 });
 
 #[derive(Clone, Copy)]
 enum Sidebar {
@@ -223,19 +223,29 @@ struct Client {
 
 impl Client {
     pub(crate) fn set_window_visible(&mut self, visible: bool) {
+        // Rune can report a change in occlusion while the HWND is parked.
+        #[cfg(windows)]
+        if self.window_requests.parked {
+            if !visible || self.window_requests.native_visible() != Some(true) {
+                return;
+            }
+            self.window_requests.parked = false;
+        }
         #[cfg(rclash_desktop)]
         if visible {
             self.window_requests.opening = false;
             #[cfg(windows)]
-            self.window_requests.heap_trim.abort_all();
+            self.window_requests.cleanup.abort_all();
         }
         if self.visible == visible {
             return;
         }
         self.visible = visible;
         #[cfg(windows)]
-        self.memory_trace
-            .record(if visible { "visible" } else { "hidden" });
+        self.memory_trace.record_window(
+            if visible { "visible" } else { "hidden" },
+            self.window_requests.native.as_ref(),
+        );
         if visible {
             #[cfg(not(any(target_os = "linux", target_os = "android")))]
             {
@@ -244,7 +254,7 @@ impl Client {
             self.sync_local();
             #[cfg(any(target_os = "android", target_os = "ios"))]
             self.resume_updates();
-            if self.session.backend.is_some() {
+            if self.session.backend.is_some() && (!cfg!(windows) || !self.refreshing) {
                 self.refresh_snapshot();
             }
             self.sync_page();
@@ -255,7 +265,7 @@ impl Client {
             self.stop_page();
             self.trim_inactive_content();
             #[cfg(windows)]
-            self.schedule_heap_trim(MINIMIZED_GPU_DELAY);
+            self.schedule_heap_trim(GPU_RELEASE_DELAY);
             #[cfg(target_os = "android")]
             self.trim_android_memory(idle);
         }
@@ -1803,7 +1813,7 @@ pub fn run(
     } else {
         app.keep_running()
             .release_gpu_when_closed()
-            .release_gpu_when_minimized(MINIMIZED_GPU_DELAY)
+            .release_gpu_when_minimized(GPU_RELEASE_DELAY)
             .on_power(on_power)
             .on_close_request(on_close_request)
             .on_reopen(|s, _, tx| {
@@ -2052,6 +2062,13 @@ pub fn run(
         #[cfg(windows)]
         memory_trace,
     });
+    #[cfg(windows)]
+    let ready = handle.clone();
+    #[cfg(windows)]
+    let app = {
+        let trace = trace.clone();
+        app.on_window_released(move |_| trace.teardown())
+    };
     let start = move || {
         handle.update(move |s, _| {
             #[cfg(windows)]
@@ -2100,9 +2117,20 @@ pub fn run(
         start();
         None
     };
-    let app = app.on_ready(move |_| {
+    let app = app.on_ready(move |_window| {
         #[cfg(windows)]
-        trace.record("ready");
+        {
+            trace.record_window("ready", Some(_window));
+            let window = _window.clone();
+            ready.update_if(move |s, tx| {
+                // WindowHandle only holds a weak native reference. Never keep
+                // an HWND or GPU alive after Rune releases it.
+                s.window_requests.native = Some(window);
+                windows_memory::read_gpu(tx);
+                tx.request_cold_trim();
+                false
+            });
+        }
         if let Some(start) = start.take() {
             start();
         }
@@ -2121,9 +2149,17 @@ fn register_hotkeys(mut app: App<Client>, prefs: &Preferences) -> App<Client> {
         }
         let handler: fn(&mut Client, &mut Tx) = match action {
             HotkeyAction::TogglePanel => |s, tx| {
-                if !s.app.is_visible() || s.app.is_minimized() == Some(true) {
+                if s.window_requests.parked
+                    || !s.app.is_visible()
+                    || s.app.is_minimized() == Some(true)
+                {
                     show_window(s, tx);
                 } else if s.tray_available {
+                    #[cfg(windows)]
+                    if matches!(on_close_request(s, tx), CloseResponse::Close) {
+                        tx.close_window();
+                    }
+                    #[cfg(not(windows))]
                     s.app.close();
                 }
             },
@@ -2132,7 +2168,7 @@ fn register_hotkeys(mut app: App<Client>, prefs: &Preferences) -> App<Client> {
             HotkeyAction::ToggleTun => |s, _| s.toggle_takeover(true),
             HotkeyAction::EnterLightweight => |s, _| {
                 if s.tray_available {
-                    s.app.close();
+                    s.enter_lightweight();
                 }
             },
             HotkeyAction::ReactivateSubscription => |s, _| s.reactivate_current(),
@@ -2257,8 +2293,11 @@ fn observe_window(runtime: &Handle, app: &AppHandle<Client>, dir: PathBuf, sourc
 struct WindowRequests {
     revision: u64,
     opening: bool,
+    parked: bool,
     #[cfg(windows)]
-    heap_trim: JoinSet<()>,
+    native: Option<rune::WindowHandle>,
+    #[cfg(windows)]
+    cleanup: JoinSet<()>,
 }
 
 #[cfg(rclash_desktop)]
@@ -2268,7 +2307,8 @@ impl WindowRequests {
             return None;
         }
         #[cfg(windows)]
-        self.heap_trim.abort_all();
+        self.cleanup.abort_all();
+        self.parked = false;
         self.opening = !visible;
         self.revision = self.revision.wrapping_add(1);
         Some(self.revision)
@@ -2276,8 +2316,14 @@ impl WindowRequests {
 
     fn close(&mut self) -> u64 {
         self.opening = false;
+        self.parked = false;
         self.revision = self.revision.wrapping_add(1);
         self.revision
+    }
+
+    #[cfg(any(windows, test))]
+    fn can_release(&self, revision: u64) -> bool {
+        self.parked && self.revision == revision
     }
 }
 
@@ -2288,16 +2334,25 @@ fn desktop_reopen_supersedes_close_and_coalesces_duplicate_requests() {
     let first = requests.begin_open(false).unwrap();
     assert_eq!(requests.begin_open(false), None);
     let close = requests.close();
+    requests.parked = true;
+    assert!(requests.can_release(close));
     assert_ne!(first, close);
     let reopen = requests.begin_open(false).unwrap();
+    assert!(!requests.can_release(close));
     assert_ne!(close, reopen);
     assert_eq!(requests.begin_open(false), None);
     assert_eq!(requests.revision, reopen);
     assert!(requests.begin_open(true).is_some());
+    let next_close = requests.close();
+    requests.parked = true;
+    assert!(!requests.can_release(close));
+    assert!(requests.can_release(next_close));
 }
 
 #[cfg(rclash_desktop)]
 fn show_window(state: &mut Client, _tx: &mut Tx) {
+    #[cfg(windows)]
+    let warm = state.window_requests.parked;
     let Some(revision) = state.window_requests.begin_open(state.visible) else {
         return;
     };
@@ -2309,7 +2364,13 @@ fn show_window(state: &mut Client, _tx: &mut Tx) {
     // windowless -> shown transition (commits == 0 during create).
     #[cfg(windows)]
     if !state.visible {
-        state.memory_trace.record("open");
+        state.memory_trace.record_window(
+            if warm { "warm_open" } else { "open" },
+            state.window_requests.native.as_ref(),
+        );
+        if warm {
+            windows_memory::read_gpu(_tx);
+        }
     }
     state.app.open();
     if !state.visible {
@@ -2327,6 +2388,8 @@ fn show_window(state: &mut Client, _tx: &mut Tx) {
                         s.window_requests.opening = false;
                     }
                     let visible = s.app.is_visible() && s.app.is_minimized() != Some(true);
+                    #[cfg(windows)]
+                    let visible = visible && s.window_requests.native_visible() != Some(false);
                     let changed = if visible && !s.visible {
                         s.set_window_visible(true);
                         true
@@ -2345,16 +2408,41 @@ fn show_window(state: &mut Client, _tx: &mut Tx) {
 }
 
 #[cfg(rclash_desktop)]
+impl Client {
+    fn prepare_tray_close(&mut self) {
+        #[cfg(windows)]
+        self.memory_trace
+            .record_window("tray_close", self.window_requests.native.as_ref());
+        self.window_requests.close();
+        self.visible = false;
+        self.foreground = false;
+        self.stop_page();
+        self.trim_for_lightweight_mode();
+        self.sync_desktop_chrome();
+    }
+
+    fn enter_lightweight(&mut self) {
+        // Programmatic close skips on_close_request. Explicit lightweight
+        // mode should release the device immediately, even during a warm hold.
+        #[cfg(windows)]
+        {
+            self.prepare_tray_close();
+            self.release_tray_window();
+        }
+        #[cfg(not(windows))]
+        self.app.close();
+    }
+}
+
+#[cfg(rclash_desktop)]
 fn on_close_request(state: &mut Client, _tx: &mut Tx) -> CloseResponse {
     if state.tray_available {
+        state.prepare_tray_close();
         #[cfg(windows)]
-        state.memory_trace.record("tray_close");
-        state.window_requests.close();
-        state.visible = false;
-        state.foreground = false;
-        state.stop_page();
-        state.trim_for_lightweight_mode();
-        state.sync_desktop_chrome();
+        if state.park_window() {
+            _tx.request_cold_trim();
+            return CloseResponse::Defer;
+        }
         #[cfg(windows)]
         state.schedule_heap_trim(Duration::ZERO);
         #[cfg(target_os = "macos")]
@@ -2417,6 +2505,10 @@ fn on_power(state: &mut Client, event: rune::PowerEvent, _tx: &mut Tx) {
 }
 
 fn on_memory_warning(state: &mut Client, _tx: &mut Tx) -> bool {
+    #[cfg(windows)]
+    if state.window_requests.parked && state.window_requests.native_visible() == Some(false) {
+        state.release_tray_window();
+    }
     state.trim_inactive_content();
     #[cfg(target_os = "android")]
     state.trim_android_memory(true);
