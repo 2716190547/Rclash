@@ -509,18 +509,14 @@ impl Client {
         self.page_tasks.spawn_on(
             async move {
                 let rows = tokio::task::spawn_blocking(move || {
-                    let payload = rclash_backend::rule_content::managed_payload(&paths, &name)?;
-                    Some(
-                        payload
-                            .into_iter()
-                            .map(|line| RuleEntry {
-                                rule_type: behavior.as_str().into(),
-                                payload: line.into(),
-                                proxy: "—".into(),
-                                ..Default::default()
-                            })
-                            .collect::<Vec<_>>(),
-                    )
+                    rclash_backend::rule_content::map_managed_payload(&paths, &name, |line| {
+                        RuleEntry {
+                            rule_type: behavior.as_str().into(),
+                            payload: line.into(),
+                            proxy: "—".into(),
+                            ..Default::default()
+                        }
+                    })
                 })
                 .await
                 .ok()

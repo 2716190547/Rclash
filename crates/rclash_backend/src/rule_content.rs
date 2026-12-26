@@ -2,21 +2,25 @@
 use md5::{Digest, Md5};
 use rclash_core::config::AppPaths;
 use serde::Deserialize;
-use std::{fs, io::Read, path::Path};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Take},
+    path::Path,
+};
 
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
-fn read_file(path: &Path) -> Option<String> {
+fn open_file(path: &Path) -> Option<Take<fs::File>> {
     let meta = fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || meta.len() > MAX_BYTES {
         return None;
     }
+    Some(fs::File::open(path).ok()?.take(MAX_BYTES + 1))
+}
+
+fn read_file(path: &Path) -> Option<String> {
     let mut body = String::new();
-    fs::File::open(path)
-        .ok()?
-        .take(MAX_BYTES + 1)
-        .read_to_string(&mut body)
-        .ok()?;
+    open_file(path)?.read_to_string(&mut body).ok()?;
     (body.len() <= MAX_BYTES as usize).then_some(body)
 }
 
@@ -27,15 +31,22 @@ struct RuleFile {
 
 /// None means the provider is unavailable, binary, or outside the runtime directory.
 pub fn managed_payload(paths: &AppPaths, name: &str) -> Option<Vec<String>> {
-    let doc: serde_yaml_ng::Value =
+    map_managed_payload(paths, name, str::to_owned)
+}
+
+/// Build the caller's final rows directly, reusing the text line buffer.
+pub fn map_managed_payload<T>(
+    paths: &AppPaths,
+    name: &str,
+    map: impl Fn(&str) -> T,
+) -> Option<Vec<T>> {
+    let mut doc: serde_yaml_ng::Value =
         serde_yaml_ng::from_str(&read_file(&paths.runtime_config_file())?).ok()?;
-    let provider = doc.get("rule-providers")?.get(name)?;
+    let provider = std::mem::take(doc.get_mut("rule-providers")?.get_mut(name)?);
+    drop(doc);
     if provider.get("type")?.as_str()? == "inline" {
-        return Some(
-            serde_yaml_ng::from_value::<RuleFile>(provider.clone())
-                .ok()?
-                .payload,
-        );
+        let file = serde_yaml_ng::from_value::<RuleFile>(provider).ok()?;
+        return Some(file.payload.into_iter().map(|s| map(&s)).collect());
     }
     let format = provider
         .get("format")
@@ -57,19 +68,25 @@ pub fn managed_payload(paths: &AppPaths, name: &str) -> Option<Vec<String>> {
     if !path.starts_with(&root) || path == paths.runtime_config_file().canonicalize().ok()? {
         return None;
     }
-    let body = read_file(&path)?;
     if format == "text" {
-        return Some(
-            body.lines()
-                .map(str::trim)
-                .filter(|line| {
-                    !line.is_empty() && !line.starts_with('#') && !line.starts_with("//")
-                })
-                .map(str::to_owned)
-                .collect(),
-        );
+        let mut reader = BufReader::new(open_file(&path)?);
+        let mut rows = Vec::new();
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if reader.read_line(&mut line).ok()? == 0 {
+                break;
+            }
+            let value = line.trim();
+            if !value.is_empty() && !value.starts_with('#') && !value.starts_with("//") {
+                rows.push(map(value));
+            }
+        }
+        // The file may have grown since the metadata check.
+        return (reader.get_ref().limit() > 0).then_some(rows);
     }
-    Some(serde_yaml_ng::from_str::<RuleFile>(&body).ok()?.payload)
+    let file = serde_yaml_ng::from_str::<RuleFile>(&read_file(&path)?).ok()?;
+    Some(file.payload.into_iter().map(|s| map(&s)).collect())
 }
 
 #[cfg(test)]
@@ -105,6 +122,13 @@ mod tests {
         );
         assert_eq!(managed_payload(&paths, "cached").unwrap(), ["example.com"]);
         assert_eq!(managed_payload(&paths, "txt").unwrap(), ["example.org"]);
+        fs::write(root.join("test.txt"), "  // comment\r\n  first\r\nlast").unwrap();
+        assert_eq!(
+            map_managed_payload(&paths, "txt", str::len).unwrap(),
+            [5, 4]
+        );
+        fs::write(root.join("test.txt"), b"valid\n\xff").unwrap();
+        assert!(managed_payload(&paths, "txt").is_none());
         assert!(managed_payload(&paths, "escaped").is_none());
         assert!(managed_payload(&paths, "binary").is_none());
     }
