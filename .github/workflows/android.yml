@@ -5,7 +5,7 @@ permissions:
   contents: read
 jobs:
   client:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/test/')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -36,7 +36,7 @@ jobs:
           compression-level: 0
 
   concord:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/test/')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
