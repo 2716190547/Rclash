@@ -133,7 +133,12 @@ Rust 和 Rune 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 | 查看日志 | 仅在日志页订阅内核日志，按批处理。默认保留最近 5,000 条，流量图保留 60 个采样点，避免历史数据无限增长。 |
 | 隐藏或关闭主窗口 | 暂停页面采集，释放活动连接、规则明细和差异预览。开启 macOS 菜单栏网速时保留流量订阅。定时订阅刷新和启用的更新检查继续运行。 |
 
-在「概览」中可以分别查看应用和内核的内存占用。Windows 的应用内存取进程工作集。内核内存优先取自 `/memory`，必要时使用 `/connections` 快照。没有有效读数时显示「—」。实现细节见[数据订阅策略](crates/rclash_backend/src/external_backend.rs)、[定长缓冲区](crates/rclash_core/src/buffers.rs)和[窗口缓存管理](crates/rclash_rune/src/diagnostics.rs)。
+「概览」分别显示应用和内核的内存占用。应用内存由[操作系统提供](crates/rclash_backend/src/telemetry.rs)，Rclash 不会额外加上 Rune 的文字排版缓存或字形图集。跨平台比较时请注意统计口径的差异。
+
+- Windows 读取[进程工作集](https://learn.microsoft.com/en-us/windows/win32/memory/working-set)（`WorkingSetSize`），其中可以包含已驻留的只读字体映射页和共享库页面。
+- macOS 优先读取[内存占用量](https://developer.apple.com/videos/play/wwdc2024/10173/)（`phys_footprint`），通常不计可从磁盘重新加载的只读映射页。该值为零时回退到 `resident_size`。
+
+内核内存优先取自 `/memory`，必要时使用 `/connections` 快照。没有有效读数时显示「—」。实现细节见[数据订阅策略](crates/rclash_backend/src/external_backend.rs)、[定长缓冲区](crates/rclash_core/src/buffers.rs)和[窗口缓存管理](crates/rclash_rune/src/diagnostics.rs)。
 
 ## 开发与发布
 
