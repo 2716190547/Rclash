@@ -2321,6 +2321,13 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
             .settings_section
             .map(|section| ("settings-back", page.section_title(section)))
     };
+    let parent_subpage = if narrow
+        && !NavPage::PRIMARY.contains(&client.page)
+    {
+        Some(client.page.primary())
+    } else {
+        None
+    };
     let heading = if let Some((key, subtitle)) = subheading {
         row()
             .w_full()
@@ -2345,6 +2352,39 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                     .shrink()
                     .truncate_fade(),
             )
+    } else if let Some(parent) = parent_subpage {
+        let back = icon_button(
+            "subpage-back",
+            &icons::CHEVRON_LEFT,
+            parent.title(page.strings),
+            palette.sizes.control_h,
+            palette.sizes.sidebar_nav_icon,
+            color(palette.text_primary),
+            palette,
+        )
+        .on_press(move |s: &mut Client| s.navigate(parent));
+        row()
+            .w_full()
+            .min_h(bar.height)
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(tk::GAP_COMPACT)
+            .child(
+                row()
+                    .min_w(0.)
+                    .shrink()
+                    .items_center()
+                    .gap(tk::GAP_COMPACT)
+                    .child(back)
+                    .child(
+                        label(title, title_size, 600., color(palette.text_primary))
+                            .min_w(0.)
+                            .shrink()
+                            .truncate_fade(),
+                    ),
+            )
+            .children(actions)
     } else {
         page_header(title, actions, palette, title_size, bar.height)
     };
