@@ -10,7 +10,7 @@
 
 - [描述符堆](https://github.com/anomalyco/rune/pull/10274) 由固定 1,000,000 项改为按设备请求创建。Rune 宿主最多请求 32,768 项，后端上限为 65,536 项。按 RX 9060 XT 样本推算的 32 B/项，单个堆从 30.52 MiB 降至最多 1 MiB。实际工作集变化取决于驱动与驻留情况。
 - [上传环](https://github.com/anomalyco/rune/pull/11449) 从 256 KiB 起步，单块最多 2 MiB，超过 1 MiB 的写入走临时分配。空闲回收池由最多四个 4 MiB 块改为最多两块。持续绘制约 30 秒触发软回收，最多保留一个 256 KiB 空闲块。停止绘制约 2 秒或窗口不可见时，完整回收清空空闲池。[回收流程](https://github.com/anomalyco/rune/pull/11301) 等待相应 GPU fence 完成才复用或释放上传资源，并释放三类 DEFAULT 堆中的空块。独显上的 DEFAULT 堆节省量不能直接折算成进程工作集。
-- [窗口生命周期](../../crates/rclash_rune/src/native.rs) 沿用最小化 30 秒后释放 GPU、恢复时重建的策略。有托盘时关闭窗口会释放表面，其他窗口仍共享设备时 Rune 可保留渲染器。驱动模块仍在进程内不代表设备仍被持有。关闭后已有工作集整理，需同时观察提交量和资源生命周期。
+- [窗口生命周期](../../crates/rclash_rune/src/native.rs) 在 Windows 上最小化 10 秒后请求释放 GPU，恢复时重建。有托盘时关闭窗口会释放表面，其他窗口仍共享设备时 Rune 可保留渲染器。驱动模块仍在进程内不代表设备仍被持有。关闭到托盘和静默启动约 1 秒后、最小化约 11 秒后，若窗口仍隐藏或最小化，后台线程通过 [HeapOptimizeResources](https://learn.microsoft.com/en-us/windows/win32/api/heapapi/nf-heapapi-heapsetinformation) 请求 Windows 回收可释放的堆缓存。关窗时不再强制换出工作集，系统内存告警时仍可整理工作集。实际回收量取决于堆实现和分配状态。
 
 ## 打开窗口时的分配
 
@@ -20,6 +20,14 @@
 - Windows 上优先用 `Consolas` 显示辅助数字和代码，缺少字体时保留 Rune 的 `ui-monospace`。用 VMMap 比较首次打开概览、显示带国旗的节点和打开 YAML 后的字体映射驻留页。[节点图标索引](../../crates/rclash_rune/build.rs)在构建时生成，首次显示图标时无需遍历所有 SVG。
 - Rune 的空闲工作线程可在约 10 秒后全部退出。[Windows 清单](../../packaging/windows/rclash.manifest)在[支持的系统](https://learn.microsoft.com/en-us/windows/win32/sbscs/application-manifests#heaptype)上启用 Segment Heap。比较开窗峰值、15 秒和 150 秒时的私有工作集及提交量，区分启动分配和持续占用。
 - [概览订阅](../../crates/rclash_backend/src/transport.rs)的两个 WebSocket 读取缓冲各从 128 KiB 减至 4 KiB，合计少预留 248 KiB，大帧仍可扩容。[代理快照](../../crates/rclash_core/src/models.rs)中的相同有序候选列表共用一份，托盘随快照更新引用。可用多个策略组复用同一订阅的配置对照首次开窗和托盘重开。
+
+## Windows 本机诊断
+
+- 配置目录的 `window-memory.txt` 保存当前进程最近 32 条窗口事件，按字节记录工作集、私有工作集、私有提交量和进程生存期峰值。0 表示对应字段不可用。每次状态改变重新计时，稳定 30 秒再记录一次。对照 `ui_start`、`silent`、`open`、`ready`、`tray_close`、`hidden` 和 `visible`。启动计时从进入客户端 UI 开始，已完成代理恢复。`ready` 是 Rune 发出的就绪信号，不能据此判断显示器实际呈现时刻。进程峰值不会在重开时清零。
+- 每次重建原生窗口都可能触发 `on_ready`。订阅、客户端和内核的更新循环只在初始化时启动一次。GeoDB 文件状态在进入内核设置时读取，外部配置目录在首次使用导入入口时探测。启动本机代理所需的覆写校验继续在恢复代理的过程中完成。
+- Windows 的 `panic-diagnostic.txt` 在 UI 线程发生 panic 时补充最后绘制的页面与最多 48 个主程序调用点偏移，排除其他模块、完整路径、元素键和 panic 内容。最后绘制的页面只能作为线索。偏移已减去加载基址并回退一个字节，指向调用指令内部。
+- 用同一次 Windows 打包任务的 `binaries-Windows-client` 中的 `rclash_rune.exe` 和 `symbols-Windows-client` 中的 `rclash_rune.pdb`，将两个文件放在同一目录。符号单独保留 14 天，不会进入安装包。核对 EXE 与崩溃设备上的 `rclash_app.exe` 是否匹配，再把报告的 `exe_call_rvas=` 后面的地址传给 `llvm-symbolizer --relative-address --inlines --obj=rclash_rune.exe`。不同构建即使版本号一致也不能混用符号。缺少地址的旧报告无法事后补栈。
+- 当前锁定的 Rune 在 Windows 编译 DX12 后端，Vulkan 仅供 Linux 和 Android 使用。Windows 不支持直接切换这两种后端做对照。Rune 的 `desktop-shell` 也依赖 `uber-shaders`，仅删除应用显式声明的同名 feature 仍会启用它。
 
 ## 同机对照
 

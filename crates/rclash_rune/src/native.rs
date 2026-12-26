@@ -40,7 +40,12 @@ mod shell;
 mod traffic;
 #[cfg(rclash_desktop)]
 mod tray;
+#[cfg(windows)]
+mod windows_memory;
 use rclash_core::navigation::NavPage;
+
+#[cfg(rclash_desktop)]
+const MINIMIZED_GPU_DELAY: Duration = Duration::from_secs(if cfg!(windows) { 10 } else { 30 });
 
 #[derive(Clone, Copy)]
 enum Sidebar {
@@ -212,8 +217,8 @@ struct Client {
     dns_draft: settings::DnsDraft,
     dns_report: Option<String>,
     runtime_report: Option<String>,
-    #[cfg(rclash_desktop)]
-    import_sources: Vec<(&'static str, PathBuf)>,
+    #[cfg(windows)]
+    memory_trace: windows_memory::Trace,
 }
 
 impl Client {
@@ -221,11 +226,16 @@ impl Client {
         #[cfg(rclash_desktop)]
         if visible {
             self.window_requests.opening = false;
+            #[cfg(windows)]
+            self.window_requests.heap_trim.abort_all();
         }
         if self.visible == visible {
             return;
         }
         self.visible = visible;
+        #[cfg(windows)]
+        self.memory_trace
+            .record(if visible { "visible" } else { "hidden" });
         if visible {
             #[cfg(not(any(target_os = "linux", target_os = "android")))]
             {
@@ -244,6 +254,8 @@ impl Client {
                 && self.data.traffic_idle(Instant::now());
             self.stop_page();
             self.trim_inactive_content();
+            #[cfg(windows)]
+            self.schedule_heap_trim(MINIMIZED_GPU_DELAY);
             #[cfg(target_os = "android")]
             self.trim_android_memory(idle);
         }
@@ -1603,6 +1615,10 @@ pub fn run(
     host: Option<Arc<dyn rclash_state::managed::ManagedHost>>,
     bootstrap_error: Option<String>,
 ) {
+    #[cfg(windows)]
+    let trace = windows_memory::Trace::start(&runtime, paths.config_dir.join("window-memory.txt"));
+    #[cfg(windows)]
+    trace.record("ui_start");
     let preferences_path = paths.preferences_file();
     let fresh_preferences = !preferences_path.exists();
     let mut preferences = Preferences::load_or_default(&preferences_path);
@@ -1787,7 +1803,7 @@ pub fn run(
     } else {
         app.keep_running()
             .release_gpu_when_closed()
-            .release_gpu_when_minimized(Duration::from_secs(30))
+            .release_gpu_when_minimized(MINIMIZED_GPU_DELAY)
             .on_power(on_power)
             .on_close_request(on_close_request)
             .on_reopen(|s, _, tx| {
@@ -1799,22 +1815,7 @@ pub fn run(
     let handle = app.handle();
     let init = handle.clone();
     #[cfg(rclash_desktop)]
-    let (
-        geodb_statuses,
-        import_sources,
-        client_tray,
-        tray_available,
-        start_foreground,
-        launch_at_login,
-    ) = {
-        let geodb_statuses = rclash_backend::GeoDbManager::new(paths.clone()).statuses();
-        let mut import_sources = Vec::new();
-        if let Some(dir) = rclash_backend::ClashVergeImporter::detect_source_dir() {
-            import_sources.push(("Clash Verge", dir));
-        }
-        if let Some(dir) = rclash_backend::importer::detect_flclash_dir() {
-            import_sources.push(("FlClash", dir));
-        }
+    let (client_tray, tray_available, start_foreground, launch_at_login) = {
         let initial_tray_snapshot = tray::TraySnapshot {
             routing_mode: preferences.routing_mode,
             sysproxy_enabled: preferences.sysproxy_enabled,
@@ -1904,8 +1905,6 @@ pub fn run(
         let client_tray = tray;
         let launch_at_login = host.is_some() && is_launch_at_login_enabled();
         (
-            geodb_statuses,
-            import_sources,
             client_tray,
             tray_available,
             start_foreground,
@@ -1924,6 +1923,8 @@ pub fn run(
     if start_foreground {
         observe_window(&runtime, &handle, paths.config_dir.clone(), "startup");
     }
+    #[cfg(windows)]
+    let memory_trace = trace.clone();
     let app = app.init(move || Client {
         #[cfg(rclash_desktop)]
         window_requests: WindowRequests::default(),
@@ -2001,7 +2002,7 @@ pub fn run(
         #[cfg(any(target_os = "android", target_os = "ios"))]
         updates: Default::default(),
         #[cfg(rclash_desktop)]
-        geodb_statuses,
+        geodb_statuses: Vec::new(),
         #[cfg(rclash_desktop)]
         geodb_busy: false,
         #[cfg(rclash_desktop)]
@@ -2048,12 +2049,15 @@ pub fn run(
         profile_section: profiles::ProfileSection::File,
         chain_manager_open: false,
         chain_manager_candidates: Vec::new(),
-        #[cfg(rclash_desktop)]
-        import_sources,
+        #[cfg(windows)]
+        memory_trace,
     });
     let start = move || {
-        let startup_error = startup_error.clone();
         handle.update(move |s, _| {
+            #[cfg(windows)]
+            if !s.visible {
+                s.schedule_heap_trim(Duration::ZERO);
+            }
             s.sync_local();
             s.refresh_lan_ip_async();
             #[cfg(rclash_desktop)]
@@ -2086,14 +2090,23 @@ pub fn run(
             }
         });
     };
-    // A windowless launch has no first frame. Queue the same initialization
-    // in Rune's app inbox, which also runs while the window is closed.
-    let app = if start_foreground {
-        app.on_ready(move |_| start())
+    // Rune calls on_ready on *each* native window creation. Keep the
+    // subscription, app and core update loops scoped to the client lifetime.
+    let mut start = if start_foreground {
+        Some(start)
     } else {
+        #[cfg(windows)]
+        trace.record("silent");
         start();
-        app
+        None
     };
+    let app = app.on_ready(move |_| {
+        #[cfg(windows)]
+        trace.record("ready");
+        if let Some(start) = start.take() {
+            start();
+        }
+    });
     app.run();
 }
 
@@ -2244,6 +2257,8 @@ fn observe_window(runtime: &Handle, app: &AppHandle<Client>, dir: PathBuf, sourc
 struct WindowRequests {
     revision: u64,
     opening: bool,
+    #[cfg(windows)]
+    heap_trim: JoinSet<()>,
 }
 
 #[cfg(rclash_desktop)]
@@ -2252,6 +2267,8 @@ impl WindowRequests {
         if self.opening && !visible {
             return None;
         }
+        #[cfg(windows)]
+        self.heap_trim.abort_all();
         self.opening = !visible;
         self.revision = self.revision.wrapping_add(1);
         Some(self.revision)
@@ -2290,6 +2307,10 @@ fn show_window(state: &mut Client, _tx: &mut Tx) {
     // Opening is asynchronous. Visibility and focus hooks resume the actual page;
     // reconcile below as well because Rune skips on_visibility on the very first
     // windowless -> shown transition (commits == 0 during create).
+    #[cfg(windows)]
+    if !state.visible {
+        state.memory_trace.record("open");
+    }
     state.app.open();
     if !state.visible {
         let app = state.app.clone();
@@ -2326,15 +2347,17 @@ fn show_window(state: &mut Client, _tx: &mut Tx) {
 #[cfg(rclash_desktop)]
 fn on_close_request(state: &mut Client, _tx: &mut Tx) -> CloseResponse {
     if state.tray_available {
+        #[cfg(windows)]
+        state.memory_trace.record("tray_close");
         state.window_requests.close();
         state.visible = false;
         state.foreground = false;
         state.stop_page();
         state.trim_for_lightweight_mode();
         state.sync_desktop_chrome();
-        // Rune releases the Linux heap off-thread after dropping the window's
-        // rendering resources, with allocator detection and cooldown.
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
+        state.schedule_heap_trim(Duration::ZERO);
+        #[cfg(target_os = "macos")]
         {
             let revision = state.window_requests.revision;
             let app = state.app.clone();

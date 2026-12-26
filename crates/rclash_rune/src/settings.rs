@@ -51,6 +51,10 @@ impl Client {
         self.settings_section = Some(section);
         #[cfg(rclash_desktop)]
         if self.visible && section == Section::Core {
+            if !self.geodb_busy {
+                self.geodb_statuses =
+                    rclash_backend::GeoDbManager::new(self.profiles.paths()).statuses();
+            }
             self.refresh_core_source_async();
         }
     }

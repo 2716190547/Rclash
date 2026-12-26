@@ -634,11 +634,23 @@ impl Change {
     }
 }
 
+#[cfg(rclash_desktop)]
+static IMPORT_SOURCES: std::sync::LazyLock<Vec<(&'static str, PathBuf)>> =
+    std::sync::LazyLock::new(|| {
+        let mut sources = Vec::new();
+        if let Some(dir) = rclash_backend::ClashVergeImporter::detect_source_dir() {
+            sources.push(("Clash Verge", dir));
+        }
+        if let Some(dir) = rclash_backend::importer::detect_flclash_dir() {
+            sources.push(("FlClash", dir));
+        }
+        sources
+    });
+
 impl Client {
     #[cfg(rclash_desktop)]
     pub(super) fn import_clash_verge(&mut self) {
-        let Some(source) = self
-            .import_sources
+        let Some(source) = IMPORT_SOURCES
             .iter()
             .find(|(name, _)| *name == "Clash Verge")
             .map(|(_, path)| path.clone())
@@ -1922,7 +1934,7 @@ impl Page<'_> {
             ));
         } else {
             #[cfg(rclash_desktop)]
-            for &(name, ref dir) in &s.import_sources {
+            for &(name, ref dir) in IMPORT_SOURCES.iter() {
                 let source = dir.clone();
                 let title = t.profiles_import_from.replace("{}", name);
                 let kind = if !lib.narrow.get() && lib.index.profiles.is_empty() {
