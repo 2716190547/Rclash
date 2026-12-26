@@ -2365,7 +2365,7 @@ impl Page<'_> {
             }
         };
         let h = p.sizes.control_h;
-        let action = if split {
+        let action = if split || cfg!(any(target_os = "android", target_os = "ios")) {
             if refreshing {
                 el().size(h, h).center().child(ui::spinning_icon(
                     key,
