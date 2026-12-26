@@ -55,12 +55,12 @@
 | 平台 | 文件 | 使用范围 |
 | --- | --- | --- |
 | Android arm64 | `android-arm64-v8a-test.apk` | 从 beta.6 起内置 Concord。在「配置」添加订阅或新建本地配置并粘贴 YAML，在「概览」启动和授权 VPN。只接管 IPv4，应用自身绕过隧道。 |
-| iOS | `ios-arm64-unsigned.ipa`、`ios-simulator-arm64.zip` | 管理配置和远程端点，暂无本机 VPN。真机 IPA 需自行签名，模拟器包仅供 Apple Silicon 使用。 |
+| iOS | `ios-arm64-unsigned.ipa`、`ios-simulator-arm64.zip` | 真机 IPA 内含 Concord 和 Packet Tunnel 扩展。[签名安装](docs/release-updates.md#ios-vpn)后添加配置，在「概览」启动并允许添加 VPN。仅接管 IPv4。Apple Silicon 模拟器仅支持配置和远程端点。 |
 | Web | `web-wasm.zip` | 用支持 `application/wasm` 的 HTTP 服务托管，建议 HTTPS 同源部署。连接已有控制器，手动刷新状态、切换模式和节点、查看连接与规则。 |
 
 在 Android 和 iOS 的「配置与端点 → 配置与覆写」中，点「＋」展开添加表单。没有配置时表单直接显示。点订阅链接旁的扫码图标，可在本机识别 HTTP(S) 订阅或 `clash://install-config` 二维码。核对来源后点「添加订阅」才会下载。取消扫码或拒绝相机权限会保留原输入，也可手动粘贴链接。
 
-Android 连接 VPN 时也可以添加多份订阅和本地配置。新增配置不会切换当前连接。在订阅卡片的「更多」中点删除图标并确认。删除正在使用的配置前，请先启用另一份配置或断开 VPN。
+Android 和 iOS 真机连接 VPN 时也可以添加多份订阅和本地配置。新增配置不会切换当前连接。在订阅卡片的「更多」中点删除图标并确认。删除正在使用的配置前，请先启用另一份配置或断开 VPN。
 
 Android 添加订阅时可点「取消」保留输入。系统 DNS 重试后仍无法解析 HTTPS 订阅域名时，可点「用阿里公共 DNS 重试一次」。仅本次导入会向阿里公共 DNS 查询原订阅域名，查询中不包含链接路径或令牌。
 
@@ -71,7 +71,7 @@ Android 添加订阅时可点「取消」保留输入。系统 DNS 重试后仍�
 **移动端**　beta.7 及更早版本需先手动安装首个带更新入口的版本。之后可在「设置 → 关于与诊断」检查新版、查看包大小和发布说明。移动测试版默认接收 Beta，可关闭。自动检查仅获取版本信息。回到前台时也会补查到期订阅，订阅计划独立于应用更新开关。
 
 - Android 在「下载更新」后校验 APK。点击「安装更新」，按系统提示允许此来源安装应用并确认。取消后可重试或删除缓存。覆盖安装可能断开 VPN，重开后请核对连接。
-- iOS 真机点「查看下载」打开对应发布页，下载 IPA 后需自行签名安装。
+- iOS 真机点「查看下载」打开对应发布页，下载 IPA 后需[同时签名主应用和 VPN 扩展](docs/release-updates.md#ios-vpn)。
 
 **桌面端**
 
@@ -149,7 +149,7 @@ Rust 和 Rune 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 
 ## 开发与发布
 
-[工具链](rust-toolchain.toml)固定为 Rust 1.100.0。界面复用 [Rune 共享控件](crates/rclash_rune/src/ui.rs)，配色与尺寸见[设计规范](docs/design/design-system.md)。桌面打包默认通过 [release-core.py](scripts/release-core.py) 获取 Concord 最新稳定版，分别校验预编译压缩包与可执行文件的 SHA256。Android 仍从固定源码编译。Windows 和 Linux 构建依赖见[桌面打包工作流](.github/workflows/desktop-package.yml)。
+[工具链](rust-toolchain.toml)固定为 Rust 1.100.0。界面复用 [Rune 共享控件](crates/rclash_rune/src/ui.rs)，配色与尺寸见[设计规范](docs/design/design-system.md)。桌面打包默认通过 [release-core.py](scripts/release-core.py) 获取 Concord 最新稳定版，分别校验预编译压缩包与可执行文件的 SHA256。Android 和 iOS 真机包从最新稳定版对应的提交编译 Concord，内核随应用更新。Windows 和 Linux 构建依赖见[桌面打包工作流](.github/workflows/desktop-package.yml)。
 
 | macOS | Windows (PowerShell) | Linux |
 | --- | --- | --- |

@@ -55,12 +55,12 @@ Choose a [beta release](https://github.com/2716190547/Rclash/releases) and check
 | Platform | File ending | Scope |
 | --- | --- | --- |
 | Android arm64 | `android-arm64-v8a-test.apk` | Bundles Concord since beta.6. Add a subscription or paste YAML into a new local profile in Profiles, then start the VPN from Home and grant permission. Only IPv4 is routed through the VPN. Rclash itself bypasses the tunnel. |
-| iOS | `ios-arm64-unsigned.ipa`, `ios-simulator-arm64.zip` | Manage profiles and remote endpoints. Local VPN support is pending. Sign the IPA yourself for a device. The simulator ZIP requires Apple Silicon. |
+| iOS | `ios-arm64-unsigned.ipa`, `ios-simulator-arm64.zip` | The device IPA includes Concord and a Packet Tunnel extension. [Sign both targets](docs/release-updates.md#ios-vpn), add a profile and approve the VPN prompt from Home. IPv4 only. The Apple Silicon simulator supports profiles and remote controllers only. |
 | Web | `web-wasm.zip` | Serve over HTTP with the `application/wasm` MIME type. Prefer same-origin HTTPS. Connect to an existing controller to refresh status manually, change modes or nodes, and inspect connections and rules. |
 
 On Android and iOS, open **Profiles** and tap **+**. The form opens automatically if you have no profiles. Tap the scan icon next to the subscription URL to read an HTTP(S) or `clash://install-config` QR code on your device. Check the origin and tap **Add Subscription** to download. Cancelling or denying camera access keeps the existing input. You can also paste a link.
 
-On Android, you can add subscriptions and local profiles while the VPN is connected. Adding a profile keeps the current connection in place. To remove a subscription, open **More actions** on its card, tap the trash icon and confirm. Before deleting the active profile, switch to another profile or disconnect the VPN.
+On Android and physical iOS devices, you can add subscriptions and local profiles while the VPN is connected. Adding a profile keeps the current connection in place. To remove a subscription, open **More actions** on its card, tap the trash icon and confirm. Before deleting the active profile, switch to another profile or disconnect the VPN.
 
 On Android, cancel a pending download to keep your input. If system DNS still fails after a retry for an HTTPS subscription, you can select **Retry once with AliDNS**. Only this import uses AliDNS to resolve the original hostname. The DNS query excludes the URL path and token.
 
@@ -71,7 +71,7 @@ Mobile builds do not run JavaScript overrides. A connected remote endpoint does 
 **Mobile**  If you use beta.7 or earlier, install the first update-capable build manually. Then open **Settings → About & Diagnostics** to check for updates, see the download size and read release notes. Mobile beta builds receive beta updates by default. Automatic checks fetch metadata only. Returning to the app also checks for overdue subscriptions, independently of app updates.
 
 - On Android, select **Download update** to download and verify the APK. Select **Install update**, allow installation from this source if prompted and confirm in Android. If you cancel, you can retry or delete the cached package. The VPN may disconnect when Android replaces the app. Check the connection after reopening it.
-- On an iOS device, select **View downloads** to open the release page. Download and sign the IPA yourself before installation.
+- On an iOS device, select **View downloads** to open the release page. Download the IPA and [sign the app and extension](docs/release-updates.md#ios-vpn) before installation.
 
 **Desktop**
 
@@ -121,7 +121,7 @@ Home shows app and core memory separately. Actual usage depends on the rule set,
 
 ## Development and releases
 
-The [toolchain](rust-toolchain.toml) pins Rust 1.100.0. The UI uses [shared Rune components](crates/rclash_rune/src/ui.rs) and follows the [design system](docs/design/design-system.md). Desktop builds use [release-core.py](scripts/release-core.py) to fetch the latest stable Concord release and verify SHA256 digests for both the archive and the executable. Android still builds from pinned source. The [desktop workflow](.github/workflows/desktop-package.yml) lists platform dependencies.
+The [toolchain](rust-toolchain.toml) pins Rust 1.100.0. The UI uses [shared Rune components](crates/rclash_rune/src/ui.rs) and follows the [design system](docs/design/design-system.md). Desktop builds use [release-core.py](scripts/release-core.py) to fetch the latest stable Concord release and verify SHA256 digests for both the archive and the executable. Android and iOS device builds compile the latest stable Concord tag from source. The core updates with the app. The [desktop workflow](.github/workflows/desktop-package.yml) lists platform dependencies.
 
 | macOS | Windows (PowerShell) | Linux |
 | --- | --- | --- |

@@ -33,13 +33,31 @@ echo
 
 ### 移动端发布前验证
 
-Android 工作流并行构建 Rune 客户端和锁定版本的 Concord。内核缓存键包含源码锁定脚本、NDK 版本、工具链和编译脚本。客户端通过 NDK 和 Cargo 构建 Rust 动态库，再由 Gradle 8.13（JDK 17、Android SDK 36）编译锁定的 Rune Kotlin 宿主并合并 ZXing 的 AAR 资源和清单。通过 `useLegacyPackaging` 压缩客户端原生库。合包任务压缩 arm64 内核，加入许可文件，经 `zipalign -P 16` 对齐后输出 `unsigned.apk` 并打印包体大小。这样可减小下载体积，安装时系统会将两个原生库解压到设备存储。
+Android 工作流并行构建 Rune 客户端和最新稳定版 Concord。查询稳定版后再查找缓存，缓存键包含发布标签和提交、NDK 版本、工具链、接口约束与编译脚本。客户端通过 NDK 和 Cargo 构建 Rust 动态库，再由 Gradle 8.13（JDK 17、Android SDK 36）编译锁定的 Rune Kotlin 宿主并合并 ZXing 的 AAR 资源和清单。通过 `useLegacyPackaging` 压缩客户端原生库。合包任务压缩 arm64 内核，加入许可文件，经 `zipalign -P 16` 对齐后输出 `unsigned.apk` 并打印包体大小。这样可减小下载体积，安装时系统会将两个原生库解压到设备存储。
 
 本地签名阶段复核原生库、许可文件、版本和提交。单机从干净的 beta 提交运行 `bash scripts/build-android.sh` 可重现完整构建。
 
 - Android 首次进入概览，添加订阅或新建本地 YAML 后启动。测试拒绝授权、再次授权、节点切换、后台运行、从系统设置断开、重新启动和主动停止。分别检查实际出口、DNS、前台通知及控制器状态。当前支持 IPv4 隧道，应用自身绕过 VPN，订阅、节点和配置复用桌面逻辑。移动端不执行 JS 覆写。
-- iOS 真机和模拟器共用相同的页面及沙盒配置存储。锁定的内核提供 Android 描述符接口，iOS 仍需对接 packetFlow、Packet Tunnel 扩展和相应签名。当前请验证远程端点和配置管理，发布说明保留本机 VPN 限制。
+- iOS 真机与模拟器共用页面和沙盒配置存储。真机版包含独立 VPN 扩展，需按下方说明签名。模拟器仅验证配置、扫码入口和远程端点。
 - 检查小屏竖屏、横屏、软键盘与安全区。桌面检查 Windows 标题栏按钮、macOS 红绿灯和 Linux 窗口按钮，确认拖动空白区域和点击工具栏互不干扰。
+
+<a id="ios-vpn"></a>
+### iOS 真机 VPN 签名与验收
+
+`scripts/package-previews.sh local` 在真机版中调用 [build-ios-tunnel.sh](../scripts/build-ios-tunnel.sh)，单独编译 `libconcord_ios.a`，链接进 `PlugIns/PacketTunnel.appex`。模拟器不打包扩展。公开分发的 IPA 保持未签名。
+
+1. 在同一 Apple 开发团队下注册两个明确的 App ID，例如 `com.example.rclash` 和 `com.example.rclash.PacketTunnel`。为两者启用 [Network Extensions 的 Packet Tunnel 能力](https://developer.apple.com/documentation/networkextension/nepackettunnelprovider) 和同一个 App Group `group.com.example.rclash`。组名必须是 `group.` 加主应用 ID。
+2. 为两个 ID 分别生成允许该真机安装的开发或 Ad Hoc 描述文件。签名证书及私钥留在本机钥匙串。使用[签名脚本](../scripts/sign-ios.sh)按扩展、主应用的顺序签署。脚本从描述文件读取 ID，写入对应的标识和权限。保留相同的主应用 ID、团队和共享组以便覆盖升级。
+
+```bash
+./scripts/sign-ios.sh Rclash-v0.2.8-beta.9-ios-arm64-unsigned.ipa \
+  app.mobileprovision tunnel.mobileprovision 'Apple Development: 姓名 (团队标识)' Rclash-signed.ipa
+```
+
+3. 使用 Xcode 的 Devices and Simulators 安装签名后的 IPA。导入配置，在「概览」点启动，确认系统添加 VPN 的提示。若已连接远程控制端点，先断开该端点。仅有普通应用签名时无法启动扩展。
+4. 真机核对首次拒绝授权后重试、IPv4 出口、域名解析、节点测速、切换配置及无效配置回退。再检查锁屏、Wi-Fi 与蜂窝网络切换、退出并重开主应用、系统设置断开与重新连接。分别记录主应用和扩展的内存峰值。
+
+扩展通过公开的 `NEPacketTunnelFlow` 读写 IPv4 数据包。系统 IPv6 流量不在此隧道覆盖范围内。主应用仅共享运行配置、节点选择和本地控制器凭据，扩展从共享容器读取配置。系统设置单独启动 VPN 时会复用上次保存的运行配置。
 
 ### 移动端应用更新
 
@@ -70,7 +88,7 @@ gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
 ./scripts/package-previews.sh android "$RUN_ID"
 ```
 
-脚本核对工作流、提交、分支和归档元数据后才签署 APK。四包和摘要暂存于 `target/packages/<提交 SHA>/`。每包的 `rclash-build.json` 同目录必须含 `Twemoji-NOTICE.txt` 与 `Anton-OFL.txt`。收包时还会核对两份 iOS 包内的短版本、构建号与目标平台，以及 Android 的两个原生库和 Concord 许可文件。
+脚本核对工作流、提交、分支和归档元数据后才签署 APK。四包和摘要暂存于 `target/packages/<提交 SHA>/`。每包的 `rclash-build.json` 同目录必须含 `Twemoji-NOTICE.txt` 与 `Anton-OFL.txt`。收包时还会核对两份 iOS 包内的短版本、构建号与目标平台，真机 IPA 的 Packet Tunnel 扩展、Android 的两个原生库，以及两端的 Concord 版本和许可文件。
 
 在 Apple Silicon Mac 上安装项目工具链与 Xcode，使用 `gh auth login` 登录有发布权限的 GitHub 账号。同步 `Cargo.toml`、`Cargo.lock` 与 `CHANGELOG.md` 后，将待发布提交推到 `main`。在与远端 `main` 一致的干净工作区执行
 
@@ -104,7 +122,7 @@ gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
 
 桌面端的 Concord 稳定版独立于 Rclash 应用更新通道。程序在启动一分钟后首次检查，随后每六小时检查一次。下载文件先按 GitHub 发布元数据中的 SHA256 校验，存放在按摘要命名的目录。切换前用候选内核验证运行配置。特权服务继续使用原槽位，用户确认安装并授权后才同步到备用槽位。新内核通过控制器版本、混合端口和 TUN 状态检查后才写入 `concord-current.json`。切换失败会尝试重启旧内核。后续启动优先使用版本较新的随包内核或已验证的下载版本。
 
-桌面和 Android 包均不附带 Tailscale 节点动态库。Android 暂无上游预编译库，仍由 `scripts/build-android-core.sh` 从固定源码编译。准备源码时会给 `crates/tsnet/build.rs` 加入条件，默认跳过可选库的 Go 编译（若上游提供关闭选项，优先改用该选项）。`scripts/concord-build-cache-key` 与 `scripts/build-android-core.sh`、`rust-toolchain.toml` 共同组成 Android 缓存键。
+Android 和 iOS 真机包分别在构建时解析上游最新稳定版。GitHub 自动生成的源码归档没有单独的发布摘要，因此脚本用 Git 获取指定标签、校验对象并比对解析时记录的完整提交。标签移动、C 接口不匹配或源码准备失败时构建中止。两端使用独立的 `cargo build --locked` 编译内核，保留 CA 文件的 SHA256 校验，默认跳过可选的 Tailscale 动态库。Android 额外核对动态库导出符号。内核和许可文件以 SHA256 校验缓存，移动包的 `Concord-version` 记录标签和提交。手机通过安装新版应用更新原生库。
 
 | 场景 | 如何减少重复工作 |
 | --- | --- |

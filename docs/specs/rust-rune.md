@@ -27,7 +27,7 @@
 | [rclash_backend](../../crates/rclash_backend/src) | 端点通信、订阅、配置处理、数据节流和内核适配 | 按目标隔离桌面模块及依赖。进程、系统代理、提权、更新和脚本运行器只供桌面使用 |
 | [rclash_rune](../../crates/rclash_rune/src) | 共用页面、组件、布局、导航和事件绑定 | 原生入口共用 `native.rs`。组件、动效与尺寸集中在 `ui.rs`、`tokens.rs` 和 `rclash_core::layout` |
 | 桌面宿主 | 窗口、托盘、开机启动、更新和 Managed Core 生命周期 | 打包时将 `rclash_rune` 安装为 `rclash_app`，复用现有 service、script runner 和更新路径 |
-| Android / iOS 宿主 | 授权、系统隧道、原生通知、密钥存储、跨进程通信 | Android 由 VpnService 托管 Concord。iOS 当前提供配置与端点管理，计划用 Packet Tunnel Extension 托管内核 |
+| Android / iOS 宿主 | 授权、系统隧道、原生通知、密钥存储、跨进程通信 | Android 由 VpnService 托管 Concord。iOS 真机通过 Packet Tunnel Extension 托管内核，模拟器保留配置与端点管理 |
 | [Web 控制器](../../crates/rclash_rune/src/remote.rs) | 控制现有远程内核 | 使用浏览器 Fetch 和会话内凭据，按需手动刷新。无本机隧道或桌面进程管理 |
 
 Rune 与 rune-kit-core 在 [workspace](../../Cargo.toml) 锁定同一提交，独立构建不依赖本机的 Rplayer 仓库。新增 crate 以实际共用边界为准。平台条件编译集中在入口、宿主及目标依赖声明中。升级 Rune 时按 [Windows 内存复测](windows-memory.md) 核对 D3D12 资源回收。
@@ -92,6 +92,6 @@ Android 从概览退到后台时，如果内置内核最近一帧流量含累计
 
 首轮包含 Web 远程管理预览。跨设备同步、移动端任意下载内核、移动脚本沙箱、独立跨项目组件库均暂缓。统一代码不要求设备间共享用户数据。
 
-[锁定的 Concord](../../scripts/release-core.py) 提供 [Android 嵌入接口](https://github.com/concord-net/concord/blob/fcd534e14290150415c52bff02509ad330499105/.agents/embedding.md)，iOS 的 packetFlow 对接、扩展资源预算和签名需要先验证。遇阻时保留共用 UI 与远程控制，单独记录内核取舍。分发前核对 Concord GPL、Rplayer AGPL 代码复用权属、商店规则与签名条件。
+[移动构建脚本](../../scripts/release-core.py) 获取 Concord 最新稳定版。Android 使用动态库，iOS 真机扩展静态链接内核并通过 packetFlow 传输数据。扩展资源预算及[签名与真机运行](../release-updates.md#ios-vpn)待验收。遇阻时保留共用 UI 与远程控制，单独记录内核取舍。分发前核对 Concord GPL、Rplayer AGPL 代码复用权属、商店规则与签名条件。
 
 桌面正式版与 beta 沿用原有数据路径。升级回归使用隔离副本，并保留旧版安装包和可恢复的备份。遵守 [项目运行约定](../../AGENTS.md)，旧代理在线时完成准备，不让两套宿主同时接管系统流量。发生回归时按平台恢复旧版，确认进程和代理端口连通。
