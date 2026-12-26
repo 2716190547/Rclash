@@ -2485,7 +2485,7 @@ mod header_tests {
             rt.frame(0.);
             let (x, y) = rt.find("action").unwrap();
             assert!(
-                ((y - bar.top) * zoom - height / 2.).abs() < 0.01,
+                ((y - rt.state.top) * zoom - height / 2.).abs() < 0.01,
                 "zoom={zoom}, y={y}"
             );
             for key in ["sidebar-brand-static", "sidebar-collapse"] {
