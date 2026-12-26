@@ -2495,7 +2495,9 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                         s.sync_local();
                         #[cfg(any(target_os = "android", target_os = "ios"))]
                         s.resume_updates();
-                        if s.session.backend.is_some() {
+                        // On desktop, focus can follow the same reopen's visibility
+                        // refresh. Mobile resume still needs a post-suspension fetch.
+                        if !cfg!(rclash_desktop) || !s.refreshing {
                             s.refresh_snapshot();
                         }
                     }

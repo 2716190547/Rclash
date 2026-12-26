@@ -1371,22 +1371,20 @@ impl Client {
             return;
         };
         let next = self.tray_snapshot();
-        if self.tray_snapshot.as_ref() == Some(&next) {
-            return;
+        if self.tray_snapshot.as_ref() != Some(&next) {
+            let prev_mode = self.tray_snapshot.as_ref().map(tray::TraySnapshot::icon_mode);
+            let next_mode = next.icon_mode();
+            if prev_mode != Some(next_mode) {
+                let _ = tray.set_icon(tray::tray_icon_for_mode(
+                    next_mode,
+                    self.last_speed_rows.as_ref(),
+                ));
+            }
+            tray.set_tooltip(tray::build_tray_tooltip(&next));
+            tray.set_menu(tray::build_tray_menu(&next));
         }
-        let prev_mode = self
-            .tray_snapshot
-            .as_ref()
-            .map(tray::TraySnapshot::icon_mode);
-        let next_mode = next.icon_mode();
-        if prev_mode != Some(next_mode) {
-            let _ = tray.set_icon(tray::tray_icon_for_mode(
-                next_mode,
-                self.last_speed_rows.as_ref(),
-            ));
-        }
-        tray.set_tooltip(tray::build_tray_tooltip(&next));
-        tray.set_menu(tray::build_tray_menu(&next));
+        // An unchanged menu can still point to the previous /proxies response.
+        // Always share the current snapshot's Arc<[String]> candidate lists.
         self.tray_snapshot = Some(next);
     }
 
