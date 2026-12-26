@@ -12,7 +12,8 @@ Status: accepted
 
 ## Consequences
 
-- Over UDS and Named Pipes, REST requests synthesize `Host: localhost` and WebSocket handshakes use `tokio-tungstenite::client_async` with `ws://localhost/<path>`, `Authorization: Bearer <secret>`, and `?token=<secret>`.
+- Over UDS and Named Pipes, REST requests synthesize `Host: localhost` and WebSocket handshakes use `tokio_tungstenite::client_async_with_config` with `ws://localhost/<path>`, `Authorization: Bearer <secret>`, and `?token=<secret>`.
+- Native `/traffic` and `/memory` readers start at 4 KiB each and grow for larger frames. Connection snapshots and logs retain the default read buffer.
 - Windows Named Pipe connections use an async retry/backoff loop (`5ms` → `100ms`, `2s` cap) on `ERROR_PIPE_BUSY (231)` alongside HTTP/1.1 keep-alive pooling.
 - All dynamic URL path segments (proxy group/node names containing CJK, emoji, spaces, or `/`) are strictly percent-encoded (`percent-encoding`), batch delay tests use `GET /group/{name}/delay`, and auto-discovery classifies `401 Unauthorized` as `RequiresSecret` instead of unreachable.
 - Remote HTTPS/WSS endpoints support system/bundled `webpki-roots` plus optional per-endpoint custom CA or LAN insecure override.

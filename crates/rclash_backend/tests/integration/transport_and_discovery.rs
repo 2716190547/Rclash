@@ -164,9 +164,13 @@ async fn handle_raw_ws(mut stream: tokio::net::TcpStream, expected_secret: Optio
     let (mut sink, _) = ws.split();
     use futures::SinkExt;
     let payload = if path.starts_with("/memory") {
-        r#"{"inuse":12345678,"oslimit":0}"#
+        // Put the counter beyond the first read to exercise buffer growth.
+        format!(
+            r#"{{"extra":"{}","inuse":12345678,"oslimit":0}}"#,
+            "x".repeat(8192)
+        )
     } else {
-        r#"{"up":1200,"down":48000}"#
+        r#"{"up":1200,"down":48000}"#.to_owned()
     };
     let _ = sink
         .send(tokio_tungstenite::tungstenite::Message::Text(
@@ -249,6 +253,14 @@ async fn mock_http_rest_ws_percent_encoding_and_401_discovery() {
         .await
         .unwrap();
     assert_eq!(next.unwrap().unwrap().up, 1200);
+
+    let mut memory = backend.subscribe_memory();
+    let sample = tokio::time::timeout(Duration::from_secs(3), memory.next())
+        .await
+        .expect("memory WS timed out")
+        .expect("memory stream ended")
+        .expect("memory decode failed");
+    assert_eq!(sample.inuse, 12345678);
 
     let paths = recorded.lock().unwrap().clone();
     assert!(paths

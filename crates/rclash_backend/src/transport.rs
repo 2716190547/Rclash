@@ -21,6 +21,7 @@ use tokio::sync::Mutex;
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, HOST};
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 
 pub trait AsyncIo: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -514,9 +515,13 @@ impl MihomoTransport {
             req.headers_mut().insert(AUTHORIZATION, val);
         }
 
+        // Tungstenite reserves 128 KiB per reader by default. Dashboard counters
+        // are tiny, and the buffer can still grow to handle a larger frame.
+        let config = matches!(path_and_query, "/traffic" | "/memory")
+            .then(|| WebSocketConfig::default().read_buffer_size(4 * 1024));
         let (ws_stream, _resp) = tokio::time::timeout(
             HTTP_REQUEST_TIMEOUT,
-            tokio_tungstenite::client_async(req, stream),
+            tokio_tungstenite::client_async_with_config(req, stream, config),
         )
         .await
         .map_err(|_| CoreError::Transport("ws handshake timed out".into()))?
