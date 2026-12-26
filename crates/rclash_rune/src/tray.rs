@@ -122,7 +122,7 @@ impl DesktopTray {
         )
         .tooltip(build_tray_tooltip(&initial))
         .menu(build_tray_menu(&initial))
-        .menu_on_primary_click(true);
+        .menu_on_primary_click(!cfg!(windows));
         let snapshot = Arc::new(initial);
         let first = Arc::new(Mutex::new(cfg!(any(target_os = "macos", windows)).then(
             || FirstMenu {
