@@ -1,14 +1,41 @@
+use std::collections::BTreeMap;
+use std::fmt::Write;
+use std::path::PathBuf;
+
 fn main() {
-    println!("cargo:rerun-if-changed=../../packaging/windows/build.rs");
+    index_node_icons();
     println!("cargo:rustc-check-cfg=cfg(rclash_desktop)");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
     if matches!(os.as_str(), "macos" | "linux" | "windows") {
         println!("cargo:rustc-cfg=rclash_desktop");
     }
-    if os != "windows" {
-        return;
+    if os == "windows" {
+        embed_windows_resources();
     }
+}
 
+// Keep first use of a single flag from scanning every SVG into the working set.
+fn index_node_icons() {
+    let path = "../../assets/emoji/node-icons.tsv";
+    println!("cargo:rerun-if-changed={path}");
+    let data = std::fs::read_to_string(path).expect("failed to read node icons");
+    let icons: BTreeMap<_, _> = data
+        .lines()
+        .map(|line| {
+            line.split_once('\t')
+                .expect("expected an emoji and its SVG")
+        })
+        .collect();
+    let mut source = String::from("&[\n");
+    for (name, body) in icons {
+        writeln!(source, "    Icon::svg({name:?}, {body:?}),").unwrap();
+    }
+    source.push(']');
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(out.join("node_icons.rs"), source).expect("failed to write node icon index");
+}
+
+fn embed_windows_resources() {
     let resource = "../../packaging/windows/rclash.rc";
     let resources = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/windows");
     println!("cargo:rerun-if-changed={resource}");

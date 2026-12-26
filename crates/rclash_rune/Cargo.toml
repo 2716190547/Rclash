@@ -1,5 +1,4 @@
 [package]
-build = "../../packaging/windows/build.rs"
 name = "rclash_rune"
 version.workspace = true
 edition.workspace = true

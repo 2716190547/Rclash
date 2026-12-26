@@ -237,8 +237,7 @@ pub fn selection_bar(height: f32, palette: Palette) -> El {
 
 /// Use bundled artwork for regional indicator pairs even without an emoji font.
 fn node_emoji(text: &str) -> Option<(&'static Icon, &str)> {
-    use std::{collections::HashMap, sync::OnceLock};
-    static ICONS: OnceLock<HashMap<&str, Icon>> = OnceLock::new();
+    static ICONS: &[Icon] = include!(concat!(env!("OUT_DIR"), "/node_icons.rs"));
     let mut chars = text.chars();
     let first = chars.next()?;
     if !matches!(first, '\u{2600}'..='\u{2BFF}' | '\u{1F000}'..='\u{1FAFF}') {
@@ -249,19 +248,12 @@ fn node_emoji(text: &str) -> Option<(&'static Icon, &str)> {
     }
     let rest = chars.as_str();
     let key = &text[..text.len() - rest.len()];
-    let icons = ICONS.get_or_init(|| {
-        include_str!("../../../assets/emoji/node-icons.tsv")
-            .lines()
-            .filter_map(|line| line.split_once('\t'))
-            .map(|(name, svg)| (name, Icon::svg(name, svg)))
-            .collect()
-    });
-    let icon = icons.get(key)?;
+    let index = ICONS.binary_search_by(|icon| icon.name.cmp(key)).ok()?;
     let rest = rest.strip_prefix('\u{fe0f}').unwrap_or(rest);
     if rest.starts_with(['\u{200d}', '\u{fe0e}']) {
         return None;
     }
-    Some((icon, rest))
+    Some((&ICONS[index], rest))
 }
 
 pub fn node_label(name: &str, size: f32, weight: f32, text_ink: Color, icon_ink: Color) -> El {
