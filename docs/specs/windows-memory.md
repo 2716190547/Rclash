@@ -1,6 +1,10 @@
 # Windows 客户端内存复测
 
-概览显示 [rclash_app 的 WorkingSetSize](../../crates/rclash_backend/src/telemetry.rs)，包含共享驻留页。另记私有工作集、Private Bytes 和独占显存，分别比较。分配容量、提交量和驻留量不能相加，Concord 与服务进程单独记录。
+概览的「应用内存」[优先读取当前进程的私有工作集](../../crates/rclash_backend/src/telemetry.rs)。Windows 10 / 11 22H2 安装 2023 年 9 月累积更新后支持 [`PROCESS_MEMORY_COUNTERS_EX2`](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex2) 的 `PrivateWorkingSetSize`。系统不支持或未返回私有工作集时，回退到含共享驻留页的 `WorkingSetSize`。两种查询都失败时显示「—」。
+
+概览可见时每秒采样一次，未连接内核时也会刷新。悬停数值查看指标、PID 和保留一位小数的 MB 数值。对照任务管理器「详细信息」中相同 PID 的「内存（专用工作集）」列，回退时对照「工作集（内存）」列。刷新时刻与舍入可能造成小幅差异。
+
+「内核内存」来自内核上报的 `/memory` 或连接快照，可能对应远程端点。Concord、服务进程、Private Bytes 和独占显存分别记录，避免将分配容量、提交量和驻留量相加。
 
 ## 从 beta.7 到 Rune 6e57ad7
 

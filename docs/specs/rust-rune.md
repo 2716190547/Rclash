@@ -62,7 +62,7 @@ Rune 与 rune-kit-core 在 [workspace](../../Cargo.toml) 锁定同一提交，�
 
 - [Rune 客户端](../../crates/rclash_rune/src/lib.rs)将离屏虚拟行的缓存预算设为 128 KiB、最多 64 行。可见行和预渲染行沿用原设置。页面、YAML 编辑器或 Diff 预览卸载时请求回收闲置布局和缓存。预算只约束对应的缓存，无法直接换算成进程内存降幅。
 - [原生传输层](../../crates/rclash_backend/src/transport.rs)对超过 128 KiB 的控制器 JSON 响应分段解码。各端在解码[代理快照](../../crates/rclash_core/src/models.rs)时直接建立节点索引，复用相同的候选列表和长节点名。macOS 和 Windows 推迟到首次展开托盘时创建节点菜单，Linux 保留预先创建菜单的行为。
-- [进程内存读数](../../crates/rclash_backend/src/telemetry.rs)在 macOS 优先取 `phys_footprint`，Windows 取 `WorkingSetSize`，Linux 和 Android 取 `VmRSS`。分别在同一设备上对比相同构建参数、窗口像素尺寸、缩放、订阅和连接负载下的两个版本。单独记录内核进程和 GPU 资源。Windows 另见[驱动与工作集复测](windows-memory.md)。
+- [进程内存读数](../../crates/rclash_backend/src/telemetry.rs)在 macOS 优先取 `phys_footprint`，Windows 优先取 `PrivateWorkingSetSize`，不可用时回退至 `WorkingSetSize`，Linux 和 Android 取 `VmRSS`。分别在同一设备上对比相同构建参数、窗口像素尺寸、缩放、订阅和连接负载下的两个版本。单独记录内核进程和 GPU 资源。Windows 另见[驱动与工作集复测](windows-memory.md)。
 
 以 `cb84e74` 为本轮基线，每个版本重复三轮，分别比较首次开窗峰值、概览刷新 15 秒和 150 秒时的中位数。随后展开托盘、滚动长列表、查看大配置和 Diff，返回概览 5 秒后再记录占用。同步比较菜单首次响应时间、滚动帧间隔和大量连接下的 CPU 占用。
 

@@ -564,6 +564,40 @@ impl Client {
         StreamPlan::for_page(active.then_some(self.page), menubar)
     }
 
+    // Page changes and hiding the window cancel this task via stop_page.
+    pub(super) fn start_home_timer(&mut self) {
+        if !self.visible || self.page != NavPage::Home {
+            return;
+        }
+        let revision = self.page_revision;
+        let app = self.app.clone();
+        self.page_tasks.spawn_on(
+            async move {
+                let period = Duration::from_secs(1);
+                let mut timer =
+                    tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+                timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    timer.tick().await;
+                    let memory = rclash_backend::current_process_memory();
+                    app.update_if(move |s, tx| {
+                        if s.page_revision != revision {
+                            return false;
+                        }
+                        let previous = std::mem::replace(&mut s.app_memory, memory);
+                        let stale_cleared = s.data.memory_clock.stale(Instant::now())
+                            && s.data.memory.take().is_some();
+                        if memory == previous && !stale_cleared && s.connected_at.is_none() {
+                            return false;
+                        }
+                        s.data.refresh_runtime(tx)
+                    });
+                }
+            },
+            &self.runtime,
+        );
+    }
+
     pub(super) fn sync_page(&mut self) {
         self.stop_page();
         self.ensure_editor_loaded();
@@ -572,6 +606,9 @@ impl Client {
             self.refresh_core_source_async();
         }
         if !self.visible || self.snapshot.is_none() {
+            // The Windows process counter is independent of controller availability.
+            #[cfg(windows)]
+            self.start_home_timer();
             return;
         }
         #[cfg(all(debug_assertions, rclash_desktop))]
@@ -593,42 +630,9 @@ impl Client {
         };
         let epoch = self.session.epoch;
         let plan = self.stream_plan();
-        // Keep the uptime display ticking only while the dashboard is visible.
         if plan.home {
             self.ensure_home_probes();
-            let revision = self.page_revision;
-            let app = self.app.clone();
-            self.page_tasks.spawn_on(
-                async move {
-                    let period = std::time::Duration::from_secs(1);
-                    let mut timer =
-                        tokio::time::interval_at(tokio::time::Instant::now() + period, period);
-                    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                    loop {
-                        timer.tick().await;
-                        let rss = rclash_backend::current_process_rss_bytes();
-                        app.update_if(move |s, tx| {
-                            if s.page_revision != revision {
-                                return false;
-                            }
-                            let prev_rss = s.app_memory_bytes;
-                            let had_memory = s.data.memory.is_some();
-                            s.app_memory_bytes = rss;
-                            let stale_cleared = if s.data.memory_clock.stale(Instant::now()) {
-                                s.data.memory = None;
-                                had_memory
-                            } else {
-                                false
-                            };
-                            if rss == prev_rss && !stale_cleared && s.connected_at.is_none() {
-                                return false;
-                            }
-                            s.data.refresh_runtime(tx)
-                        });
-                    }
-                },
-                &self.runtime,
-            );
+            self.start_home_timer();
             self.subscribe(epoch, backend.subscribe_traffic(), |s, item, at, _| {
                 #[cfg(rclash_desktop)]
                 s.update_tray_speed(item.as_ref().ok().copied());

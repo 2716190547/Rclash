@@ -143,7 +143,33 @@ pub async fn probe_service_url(
     }
 }
 
-pub fn current_process_rss_bytes() -> u64 {
+/// Keep the measurement with the value so the UI can identify a fallback sample.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessMemory {
+    Resident(u64),
+    PhysicalFootprint(u64),
+    PrivateWorkingSet(u64),
+}
+
+impl ProcessMemory {
+    pub fn bytes(self) -> u64 {
+        match self {
+            Self::Resident(n) | Self::PhysicalFootprint(n) | Self::PrivateWorkingSet(n) => n,
+        }
+    }
+
+    #[cfg(any(windows, test))]
+    fn windows(working_set: usize, private: usize) -> Self {
+        // Older Windows builds can accept a larger buffer but fill only the prefix.
+        if private > 0 {
+            Self::PrivateWorkingSet(private as u64)
+        } else {
+            Self::Resident(working_set as u64)
+        }
+    }
+}
+
+pub fn current_process_memory() -> ProcessMemory {
     #[cfg(target_os = "macos")]
     unsafe {
         #[repr(C)]
@@ -184,17 +210,17 @@ pub fn current_process_rss_bytes() -> u64 {
         let status = task_info(mach_task_self_, TASK_VM_INFO, &mut info, &mut count);
         if status == 0 {
             if info.phys_footprint > 0 {
-                info.phys_footprint
+                ProcessMemory::PhysicalFootprint(info.phys_footprint)
             } else {
-                info.resident_size
+                ProcessMemory::Resident(info.resident_size)
             }
         } else {
-            0
+            ProcessMemory::Resident(0)
         }
     }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
-        std::fs::read_to_string("/proc/self/status")
+        let bytes = std::fs::read_to_string("/proc/self/status")
             .ok()
             .and_then(|status| {
                 status.lines().find_map(|line| {
@@ -206,24 +232,39 @@ pub fn current_process_rss_bytes() -> u64 {
                 })
             })
             .unwrap_or_default()
-            .saturating_mul(1024)
+            .saturating_mul(1024);
+        ProcessMemory::Resident(bytes)
     }
     #[cfg(target_os = "windows")]
     {
         use windows_sys::Win32::System::{
-            ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+            ProcessStatus::{
+                K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
+            },
             Threading::GetCurrentProcess,
         };
-        let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
-        // SAFETY: the pseudo-handle is valid for this process. The call writes
-        // exactly the supplied structure and retains neither pointer nor handle.
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX2::default();
+        let size = std::mem::size_of_val(&counters) as u32;
+        counters.cb = size;
+        // SAFETY: EX2 has the same C prefix as PROCESS_MEMORY_COUNTERS.
+        // Each call gets the size of its writable buffer and a current-process
+        // pseudo-handle. Neither is retained by the OS.
         unsafe {
-            let mut counters: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
-            counters.cb = size;
-            if K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) != 0 {
-                counters.WorkingSetSize as u64
+            let process = GetCurrentProcess();
+            if K32GetProcessMemoryInfo(process, std::ptr::addr_of_mut!(counters).cast(), size) != 0
+            {
+                return ProcessMemory::windows(
+                    counters.WorkingSetSize,
+                    counters.PrivateWorkingSetSize,
+                );
+            }
+            let mut basic = PROCESS_MEMORY_COUNTERS::default();
+            let size = std::mem::size_of_val(&basic) as u32;
+            basic.cb = size;
+            if K32GetProcessMemoryInfo(process, &mut basic, size) != 0 {
+                ProcessMemory::Resident(basic.WorkingSetSize as u64)
             } else {
-                0
+                ProcessMemory::Resident(0)
             }
         }
     }
@@ -234,7 +275,7 @@ pub fn current_process_rss_bytes() -> u64 {
         target_os = "windows"
     )))]
     {
-        0
+        ProcessMemory::Resident(0)
     }
 }
 
@@ -279,6 +320,19 @@ impl MemoryClock {
 #[cfg(test)]
 mod memory_tests {
     use super::*;
+    #[test]
+    fn windows_memory_distinguishes_private_pages_from_legacy_working_sets() {
+        assert_eq!(
+            ProcessMemory::windows(8192, 4096),
+            ProcessMemory::PrivateWorkingSet(4096)
+        );
+        assert_eq!(
+            ProcessMemory::windows(8192, 0),
+            ProcessMemory::Resident(8192)
+        );
+        assert_eq!(ProcessMemory::windows(0, 0).bytes(), 0);
+    }
+
     #[test]
     fn prefer_live_and_expire_disconnected_samples() {
         let mut clock = MemoryClock::default();

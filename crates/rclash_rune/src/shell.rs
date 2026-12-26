@@ -1293,7 +1293,13 @@ impl<'a> Page<'a> {
         )
     }
 
-    fn runtime_metric(&self, title: &'static str, value: String, divider: bool) -> El {
+    fn runtime_metric(
+        &self,
+        title: &'static str,
+        value: String,
+        divider: bool,
+        help: Option<String>,
+    ) -> El {
         let p = self.palette;
         let mut col = col()
             .flex_basis(0.)
@@ -1315,7 +1321,7 @@ impl<'a> Page<'a> {
             metric = metric.child(label(unit, p.sizes.text_body, 400., color(p.text_muted)));
         }
         col.child(label(title, p.sizes.text_body, 400., color(p.text_muted)).truncate_fade())
-            .child(metric.help(value))
+            .child(metric.help(help.unwrap_or(value)))
     }
 
     fn home_runtime(&self) -> El {
@@ -1328,11 +1334,30 @@ impl<'a> Page<'a> {
         } else {
             t.home_memory_app
         };
-        let app_memory = if s.app_memory_bytes > 0 {
-            format_bytes_compact(s.app_memory_bytes)
+        let bytes = s.app_memory.bytes();
+        let app_memory = if bytes > 0 {
+            format_bytes_compact(bytes)
         } else {
             "—".to_owned()
         };
+        let zh = s.preferences.effective_locale() == SupportedLocale::ZhCn;
+        let app_help = (cfg!(windows) && bytes > 0).then(|| {
+            let private = matches!(
+                s.app_memory,
+                rclash_backend::ProcessMemory::PrivateWorkingSet(_)
+            );
+            let metric = match (private, zh) {
+                (true, true) => "私有工作集",
+                (true, false) => "Private working set",
+                (false, true) => "工作集（含共享页）",
+                (false, false) => "Working set (includes shared pages)",
+            };
+            format!(
+                "{metric}  {:.1} MB  (PID {})",
+                bytes as f64 / 1_048_576.,
+                std::process::id()
+            )
+        });
         let uptime = s
             .connected_at
             .map(|start| rclash_core::formatting::format_uptime(start.elapsed().as_secs()));
@@ -1375,19 +1400,28 @@ impl<'a> Page<'a> {
                 row()
                     .w_full()
                     .gap(tk::GAP_COMPACT)
-                    .child(self.runtime_metric(memory_title, app_memory, false))
+                    .child(self.runtime_metric(memory_title, app_memory, false, app_help))
                     .children((!shared).then(|| {
                         let core_memory = s
                             .data
                             .memory
                             .map(|memory| format_bytes_compact(memory.inuse))
                             .unwrap_or_else(|| "—".to_owned());
-                        self.runtime_metric(t.home_memory_core, core_memory, true)
+                        let help = (cfg!(windows) && s.data.memory.is_some()).then(|| {
+                            let source = if zh {
+                                "内核上报"
+                            } else {
+                                "Reported by the core"
+                            };
+                            format!("{source}  {core_memory}")
+                        });
+                        self.runtime_metric(t.home_memory_core, core_memory, true, help)
                     }))
                     .child(self.runtime_metric(
                         t.home_active_connections,
                         s.data.connections.active_count().to_string(),
                         true,
+                        None,
                     )),
             )
     }

@@ -140,7 +140,7 @@ struct Client {
     exit_ip_loading: bool,
     exit_ip_failed: bool,
     service_probes: Vec<ServiceProbeEntry>,
-    app_memory_bytes: u64,
+    app_memory: rclash_backend::ProcessMemory,
     connected_at: Option<Instant>,
     route_revision: u64,
     preferences: Preferences,
@@ -221,7 +221,7 @@ impl Client {
         }
         self.visible = visible;
         if visible {
-            self.app_memory_bytes = rclash_backend::current_process_rss_bytes();
+            self.app_memory = rclash_backend::current_process_memory();
             self.sync_local();
             #[cfg(any(target_os = "android", target_os = "ios"))]
             self.resume_updates();
@@ -304,6 +304,8 @@ impl Client {
             probe.generation = 0;
         }
         self.connected_at = None;
+        #[cfg(windows)]
+        self.start_home_timer();
         self.sync_desktop_chrome();
     }
 
@@ -1910,7 +1912,7 @@ pub fn run(
         exit_ip_loading: false,
         exit_ip_failed: false,
         service_probes: ServiceProbeEntry::default_probes(),
-        app_memory_bytes: rclash_backend::current_process_rss_bytes(),
+        app_memory: rclash_backend::current_process_memory(),
         connected_at: None,
         route_revision: 0,
         tasks: JoinSet::new(),
@@ -1982,6 +1984,9 @@ pub fn run(
                         == s.endpoints[s.active].endpoint().map(|e| e.id.as_str()))
             {
                 s.connect(s.active);
+            } else {
+                #[cfg(windows)]
+                s.start_home_timer();
             }
             s.sync_desktop_chrome();
             #[cfg(rclash_desktop)]
