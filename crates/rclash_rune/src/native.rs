@@ -232,8 +232,6 @@ impl Client {
         } else {
             self.stop_page();
             self.trim_inactive_content();
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            self.runtime.spawn_blocking(rclash_core::trim_process_working_set);
         }
         #[cfg(rclash_desktop)]
         self.sync_tray_traffic();
@@ -254,6 +252,9 @@ impl Client {
         if let Some(backend) = &self.session.backend {
             backend.clear_idle_connections();
         }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        self.runtime
+            .spawn_blocking(rclash_core::trim_process_working_set);
     }
 
     fn trim_for_lightweight_mode(&mut self) {
@@ -2276,6 +2277,7 @@ fn on_power(state: &mut Client, event: rune::PowerEvent, _tx: &mut Tx) {
 
 fn on_memory_warning(state: &mut Client, _tx: &mut Tx) -> bool {
     state.trim_inactive_content();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     rclash_core::trim_process_working_set();
     false
 }
