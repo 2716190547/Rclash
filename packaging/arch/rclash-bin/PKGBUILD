@@ -1,0 +1,101 @@
+# Maintainer: Rclash <2716190547@users.noreply.github.com>
+pkgname=rclash-bin
+pkgver=0.2.8beta2
+pkgrel=1
+# Upstream tags use '-', which pacman forbids inside pkgver, so the real tag is
+# spelled out here and source URLs use _tag. The beta suffix must stay glued to
+# the version ("0.2.8beta2", not "0.2.8_beta.2"): vercmp ranks the latter above
+# 0.2.8, which would force an epoch bump once 0.2.8 ships.
+_tag='v0.2.8-beta.2'
+pkgdesc='Desktop proxy client built with Rust and GPUI (prebuilt release)'
+arch=('x86_64')
+url='https://github.com/2716190547/Rclash'
+license=('MIT' 'Apache-2.0' 'GPL-3.0-only')
+depends=(
+  'dbus'
+  'fontconfig'
+  'gtk3'
+  'hicolor-icon-theme'
+  'libayatana-appindicator'
+  'libglvnd'
+  'libx11'
+  'libxcb'
+  'libxcursor'
+  'libxi'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  'libxrandr'
+  'openssl'
+  'vulkan-icd-loader'
+  'wayland'
+  'xdg-utils'
+)
+optdepends=(
+  'mesa: Vulkan driver for AMD/Intel GPUs'
+  'nvidia-utils: Vulkan driver for NVIDIA GPUs'
+)
+provides=('rclash')
+conflicts=('rclash' 'rclash-git')
+# No replaces: there is no earlier rclash package to migrate from.
+# The upstream binaries are already stripped; do not rewrite them and do not
+# create a debug package from a release artifact.
+options=('!strip' '!debug')
+install=rclash-bin.install
+source=(
+  "https://github.com/2716190547/Rclash/releases/download/${_tag}/Rclash-${_tag}-linux-${CARCH}.tar.gz"
+  "LICENSE-MIT::https://raw.githubusercontent.com/2716190547/Rclash/${_tag}/LICENSE-MIT"
+  "LICENSE-APACHE::https://raw.githubusercontent.com/2716190547/Rclash/${_tag}/LICENSE-APACHE"
+)
+sha256sums=(
+  'ef57d8c0328ceaaf1fb32866929b07b3111c343e991e3dbc6b9f70b1de6b7af4'
+  '6174263c25481c222977c4fab0281d582f14b8776305c419e11bfbd3bc64070b'
+  'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'
+)
+
+package() {
+  local appdir="$srcdir/Rclash.AppDir"
+
+  # Match the upstream DEB layout: helpers and the sidecar live next to the
+  # real executable, with only the GUI launcher exposed on PATH.
+  install -d "$pkgdir/usr/lib/rclash" \
+             "$pkgdir/usr/lib/systemd/system" \
+             "$pkgdir/usr/bin" \
+             "$pkgdir/usr/share/applications" \
+             "$pkgdir/usr/share/rclash/geodb" \
+             "$pkgdir/usr/share/icons/hicolor/512x512/apps" \
+             "$pkgdir/usr/share/icons/hicolor/scalable/apps" \
+             "$pkgdir/usr/share/licenses/$pkgname"
+
+  install -m755 "$appdir/usr/bin/rclash_app" "$pkgdir/usr/lib/rclash/rclash_app"
+  install -m755 "$appdir/usr/bin/rclash_script_runner" "$pkgdir/usr/lib/rclash/rclash_script_runner"
+  install -m755 "$appdir/usr/bin/rclash_service" "$pkgdir/usr/lib/rclash/rclash_service"
+  install -Dm755 "$appdir/usr/bin/sidecar/concord" "$pkgdir/usr/lib/rclash/sidecar/concord"
+
+  install -m644 "$appdir/usr/share/applications/rclash.desktop" "$pkgdir/usr/share/applications/rclash.desktop"
+  install -m644 "$appdir/usr/share/icons/hicolor/512x512/apps/rclash.png" \
+    "$pkgdir/usr/share/icons/hicolor/512x512/apps/rclash.png"
+  install -m644 "$appdir/usr/share/icons/hicolor/scalable/apps/rclash.svg" \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/rclash.svg"
+
+  ln -s ../lib/rclash/rclash_app "$pkgdir/usr/bin/rclash_app"
+  ln -s ../../share/rclash/geodb "$pkgdir/usr/lib/rclash/geodb"
+
+  # Since v0.2.8-beta.2 the archive already ships the installed unit layout,
+  # so install it verbatim after checking its ExecStart path.
+  install -m644 "$appdir/usr/lib/systemd/system/rclash-service.service" \
+    "$pkgdir/usr/lib/systemd/system/rclash-service.service"
+  grep -q '^ExecStart=/usr/lib/rclash/rclash_service --socket /var/run/rclash-service.sock$' \
+    "$pkgdir/usr/lib/systemd/system/rclash-service.service"
+
+  install -m644 "$appdir/usr/bin/Anton-OFL.txt" "$pkgdir/usr/lib/rclash/Anton-OFL.txt"
+  install -m644 "$appdir/usr/bin/Concord-LICENSE" "$pkgdir/usr/lib/rclash/Concord-LICENSE"
+  install -m644 "$appdir/usr/bin/Concord-THIRD_PARTY_NOTICES.md" \
+    "$pkgdir/usr/lib/rclash/Concord-THIRD_PARTY_NOTICES.md"
+
+  install -m644 "$srcdir/LICENSE-MIT" "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -m644 "$srcdir/LICENSE-APACHE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
+  install -m644 "$appdir/usr/bin/Anton-OFL.txt" "$pkgdir/usr/share/licenses/$pkgname/Anton-OFL.txt"
+  install -m644 "$appdir/usr/bin/Concord-LICENSE" "$pkgdir/usr/share/licenses/$pkgname/Concord-LICENSE"
+  install -m644 "$appdir/usr/bin/Concord-THIRD_PARTY_NOTICES.md" \
+    "$pkgdir/usr/share/licenses/$pkgname/Concord-THIRD_PARTY_NOTICES.md"
+}
