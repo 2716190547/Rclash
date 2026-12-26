@@ -87,6 +87,12 @@ icon!(
     "chevron-up",
     r#"<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m18 15-6-6-6 6"/>"#
 );
+#[cfg(any(target_os = "android", target_os = "ios"))]
+icon!(
+    SCAN,
+    "scan-line",
+    r#"<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M4 12h16"/>"#
+);
 icon!(
     PLUS,
     "plus",

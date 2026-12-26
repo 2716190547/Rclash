@@ -11,6 +11,19 @@ private const val VPN_REQUEST = 4761
 private const val CHANNEL = "rclash.vpn"
 
 class RclashActivity : RuneActivity() {
+    var scanner: QrScanner? = null
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode == QrScanner.PERMISSION) {
+            scanner?.permissionResult()
+        } else super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    override fun onStop() {
+        scanner?.finish()
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         VpnBridge.attach(this)
@@ -42,6 +55,10 @@ object VpnBridge {
     }
 
     fun cancelInstall(id: Long): Boolean = main.post { UpdateInstaller.cancel(id) }
+
+    fun scanQr(id: Long): Boolean = main.post {
+        QrScanner(activity.get(), id).start()
+    }
 
     fun attach(owner: RclashActivity) {
         activity = WeakReference(owner)

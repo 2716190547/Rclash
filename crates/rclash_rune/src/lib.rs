@@ -56,3 +56,5 @@ pub use remote::run_remote;
 
 #[cfg(target_os = "android")]
 pub use mobile::{InstallResult, INSTALL_APK};
+#[cfg(target_os = "android")]
+pub use profiles::scan::{scan_finished, SCAN_QR};

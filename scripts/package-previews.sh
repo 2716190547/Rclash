@@ -32,6 +32,7 @@ package_ios() {
   local app="$dest/Rclash.app" plist="$dest/Rclash.app/Info.plist"
   plutil -insert CFBundleSupportedPlatforms -json "[\"$platform\"]" "$plist"
   plutil -insert NSLocalNetworkUsageDescription -string '连接你指定的局域网代理控制器。' "$plist"
+  plutil -insert NSCameraUsageDescription -string '扫描订阅二维码，在本机识别并填入订阅链接。' "$plist"
   preview_metadata "$app"
   if [[ "$mode" == sim ]]; then
     codesign --force --sign - "$app"

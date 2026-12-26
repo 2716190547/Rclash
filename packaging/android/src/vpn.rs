@@ -81,6 +81,9 @@ fn invoke(name: &str, signature: &str, argument: JValue) -> bool {
         }
     }
 }
+pub fn scan_qr(id: i64) -> bool {
+    invoke("scanQr", "(J)Z", JValue::Long(id))
+}
 pub fn protect(fd: i32) -> bool {
     invoke("protectSocket", "(I)Z", JValue::Int(fd))
 }

@@ -51,6 +51,77 @@ fn parse_url(url: &str) -> Result<HttpUrl, CoreError> {
     HttpUrl::parse(url).map_err(|_| CoreError::Validation("Invalid download URL".into()))
 }
 
+pub fn scanned_subscription(raw: &str) -> Option<(String, String)> {
+    let raw = raw.trim();
+    if raw.chars().any(char::is_control) {
+        return None;
+    }
+    let (scheme, _) = raw.split_once("://")?;
+    let link = if scheme.eq_ignore_ascii_case("clash") {
+        let parsed = url::Url::parse(raw).ok()?;
+        if parsed.host_str() != Some("install-config")
+            || !matches!(parsed.path(), "" | "/")
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.port().is_some()
+        {
+            return None;
+        }
+        let mut links = parsed.query_pairs().filter(|(key, _)| key == "url");
+        let link = links.next()?.1.into_owned();
+        if links.next().is_some() {
+            return None;
+        }
+        link
+    } else {
+        raw.to_owned()
+    };
+    let (scheme, rest) = link.split_once("://")?;
+    if !(scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+        || rest.starts_with('/')
+        || link.contains('\\')
+        || link.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return None;
+    }
+    let target = url::Url::parse(&link).ok()?;
+    if !target.has_host() || !target.username().is_empty() || target.password().is_some() {
+        return None;
+    }
+    Some((link, target.origin().ascii_serialization()))
+}
+
+#[test]
+fn subscription_scan_preserves_tokens_and_only_displays_the_origin() {
+    let link = "https://sub.example:8443/a?key=a%2Bb&mode=1";
+    let wrapped = "clash://install-config?url=https%3A%2F%2Fsub.example%3A8443%2Fa%3Fkey%3Da%252Bb%26mode%3D1&name=demo";
+    for raw in [link, wrapped] {
+        assert_eq!(
+            scanned_subscription(raw),
+            Some((link.into(), "https://sub.example:8443".into()))
+        );
+    }
+    assert_eq!(
+        scanned_subscription("http://[::1]:8080/sub").unwrap().1,
+        "http://[::1]:8080"
+    );
+    for raw in [
+        "",
+        "file:///tmp/sub",
+        "https://user@host.invalid",
+        "https://a.test\nhttps://b.test",
+        "https:///missing-host",
+        "https:sub.example/?url=https://a.test",
+        "https://a.test\\other",
+        "clash://install-config/other?url=https://a.test",
+        "clash://install-config?name=demo",
+        "clash://install-config?url=file:///tmp",
+        "clash://install-config?url=https://a&url=https://b",
+    ] {
+        assert!(scanned_subscription(raw).is_none());
+    }
+}
+
 fn failure(stage: &str, error: &(dyn std::error::Error + 'static)) -> CoreError {
     let mut current = Some(error);
     while let Some(cause) = current {

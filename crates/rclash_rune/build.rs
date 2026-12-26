@@ -12,6 +12,16 @@ fn main() {
     if os == "windows" {
         embed_windows_resources();
     }
+    if os == "ios" {
+        let source = "../../packaging/ios/SubscriptionScanner.m";
+        println!("cargo:rerun-if-changed={source}");
+        cc::Build::new()
+            .file(source)
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .compile("subscription_scanner");
+        println!("cargo:rustc-link-lib=framework=AVFoundation");
+    }
 }
 
 // Keep first use of a single flag from scanning every SVG into the working set.

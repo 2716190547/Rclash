@@ -58,6 +58,8 @@
 | iOS | `ios-arm64-unsigned.ipa`、`ios-simulator-arm64.zip` | 管理配置和远程端点，暂无本机 VPN。真机 IPA 需自行签名，模拟器包仅供 Apple Silicon 使用。 |
 | Web | `web-wasm.zip` | 用支持 `application/wasm` 的 HTTP 服务托管，建议 HTTPS 同源部署。连接已有控制器，手动刷新状态、切换模式和节点、查看连接与规则。 |
 
+在 Android 和 iOS 的「配置与端点 → 配置与覆写」中，点「＋」展开添加表单。没有配置时表单直接显示。点订阅链接旁的扫码图标，可在本机识别 HTTP(S) 订阅或 `clash://install-config` 二维码。核对来源后点「添加订阅」才会下载。取消扫码或拒绝相机权限会保留原输入，也可手动粘贴链接。
+
 移动端暂不执行 JavaScript 覆写。远程端点在线不代表当前设备流量已由 VPN 接管。下文以桌面版为例。
 
 ### 应用更新

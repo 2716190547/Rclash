@@ -58,6 +58,8 @@ Choose a [beta release](https://github.com/2716190547/Rclash/releases) and check
 | iOS | `ios-arm64-unsigned.ipa`, `ios-simulator-arm64.zip` | Manage profiles and remote endpoints. Local VPN support is pending. Sign the IPA yourself for a device. The simulator ZIP requires Apple Silicon. |
 | Web | `web-wasm.zip` | Serve over HTTP with the `application/wasm` MIME type. Prefer same-origin HTTPS. Connect to an existing controller to refresh status manually, change modes or nodes, and inspect connections and rules. |
 
+On Android and iOS, open **Profiles** and tap **+**. The form opens automatically if you have no profiles. Tap the scan icon next to the subscription URL to read an HTTP(S) or `clash://install-config` QR code on your device. Check the origin and tap **Add Subscription** to download. Cancelling or denying camera access keeps the existing input. You can also paste a link.
+
 Mobile builds do not run JavaScript overrides. A connected remote endpoint does not indicate that a VPN is active on your device. The following instructions cover desktop builds.
 
 ### App updates

@@ -1,6 +1,7 @@
 #![cfg(target_os = "android")]
 
 mod concord;
+mod scan;
 mod vpn;
 
 use concord::Core;
@@ -34,6 +35,7 @@ struct AndroidHost {
 }
 
 fn start() {
+    let _ = rclash_rune::SCAN_QR.set(vpn::scan_qr);
     let _ = rclash_rune::INSTALL_APK
         .set(|version, package| Box::pin(vpn::install_update(version, package)));
     rclash_rune::run_mobile(|paths, runtime| {

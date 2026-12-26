@@ -32,6 +32,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::task::JoinSet;
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) mod scan;
+
 const SCRIPTS_SUPPORTED: bool = cfg!(rclash_desktop);
 
 const VERGE_UA: &str = "clash-verge/v2.2.3";
@@ -174,6 +177,8 @@ pub(super) struct Library {
     sub_options: Option<(String, SubscriptionProxyMode)>,
     name: TextEdit,
     url: TextEdit,
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    scanned_origin: Option<(u64, String)>,
     yaml: TextEdit,
     yaml_dirty: bool,
     yaml_conflict: bool,
@@ -234,6 +239,8 @@ impl Library {
             sub_options: None,
             name: TextEdit::default(),
             url: TextEdit::default().secure(),
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            scanned_origin: None,
             yaml,
             yaml_dirty: false,
             yaml_conflict: false,
@@ -300,6 +307,10 @@ impl Library {
         self.add_agent = AgentDraft::default();
         self.name = TextEdit::default();
         self.url = TextEdit::default().secure();
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            self.scanned_origin = None;
+        }
     }
 
     pub(super) fn trim_editor_if_clean(&mut self) {
@@ -1827,6 +1838,31 @@ impl Page<'_> {
             .input(&lib.url, "subscription-url", t.profiles_sub_url_placeholder)
             .min_w(200.0)
             .on_edit(|s: &mut Client| &mut s.profiles.url);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let sub_url = row()
+            .items_center()
+            .gap(tk::GAP_INLINE)
+            .grow(1.)
+            .shrink()
+            .min_w(0.)
+            .child(sub_url.min_w(0.).flex_basis(0.))
+            .child(
+                icon_button(
+                    "scan-subscription",
+                    &icons::SCAN,
+                    if zh {
+                        "扫描订阅二维码"
+                    } else {
+                        "Scan subscription QR code"
+                    },
+                    p.sizes.control_h,
+                    p.sizes.sidebar_nav_icon,
+                    p.selection_text(),
+                    p,
+                )
+                .on_press(Client::scan_subscription)
+                .disabled(lib.busy || !s.local.can_edit()),
+            );
         let advanced_btn = button::<Client>(
             "subscription-advanced",
             None,
@@ -1892,6 +1928,23 @@ impl Page<'_> {
                 .child(actions.child(advanced_btn).child(add_btn.grow(1.)));
         } else {
             add_bar = add_bar.child(actions.child(sub_url).child(advanced_btn).child(add_btn));
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if let Some((_, origin)) = lib
+            .scanned_origin
+            .as_ref()
+            .filter(|(revision, _)| *revision == lib.url.content_revision())
+        {
+            add_bar = add_bar.child(
+                label(
+                    origin.clone(),
+                    p.sizes.text_small,
+                    500.,
+                    color(p.text_muted),
+                )
+                .w_full()
+                .wrap(),
+            );
         }
         if lib.add_advanced {
             let sub_name = self

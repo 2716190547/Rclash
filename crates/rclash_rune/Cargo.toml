@@ -42,4 +42,5 @@ rune = { workspace = true, features = ["metal-backend"] }
 rune = { workspace = true, features = ["direct-vulkan"] }
 
 [build-dependencies]
+cc = "1"
 embed-resource = "3"
