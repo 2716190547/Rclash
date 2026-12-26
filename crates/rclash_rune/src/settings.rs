@@ -20,6 +20,7 @@ mod appearance;
 mod core;
 mod dns;
 pub(super) use appearance::ThemeDrafts;
+pub(super) use dns::DnsDraft;
 #[cfg(rclash_desktop)]
 pub(super) use core::CoreSettings;
 

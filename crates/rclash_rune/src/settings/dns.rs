@@ -7,11 +7,60 @@ use crate::{
     Client,
 };
 use rclash_backend::{override_pipeline::dns, RuntimeInjection};
-use rclash_core::config::{DnsStrategy, SupportedLocale};
+use rclash_core::config::{DnsPreferences, DnsStrategy, SupportedLocale};
 use rclash_state::managed::{HostCommand, LocalStatus};
-#[cfg(rclash_desktop)]
-use rune::TextEdit;
-use rune::{col, row, text_input, El, TextStyle};
+use rune::{col, row, text_input, El, TextEdit, TextStyle};
+use std::cell::OnceCell;
+
+// Keep the saved YAML in Preferences until the custom editor is actually shown.
+pub(crate) struct DnsDraft {
+    strategy: DnsStrategy,
+    strict_route: bool,
+    sniffer: bool,
+    yaml: OnceCell<TextEdit>,
+}
+
+impl From<&DnsPreferences> for DnsDraft {
+    fn from(saved: &DnsPreferences) -> Self {
+        Self {
+            strategy: saved.strategy,
+            strict_route: saved.strict_route,
+            sniffer: saved.sniffer,
+            yaml: OnceCell::new(),
+        }
+    }
+}
+
+impl DnsDraft {
+    fn apply_to(&self, dns: &mut DnsPreferences) {
+        dns.strategy = self.strategy;
+        dns.strict_route = self.strict_route;
+        dns.sniffer = self.sniffer;
+        if self.strategy == DnsStrategy::Custom {
+            if let Some(edit) = self.yaml.get() {
+                dns.custom_yaml.clone_from(&edit.text);
+            }
+        }
+    }
+}
+
+#[test]
+fn dns_draft_keeps_saved_yaml_until_custom_edits_are_applied() {
+    let mut saved = DnsPreferences {
+        custom_yaml: "saved".into(),
+        ..Default::default()
+    };
+    let mut draft = DnsDraft::from(&saved);
+    assert!(draft.yaml.get().is_none());
+    draft.yaml = OnceCell::from(TextEdit::new("edited"));
+    draft.apply_to(&mut saved);
+    assert_eq!(saved.custom_yaml, "saved");
+    draft.strategy = DnsStrategy::Custom;
+    draft.apply_to(&mut saved);
+    draft.strategy = DnsStrategy::Rules;
+    draft.apply_to(&mut saved);
+    assert_eq!(saved.custom_yaml, "edited");
+}
 
 impl Client {
     pub(super) fn apply_dns(&mut self) {
@@ -28,20 +77,17 @@ impl Client {
             return;
         }
         self.dns_report = None;
-        let mut next = self.dns_draft.clone();
-        if next.strategy == DnsStrategy::Custom {
-            next.custom_yaml = self.dns_custom_yaml.text.clone();
-        }
         let tun_enabled = matches!(
             self.local.session.status(),
             LocalStatus::Running(takeover) if takeover.tun
         ) || self.preferences.tun_enabled;
         let mut injection = RuntimeInjection::managed(&self.preferences, tun_enabled);
-        injection.dns = next.clone();
+        self.dns_draft.apply_to(&mut injection.dns);
         if let Err(err) = dns::validate(&injection) {
             self.settings_error = Some(err.to_string());
             return;
         }
+        let next = injection.dns;
         let running = self.local.host.is_some()
             && self.session.capabilities.is_managed
             && matches!(self.local.session.status(), LocalStatus::Running(_));
@@ -130,7 +176,7 @@ impl Client {
         };
         match rclash_backend::importer::read_verge_dns(report) {
             Ok(raw) => {
-                self.dns_custom_yaml = TextEdit::new(&raw);
+                self.dns_draft.yaml = OnceCell::from(TextEdit::new(raw));
                 self.settings_error = None;
             }
             Err(err) => self.settings_error = Some(err.to_string()),
@@ -197,7 +243,9 @@ impl Page<'_> {
             rows.push(
                 col().w_full().px(14.0).pb(tk::GAP_COMPACT).child(
                     text_input(
-                        &s.dns_custom_yaml,
+                        draft
+                            .yaml
+                            .get_or_init(|| TextEdit::new(&s.preferences.dns.custom_yaml)),
                         TextStyle::new(p.sizes.text_small, 400.).mono(),
                     )
                     .key("dns-editor")
@@ -218,7 +266,9 @@ impl Page<'_> {
                     .padding(10.0)
                     .radius(p.sizes.radius)
                     .continuous_corners()
-                    .on_edit(|s: &mut Client| &mut s.dns_custom_yaml),
+                    .on_edit(|s: &mut Client| {
+                        s.dns_draft.yaml.get_mut().expect("mounted DNS editor")
+                    }),
                 ),
             );
             #[cfg(rclash_desktop)]
