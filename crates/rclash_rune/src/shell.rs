@@ -44,8 +44,11 @@ fn command_geodb(s: &mut Client) {
     s.update_geodb();
 }
 fn command_diff(s: &mut Client) {
-    s.profiles.show_diff = true;
     s.navigate(NavPage::Profiles);
+    s.profiles_tab = ProfilesTab::Managed;
+    s.profiles.workspace_open = s.profiles.narrow.get();
+    s.ensure_editor_loaded();
+    s.profiles.show_diff = true;
     s.preview_diff();
 }
 #[cfg(rclash_desktop)]
@@ -2139,7 +2142,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         sizes: client.size_preview.sizes(width),
         ..palette
     };
-    let page = Page::new(
+    let mut page = Page::new(
         client,
         I18nStrings::for_locale(prefs.effective_locale()),
         palette,
@@ -2188,6 +2191,11 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     };
     let content_w = width - sidebar_w;
     let content_narrow = content_w < tk::NARROW_PAGE_W;
+    client.profiles.narrow.set(content_narrow);
+    let profile_detail = content_narrow
+        && client.page == NavPage::Profiles
+        && client.profiles_tab == ProfilesTab::Managed
+        && client.profiles.workspace_open;
     let pad = if content_narrow {
         tk::NARROW_CONTENT_PAD
     } else {
@@ -2241,16 +2249,20 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
             page.proxies(inner, available)
         }
         NavPage::Profiles => {
-            let tools = page.profiles_header_actions(content_narrow);
+            page.palette.compact_controls = content_narrow && palette.sizes.mobile;
             let profiles = page.profiles(inner, content_narrow);
-            if content_narrow {
+            if profile_detail {
+                profiles
+            } else if content_narrow {
+                actions = page.profile_add_action();
+                let tools = page.profiles_header_actions(true);
                 col()
                     .w_full()
                     .gap(tk::GAP_CARD)
                     .child(tools)
                     .child(profiles)
             } else {
-                actions = Some(tools);
+                actions = Some(page.profiles_header_actions(false));
                 profiles
             }
         }
@@ -2269,7 +2281,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     if narrow {
         let subpage = match client.page {
             NavPage::Home => Some(NavPage::Connections),
-            NavPage::Profiles => Some(NavPage::Rules),
+            NavPage::Profiles if !profile_detail => Some(NavPage::Rules),
             NavPage::Settings if client.settings_section.is_none() => Some(NavPage::Logs),
             _ => None,
         };
@@ -2279,7 +2291,7 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
                 .gap(tk::GAP_INLINE)
                 .max_w_full()
                 .flex_wrap();
-            if client.page == NavPage::Profiles && actions.is_some() {
+            if client.page == NavPage::Profiles && !content_narrow && actions.is_some() {
                 links = links.flex_basis(0.).grow(1.).min_w(0.);
             }
             links = links.child(
@@ -2302,7 +2314,14 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
     } else {
         palette.sizes.text_title
     };
-    let heading = if let Some(section) = client.settings_section {
+    let subheading = if profile_detail {
+        Some(("profile-back", page.strings.profiles_tab_managed))
+    } else {
+        client
+            .settings_section
+            .map(|section| ("settings-back", page.section_title(section)))
+    };
+    let heading = if let Some((key, subtitle)) = subheading {
         row()
             .w_full()
             .min_h(bar.height)
@@ -2310,26 +2329,21 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
             .gap(tk::GAP_COMPACT)
             .child(
                 icon_button(
-                    "settings-back",
+                    key,
                     &icons::CHEVRON_LEFT,
-                    page.strings.nav_settings,
+                    title,
                     palette.sizes.control_h,
                     palette.sizes.sidebar_nav_icon,
                     color(palette.text_primary),
                     palette,
                 )
-                .on_press(command_settings),
+                .on_press(|s: &mut Client| s.navigate(s.page)),
             )
             .child(
-                label(
-                    page.section_title(section),
-                    title_size,
-                    600.,
-                    color(palette.text_primary),
-                )
-                .min_w(0.)
-                .shrink()
-                .truncate_fade(),
+                label(subtitle, title_size, 600., color(palette.text_primary))
+                    .min_w(0.)
+                    .shrink()
+                    .truncate_fade(),
             )
     } else {
         page_header(title, actions, palette, title_size, bar.height)
@@ -2343,6 +2357,15 @@ pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
         .child(heading);
     let page_key = match client.settings_section {
         Some(section) => format!("Settings-{section:?}"),
+        None if profile_detail => "ProfileWorkspace".into(),
+        // The add action lives in the fixed header, even at the end of a long list.
+        None if content_narrow
+            && client.page == NavPage::Profiles
+            && client.profiles_tab == ProfilesTab::Managed
+            && client.profile_create_open =>
+        {
+            "ProfileCreate".into()
+        }
         None => format!("{:?}", client.page),
     };
     // Scroll only the page. Window controls and the drag region stay above it.

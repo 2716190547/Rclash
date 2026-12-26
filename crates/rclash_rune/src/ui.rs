@@ -30,6 +30,7 @@ pub fn alpha(rgb: RgbColor, a: f32) -> Color {
 pub struct Palette {
     // Keep sizing with the frame's colors so deferred virtual rows use the same metrics.
     pub sizes: &'static tk::Sizes,
+    pub compact_controls: bool,
     pub id: &'static str,
     pub is_dark: bool,
     pub bg: RgbColor,
@@ -46,6 +47,7 @@ impl From<PaletteSpec> for Palette {
     fn from(spec: PaletteSpec) -> Self {
         Self {
             sizes: tk::NATIVE_SIZES,
+            compact_controls: false,
             id: spec.id,
             is_dark: spec.is_dark,
             bg: spec.bg,
@@ -61,6 +63,16 @@ impl From<PaletteSpec> for Palette {
 }
 
 impl Palette {
+    fn button_font(self, kind: ButtonKind) -> f32 {
+        if !self.compact_controls {
+            self.sizes.text_body
+        } else if matches!(kind, ButtonKind::Primary) {
+            tk::BASE_REM_SIZE
+        } else {
+            self.sizes.text_small
+        }
+    }
+
     pub fn sidebar_bg(&self) -> RgbColor {
         if matches!(self.id, "default" | "moss-sage") {
             RgbColor::from_hex(if self.is_dark { 0x161615 } else { 0xEFECE5 })
@@ -500,7 +512,7 @@ pub fn loading_button<S: 'static>(
     press_feel(
         button
             .child(glyph)
-            .child(label(title, palette.sizes.text_body, 500.0, style.fg)),
+            .child(label(title, palette.button_font(kind), 500.0, style.fg)),
     )
     .on_press(on_press)
 }
@@ -544,7 +556,7 @@ pub fn loading_button_base(
             14.0,
             icon_color,
         ))
-        .child(label(title, palette.sizes.text_body, 500.0, style.fg))
+        .child(label(title, palette.button_font(kind), 500.0, style.fg))
         .disabled(true)
 }
 
@@ -591,7 +603,7 @@ pub fn button_base(
     if let Some(ic) = ic {
         button = button.child(icon_el(ic, 14.0, style.fg));
     }
-    button.child(label(title, palette.sizes.text_body, 500.0, style.fg))
+    button.child(label(title, palette.button_font(kind), 500.0, style.fg))
 }
 
 pub fn text_action_base(key: impl Into<String>, title: impl Into<String>, palette: Palette) -> El {
@@ -741,7 +753,11 @@ pub fn segmented<S: 'static, T: Copy + Eq + 'static>(
             .child(
                 label(
                     title,
-                    palette.sizes.text_label,
+                    if palette.compact_controls {
+                        tk::BASE_REM_SIZE
+                    } else {
+                        palette.sizes.text_label
+                    },
                     if active { 600.0 } else { 500.0 },
                     if active {
                         palette.selection_text()

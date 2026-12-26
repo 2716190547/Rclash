@@ -397,6 +397,9 @@ impl Client {
     }
 
     pub(super) fn navigate(&mut self, page: NavPage) {
+        if self.page == NavPage::Profiles && self.profiles.workspace_open {
+            self.close_profile_workspace();
+        }
         // Re-selecting Settings also returns to its index.
         if self.settings_section.take().is_some() {
             self.hotkey_recording = None;

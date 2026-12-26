@@ -145,6 +145,8 @@ pub(super) struct Library {
     confirm: Option<ConfirmDelete>,
     selected_profile_id: Option<String>,
     pub(super) show_diff: bool,
+    pub(super) narrow: std::cell::Cell<bool>,
+    pub(super) workspace_open: bool,
     add_advanced: bool,
     add_mode: Option<SubscriptionProxyMode>,
     add_agent: AgentDraft,
@@ -203,6 +205,8 @@ impl Library {
             confirm: None,
             selected_profile_id,
             show_diff: false,
+            narrow: std::cell::Cell::new(false),
+            workspace_open: false,
             add_advanced: false,
             add_mode: None,
             add_agent: AgentDraft::default(),
@@ -587,7 +591,7 @@ impl Client {
                 self.profiles.index = index;
                 self.profiles.error = None;
                 self.profiles_tab = ProfilesTab::Managed;
-                self.begin_profile_edit(profile.id);
+                self.open_profile_workspace(profile.id);
             }
             Err(error) => self.profiles.error = Some(error.to_string()),
         }
@@ -726,8 +730,10 @@ impl Client {
     }
 
     pub(super) fn ensure_editor_loaded(&mut self) {
-        if self.visible && self.page == super::NavPage::Profiles
+        if self.visible
+            && self.page == super::NavPage::Profiles
             && self.profiles_tab == ProfilesTab::Managed
+            && (!self.profiles.narrow.get() || self.profiles.workspace_open)
             && self.profile_section == ProfileSection::File
             && self.profiles.editing.is_none()
         {
@@ -735,6 +741,27 @@ impl Client {
                 self.begin_profile_edit(profile.id.clone());
             }
         }
+    }
+
+    fn open_profile_workspace(&mut self, id: String) {
+        self.profiles.workspace_open = self.profiles.narrow.get();
+        self.profiles.confirm = None;
+        self.profiles.sub_options = None;
+        self.profile_create_open = false;
+        // Returning from the list must not reload an unsaved draft.
+        if self.profiles.yaml_dirty && self.profiles.selected_profile_id.as_ref() == Some(&id) {
+            if let Some(target) = &self.profiles.editing {
+                self.profile_section = target.section();
+                return;
+            }
+        }
+        self.begin_profile_edit(id);
+    }
+
+    pub(super) fn close_profile_workspace(&mut self) {
+        self.profiles.workspace_open = false;
+        self.profiles.trim_editor_if_clean();
+        self.diff_preview = None;
     }
 
     pub(super) fn begin_profile_edit(&mut self, id: String) {
@@ -1153,6 +1180,39 @@ impl Client {
         );
     }
 
+    fn toggle_subscription_options(&mut self, id: &str) {
+        let lib = &mut self.profiles;
+        lib.confirm = None;
+        if lib
+            .sub_options
+            .take()
+            .is_some_and(|(target, _)| target == id)
+        {
+            return;
+        }
+        let Some(ProfileKind::Subscription {
+            proxy_mode,
+            user_agent,
+            ..
+        }) = lib
+            .index
+            .profiles
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| &p.kind)
+        else {
+            return;
+        };
+        lib.edit_agent = AgentDraft::from_saved(
+            user_agent.as_deref().unwrap_or_default(),
+            &self.preferences.subscription_user_agent,
+        );
+        lib.sub_options = Some((
+            id.to_owned(),
+            proxy_mode.unwrap_or(self.preferences.subscription_proxy_mode),
+        ));
+    }
+
     fn save_subscription_options(&mut self, id: String, mode: SubscriptionProxyMode) {
         if self.profiles.busy || self.profiles.locked || !self.local.can_edit() {
             return;
@@ -1279,6 +1339,10 @@ impl Client {
                         Ok(changed) => {
                             if adding {
                                 library.clear_sub_inputs();
+                                if library.narrow.get() {
+                                    library.add_advanced = false;
+                                    s.profile_create_open = false;
+                                }
                             }
                             library.sync_editor_after_index_change(changed.as_deref());
                             if chaining {
@@ -1491,15 +1555,43 @@ impl Page<'_> {
         Some(block)
     }
 
+    fn can_create_profile(&self) -> bool {
+        let s = self.client;
+        s.profiles_tab == ProfilesTab::Managed && s.local.can_edit() && !s.profiles.locked
+    }
+
+    pub(super) fn profile_add_action(&self) -> Option<El> {
+        let s = self.client;
+        if !self.can_create_profile() || s.profiles.index.profiles.is_empty() {
+            return None;
+        }
+        let p = self.palette;
+        let open = s.profile_create_open;
+        Some(
+            icon_button(
+                "profile-create-menu",
+                if open { &icons::CLOSE } else { &icons::PLUS },
+                if open {
+                    self.strings.cancel
+                } else {
+                    self.strings.profiles_sub_add
+                },
+                p.sizes.header_h,
+                p.sizes.sidebar_nav_icon,
+                p.selection_text(),
+                p,
+            )
+            .on_press(|s: &mut Client| s.profile_create_open = !s.profile_create_open),
+        )
+    }
+
     pub(super) fn profiles_header_actions(&self, narrow: bool) -> El {
         let s = self.client;
-        let create =
-            (s.profiles_tab == ProfilesTab::Managed && s.local.can_edit() && !s.profiles.locked)
-                .then_some(if s.profile_create_open {
-                    ButtonKind::Primary
-                } else {
-                    ButtonKind::Secondary
-                });
+        let create = (!narrow && self.can_create_profile()).then_some(if s.profile_create_open {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Secondary
+        });
         Self::profile_controls(
             self.palette,
             s.preferences.effective_locale(),
@@ -1539,18 +1631,18 @@ impl Page<'_> {
                 s.ensure_editor_loaded();
             },
         );
-        let actions = row().items_center().gap(tk::GAP_COMPACT);
-        let actions = if narrow {
-            actions.w_full().flex_wrap().child(tabs)
-        } else {
-            // Let long tab labels yield space to the title and create button.
-            actions
-                .flex_basis(0.)
-                .grow(1.)
-                .min_w(0.)
-                .justify_end()
-                .child(tabs.min_w(0.).shrink())
-        };
+        if narrow {
+            return tabs;
+        }
+        // Let long tab labels yield space to the title and create button.
+        let actions = row()
+            .items_center()
+            .gap(tk::GAP_COMPACT)
+            .flex_basis(0.)
+            .grow(1.)
+            .min_w(0.)
+            .justify_end()
+            .child(tabs.min_w(0.).shrink());
         let Some(kind) = create else { return actions };
         actions.child(button::<Client>(
             "profile-create-menu",
@@ -1575,7 +1667,7 @@ impl Page<'_> {
         ))
     }
 
-    fn profiles_create_bar(&self, card_px: f32) -> El {
+    fn profiles_create_bar(&self) -> El {
         let p = self.palette;
         let t = self.strings;
         let s = self.client;
@@ -1611,7 +1703,7 @@ impl Page<'_> {
             for &(name, ref dir) in &s.import_sources {
                 let source = dir.clone();
                 let title = t.profiles_import_from.replace("{}", name);
-                let kind = if lib.index.profiles.is_empty() {
+                let kind = if !lib.narrow.get() && lib.index.profiles.is_empty() {
                     ButtonKind::Primary
                 } else {
                     ButtonKind::Secondary
@@ -1659,111 +1751,63 @@ impl Page<'_> {
                 );
             }
         }
-        card(p).px(card_px).py(tk::ROW_PY).child(bar)
+        bar
     }
 
-    pub(super) fn managed_profiles(&self, width: f32, narrow: bool) -> El {
+    fn subscription_modes(
+        &self,
+        group: &'static str,
+        keys: [&'static str; 3],
+        selected: SubscriptionProxyMode,
+        fill: bool,
+        select: fn(&mut Client, SubscriptionProxyMode),
+    ) -> El {
+        let t = self.strings;
+        let [auto, direct, via] = keys;
+        segmented(
+            group,
+            selected,
+            [
+                (
+                    auto,
+                    SubscriptionProxyMode::AutoFallback,
+                    t.profiles_sub_proxy_auto,
+                ),
+                (
+                    direct,
+                    SubscriptionProxyMode::Direct,
+                    t.profiles_sub_proxy_direct,
+                ),
+                (
+                    via,
+                    SubscriptionProxyMode::ViaProxy,
+                    t.profiles_sub_proxy_via,
+                ),
+            ],
+            fill,
+            self.palette,
+            select,
+        )
+    }
+
+    fn add_subscription_card(&self, card_px: f32, narrow: bool) -> El {
         let t = self.strings;
         let p = self.palette;
         let s = self.client;
         let lib = &s.profiles;
-        let zh = s.preferences.effective_locale() == rclash_core::config::SupportedLocale::ZhCn;
-        let can_edit = s.local.can_edit();
-        let can_activate = s.local.can_activate();
-        let split = width >= tk::PROFILES_SPLIT_W;
-        let list_width = (width * 0.34).clamp(tk::PROFILE_LIST_MIN_W, tk::PROFILE_LIST_MAX_W);
-        let card_px = if narrow {
-            tk::NARROW_CARD_PX
-        } else {
-            tk::CARD_PX
-        };
-        let mut body = col().w_full().gap(tk::GAP_CARD);
-
-        let show_create = can_edit && !lib.locked && s.profile_create_open;
-        let mut create_collapse = col()
-            .key("profiles-create-collapse")
-            .transition(rune::Transition::none())
-            .w_full()
-            .animated_height_auto(show_create, motion::REFLOW);
-        if show_create {
-            create_collapse = create_collapse.child(self.profiles_create_bar(card_px));
-        }
-        body = body.child(create_collapse);
-
-        if let Some(error) = &lib.error {
-            body = body.child(
-                card(p).px(card_px).py(tk::ROW_PY).child(
-                    row()
-                        .w_full()
-                        .items_center()
-                        .gap(tk::GAP_COMPACT)
-                        .child(icon_el(&icons::ALERT_TRIANGLE, 15.0, p.destructive_text()))
-                        .child(
-                            label(
-                                error.clone(),
-                                p.sizes.text_body,
-                                400.0,
-                                p.destructive_text(),
-                            )
-                            .grow(1.0)
-                            .wrap(),
-                        ),
-                ),
-            );
-        }
-        if lib.locked {
-            return body;
-        }
-
-        // Top Subscription Fetch Bar (matches GPUI `render_managed_tab`)
+        let zh = s.preferences.effective_locale() == SupportedLocale::ZhCn;
         let adding = matches!(lib.task, Some(PendingTask::AddSubscription));
         let sub_url = self
             .input(&lib.url, "subscription-url", t.profiles_sub_url_placeholder)
             .min_w(200.0)
             .on_edit(|s: &mut Client| &mut s.profiles.url);
-        let sub_name = self
-            .input(
-                &lib.name,
-                "subscription-name",
-                t.profiles_sub_name_placeholder,
-            )
-            .min_w(130.0)
-            .max_w(220.0)
-            .on_edit(|s: &mut Client| &mut s.profiles.name);
-        let sub_modes = segmented::<Client, SubscriptionProxyMode>(
-            "seg-sub-proxy-mode",
-            lib.add_mode
-                .unwrap_or(s.preferences.subscription_proxy_mode),
-            [
-                (
-                    "sub-mode-auto",
-                    SubscriptionProxyMode::AutoFallback,
-                    t.profiles_sub_proxy_auto,
-                ),
-                (
-                    "sub-mode-direct",
-                    SubscriptionProxyMode::Direct,
-                    t.profiles_sub_proxy_direct,
-                ),
-                (
-                    "sub-mode-via",
-                    SubscriptionProxyMode::ViaProxy,
-                    t.profiles_sub_proxy_via,
-                ),
-            ],
-            false,
-            p,
-            |s, mode| {
-                s.profiles.add_mode = Some(mode);
-            },
-        );
         let advanced_btn = button::<Client>(
             "subscription-advanced",
             None,
             if zh { "高级设置" } else { "Advanced" },
             p.sizes.control_h,
             if lib.add_advanced {
-                ButtonKind::Primary
+                ButtonKind::Tinted
             } else {
                 ButtonKind::Secondary
             },
@@ -1804,23 +1848,43 @@ impl Page<'_> {
                     s.change_profiles(Change::Download(request));
                 },
             );
-            if lib.busy || !can_edit {
-                btn.opacity(0.5)
+            if lib.busy || !s.local.can_edit() {
+                btn.disabled(true).opacity(0.5)
             } else {
                 btn
             }
         };
-        let mut add_bar = col().w_full().gap(tk::GAP_COMPACT).child(
-            row()
-                .w_full()
-                .flex_wrap()
-                .items_center()
-                .gap(tk::GAP_COMPACT)
-                .child(sub_url)
-                .child(advanced_btn)
-                .child(add_btn),
-        );
+        let actions = row()
+            .w_full()
+            .flex_wrap()
+            .items_center()
+            .gap(tk::GAP_COMPACT);
+        let mut add_bar = card(p).px(card_px).py(tk::ROW_PY).gap(tk::GAP_COMPACT);
+        if narrow {
+            add_bar = add_bar
+                .child(sub_url.w_full())
+                .child(actions.child(advanced_btn).child(add_btn.grow(1.)));
+        } else {
+            add_bar = add_bar.child(actions.child(sub_url).child(advanced_btn).child(add_btn));
+        }
         if lib.add_advanced {
+            let sub_name = self
+                .input(
+                    &lib.name,
+                    "subscription-name",
+                    t.profiles_sub_name_placeholder,
+                )
+                .min_w(130.0)
+                .max_w(220.0)
+                .on_edit(|s: &mut Client| &mut s.profiles.name);
+            let sub_modes = self.subscription_modes(
+                "seg-sub-proxy-mode",
+                ["sub-mode-auto", "sub-mode-direct", "sub-mode-via"],
+                lib.add_mode
+                    .unwrap_or(s.preferences.subscription_proxy_mode),
+                narrow,
+                |s, mode| s.profiles.add_mode = Some(mode),
+            );
             add_bar = add_bar.child(
                 row()
                     .key("profiles-sub-advanced")
@@ -1837,10 +1901,83 @@ impl Page<'_> {
                     .child(sub_modes),
             );
         }
-        body = body.child(card(p).px(card_px).py(tk::ROW_PY).child(add_bar));
+        if narrow {
+            add_bar = add_bar
+                .child(el().w_full().h(1.).fill(p.hairline()))
+                .child(self.profiles_create_bar());
+        }
+        add_bar
+    }
+
+    pub(super) fn managed_profiles(&self, width: f32, narrow: bool) -> El {
+        let t = self.strings;
+        let p = self.palette;
+        let s = self.client;
+        let lib = &s.profiles;
+        let zh = s.preferences.effective_locale() == rclash_core::config::SupportedLocale::ZhCn;
+        let can_edit = s.local.can_edit();
+        let can_activate = s.local.can_activate();
+        let split = width >= tk::PROFILES_SPLIT_W;
+        let list_width = (width * 0.34).clamp(tk::PROFILE_LIST_MIN_W, tk::PROFILE_LIST_MAX_W);
+        let card_px = if narrow {
+            tk::NARROW_CARD_PX
+        } else {
+            tk::CARD_PX
+        };
+        let mut body = col().w_full().gap(tk::GAP_CARD);
+
+        let show_create = self.can_create_profile()
+            && (s.profile_create_open || matches!(lib.task, Some(PendingTask::Import)));
+        if !narrow {
+            let mut create_collapse = col()
+                .key("profiles-create-collapse")
+                .transition(rune::Transition::none())
+                .w_full()
+                .animated_height_auto(show_create, motion::REFLOW);
+            if show_create {
+                create_collapse = create_collapse.child(
+                    card(p)
+                        .px(card_px)
+                        .py(tk::ROW_PY)
+                        .child(self.profiles_create_bar()),
+                );
+            }
+            body = body.child(create_collapse);
+        }
+
+        if let Some(error) = &lib.error {
+            body = body.child(
+                card(p).px(card_px).py(tk::ROW_PY).child(
+                    row()
+                        .w_full()
+                        .items_center()
+                        .gap(tk::GAP_COMPACT)
+                        .child(icon_el(&icons::ALERT_TRIANGLE, 15.0, p.destructive_text()))
+                        .child(
+                            label(
+                                error.clone(),
+                                p.sizes.text_body,
+                                400.0,
+                                p.destructive_text(),
+                            )
+                            .grow(1.0)
+                            .wrap(),
+                        ),
+                ),
+            );
+        }
+        if lib.locked {
+            return body;
+        }
+
+        let editing = narrow && lib.workspace_open;
+        let empty = lib.index.profiles.is_empty();
+        if !narrow || (!editing && can_edit && (empty || show_create)) {
+            body = body.child(self.add_subscription_card(card_px, narrow));
+        }
 
         #[cfg(rclash_desktop)]
-        {
+        if !editing && (!narrow || lib.import_report.is_some()) {
             // Collapsible import report banner
             let has_report = lib.import_report.is_some();
             let mut report_container = col()
@@ -1930,15 +2067,35 @@ impl Page<'_> {
             );
         }
 
-        let profiles_list_card = self.profiles_list_card(can_edit, can_activate, split, narrow);
+        if narrow && !editing {
+            if !empty {
+                body = body.child(self.profiles_list_card(can_edit, can_activate, split, narrow));
+            }
+            let global = ui::setting_row(
+                t.profiles_global_overrides,
+                "",
+                icon_el(
+                    &icons::CHEVRON_RIGHT,
+                    p.sizes.sidebar_nav_icon,
+                    color(p.text_muted),
+                ),
+                p,
+            )
+            .min_h(p.sizes.control_h)
+            .key("open-global-overrides")
+            .role("button")
+            .focusable(true)
+            .label(t.profiles_global_overrides)
+            .hover_fill(p.control_hover_bg())
+            .on_press(|s: &mut Client| {
+                s.profiles.workspace_open = true;
+                s.profile_section = ProfileSection::GlobalOverrides;
+            });
+            return body.child(card(p).child(global));
+        }
         let selected_profile = lib.selected_profile();
         let selected_profile_id = selected_profile.map(|prof| prof.id.as_str());
         let section = s.profile_section;
-        let left_panel = if split {
-            col().w(list_width).shrink().child(profiles_list_card)
-        } else {
-            col().w_full().child(profiles_list_card)
-        };
         let section_tabs = segmented::<Client, ProfileSection>(
             "profile-section-tabs",
             section,
@@ -1951,15 +2108,23 @@ impl Page<'_> {
                 (
                     "profile-workspace-local",
                     ProfileSection::LocalOverrides,
-                    t.profiles_profile_overrides,
+                    if narrow && !zh {
+                        "Overrides"
+                    } else {
+                        t.profiles_profile_overrides
+                    },
                 ),
                 (
                     "profile-workspace-global",
                     ProfileSection::GlobalOverrides,
-                    t.profiles_global_overrides,
+                    if narrow && !zh {
+                        "Global"
+                    } else {
+                        t.profiles_global_overrides
+                    },
                 ),
             ],
-            false,
+            narrow,
             p,
             |s, next| {
                 s.profile_section = next;
@@ -2004,7 +2169,7 @@ impl Page<'_> {
             section_body = section_body.child(group);
         }
         if editor_visible {
-            section_body = section_body.child(self.editor_panel(can_edit, split, card_px, true));
+            section_body = section_body.child(self.editor_panel(can_edit, split, card_px));
         } else if section != ProfileSection::GlobalOverrides {
             let prompt_text = match (selected_profile, section) {
                 (Some(prof), ProfileSection::File) => prof.name.clone(),
@@ -2051,6 +2216,29 @@ impl Page<'_> {
             .child(section_tabs)
             .child(section_body);
 
+        if narrow {
+            if let Some(profile) =
+                selected_profile.filter(|_| section != ProfileSection::GlobalOverrides)
+            {
+                body = body.child(
+                    label(
+                        profile.name.clone(),
+                        p.sizes.text_label,
+                        500.,
+                        color(p.text_primary),
+                    )
+                    .w_full()
+                    .wrap(),
+                );
+            }
+            return body.child(right_panel);
+        }
+        let profiles_list_card = self.profiles_list_card(can_edit, can_activate, split, narrow);
+        let left_panel = if split {
+            col().w(list_width).shrink().child(profiles_list_card)
+        } else {
+            col().w_full().child(profiles_list_card)
+        };
         let workspace = if split {
             row()
                 .w_full()
@@ -2068,6 +2256,112 @@ impl Page<'_> {
         body.child(workspace)
     }
 
+    fn subscription_refresh(&self, id: String, split: bool, narrow: bool) -> El {
+        let p = self.palette;
+        let t = self.strings;
+        let lib = &self.client.profiles;
+        let refreshing =
+            matches!(&lib.task, Some(PendingTask::RefreshSubscription(target)) if target == &id);
+        let key = format!("refresh-{id}");
+        let run = move |s: &mut Client| {
+            if let Some(request) =
+                SubscriptionRequest::refresh(&s.profiles.index, id.clone(), &s.preferences)
+            {
+                s.change_profiles(Change::Download(request));
+            }
+        };
+        let h = p.sizes.control_h;
+        let action = if split {
+            if refreshing {
+                el().size(h, h).center().child(ui::spinning_icon(
+                    key,
+                    &icons::REFRESH,
+                    p.sizes.text_label,
+                    color(p.accent),
+                ))
+            } else {
+                icon_button(
+                    key,
+                    &icons::REFRESH,
+                    t.profiles_sub_refresh,
+                    h,
+                    p.sizes.text_label,
+                    color(p.accent),
+                    p,
+                )
+                .fill(p.control_bg())
+                .on_press(run)
+            }
+        } else {
+            let kind = if narrow {
+                ButtonKind::Ghost
+            } else {
+                ButtonKind::Secondary
+            };
+            ui::loading_button(
+                key,
+                &icons::REFRESH,
+                &icons::LOADER,
+                t.profiles_sub_refresh,
+                h,
+                kind,
+                refreshing,
+                p,
+                run,
+            )
+            .px(if narrow {
+                tk::GAP_INLINE
+            } else {
+                tk::CONTROL_PX
+            })
+        };
+        action
+            .help(t.profiles_sub_refresh_tip)
+            .disabled(lib.busy)
+            .opacity(if lib.busy && !refreshing { 0.5 } else { 1. })
+    }
+
+    fn schedule_controls(&self, prof: &Profile, narrow: bool) -> Option<El> {
+        let labels = schedule::labels(prof, self.client.preferences.effective_locale())?;
+        let p = self.palette;
+        let ctrl = |key: &str, title: &'static str, change| {
+            let id = prof.id.clone();
+            button::<Client>(
+                format!("{key}-sched-{id}"),
+                None,
+                title,
+                if narrow { p.sizes.control_h } else { 24. },
+                ButtonKind::Secondary,
+                p,
+                move |s| s.change_profiles(Change::Schedule(id.clone(), change)),
+            )
+            .disabled(self.client.profiles.busy)
+        };
+        Some(
+            col()
+                .w_full()
+                .gap(tk::TITLE_GAP)
+                .child(
+                    row()
+                        .w_full()
+                        .flex_wrap()
+                        .gap(tk::GAP_COMPACT)
+                        .child(ctrl("toggle", labels.toggle, ScheduleChange::Toggle))
+                        .child(ctrl("cycle", labels.cycle, ScheduleChange::Cycle)),
+                )
+                .child(
+                    label(
+                        labels.details,
+                        p.sizes.text_small,
+                        400.,
+                        color(p.text_muted),
+                    )
+                    .w_full()
+                    .wrap(),
+                ),
+        )
+    }
+
     fn profiles_list_card(
         &self,
         can_edit: bool,
@@ -2079,13 +2373,18 @@ impl Page<'_> {
         let t = self.strings;
         let s = self.client;
         let lib = &s.profiles;
-        let locale = s.preferences.effective_locale();
+        let action_h = if narrow { p.sizes.control_h } else { 26. };
         let active_id = lib
             .index
             .active_profile_or_first()
             .map(|prof| prof.id.as_str());
         let selected_id = lib.selected_profile().map(|prof| prof.id.as_str());
-        let mut list = card(p).padding(tk::GAP_COMPACT).gap(tk::GAP_COMPACT);
+        let zh = s.preferences.effective_locale() == SupportedLocale::ZhCn;
+        let mut list = if narrow {
+            col().w_full().gap(tk::GAP_CARD)
+        } else {
+            card(p).padding(tk::GAP_COMPACT).gap(tk::GAP_COMPACT)
+        };
         if lib.index.profiles.is_empty() {
             return list.child(
                 label(
@@ -2103,41 +2402,25 @@ impl Page<'_> {
             let is_active = active_id == Some(prof.id.as_str());
             let is_selected = selected_id == Some(prof.id.as_str());
             let is_sub = matches!(prof.kind, ProfileKind::Subscription { .. });
-            let refreshing = matches!(
-                &lib.task,
-                Some(PendingTask::RefreshSubscription(target)) if target == &prof.id
-            );
-
             let status_btn = if is_active {
                 badge(
                     p,
                     t.profiles_active_badge,
-                    color(p.accent.over(p.surface, 0.18)),
-                    color(p.accent),
+                    color(p.selection_bg()),
+                    p.selection_text(),
                 )
             } else if can_activate && !lib.busy {
                 let target = id.clone();
-                press_feel(
-                    row()
-                        .key(format!("activate-prof-{id}"))
-                        .role("button")
-                        .label(t.profiles_activate)
-                        .focusable(true)
-                        .px(6.0)
-                        .py(2.0)
-                        .radius(p.sizes.radius_inner)
-                        .continuous_corners()
-                        .center()
-                        .fill(p.control_bg())
-                        .hover_fill(p.control_hover_bg())
-                        .child(label(
-                            t.profiles_activate,
-                            p.sizes.text_small,
-                            500.0,
-                            p.selection_text(),
-                        )),
+                button::<Client>(
+                    format!("activate-prof-{id}"),
+                    None,
+                    t.profiles_activate,
+                    if narrow { p.sizes.control_h } else { 20. },
+                    ButtonKind::Tinted,
+                    p,
+                    move |s| s.change_profiles(Change::Activate(target.clone())),
                 )
-                .on_press(move |s: &mut Client| s.change_profiles(Change::Activate(target.clone())))
+                .px(tk::TITLE_GAP)
             } else {
                 el()
             };
@@ -2148,285 +2431,184 @@ impl Page<'_> {
                 500.0,
                 color(p.text_primary),
             );
-            let mut top_row = row().w_full().items_center().justify_between().gap(6.0);
-            let heading = if narrow || split {
-                top_row = top_row.flex_wrap();
+            let mut actions = row()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap(tk::TITLE_GAP);
+            let heading = if narrow {
+                actions = actions.flex_wrap();
+                Some(
+                    row()
+                        .w_full()
+                        .items_center()
+                        .gap(tk::GAP_COMPACT)
+                        .child(name.flex_basis(0.).grow(1.).min_w(0.).wrap())
+                        .child(status_btn),
+                )
+            } else if split {
+                actions = actions.flex_wrap().child(status_btn);
                 Some(name.w_full().wrap())
             } else {
-                top_row = top_row.child(name.flex_basis(0.).grow(1.).min_w(0.).truncate_fade());
+                actions = actions
+                    .child(name.flex_basis(0.).grow(1.).min_w(0.).truncate_fade())
+                    .child(status_btn);
                 None
             };
-            top_row = top_row.child(status_btn);
 
             if is_sub && can_activate {
-                let target = id.clone();
-                let refresh_el = if refreshing {
-                    el().key(format!("sub-ref-spin-{id}"))
-                        .transition(rune::Transition::none())
-                        .size(p.sizes.control_h, p.sizes.control_h)
-                        .radius(p.sizes.radius)
-                        .continuous_corners()
-                        .fill(p.control_bg())
-                        .center()
-                        .child(ui::spinning_icon(
-                            format!("sub-ref-spinner-{id}"),
-                            &icons::REFRESH,
-                            p.sizes.text_label,
-                            color(p.accent),
-                        ))
-                } else {
-                    let btn = if !split && !narrow {
-                        press_feel(
-                            button_base(
-                                format!("refresh-{id}"),
-                                Some(&icons::REFRESH),
-                                t.profiles_sub_refresh,
-                                p.sizes.control_h,
-                                ButtonKind::Secondary,
-                                p,
-                            )
-                            .help(t.profiles_sub_refresh_tip),
-                        )
-                    } else {
-                        icon_button(
-                            format!("refresh-{id}"),
-                            &icons::REFRESH,
-                            t.profiles_sub_refresh,
-                            p.sizes.control_h,
-                            p.sizes.text_label,
-                            color(p.accent),
-                            p,
-                        )
-                        .fill(p.control_bg())
-                        .help(t.profiles_sub_refresh_tip)
-                    };
-                    if lib.busy {
-                        btn.opacity(0.5)
-                    } else {
-                        btn.on_press(move |s: &mut Client| {
-                            if let Some(request) = SubscriptionRequest::refresh(
-                                &s.profiles.index,
-                                target.clone(),
-                                &s.preferences,
-                            ) {
-                                s.change_profiles(Change::Download(request));
-                            }
-                        })
-                    }
-                };
-                top_row = top_row.child(refresh_el);
+                actions = actions.child(self.subscription_refresh(id.clone(), split, narrow));
             }
 
-            if is_sub && can_edit {
+            if narrow {
                 let target = id.clone();
-                let (saved_mode, saved_agent) = match &prof.kind {
-                    ProfileKind::Subscription {
-                        proxy_mode,
-                        user_agent,
-                        ..
-                    } => (
-                        proxy_mode.unwrap_or(s.preferences.subscription_proxy_mode),
-                        user_agent.clone().unwrap_or_default(),
-                    ),
-                    _ => (s.preferences.subscription_proxy_mode, String::new()),
+                actions = actions.child(
+                    button::<Client>(
+                        format!("edit-prof-{id}"),
+                        Some(&icons::FILE_TEXT),
+                        if zh { "编辑配置" } else { "Edit" },
+                        p.sizes.control_h,
+                        ButtonKind::Ghost,
+                        p,
+                        move |s| s.open_profile_workspace(target.clone()),
+                    )
+                    .px(tk::GAP_INLINE),
+                );
+            }
+
+            let draft = lib
+                .sub_options
+                .as_ref()
+                .and_then(|(target, mode)| (target == &id).then_some(*mode));
+            if is_sub && (can_edit || (narrow && can_activate)) {
+                let target = id.clone();
+                let more = if zh { "更多操作" } else { "More actions" };
+                let icon = if narrow && draft.is_some() {
+                    &icons::CHEVRON_UP
+                } else {
+                    &icons::MORE
                 };
-                top_row = top_row.child(
+                actions = actions.child(
                     icon_button(
                         format!("sub-more-{id}"),
-                        &icons::MORE,
-                        "User-Agent",
+                        icon,
+                        if narrow { more } else { "User-Agent" },
                         p.sizes.control_h,
                         p.sizes.text_label,
                         color(p.text_primary),
                         p,
                     )
-                    .on_press(move |s: &mut Client| {
-                        let closing = s
-                            .profiles
-                            .sub_options
-                            .as_ref()
-                            .is_some_and(|(oid, _)| oid == &target);
-                        if closing {
-                            s.profiles.sub_options = None;
-                        } else {
-                            s.profiles.edit_agent = AgentDraft::from_saved(
-                                &saved_agent,
-                                &s.preferences.subscription_user_agent,
-                            );
-                            s.profiles.sub_options = Some((target.clone(), saved_mode));
-                        }
-                    }),
+                    .on_press(move |s: &mut Client| s.toggle_subscription_options(&target)),
                 );
             }
 
-            if can_edit {
+            let delete_button = || {
                 let target = id.clone();
-                top_row = top_row.child(
-                    icon_button(
-                        format!("delete-prof-{id}"),
-                        &icons::TRASH,
-                        t.profiles_delete,
-                        p.sizes.control_h,
-                        p.sizes.text_label,
-                        p.destructive_text(),
-                        p,
-                    )
-                    .on_press(move |s: &mut Client| {
-                        s.profiles.confirm = Some(ConfirmDelete::Profile(target.clone()));
-                    }),
-                );
+                icon_button(
+                    format!("delete-prof-{id}"),
+                    &icons::TRASH,
+                    t.profiles_delete,
+                    p.sizes.control_h,
+                    p.sizes.text_label,
+                    p.destructive_text(),
+                    p,
+                )
+                .on_press(move |s: &mut Client| {
+                    s.profiles.confirm = Some(ConfirmDelete::Profile(target.clone()));
+                })
+            };
+            if can_edit && !(narrow && is_sub) {
+                actions = actions.child(delete_button());
             }
+            let usage = match &prof.kind {
+                ProfileKind::Subscription {
+                    userinfo: Some(u), ..
+                } => self.subscription_usage(u),
+                _ => None,
+            };
+            let mut item = if narrow {
+                card(p)
+                    .key(format!("profile-card-{id}"))
+                    .transition(rune::Transition::none())
+                    .px(tk::NARROW_CARD_PX)
+                    .pt(tk::ROW_PY)
+                    .pb(tk::GAP_INLINE)
+                    .gap(tk::GAP_COMPACT)
+                    .children(heading)
+                    .children(usage)
+                    .child(el().w_full().h(1.).fill(p.hairline()))
+                    .child(actions)
+            } else {
+                let select_id = id.clone();
+                col()
+                    .key(format!("profile-card-{id}"))
+                    .transition(rune::Transition::none())
+                    .role("button")
+                    .focusable(true)
+                    .label(prof.name.clone())
+                    .w_full()
+                    .padding(tk::GAP_COMPACT)
+                    .gap(6.0)
+                    .radius(p.sizes.radius)
+                    .continuous_corners()
+                    .fill(if is_selected {
+                        color(p.selection_bg())
+                    } else {
+                        rune::Color::TRANSPARENT
+                    })
+                    .hover_fill(if is_selected {
+                        color(p.selection_bg())
+                    } else {
+                        p.hover_bg()
+                    })
+                    .on_press(move |s: &mut Client| s.begin_profile_edit(select_id.clone()))
+                    .children(heading)
+                    .child(actions)
+                    .children(usage)
+            };
 
-            let select_id = id.clone();
-            let mut item = col()
-                .key(format!("profile-card-{id}"))
-                .transition(rune::Transition::none())
-                .role("button")
-                .focusable(true)
-                .label(prof.name.clone())
-                .w_full()
-                .padding(tk::GAP_COMPACT)
-                .gap(6.0)
-                .radius(p.sizes.radius)
-                .continuous_corners()
-                .fill(if is_selected {
-                    color(p.selection_bg())
-                } else {
-                    rune::Color::TRANSPARENT
-                })
-                .hover_fill(if is_selected {
-                    color(p.selection_bg())
-                } else {
-                    p.hover_bg()
-                })
-                .on_press(move |s: &mut Client| s.begin_profile_edit(select_id.clone()))
-                .children(heading)
-                .child(top_row);
-
-            if let Some(labels) = schedule::labels(prof, locale).filter(|_| can_activate) {
-                let toggle_id = id.clone();
-                let cycle_id = id.clone();
-                let ctrl =
-                    |key: String, text_val: &'static str, change: ScheduleChange, pid: String| {
-                        let node = press_feel(
-                            row()
-                                .key(key)
-                                .role("button")
-                                .label(text_val)
-                                .focusable(true)
-                                .h(24.0)
-                                .px(tk::GAP_COMPACT)
-                                .radius(p.sizes.radius)
-                                .center()
-                                .fill(p.control_bg())
-                                .hover_fill(p.control_hover_bg())
-                                .child(label(
-                                    text_val,
-                                    p.sizes.text_small,
-                                    500.0,
-                                    p.selection_text(),
-                                )),
-                        );
-                        if lib.busy {
-                            node.opacity(0.5)
-                        } else {
-                            node.on_press(move |s: &mut Client| {
-                                s.change_profiles(Change::Schedule(pid.clone(), change));
-                            })
+            if can_activate && (!narrow || draft.is_some()) {
+                item = item.children(self.schedule_controls(prof, narrow));
+            }
+            if let Some(draft) = draft.filter(|_| is_sub && can_edit) {
+                let mode_row = self.subscription_modes(
+                    "edit-sub-proxy-mode",
+                    ["edit-mode-auto", "edit-mode-direct", "edit-mode-via"],
+                    draft,
+                    narrow || split,
+                    |s, mode| {
+                        if let Some((_, draft)) = &mut s.profiles.sub_options {
+                            *draft = mode;
                         }
-                    };
+                    },
+                );
+                let save_id = id.clone();
                 item = item
+                    .child(el().w_full().h(1.0).fill(p.hairline()))
+                    .child(mode_row)
+                    .child(self.subscription_agent(
+                        ("edit-agent-picker", "sub-edit-agent"),
+                        &lib.edit_agent,
+                        |s| &mut s.profiles.edit_agent,
+                    ))
                     .child(
                         row()
                             .w_full()
-                            .flex_wrap()
                             .items_center()
-                            .gap(tk::GAP_COMPACT)
-                            .child(ctrl(
-                                format!("toggle-sched-{id}"),
-                                labels.toggle,
-                                ScheduleChange::Toggle,
-                                toggle_id,
-                            ))
-                            .child(ctrl(
-                                format!("cycle-sched-{id}"),
-                                labels.cycle,
-                                ScheduleChange::Cycle,
-                                cycle_id,
+                            .justify_between()
+                            .children(narrow.then(delete_button))
+                            .child(button::<Client>(
+                                format!("save-sub-opts-{id}"),
+                                None,
+                                t.profiles_save,
+                                action_h,
+                                ButtonKind::Primary,
+                                p,
+                                move |s| {
+                                    s.save_subscription_options(save_id.clone(), draft);
+                                },
                             )),
-                    )
-                    .child(
-                        label(
-                            labels.details,
-                            p.sizes.text_small,
-                            400.0,
-                            color(p.text_muted),
-                        )
-                        .w_full()
-                        .wrap(),
                     );
-            }
-
-            if let ProfileKind::Subscription {
-                userinfo: Some(u), ..
-            } = &prof.kind
-            {
-                item = item.children(self.subscription_usage(u));
-            }
-
-            if is_sub && can_edit {
-                if let Some(draft) = lib
-                    .sub_options
-                    .as_ref()
-                    .and_then(|(oid, mode)| (oid == &id).then_some(*mode))
-                {
-                    let mut mode_row = row().w_full().flex_wrap().gap(tk::GAP_INLINE);
-                    for (choice, text_val) in [
-                        (
-                            SubscriptionProxyMode::AutoFallback,
-                            t.profiles_sub_proxy_auto,
-                        ),
-                        (SubscriptionProxyMode::Direct, t.profiles_sub_proxy_direct),
-                        (SubscriptionProxyMode::ViaProxy, t.profiles_sub_proxy_via),
-                    ] {
-                        let pid = id.clone();
-                        mode_row = mode_row.child(button::<Client>(
-                            format!("sub-opt-mode-{id}-{}", choice as usize),
-                            None,
-                            text_val,
-                            26.0,
-                            if draft == choice {
-                                ButtonKind::Primary
-                            } else {
-                                ButtonKind::Secondary
-                            },
-                            p,
-                            move |s| {
-                                s.profiles.sub_options = Some((pid.clone(), choice));
-                            },
-                        ));
-                    }
-                    let save_id = id.clone();
-                    item = item
-                        .child(el().w_full().h(1.0).fill(p.hairline()))
-                        .child(mode_row)
-                        .child(self.subscription_agent(
-                            ("edit-agent-picker", "sub-edit-agent"),
-                            &lib.edit_agent,
-                            |s| &mut s.profiles.edit_agent,
-                        ))
-                        .child(row().w_full().child(button::<Client>(
-                            format!("save-sub-opts-{id}"),
-                            None,
-                            t.profiles_save,
-                            26.0,
-                            ButtonKind::Primary,
-                            p,
-                            move |s| {
-                                s.save_subscription_options(save_id.clone(), draft);
-                            },
-                        )));
-                }
             }
 
             if matches!(&lib.confirm, Some(ConfirmDelete::Profile(target)) if target == &id) {
@@ -2460,7 +2642,7 @@ impl Page<'_> {
                                 format!("cancel-del-prof-{id}"),
                                 None,
                                 t.cancel,
-                                26.0,
+                                action_h,
                                 ButtonKind::Secondary,
                                 p,
                                 |s| s.profiles.confirm = None,
@@ -2469,7 +2651,7 @@ impl Page<'_> {
                                 format!("confirm-del-prof-{id}"),
                                 Some(&icons::TRASH),
                                 t.profiles_delete,
-                                26.0,
+                                action_h,
                                 ButtonKind::Danger,
                                 p,
                                 move |s| s.change_profiles(Change::Delete(target.clone())),
@@ -2493,6 +2675,11 @@ impl Page<'_> {
         let p = self.palette;
         let t = self.strings;
         let lib = &self.client.profiles;
+        let action_h = if lib.narrow.get() {
+            p.sizes.control_h
+        } else {
+            26.
+        };
         let prefix = if profile_id.is_some() {
             "prof"
         } else {
@@ -2622,7 +2809,7 @@ impl Page<'_> {
                     format!("disable-script-{prefix}-{oid}"),
                     None,
                     t.profiles_disable_script,
-                    26.0,
+                    action_h,
                     ButtonKind::Danger,
                     p,
                     move |s| {
@@ -2647,7 +2834,7 @@ impl Page<'_> {
                             format!("cancel-del-ov-{prefix}-{oid}"),
                             None,
                             t.cancel,
-                            26.0,
+                            action_h,
                             ButtonKind::Secondary,
                             p,
                             |s| s.profiles.confirm = None,
@@ -2656,7 +2843,7 @@ impl Page<'_> {
                             format!("confirm-del-ov-{prefix}-{oid}"),
                             Some(&icons::TRASH),
                             t.profiles_delete,
-                            26.0,
+                            action_h,
                             ButtonKind::Danger,
                             p,
                             move |s| s.delete_override(c_pid.clone(), c_id.clone()),
@@ -2667,81 +2854,111 @@ impl Page<'_> {
         panel
     }
 
-    fn editor_panel(&self, can_edit: bool, split: bool, card_px: f32, editor_visible: bool) -> El {
+    fn editor_panel(&self, can_edit: bool, split: bool, card_px: f32) -> El {
         let p = self.palette;
         let t = self.strings;
         let lib = &self.client.profiles;
         let lang_badge = if lib.editing_is_js() { "JS" } else { "YAML" };
-        let toolbar_actions = row()
+        let narrow = lib.narrow.get();
+        let h = p.sizes.control_h;
+        let tool = |key: &'static str,
+                    glyph: &'static rune::Icon,
+                    title: &'static str,
+                    kind,
+                    run: fn(&mut Client)| {
+            if narrow {
+                icon_button(
+                    key,
+                    glyph,
+                    title,
+                    h,
+                    p.sizes.text_label,
+                    color(p.text_primary),
+                    p,
+                )
+                .on_press(run)
+            } else {
+                button(key, None, title, h, kind, p, run)
+            }
+        };
+        let save = button(
+            "save-editor-btn",
+            None,
+            t.profiles_save,
+            h,
+            if narrow && lib.yaml_dirty {
+                ButtonKind::Primary
+            } else {
+                ButtonKind::Secondary
+            },
+            p,
+            Client::save_profile_edit,
+        );
+        let diff_title = if lib.show_diff {
+            t.profiles_hide_diff
+        } else {
+            t.profiles_preview_diff
+        };
+        let mut toolbar_actions = row()
             .w_full()
             .px(tk::GAP_TOOLBAR)
             .py(tk::GAP_COMPACT)
             .flex_wrap()
             .items_center()
-            .gap(tk::GAP_COMPACT)
+            .gap(if narrow {
+                tk::GAP_INLINE
+            } else {
+                tk::GAP_COMPACT
+            })
             .border_sides([0.0, 0.0, 1.0, 0.0], p.hairline())
             .child(badge(p, lang_badge, p.control_bg(), color(p.text_muted)))
+            .child(if can_edit && !lib.busy && !lib.locked {
+                save
+            } else {
+                save.disabled(true).opacity(0.5)
+            })
             .child(
-                if can_edit && !lib.busy && !lib.locked && lib.editing.is_some() {
-                    button::<Client>(
-                        "save-editor-btn",
-                        None,
-                        t.profiles_save,
-                        p.sizes.control_h,
-                        ButtonKind::Secondary,
-                        p,
-                        Client::save_profile_edit,
-                    )
-                } else {
-                    button_base(
-                        "save-editor-btn",
-                        None,
-                        t.profiles_save,
-                        p.sizes.control_h,
-                        ButtonKind::Secondary,
-                        p,
-                    )
-                    .disabled(true)
-                    .opacity(0.5)
-                },
-            )
-            .child(
-                button::<Client>(
+                tool(
                     "run-pipeline-btn",
-                    None,
+                    &icons::PLAY,
                     t.profiles_run_pipeline,
-                    p.sizes.control_h,
                     ButtonKind::Primary,
-                    p,
                     Client::run_override_pipeline,
                 )
                 .help(t.profiles_run_pipeline_tip),
             )
             .child(
-                button::<Client>(
+                button(
                     "toggle-diff-btn",
                     None,
-                    if lib.show_diff {
-                        t.profiles_hide_diff
+                    if narrow { "Diff" } else { diff_title },
+                    h,
+                    if narrow && lib.show_diff {
+                        ButtonKind::Tinted
                     } else {
-                        t.profiles_preview_diff
+                        ButtonKind::Secondary
                     },
-                    p.sizes.control_h,
-                    ButtonKind::Secondary,
                     p,
                     Client::toggle_diff_preview,
                 )
+                .px(if narrow {
+                    tk::GAP_COMPACT
+                } else {
+                    tk::CONTROL_PX
+                })
+                .label(diff_title)
                 .help(t.profiles_preview_diff_tip),
             );
+        if narrow {
+            toolbar_actions = toolbar_actions.justify_between();
+        }
         #[cfg(rclash_desktop)]
         let toolbar_actions = toolbar_actions.child(
-            button::<Client>(
+            tool(
                 "open-external-editor-btn",
-                None,
+                &icons::ARROW_UP_RIGHT,
                 t.profiles_open_external,
-                p.sizes.control_h,
                 ButtonKind::Secondary,
-                p,
                 |s| s.open_editing_in_external_editor(),
             )
             .help(t.profiles_open_external_tip),
@@ -2774,27 +2991,25 @@ impl Page<'_> {
             );
 
         let mut panel = col().w_full().gap(tk::GAP_CARD).child(editor_card);
-        if editor_visible {
-            if let Some((ok, message)) = &lib.pipeline_notice {
-                panel = panel.child(
-                    card(p).px(card_px).py(tk::ROW_PY).child(
-                        label(
-                            message.clone(),
-                            p.sizes.text_small,
-                            500.0,
-                            if *ok {
-                                p.selection_text()
-                            } else {
-                                p.destructive_text()
-                            },
-                        )
-                        .w_full()
-                        .wrap(),
-                    ),
-                );
-            }
+        if let Some((ok, message)) = &lib.pipeline_notice {
+            panel = panel.child(
+                card(p).px(card_px).py(tk::ROW_PY).child(
+                    label(
+                        message.clone(),
+                        p.sizes.text_small,
+                        500.0,
+                        if *ok {
+                            p.selection_text()
+                        } else {
+                            p.destructive_text()
+                        },
+                    )
+                    .w_full()
+                    .wrap(),
+                ),
+            );
         }
-        let show_diff = editor_visible && lib.show_diff && self.client.diff_preview.is_some();
+        let show_diff = lib.show_diff && self.client.diff_preview.is_some();
         let mut diff_container = col()
             .key("profiles-diff-collapse")
             .transition(rune::Transition::none())
