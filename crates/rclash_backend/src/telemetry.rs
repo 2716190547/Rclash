@@ -296,36 +296,9 @@ pub fn current_process_memory() -> ProcessMemory {
     }
     #[cfg(target_os = "windows")]
     {
-        use windows_sys::Win32::System::{
-            ProcessStatus::{
-                K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
-            },
-            Threading::GetCurrentProcess,
-        };
-        let mut counters = PROCESS_MEMORY_COUNTERS_EX2::default();
-        let size = std::mem::size_of_val(&counters) as u32;
-        counters.cb = size;
-        // SAFETY: EX2 has the same C prefix as PROCESS_MEMORY_COUNTERS.
-        // Each call gets the size of its writable buffer and a current-process
-        // pseudo-handle. Neither is retained by the OS.
-        unsafe {
-            let process = GetCurrentProcess();
-            if K32GetProcessMemoryInfo(process, std::ptr::addr_of_mut!(counters).cast(), size) != 0
-            {
-                return ProcessMemory::windows(
-                    counters.WorkingSetSize,
-                    counters.PrivateWorkingSetSize,
-                );
-            }
-            let mut basic = PROCESS_MEMORY_COUNTERS::default();
-            let size = std::mem::size_of_val(&basic) as u32;
-            basic.cb = size;
-            if K32GetProcessMemoryInfo(process, &mut basic, size) != 0 {
-                ProcessMemory::Resident(basic.WorkingSetSize as u64)
-            } else {
-                ProcessMemory::Resident(0)
-            }
-        }
+        windows_counters().map_or(ProcessMemory::Resident(0), |c| {
+            ProcessMemory::windows(c.WorkingSetSize, c.PrivateWorkingSetSize)
+        })
     }
     #[cfg(not(any(
         target_os = "macos",
@@ -336,6 +309,124 @@ pub fn current_process_memory() -> ProcessMemory {
     {
         ProcessMemory::Resident(0)
     }
+}
+
+#[cfg(windows)]
+use windows_sys::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS_EX2;
+
+#[cfg(windows)]
+pub fn windows_counters() -> Option<PROCESS_MEMORY_COUNTERS_EX2> {
+    use windows_sys::Win32::System::{
+        ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+        },
+        Threading::GetCurrentProcess,
+    };
+    // All three versions have the same prefix. Keep unsupported fields zero.
+    for size in [
+        std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>(),
+        std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>(),
+        std::mem::size_of::<PROCESS_MEMORY_COUNTERS>(),
+    ] {
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX2 {
+            cb: size as u32,
+            ..Default::default()
+        };
+        // SAFETY: the supplied writable buffer covers every requested prefix.
+        if unsafe {
+            K32GetProcessMemoryInfo(
+                GetCurrentProcess(),
+                std::ptr::addr_of_mut!(counters).cast(),
+                size as u32,
+            )
+        } != 0
+        {
+            return Some(counters);
+        }
+    }
+    None
+}
+
+/// Ask the Windows heap manager to decommit unused cache pages. This can
+/// touch all heaps in this process, so only run after hiding the UI.
+#[cfg(windows)]
+pub fn optimize_windows_heaps() {
+    use windows_sys::Win32::System::{
+        Memory::{HeapOptimizeResources, HeapSetInformation},
+        SystemServices::{
+            HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION,
+        },
+    };
+    let info = HEAP_OPTIMIZE_RESOURCES_INFORMATION {
+        Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,
+        Flags: 0,
+    };
+    // SAFETY: null selects the process heaps for HeapOptimizeResources.
+    // The versioned input is valid for the duration of this synchronous call.
+    unsafe {
+        let _ = HeapSetInformation(
+            std::ptr::null_mut(),
+            HeapOptimizeResources,
+            std::ptr::addr_of!(info).cast(),
+            std::mem::size_of_val(&info),
+        );
+    }
+}
+
+#[cfg(windows)]
+pub fn windows_stack_rvas() -> String {
+    use windows_sys::Win32::System::{
+        Diagnostics::Debug::RtlCaptureStackBackTrace,
+        LibraryLoader::GetModuleHandleW,
+        ProcessStatus::{K32GetModuleInformation, MODULEINFO},
+        Threading::GetCurrentProcess,
+    };
+    let mut module = MODULEINFO::default();
+    let mut frames = [std::ptr::null_mut(); 48];
+    // SAFETY: query our own executable, with live buffers of the exact sizes
+    // passed to the OS. Never dereference any captured return address.
+    let count = unsafe {
+        let exe = GetModuleHandleW(std::ptr::null());
+        if exe.is_null()
+            || K32GetModuleInformation(
+                GetCurrentProcess(),
+                exe,
+                &mut module,
+                std::mem::size_of::<MODULEINFO>() as u32,
+            ) == 0
+        {
+            return String::new();
+        }
+        RtlCaptureStackBackTrace(
+            1,
+            frames.len() as u32,
+            frames.as_mut_ptr(),
+            std::ptr::null_mut(),
+        )
+    };
+    // Avoid loading DbgHelp in the panic hook. Symbolize offline.
+    format_call_sites(
+        module.lpBaseOfDll as usize,
+        module.SizeOfImage as usize,
+        frames.into_iter().take(count as usize).map(|p| p as usize),
+    )
+}
+
+#[cfg(any(windows, test))]
+fn format_call_sites(base: usize, size: usize, frames: impl Iterator<Item = usize>) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    for address in frames {
+        // Use the byte before the return address to select the calling line.
+        if let Some(rva) = address
+            .checked_sub(base)
+            .and_then(|n| n.checked_sub(1))
+            .filter(|&n| n < size)
+        {
+            let _ = write!(out, " 0x{rva:x}");
+        }
+    }
+    out
 }
 
 pub use rclash_core::trim_process_working_set;
@@ -397,6 +488,22 @@ mod memory_tests {
         assert_eq!(parse_rollup("Rss: 12 kB\nPss: 15 kB"), None);
         assert_eq!(parse_rollup("Rss: 12 kB\nPss: 0 kB"), None);
         assert_eq!(parse_rollup("Rss: 12 kB\nPss: 1 MB"), None);
+    }
+
+    #[test]
+    fn stack_report_only_keeps_relative_call_sites_inside_the_executable() {
+        for base in [0x1000, 0x40000] {
+            let frames = [
+                0,
+                base - 1,
+                base,
+                base + 1,
+                base + 16,
+                base + 17,
+                usize::MAX,
+            ];
+            assert_eq!(format_call_sites(base, 16, frames.into_iter()), " 0x0 0xf");
+        }
     }
 
     #[test]

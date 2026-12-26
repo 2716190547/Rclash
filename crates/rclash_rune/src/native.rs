@@ -2163,6 +2163,11 @@ fn desktop_recovery_does_not_replay_updates_or_loop() {
     assert!(rt.panic_report().is_some_and(|report| report.is_repeat()));
 }
 
+#[cfg(windows)]
+thread_local! {
+    static LAST_VIEW: std::cell::Cell<Option<NavPage>> = const { std::cell::Cell::new(None) };
+}
+
 #[cfg(rclash_desktop)]
 fn record_desktop_panics(path: PathBuf) {
     // Launch Services discards stderr. Keep only the last UI-thread failure,
@@ -2189,6 +2194,12 @@ fn record_desktop_panics(path: PathBuf) {
                 build_label(),
                 std::process::id(),
             );
+            #[cfg(windows)]
+            let report = {
+                let page = LAST_VIEW.try_with(|p| p.get()).ok().flatten();
+                let frames = rclash_backend::telemetry::windows_stack_rvas();
+                format!("{report}last_view={page:?} exe_call_rvas={frames}\n")
+            };
             let _ = rclash_core::config::write_atomic_secure(&path, report.as_bytes());
         }
         previous(info);

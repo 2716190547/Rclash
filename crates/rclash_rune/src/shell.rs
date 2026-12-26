@@ -2232,6 +2232,8 @@ pub(super) fn palette_spec(
 }
 
 pub(super) fn view(client: &Client, cx: &mut Cx<Client>) -> El {
+    #[cfg(windows)]
+    super::LAST_VIEW.with(|page| page.set(Some(client.page)));
     cx.press_cursor(rune::Cursor::Pointer);
     let prefs = &client.preferences;
     cx.zoom(prefs.clamped_zoom());

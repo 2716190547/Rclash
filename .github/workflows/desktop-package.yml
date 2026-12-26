@@ -22,6 +22,8 @@ jobs:
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          'CARGO_PROFILE_RELEASE_DEBUG=line-tables-only' >> $env:GITHUB_ENV
+          'CARGO_PROFILE_RELEASE_STRIP=none' >> $env:GITHUB_ENV
           if (Test-Path 'C:\Program Files\LLVM\bin\lld-link.exe') {
             'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=C:\Program Files\LLVM\bin\lld-link.exe' >> $env:GITHUB_ENV
           }
@@ -36,6 +38,15 @@ jobs:
           cache-on-failure: true
           shared-key: desktop-release
       - run: cargo build --locked --release --bins -p rclash_rune -p rclash_script_runner -p rclash_service
+      # Keep the matching PDB out of client.tar and the desktop-* release assets.
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: symbols-Windows-client
+          path: target/release/rclash_rune.pdb
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: error
       - shell: bash
         run: |
           ext=''
