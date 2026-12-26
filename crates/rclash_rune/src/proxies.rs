@@ -18,6 +18,117 @@ use rclash_core::{
 use rclash_state::proxies as shared;
 use rune::{col, el, row, Color, Curve, Easing, El, GrowthSpec, ScrollSpec};
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[derive(Default)]
+pub(super) enum OfflineProxies {
+    #[default]
+    Idle,
+    Loading,
+    Failed,
+    Ready(ProxiesSnapshot),
+}
+
+impl Client {
+    fn proxy_page_snapshot(&self) -> Option<&ProxiesSnapshot> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if let OfflineProxies::Ready(snapshot) = &self.data.offline_proxies {
+            if self.session.backend.is_none() {
+                return Some(snapshot);
+            }
+        }
+        self.snapshot.as_ref()
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub(super) fn load_offline_proxies(&mut self) {
+        if self.profiles.index.active_profile_or_first().is_none() {
+            return;
+        }
+        self.data.offline_proxies = OfflineProxies::Loading;
+        let revision = self.page_revision;
+        let index = self.profiles.index.clone();
+        let store = rclash_backend::ProfileStore::new(self.profiles.paths());
+        let app = self.app.clone();
+        self.page_tasks.spawn_on(
+            async move {
+                // Aborting the page task cannot cancel an already running blocking parse.
+                static PARSER: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+                let Ok(permit) = PARSER.acquire().await else {
+                    return;
+                };
+                let result = tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    rclash_backend::OverridePipeline::new(store).offline_proxies(&index)
+                })
+                .await;
+                app.update_if(move |s, _| {
+                    if s.page_revision != revision || s.session.backend.is_some() {
+                        return false;
+                    }
+                    s.data.offline_proxies = match result {
+                        Ok(Ok(mut snapshot)) => {
+                            for group in &mut snapshot.groups {
+                                if let Some(saved) = s.preferences.selected_proxies.get(&group.name)
+                                {
+                                    if group.all.iter().any(|name| name.as_str() == saved.as_str())
+                                    {
+                                        group.now.clone_from(saved);
+                                    }
+                                }
+                            }
+                            OfflineProxies::Ready(snapshot)
+                        }
+                        _ => OfflineProxies::Failed,
+                    };
+                    true
+                });
+            },
+            &self.runtime,
+        );
+    }
+
+    fn select_proxy_node(&mut self, group: String, name: String) {
+        if self.snapshot.is_some() {
+            self.select(group, name);
+            return;
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let OfflineProxies::Ready(snapshot) = &mut self.data.offline_proxies else {
+                return;
+            };
+            if self.session.backend.is_some() || self.local.session.busy() {
+                return;
+            }
+            let Some(target) = snapshot.groups.iter_mut().find(|g| g.name == group) else {
+                return;
+            };
+            if target.now == name || !target.all.iter().any(|n| n.as_str() == name.as_str()) {
+                return;
+            }
+            // Both VPN hosts read the selection from disk, even on an immediate start.
+            let mut next = self.preferences.clone();
+            next.selected_proxies.insert(group, name.clone());
+            if self.prefs_writer.save_now(&next).is_err() {
+                self.data.error = Some(
+                    if self.preferences.effective_locale()
+                        == rclash_core::config::SupportedLocale::ZhCn
+                    {
+                        "无法保存节点选择，请重试。"
+                    } else {
+                        "Could not save the node selection. Try again."
+                    }
+                    .into(),
+                );
+                return;
+            }
+            self.preferences = next;
+            self.data.error = None;
+            target.now = name;
+        }
+    }
+}
+
 impl Page<'_> {
     pub(super) fn delay_hint(&self, leaf: &str, delay: Option<u32>, action: &str) -> String {
         use rclash_state::delay::DelayFailure;
@@ -62,7 +173,8 @@ impl Page<'_> {
         let testing = chain
             .iter()
             .any(|name| self.client.session.delays.running.contains(*name));
-        let testable = rclash_state::delay::is_testable(&group.now);
+        let testable =
+            self.client.snapshot.is_some() && rclash_state::delay::is_testable(&group.now);
         let group_name = group.name.clone();
         let test_target = group.name.clone();
         let selected_ink = if active {
@@ -368,32 +480,33 @@ impl Page<'_> {
             delay,
             p.sizes.text_small,
         );
-        let delay_control = if rclash_state::delay::is_testable(name) {
-            press_feel(
-                row()
-                    .key(format!("proxy-delay-{}-{name}", group.name))
-                    .role("button")
-                    .label(format!("{} {name}", self.strings.proxies_test_single_tip))
-                    .help(self.delay_hint(
-                        resolved.leaf(),
-                        delay,
-                        self.strings.proxies_test_single_tip,
-                    ))
-                    .focusable(true)
-                    .min_w(if grid { 42.0 } else { 56.0 })
-                    .px(6.0)
-                    .py(2.0)
-                    .radius(p.sizes.radius_inner)
-                    .continuous_corners()
-                    .items_center()
-                    .justify_end()
-                    .hover_fill(p.control_hover_bg())
-                    .child(delay_val),
-            )
-            .on_press(move |s: &mut Client| s.measure(std::slice::from_ref(&measure_name)))
-        } else {
-            delay_val
-        };
+        let delay_control =
+            if self.client.snapshot.is_some() && rclash_state::delay::is_testable(name) {
+                press_feel(
+                    row()
+                        .key(format!("proxy-delay-{}-{name}", group.name))
+                        .role("button")
+                        .label(format!("{} {name}", self.strings.proxies_test_single_tip))
+                        .help(self.delay_hint(
+                            resolved.leaf(),
+                            delay,
+                            self.strings.proxies_test_single_tip,
+                        ))
+                        .focusable(true)
+                        .min_w(if grid { 42.0 } else { 56.0 })
+                        .px(6.0)
+                        .py(2.0)
+                        .radius(p.sizes.radius_inner)
+                        .continuous_corners()
+                        .items_center()
+                        .justify_end()
+                        .hover_fill(p.control_hover_bg())
+                        .child(delay_val),
+                )
+                .on_press(move |s: &mut Client| s.measure(std::slice::from_ref(&measure_name)))
+            } else {
+                delay_val
+            };
 
         let name_label = ui::node_label(
             name,
@@ -502,7 +615,9 @@ impl Page<'_> {
             })
             .press_scale(0.985)
             .press_motion(Curve::tween(0.08, Easing::EASE_OUT), motion::SNAP)
-            .on_press(move |s: &mut Client| s.select(target_group.clone(), target_node.clone()));
+            .on_press(move |s: &mut Client| {
+                s.select_proxy_node(target_group.clone(), target_node.clone())
+            });
         if grid {
             tile = tile.flex_basis(0.0).grow(1.0).min_w(0.0);
         } else {
@@ -608,27 +723,52 @@ impl Page<'_> {
                 s.save_preferences();
             },
         );
-        let testing = group
-            .all
-            .iter()
-            .any(|name| self.client.session.delays.running.contains(name.as_str()));
-        let names = group.all.clone();
-        let test = loading_button::<Client>(
-            "proxy-test-group",
-            &icons::GAUGE,
-            &icons::LOADER,
-            if testing {
-                t.proxies_testing
+        let test = if self.client.snapshot.is_none() {
+            if let Some(error) = &self.client.data.error {
+                label(
+                    error.clone(),
+                    p.sizes.text_small,
+                    400.,
+                    p.destructive_text(),
+                )
+                .wrap()
             } else {
-                t.proxies_test_delay
-            },
-            p.sizes.control_h,
-            ButtonKind::Primary,
-            testing,
-            p,
-            move |s| s.measure(&names),
-        )
-        .help(t.proxies_test_group_tip);
+                label(
+                    if self.client.preferences.effective_locale()
+                        == rclash_core::config::SupportedLocale::ZhCn
+                    {
+                        "离线预选，连接后可测速并加载动态节点"
+                    } else {
+                        "Preselect offline. Connect for latency tests and provider nodes."
+                    },
+                    p.sizes.text_small,
+                    400.,
+                    color(p.text_muted),
+                )
+                .wrap()
+            }
+        } else {
+            let names = group.all.clone();
+            let running = &self.client.session.delays.running;
+            let testing =
+                !running.is_empty() && names.iter().any(|name| running.contains(name.as_str()));
+            loading_button::<Client>(
+                "proxy-test-group",
+                &icons::GAUGE,
+                &icons::LOADER,
+                if testing {
+                    t.proxies_testing
+                } else {
+                    t.proxies_test_delay
+                },
+                p.sizes.control_h,
+                ButtonKind::Primary,
+                testing,
+                p,
+                move |s| s.measure(&names),
+            )
+            .help(t.proxies_test_group_tip)
+        };
         if compact {
             return col()
                 .w_full()
@@ -740,7 +880,7 @@ impl Page<'_> {
                         palette: p,
                         colors,
                     };
-                    let Some(snapshot) = &client.snapshot else {
+                    let Some(snapshot) = client.proxy_page_snapshot() else {
                         return row();
                     };
                     let Some(group) = snapshot.groups.iter().find(|group| group.name == row_group)
@@ -822,7 +962,33 @@ impl Page<'_> {
         let p = self.palette;
         let t = self.strings;
         let s = self.client;
-        let Some(snapshot) = &s.snapshot else {
+        let zh = s.preferences.effective_locale() == rclash_core::config::SupportedLocale::ZhCn;
+        let Some(snapshot) = s.proxy_page_snapshot() else {
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            match s.data.offline_proxies {
+                OfflineProxies::Loading => {
+                    return card(p).child(label(
+                        t.proxies_refreshing,
+                        p.sizes.text_body,
+                        400.,
+                        color(p.text_muted),
+                    ))
+                }
+                OfflineProxies::Failed => {
+                    return card(p).child(ui::empty_state(
+                        &icons::GLOBE,
+                        t.proxies_empty,
+                        if zh {
+                            "请检查当前配置及覆写"
+                        } else {
+                            "Check the active profile and its overrides"
+                        },
+                        None,
+                        p,
+                    ))
+                }
+                _ => (),
+            }
             return card(p).child(ui::empty_state(
                 &icons::GLOBE,
                 t.proxies_empty,
@@ -851,7 +1017,13 @@ impl Page<'_> {
             return card(p).child(ui::empty_state(
                 &icons::GLOBE,
                 t.proxies_empty,
-                t.home_no_proxy_groups,
+                if s.snapshot.is_some() {
+                    t.home_no_proxy_groups
+                } else if zh {
+                    "当前配置没有静态节点，连接后可加载动态节点"
+                } else {
+                    "No static nodes in this profile. Connect to load provider nodes."
+                },
                 None,
                 p,
             ));
@@ -940,6 +1112,16 @@ impl Page<'_> {
     pub(super) fn chain_header_action(&self) -> El {
         let zh = self.client.preferences.effective_locale()
             == rclash_core::config::SupportedLocale::ZhCn;
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if self.client.session.backend.is_none() {
+            let p = self.palette;
+            return badge(
+                p,
+                if zh { "离线" } else { "Offline" },
+                p.control_bg(),
+                color(p.text_muted),
+            );
+        }
         let title = if zh { "链式代理" } else { "Proxy chains" };
         button::<Client>(
             "proxy-chains",

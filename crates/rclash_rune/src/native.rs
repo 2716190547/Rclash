@@ -288,6 +288,14 @@ impl Client {
     }
 
     fn disconnect(&mut self) {
+        self.clear_endpoint();
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if self.visible && self.page == NavPage::Proxies {
+            self.load_offline_proxies();
+        }
+    }
+
+    fn clear_endpoint(&mut self) {
         self.tasks.abort_all();
         while self.tasks.try_join_next().is_some() {}
         self.stop_page();
@@ -322,7 +330,7 @@ impl Client {
         if index >= self.endpoints.len() {
             return;
         }
-        self.disconnect();
+        self.clear_endpoint();
         self.active = index;
         if let Some(endpoint) = self.endpoints[index].endpoint() {
             self.preferences.active_endpoint_id = Some(endpoint.id.clone());

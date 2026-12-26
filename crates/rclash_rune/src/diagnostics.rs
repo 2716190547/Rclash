@@ -52,6 +52,8 @@ pub(super) struct Diagnostics {
     pub provider_view: Option<ProviderView>,
     pub rules_refreshing: bool,
     pub proxy_providers: Vec<ProxyProvider>,
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub offline_proxies: super::proxies::OfflineProxies,
     pub refreshing: HashSet<(ProviderKind, String)>,
     pub selected_connection: Option<ConnectionKey>,
     pub filter: ConnectionStatusFilter,
@@ -547,6 +549,10 @@ impl Client {
     }
 
     pub(super) fn stop_page(&mut self) {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            self.data.offline_proxies = Default::default();
+        }
         if self.diff_busy {
             self.diff_busy = false;
             self.profiles.show_diff = false;
@@ -637,6 +643,11 @@ impl Client {
     pub(super) fn sync_page(&mut self) {
         self.stop_page();
         self.ensure_editor_loaded();
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if self.visible && self.page == NavPage::Proxies && self.session.backend.is_none() {
+            self.load_offline_proxies();
+            return;
+        }
         #[cfg(rclash_desktop)]
         if self.visible && self.settings_section == Some(crate::settings::Section::Core) {
             self.refresh_core_source_async();

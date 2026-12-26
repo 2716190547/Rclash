@@ -1,5 +1,6 @@
 use crate::proxy_chain;
 pub mod dns;
+mod offline_proxies;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use crate::script_engine::SubprocessScriptEngine;
 use crate::storage::ProfileStore;

@@ -1444,9 +1444,14 @@ impl Client {
         let allowed = match &change {
             // Returning from the camera can start a read-only VPN status query.
             // Adding a profile doesn't modify the running core.
-            Change::Download(_) if adding => self.can_manage_profiles()
-                || (cfg!(any(target_os = "android", rclash_ios_device))
-                    && matches!(self.local.session.pending_command(), Some(HostCommand::Query))),
+            Change::Download(_) if adding => {
+                self.can_manage_profiles()
+                    || (cfg!(any(target_os = "android", rclash_ios_device))
+                        && matches!(
+                            self.local.session.pending_command(),
+                            Some(HostCommand::Query)
+                        ))
+            }
             Change::Delete(id) if self.profiles.is_inactive(id) => self.can_manage_profiles(),
             Change::Delete(_) | Change::DisableScript(..) => self.local.can_edit(),
             Change::Activate(_) | Change::Download(_) | Change::Schedule(..) | Change::Chain(_) => {
@@ -1543,6 +1548,19 @@ impl Client {
                                 library.chain = None;
                                 s.error = None;
                                 s.refresh_snapshot();
+                            }
+                            #[cfg(any(target_os = "android", target_os = "ios"))]
+                            {
+                                let active = s.profiles.index.active_profile_or_first().map(|p| &p.id);
+                                let previous = previous_index.active_profile_or_first().map(|p| &p.id);
+                                let refreshed = refreshing.is_some() && refreshing.as_ref() == active;
+                                if s.session.backend.is_none() && s.visible && s.page == super::NavPage::Proxies
+                                    && (active != previous || (refreshed && changed.is_some()))
+                                {
+                                    s.sync_page();
+                                } else if refreshed && s.session.capabilities.is_managed {
+                                    s.refresh_snapshot();
+                                }
                             }
                             s.ensure_editor_loaded();
                             if let Some(id) = &activating {
