@@ -183,6 +183,18 @@ impl Client {
 
 #[cfg(target_os = "android")]
 impl Client {
+    pub(super) fn trim_android_memory(&self, release_pools: bool) {
+        let host = self.local.host.clone().filter(|_| release_pools);
+        self.runtime.spawn(async move {
+            if let Some(host) = host {
+                if host.try_release_memory().await {
+                    return;
+                }
+            }
+            tokio::task::spawn_blocking(rclash_core::trim_process_working_set);
+        });
+    }
+
     pub(super) fn restore_apk(&mut self) {
         let paths = self.profiles.paths();
         let beta = self.mobile_beta();

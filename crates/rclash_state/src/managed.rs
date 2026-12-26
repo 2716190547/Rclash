@@ -89,6 +89,10 @@ pub trait ManagedHost: Send + Sync {
         })
     }
     fn stop(&self) -> BoxFuture<'_, Result<(), CoreError>>;
+    #[cfg(target_os = "android")]
+    fn try_release_memory(&self) -> BoxFuture<'_, bool> {
+        Box::pin(async { false })
+    }
     /// Best-effort recovery after the host OS resumes from sleep or suspend.
     fn on_system_wake(&self) -> BoxFuture<'_, Result<(), CoreError>> {
         Box::pin(async { Ok(()) })

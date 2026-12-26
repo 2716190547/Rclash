@@ -230,8 +230,12 @@ impl Client {
             }
             self.sync_page();
         } else {
+            #[cfg(target_os = "android")]
+            let idle = self.session.capabilities.is_managed && self.data.traffic_idle(Instant::now());
             self.stop_page();
             self.trim_inactive_content();
+            #[cfg(target_os = "android")]
+            self.trim_android_memory(idle);
         }
         #[cfg(rclash_desktop)]
         self.sync_tray_traffic();
@@ -252,7 +256,7 @@ impl Client {
         if let Some(backend) = &self.session.backend {
             backend.clear_idle_connections();
         }
-        #[cfg(any(target_os = "android", target_os = "ios"))]
+        #[cfg(target_os = "ios")]
         self.runtime
             .spawn_blocking(rclash_core::trim_process_working_set);
     }
@@ -2277,6 +2281,8 @@ fn on_power(state: &mut Client, event: rune::PowerEvent, _tx: &mut Tx) {
 
 fn on_memory_warning(state: &mut Client, _tx: &mut Tx) -> bool {
     state.trim_inactive_content();
+    #[cfg(target_os = "android")]
+    state.trim_android_memory(true);
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     rclash_core::trim_process_working_set();
     false

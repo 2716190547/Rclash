@@ -148,14 +148,25 @@ impl Diagnostics {
         !steady || before != self.connections.totals()
     }
 
+    fn has_live_totals(&self, now: Instant) -> bool {
+        self.live_totals_at
+            .is_some_and(|last| now.saturating_duration_since(last) < Duration::from_secs(3))
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    pub(super) fn traffic_idle(&self, now: Instant) -> bool {
+        self.has_live_totals(now)
+            && self
+                .traffic
+                .latest()
+                .is_some_and(|sample| sample.up == 0 && sample.down == 0)
+    }
+
     fn apply_connection_totals(&mut self, mut totals: ConnectionTotals, updated_at: Instant) {
         if !self.observe_connections(totals.memory, updated_at) {
             return;
         }
-        if self
-            .live_totals_at
-            .is_some_and(|last| updated_at.saturating_duration_since(last) < Duration::from_secs(3))
-        {
+        if self.has_live_totals(updated_at) {
             totals.upload_total = self.connections.upload_total;
             totals.download_total = self.connections.download_total;
         }
@@ -843,6 +854,27 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_reclaim_requires_fresh_traffic_with_both_rates_zero() {
+        let mut data = Diagnostics::default();
+        let now = Instant::now();
+        assert!(!data.traffic_idle(now));
+        let idle = TrafficSample {
+            upload_total: Some(123),
+            download_total: Some(456),
+            ..Default::default()
+        };
+        data.push_traffic(idle, now);
+        assert!(data.traffic_idle(now + Duration::from_secs(2)));
+        assert!(!data.traffic_idle(now + Duration::from_secs(3)));
+        data.push_traffic(TrafficSample { up: 1, ..idle }, now);
+        assert!(!data.traffic_idle(now));
+        data.push_traffic(TrafficSample { down: 1, ..idle }, now);
+        assert!(!data.traffic_idle(now));
+        data.push_traffic(TrafficSample::default(), now);
+        assert!(!data.traffic_idle(now));
+    }
 
     #[test]
     fn live_totals_win_over_late_snapshots_but_not_after_a_stall() {

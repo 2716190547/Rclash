@@ -262,6 +262,24 @@ impl ManagedHost for AndroidHost {
             Ok(())
         })
     }
+    fn try_release_memory(&self) -> BoxFuture<'_, bool> {
+        Box::pin(async move {
+            let Ok(mut slot) = self.core.try_lock() else {
+                return false;
+            };
+            let Some(core) = slot.as_mut() else {
+                return false;
+            };
+            matches!(
+                tokio::time::timeout(
+                    Duration::from_millis(200),
+                    core.call("core.releaseMemory", json!({})),
+                )
+                .await,
+                Ok(Ok(()))
+            )
+        })
+    }
     fn status(&self) -> BoxFuture<'_, Result<LocalStatus, CoreError>> {
         Box::pin(async move {
             let _guard = self.core.lock().await;
