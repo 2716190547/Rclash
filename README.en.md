@@ -36,7 +36,7 @@ Get the package for your platform from [GitHub Releases](https://github.com/2716
 | Platform | File ending | Installation |
 | --- | --- | --- |
 | macOS · Apple Silicon | `macos-arm64.dmg`, `macos-arm64.zip` | Open the DMG or extract the ZIP and drag `Rclash.app` into Applications. The app has an ad-hoc signature and has not been notarized. |
-| macOS · Intel x86_64 | v0.2.8-beta.6 · [DMG](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.6/Rclash-v0.2.8-beta.6-macos-x86_64.dmg) · [ZIP](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.6/Rclash-v0.2.8-beta.6-macos-x86_64.zip) · [SHA256SUMS](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.6/SHA256SUMS) | macOS 13 or later. These links point to the published beta.6 build. Install as above. |
+| macOS · Intel x86_64 | v0.2.8-beta.9 · [DMG](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.9/Rclash-v0.2.8-beta.9-macos-x86_64.dmg) · [ZIP](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.9/Rclash-v0.2.8-beta.9-macos-x86_64.zip) · [SHA256SUMS](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.9/SHA256SUMS) | macOS 13 or later. These links point to the beta.9 build. Install as above. |
 | Windows · x86_64 | `windows-x86_64-setup.exe`, `windows-x86_64.zip` | Run the installer and launch Rclash from Start, or extract the entire ZIP and run `rclash_app.exe`. The app is unsigned. Enabling TUN installs the bundled Windows service via UAC. |
 | Linux · x86_64 | `linux-x86_64.deb`, `linux-x86_64.tar.gz` | On Debian or Ubuntu, run `sudo apt install ./Rclash-*.deb`. Alternatively, extract the tar.gz and run `Rclash.AppDir/usr/bin/rclash_app`. |
 | Arch Linux · x86_64 | [rclash-bin PKGBUILD](packaging/aur/rclash-bin) | From the repository, run `cd packaging/aur/rclash-bin && makepkg -si`. |
@@ -122,7 +122,7 @@ Rust and Rune draw a GPU-accelerated desktop interface without bundling Chromium
 | Logs | Subscribes to core logs only while the page is open and processes entries in batches. The default buffers hold 5,000 log entries and 60 traffic samples. |
 | Main window hidden or closed | Pauses page streams and releases active connection rows, rules, and diff previews. Menu bar traffic on macOS, scheduled subscription refreshes and automatic update checks continue when enabled. |
 
-Home usually shows app and core memory separately. On Android, embedded Concord shares the app process, so Home shows its combined `VmRSS`. When the mobile app goes into the background, it keeps up to 256 recent entries each in the live and paused logs and 64 recently closed connections. See the [stream plan](crates/rclash_backend/src/external_backend.rs), [bounded buffers](crates/rclash_core/src/buffers.rs), and [window cache management](crates/rclash_rune/src/diagnostics.rs).
+Home usually shows app and core memory separately. On Android, embedded Concord shares the app process, so Home shows combined process PSS and labels RSS when it falls back to that metric. When the mobile app goes into the background, it keeps up to 256 recent entries each in the live and paused logs and 64 recently closed connections. See the [stream plan](crates/rclash_backend/src/external_backend.rs), [bounded buffers](crates/rclash_core/src/buffers.rs), and [window cache management](crates/rclash_rune/src/diagnostics.rs).
 
 ## Development and releases
 

@@ -36,7 +36,7 @@
 | 平台 | 安装包 | 使用方法 |
 | --- | --- | --- |
 | macOS · Apple Silicon | `macos-arm64.dmg`、`macos-arm64.zip` | 打开 DMG 或解压 ZIP，将 `Rclash.app` 拖入「应用程序」。应用使用 ad-hoc 签名，尚未公证。 |
-| macOS · Intel x86_64 | v0.2.8-beta.6 · [DMG](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.6/Rclash-v0.2.8-beta.6-macos-x86_64.dmg) · [ZIP](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.6/Rclash-v0.2.8-beta.6-macos-x86_64.zip) · [SHA256SUMS](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.6/SHA256SUMS) | macOS 13 及以上，此处直链已发布的 beta.6。请选 `macos-x86_64`，安装步骤同上。 |
+| macOS · Intel x86_64 | v0.2.8-beta.9 · [DMG](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.9/Rclash-v0.2.8-beta.9-macos-x86_64.dmg) · [ZIP](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.9/Rclash-v0.2.8-beta.9-macos-x86_64.zip) · [SHA256SUMS](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.9/SHA256SUMS) | macOS 13 及以上，此处直链本次 beta.9。请选 `macos-x86_64`，安装步骤同上。 |
 | Windows · x86_64 | `windows-x86_64-setup.exe`、`windows-x86_64.zip` | 运行安装器后从开始菜单启动，或完整解压 ZIP 后运行 `rclash_app.exe`。程序未签名；开启 TUN 时按提示通过 UAC 安装内置系统服务。 |
 | Linux · x86_64 | `linux-x86_64.deb`、`linux-x86_64.tar.gz` | Debian / Ubuntu 可用 `sudo apt install ./Rclash-*.deb` 安装。也可解压 tar.gz 后运行 `Rclash.AppDir/usr/bin/rclash_app`。 |
 | Arch Linux · x86_64 | [rclash-bin 的 PKGBUILD](packaging/aur/rclash-bin) | 在源码目录执行 `cd packaging/aur/rclash-bin && makepkg -si`。 |
@@ -145,7 +145,7 @@ Rust 和 Rune 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 | 查看日志 | 仅在日志页订阅内核日志，按批处理。默认保留最近 5,000 条，流量图保留 60 个采样点，避免历史数据无限增长。 |
 | 隐藏或关闭主窗口 | 暂停页面采集，释放活动连接、规则明细和差异预览。开启 macOS 菜单栏网速时保留流量订阅。定时订阅刷新和启用的更新检查继续运行。 |
 
-「概览」通常分别显示应用和内核的内存占用。Android 内置 Concord 与界面共用进程，因此「运行内存」显示整个进程的 `VmRSS`。移动端退到后台时，日志和暂停快照各保留最近 256 条，已关闭连接保留最近 64 条。参见[移动端内存对比](docs/specs/rust-rune.md#移动端内存对比)。
+「概览」通常分别显示应用和内核的内存占用。Android 内置 Concord 与界面共用进程，因此「运行内存」优先显示整个进程的 PSS，无法获取时标注 RSS。移动端退到后台时，日志和暂停快照各保留最近 256 条，已关闭连接保留最近 64 条。参见[移动端内存对比](docs/specs/rust-rune.md#移动端内存对比)。
 
 应用内存由[操作系统提供](crates/rclash_backend/src/telemetry.rs)，Rclash 不会额外加上 Rune 的文字排版缓存或字形图集。跨平台比较时请注意统计口径的差异。
 
