@@ -27,6 +27,10 @@
 
 - 构建、安装、重启或代理恢复失败时及时处理并如实说明，不得报告完成。
 
+## Beta 发布
+
+- 按 [发布流程](docs/release-updates.md) 在本机打包 macOS 双架构、iOS 和 Web，下载云端 Android 产物后在本机签名，一并上传到 GitHub 草稿。Windows 和 Linux 由 Rune release 构建。常规 CI 的 macOS runner 排队不阻塞发布。
+
 ## UI 与组件规范
 
 - 界面设计与尺寸、色彩 token 统一遵循 `docs/design/design-system.md` 与 `crates/rclash_app/src/tokens.rs`。
