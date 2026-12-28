@@ -5,8 +5,11 @@ on:
       publish_tag:
         description: 'Publish a staged Rune draft from main (vX.Y.Z or vX.Y.Z-beta.N). Empty builds without publishing; platform input selects what to build.'
         type: string
+      desktop_run_id:
+        description: 'Optional successful platform=all build on this main commit, for use with publish_tag.'
+        type: string
       platform:
-        description: 'Platforms to build when not publishing (publish_tag and tag pushes always build all).'
+        description: 'Platforms for a build without publication.'
         type: choice
         options:
           - windows
@@ -28,9 +31,13 @@ jobs:
       - uses: actions/checkout@v4
       - id: version
         env:
+          BUILD_ID: ${{ inputs.desktop_run_id }}
           PUBLISH_TAG: ${{ inputs.publish_tag }}
           PUBLIC_KEY: ${{ vars.RCLASH_UPDATE_PUBLIC_KEY }}
         run: |
+          if [[ -n "$BUILD_ID" ]]; then
+            [[ "$BUILD_ID" =~ ^[1-9][0-9]*$ && -n "$PUBLISH_TAG" ]] || exit 1
+          fi
           if [[ -n "$PUBLISH_TAG" ]]; then
             [[ "$GITHUB_REF" == refs/heads/main ]] || exit 1
             scripts/version.sh "$PUBLISH_TAG"
@@ -48,27 +55,31 @@ jobs:
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
           fi
   linux:
-    if: github.event_name == 'push' || inputs.publish_tag != '' || inputs.platform == 'linux' || inputs.platform == 'all'
+    if: inputs.desktop_run_id == '' && (github.event_name == 'push' || inputs.publish_tag != '' || inputs.platform == 'linux' || inputs.platform == 'all')
     needs: version
     uses: ./.github/workflows/desktop-package.yml
     with:
       os: ubuntu-24.04
       public_key: ${{ needs.version.outputs.public_key }}
   windows:
-    if: github.event_name == 'push' || inputs.publish_tag != '' || inputs.platform != 'linux'
+    if: inputs.desktop_run_id == '' && (github.event_name == 'push' || inputs.publish_tag != '' || inputs.platform != 'linux')
     needs: version
     uses: ./.github/workflows/desktop-package.yml
     with:
       os: windows-latest
       public_key: ${{ needs.version.outputs.public_key }}
   distributions:
-    if: github.event_name == 'push' || inputs.publish_tag != '' || inputs.platform == 'linux' || inputs.platform == 'all'
     needs: [version, linux]
     uses: ./.github/workflows/linux-packages.yml
     with:
       version: ${{ needs.version.outputs.number }}
   publish:
-    if: github.event_name == 'push' || inputs.publish_tag != ''
+    # Reuse skips the three build jobs. A failed or cancelled build must never publish.
+    if: >-
+      needs.version.result == 'success' && !cancelled() &&
+      (github.event_name == 'push' || inputs.publish_tag != '') &&
+      (inputs.desktop_run_id != '' ||
+       (needs.linux.result == 'success' && needs.windows.result == 'success' && needs.distributions.result == 'success'))
     needs: [version, linux, windows, distributions]
     concurrency: desktop-publish-${{ needs.version.outputs.number }}
     env:
@@ -77,10 +88,23 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
+      - name: Check origin of the earlier desktop build
+        if: inputs.desktop_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_ID: ${{ inputs.desktop_run_id }}
+        run: |
+          source="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_ID" \
+            --jq '[.head_repository.full_name,.path,.event,.head_branch,.head_sha,.conclusion] | join(" ")')"
+          [[ "$source" == "$GITHUB_REPOSITORY .github/workflows/release.yml workflow_dispatch main $GITHUB_SHA success" ]] ||
+            { echo "Expected a successful Rune release build of this main commit"; exit 1; }
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.desktop_run_id || github.run_id }}
           pattern: desktop-*
           merge-multiple: true
           path: output
@@ -88,6 +112,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          for os in Windows Linux; do
+            key="output/$os.public-key"
+            [[ "$(cat "$key")" == "$RCLASH_UPDATE_PUBLIC_KEY" ]] || { echo "$os update key mismatch"; exit 1; }
+            rm "$key"
+          done
           awk -v version="${RELEASE_TAG#v}" '
             /^## / { selected = ($2 == version); next }
             selected { print }
@@ -104,7 +133,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/release-draft.py publish
   mirror:
-    if: needs.version.outputs.prerelease != 'true'
+    if: >-
+      needs.publish.result == 'success' && !cancelled() && needs.version.outputs.prerelease == 'false'
     needs: [version, publish]
     uses: ./.github/workflows/mirror-gitee.yml
     with:
@@ -112,7 +142,8 @@ jobs:
     secrets:
       GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
   website:
-    if: needs.version.outputs.prerelease != 'true'
+    if: >-
+      needs.publish.result == 'success' && !cancelled() && needs.version.outputs.prerelease == 'false'
     needs: [version, publish]
     permissions:
       contents: read

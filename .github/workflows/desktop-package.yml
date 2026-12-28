@@ -78,7 +78,8 @@ jobs:
         run: |
           ext=''
           if [[ "$RUNNER_OS" == Windows ]]; then ext=.exe; fi
-          tar -cf client.tar target/release/{rclash_rune,rclash_script_runner,rclash_service}"$ext"
+          printf '%s\n' "$RCLASH_UPDATE_PUBLIC_KEY" > "$RUNNER_OS.public-key"
+          tar -cf client.tar "$RUNNER_OS.public-key" target/release/{rclash_rune,rclash_script_runner,rclash_service}"$ext"
       - if: ${{ !inputs.warm_only }}
         uses: actions/upload-artifact@v4
         with:
@@ -114,6 +115,7 @@ jobs:
       - shell: bash
         run: |
           mkdir output
+          mv "$RUNNER_OS.public-key" output/
           version="$(scripts/version.sh)"
           if [[ "$RUNNER_OS" == Windows ]]; then
             platform=windows
