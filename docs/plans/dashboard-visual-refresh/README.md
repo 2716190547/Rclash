@@ -77,4 +77,4 @@
 
 ### 分阶段回退
 
-[阶段补丁包](Rclash-03-06.zip)包含 03–06 的源码与设计规范差异。03 改动 home.rs 和 tokens.rs，04 继续调整这两个文件，05 增加 traffic_chart.rs 的改动，06 收尾 home.rs、shell.rs 和设计规范。补丁不含截图和验收记录。已在临时副本中按 06、05、04、03 逆序反向应用，结果与 02 原文件逐字节一致。后续更改相同区域时需重新检查补丁上下文。
+[阶段补丁包](https://github.com/2716190547/Rclash/raw/v0.2.8-beta.8/docs/plans/dashboard-visual-refresh/Rclash-03-06.zip)包含 03–06 的源码与设计规范差异。03 改动 home.rs 和 tokens.rs，04 继续调整这两个文件，05 增加 traffic_chart.rs 的改动，06 收尾 home.rs、shell.rs 和设计规范。补丁不含截图和验收记录。已在临时副本中按 06、05、04、03 逆序反向应用，结果与 02 原文件逐字节一致。后续更改相同区域时需重新检查补丁上下文。

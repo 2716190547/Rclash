@@ -55,6 +55,12 @@ def update_payload(tag, directory=Path(".")):
     return payload
 
 
+def read_plist(archive, names, path):
+    if path not in names or archive.getinfo(path).file_size > 1024 * 1024:
+        raise SystemExit(f"Missing or oversized {path}")
+    return plistlib.loads(archive.read(path))
+
+
 def verify_preview(path, tag, sha):
     """Inspect without extracting or executing untrusted package contents."""
     with ZipFile(path) as archive:
@@ -75,10 +81,7 @@ def verify_preview(path, tag, sha):
         else:
             root = "Payload/Rclash.app/" if path.suffix == ".ipa" else "Rclash.app/"
             metadata = root + "rclash-build.json"
-            plist = root + "Info.plist"
-            if plist not in names or archive.getinfo(plist).file_size > 1024 * 1024:
-                raise SystemExit(f"Missing or oversized {plist}")
-            info = plistlib.loads(archive.read(plist))
+            info = read_plist(archive, names, root + "Info.plist")
             platform = "iPhoneOS" if path.suffix == ".ipa" else "iPhoneSimulator"
             if (info.get("CFBundleShortVersionString") != tag[1:].split("-")[0]
                     or info.get("CFBundleVersion") != mobile_build_number(tag)
@@ -87,10 +90,7 @@ def verify_preview(path, tag, sha):
             required = {root + info["CFBundleExecutable"]}
             if path.suffix == ".ipa":
                 plugin = root + "PlugIns/PacketTunnel.appex/"
-                ext_plist = plugin + "Info.plist"
-                if ext_plist not in names or archive.getinfo(ext_plist).file_size > 1024 * 1024:
-                    raise SystemExit("Missing or oversized Packet Tunnel Info.plist")
-                ext = plistlib.loads(archive.read(ext_plist))
+                ext = read_plist(archive, names, plugin + "Info.plist")
                 if (ext.get("CFBundleIdentifier") != info["CFBundleIdentifier"] + ".PacketTunnel"
                         or ext.get("CFBundleExecutable") != "PacketTunnel"
                         or any(ext.get(k) != info[k] for k in ("CFBundleVersion", "CFBundleShortVersionString",

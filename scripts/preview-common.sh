@@ -8,7 +8,6 @@ resolve_rune_root() {
 import json, pathlib, sys
 print(next(pathlib.Path(p["manifest_path"]).parents[2] for p in json.load(sys.stdin)["packages"] if p["name"] == "rune"))'
 }
-manifest=packaging/android/AndroidManifest.xml
 build_number="$(python3 -B -c 'import sys; from scripts.release_assets import mobile_build_number; print(mobile_build_number(sys.argv[1]))' "$tag")"
 preview_metadata() {
   mkdir -p "$1"

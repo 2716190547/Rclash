@@ -2,6 +2,8 @@
 
 > 领域术语统一遵循 [GLOSSARY.md](../../GLOSSARY.md)，视觉与控件令牌遵循 [design-system.md](../design/design-system.md)，前置基线见 [rclash-v1.md](./rclash-v1.md) 与 [ADR-0005](../adr/0005-dual-track-tun-privilege-and-sandboxed-script-engine.md)。
 
+> 本文记录旧版方案。[旧内核下载脚本](https://github.com/2716190547/Rclash/blob/v0.2.8-beta.8/scripts/fetch-core-assets.sh)已归档，当前 Concord 打包与 GeoDB 配置见[发布流程](../release-updates.md)。
+
 ## Problem Statement
 
 当前 Rclash 已完成 Phase 1 外部端点控制闭环与 Phase 2 后端模块骨架，但在实际桌面使用（结合最新实机截图反馈）与独立客户端演进上存在三类明确痛点：
