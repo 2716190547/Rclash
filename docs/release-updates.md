@@ -78,26 +78,14 @@ beta.7 及更早的移动客户端需要手动升级一次。新客户端与桌�
 
 Beta 需要安装 wasm-bindgen-cli 0.2.130、JDK、Android Build Tools 的 apksigner，以及 wasm32-unknown-unknown、aarch64-apple-ios 和 aarch64-apple-ios-sim Rust 目标。可用 WASM_BINDGEN 指定可执行文件、APKSIGNER_JAR 指定签名工具。妥善离线备份 `~/.config/rclash-release/` 中的 `android-beta.p12` 和 `android-beta.pass`，私钥仅在本机使用。脚本固定了证书 SHA-256，换证会影响覆盖升级。
 
-向 main 推送后，在干净的发布提交执行以下步骤。先启动云端 Android 任务，随即在本机打包 Web 和 iOS。Web 归档期间，Cargo 在一次调用中调度 iOS 真机与模拟器编译，随后并行打包两份应用。
+在 Apple Silicon Mac 上准备项目工具链、Xcode 和支持返回运行链接的 GitHub CLI，用 `gh auth login` 登录有发布权限的账号。同步版本、锁文件、移动构建号和更新记录，推送到 `main` 后，在同一提交的干净工作区运行
 
 ```bash
-gh workflow run android.yml --ref main
-./scripts/package-previews.sh local
-gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
-# 取上面成功运行的编号作为 RUN_ID
-./scripts/package-previews.sh android "$RUN_ID"
+./scripts/release-macos.sh --parallel
 ```
 
-脚本核对工作流、提交、分支和归档元数据后才签署 APK。四包和摘要暂存于 `target/packages/<提交 SHA>/`。每包的 `rclash-build.json` 同目录必须含 `Twemoji-NOTICE.txt` 与 `Anton-OFL.txt`。收包时还会核对两份 iOS 包内的短版本、构建号与目标平台，真机 IPA 的 Packet Tunnel 扩展、Android 的两个原生库，以及两端的 Concord 版本和许可文件。
-
-在 Apple Silicon Mac 上安装项目工具链与 Xcode，使用 `gh auth login` 登录有发布权限的 GitHub 账号。同步 `Cargo.toml`、`Cargo.lock` 与 `CHANGELOG.md` 后，将待发布提交推到 `main`。在与远端 `main` 一致的干净工作区执行
-
-```bash
-./scripts/release-macos.sh
-```
-
-1. 本机从仓库变量读取更新公钥，依次运行 Apple Silicon（`arm64`）与 Intel（`x86_64`）的完整 macOS release 构建，检查应用签名与对应架构。脚本不安装、不重启，不采用个人 GeoDB 目录或自定义内核路径。DMG 供手动安装，ZIP 供应用内更新。
-2. 脚本将四份 macOS 安装包和本次所需的预览包上传到以提交 SHA 为目标的 GitHub 草稿，草稿正文暂存公钥和所有本机文件的 SHA-256。随后触发 `main` 上的 Rune release。Windows 和 Linux 在各自 runner 上编译客户端，打包阶段直接下载并校验预编译 Concord。Linux 一完成，[发行版工作流](../.github/workflows/linux-packages.yml)就用同一份 DEB 并行构建 Arch 和 Nix，无需等待 Windows。
+1. 脚本先从 `main` 触发只构建的 Rune release（`platform=all`），Beta 另行触发 Rune Android。保留脚本输出的构建链接。Windows、Linux 在各自 runner 上构建并校验预编译 Concord，Arch 和 Nix 复用 Linux 生成的 DEB。同时本机制作 Beta 的 Web、iOS 真机和模拟器包，再构建 macOS 两种架构的 DMG 与 ZIP，检查签名和架构。最后下载并签署 Android 包。无需等待常规 CI 的 macOS runner。打包脚本不会安装或重启应用，也不会带入个人 GeoDB 和自定义内核。DMG 供手动安装，ZIP 供应用内更新。
+2. 本机把四份 macOS 包和所需预览包上传到目标为当前提交的草稿，正文记录公钥和 SHA-256。确认桌面构建成功且远端 `main` 未移动后，脚本以 `publish_tag` 和 `desktop_run_id` 触发第二次 Rune release。它只接收本仓库、同一 `main` 提交、手动触发且成功的 Rune release 产物，检查 Windows 与 Linux 编译时的更新公钥和附件集合。脚本输出的最后一个链接是发布任务，需跟进到成功。
 3. 发布任务核对草稿状态、提交、公钥及下载摘要。[签名脚本](../scripts/sign-update.py)只在 GitHub 的签名步骤读取私钥，为八份桌面包签署更新清单。Beta 额外签入最终签名后的 Android APK 和 iOS 真机 IPA，以及整数 `mobile_build`。Web、模拟器和[三份发行版附件](../packaging/linux/README.md)仅计入 `SHA256SUMS`。发布前逐项比对附件（beta 十七份，正式版十三份），含 `Rclash-update.json` 和 `SHA256SUMS`。发布时用对应版本的变更记录替换草稿正文。
 4. 含预发布标识的版本仅发布为 Pre-release。正式版同步 Gitee，并从 `website` 分支部署官网。只有开启 Beta 通道的客户端接收测试版。
 
@@ -112,11 +100,25 @@ gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
 
 ### 分步操作与恢复
 
-- 仅打本机包用 `./packaging/build-macos.sh`。在 Rune release 留空 `publish_tag` 时，`platform` 默认 `windows` 只构建 Windows 产物，`linux` 只构建 Linux、Arch 和 Nix 产物，`all` 构建全部桌面产物，均不会签名或发布。填写 `publish_tag` 或推送标签发布时始终构建全部平台。单独运行 Linux distribution packages 可重打仓库配方固定的公开版本。
+使用旧版 GitHub CLI 或需要单独准备 Beta 预览包时，可分步执行。先准备预览包，再运行不带参数的 `./scripts/release-macos.sh` 完成 macOS 打包、上传和云端构建发布。
+
+```bash
+gh workflow run android.yml --ref main
+./scripts/package-previews.sh local
+gh run list --workflow android.yml --commit "$(git rev-parse HEAD)"
+# 取上面成功运行的编号作为 RUN_ID
+./scripts/package-previews.sh android "$RUN_ID"
+```
+
+脚本核对工作流、提交、分支和归档元数据后才签署 APK。四包和摘要暂存于 `target/packages/<提交 SHA>/`。每包的 `rclash-build.json` 同目录必须含 `Twemoji-NOTICE.txt` 与 `Anton-OFL.txt`。收包时还会核对两份 iOS 包内的短版本、构建号与目标平台，真机 IPA 的 Packet Tunnel 扩展、Android 的两个原生库，以及两端的 Concord 版本和许可文件。
+
+- 仅打本机包用 `./packaging/build-macos.sh`。在 Rune release 留空 `publish_tag` 时，`platform` 默认 `windows` 只构建 Windows 产物，`linux` 只构建 Linux、Arch 和 Nix 产物，`all` 构建全部桌面产物，均不会签名或发布。仅填写 `publish_tag` 或推送标签时重新构建全部云端桌面包。单独运行 Linux distribution packages 可重打仓库配方固定的公开版本。
 - `./scripts/release-macos.sh --stage-only` 只上传草稿。随后在同一提交上手动运行 Rune release 并填写 `publish_tag`，或推送对应的版本标签。两种方式选其一。单独推标签无法生成 macOS 包。
-- 草稿完整但触发失败时，可从 `main` 手动触发。云端任务中断时优先重跑原任务的失败步骤，保留已上传且摘要相同的附件。不要修改草稿正文或手动发布。若草稿不完整、版本或摘要不符，先检查对应提交和文件，仅在确认未发布后清理错误草稿，已发布标签不得重用。
+- 草稿完整但触发失败时，在同一提交的 `main` 手动运行 Rune release，填写 `publish_tag`。已成功构建全部桌面包时，将首次 Rune release 运行链接末尾的数字填入 `desktop_run_id`。若产物过期，留空该编号以重新构建。云端任务中断时优先重跑原任务的失败步骤，保留已上传且摘要相同的附件。不要修改草稿正文或手动发布。若草稿不完整、版本或摘要不符，先检查对应提交和文件，仅在确认未发布后清理错误草稿，已发布标签不得重用。
 
 ### 构建耗时与缓存
+
+Windows、Linux 和 Android 发布任务只在 `main` 写入 Rust 依赖缓存。测试分支可恢复主分支缓存。推送到 `main` 的 Cargo 清单、锁文件、Rust 工具链、Cargo 配置或桌面构建工作流变更会触发 Windows 预热。精确命中时跳过预热编译，其他情况使用发布参数构建，不上传安装包。实际发布始终编译客户端。桌面任务摘要记录精确命中、恢复了部分编译依赖或未恢复编译依赖，以及 Cargo 耗时。
 
 桌面打包默认由 `scripts/release-core.py` 查询 Concord 官方 GitHub 最新稳定版。脚本从同一份发布元数据读取目标平台压缩包和独立可执行文件的 SHA256，分别校验下载和解压结果。缓存按完整标签与平台隔离，复用前会重新核对二进制摘要。缺少目标文件或摘要时打包失败。包内的 `Concord-version` 保存完整标签，包括 `+3` 这类数字构建号。使用 `--rebuild` 编译固定源码或通过 `RCLASH_CONCORD_BIN` 指定文件时，脚本不写入官方标签。
 

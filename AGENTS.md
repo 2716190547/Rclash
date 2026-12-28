@@ -29,7 +29,7 @@
 
 ## Beta 发布
 
-- 按 [发布流程](docs/release-updates.md) 在本机打包 macOS 双架构、iOS 和 Web，下载云端 Android 产物后在本机签名，一并上传到 GitHub 草稿。Windows 和 Linux 由 Rune release 构建。常规 CI 的 macOS runner 排队不阻塞发布。
+- 按 [发布流程](docs/release-updates.md) 从干净的主分支运行 `./scripts/release-macos.sh --parallel`，在本机打包 macOS 双架构、iOS 和 Web，下载云端 Android 产物后在本机签名，一并上传到 GitHub 草稿。Windows 和 Linux 由 Rune release 同时构建；上传后复用同一提交的产物，跟进最终签名发布任务。常规 CI 的 macOS runner 排队不阻塞发布。
 
 ## UI 与组件规范
 

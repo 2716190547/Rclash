@@ -134,7 +134,7 @@ The [toolchain](rust-toolchain.toml) pins Rust 1.100.0. The UI uses [shared Rune
 
 The Windows installer requires NSIS 3. The Linux DEB requires `dpkg-dev`. For archive-only builds, use `--no-dmg` on macOS, `-ZipOnly` on Windows, or `--tar-only` on Linux.
 
-For local macOS updates, run `./packaging/build-macos.sh --install --no-dmg`. [Configure the update signing keys](docs/release-updates.md) before the first release. Sync the workspace version, lockfile, Android version and build number, and [CHANGELOG.md](CHANGELOG.md). Push the release commit to `main`, then stage all four preview packages for a beta. Run `./scripts/release-macos.sh` from a clean checkout on an Apple Silicon Mac. It builds the DMG and ZIP locally, uploads them to a draft, and starts Rune release to build Windows and Linux packages, sign the update manifest and publish. Stable releases sync to Gitee automatically. Never reuse a published tag.
+For local macOS updates, run `./packaging/build-macos.sh --install --no-dmg`. [Configure the update signing keys](docs/release-updates.md) before the first release. Sync the workspace version, lockfile, Android version and build number, and [CHANGELOG.md](CHANGELOG.md). Push the release commit to `main` and run `./scripts/release-macos.sh --parallel` from a clean checkout on an Apple Silicon Mac. Windows and Linux build on GitHub while the Mac packages both macOS architectures. For betas, GitHub also builds Android and the Mac signs the APK and packages Web and iOS. Rune release verifies that all packages match the release commit, signs the update manifest and publishes the draft. Stable releases sync to Gitee automatically. Never reuse a published tag.
 
 ## License and community
 

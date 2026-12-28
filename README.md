@@ -164,7 +164,7 @@ Rust 和 Rune 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 
 Windows 安装器需要 NSIS 3，Linux DEB 需要 `dpkg-dev`。仅生成压缩包时，三个平台分别传入 `--no-dmg`、`-ZipOnly`、`--tar-only`。
 
-本机 macOS 更新使用 `./packaging/build-macos.sh --install --no-dmg`。请按[发布与签名流程](docs/release-updates.md)同步工作区版本、锁文件、Android 版本与构建号和 [CHANGELOG.md](CHANGELOG.md)。将待发布提交推送到 `main` 后，beta 还需先按发布计划备齐四个预览包。在 Apple Silicon Mac 的干净工作区执行 `./scripts/release-macos.sh`。它会在本机打包 DMG 与 ZIP，上传到草稿，并触发 Rune release 构建 Windows 和 Linux 版本、签署更新清单并发布。仅正式版同步到 Gitee。已发布标签不重用。
+本机 macOS 更新使用 `./packaging/build-macos.sh --install --no-dmg`。请按[发布与签名流程](docs/release-updates.md)同步工作区版本、锁文件、Android 版本与构建号和 [CHANGELOG.md](CHANGELOG.md)。将发布提交推送到 `main` 后，在 Apple Silicon Mac 的干净工作区执行 `./scripts/release-macos.sh --parallel`。云端构建 Windows、Linux 和 Beta 的 Android 包，本机同步打包 macOS 和 Beta 的 Web、iOS 版本，签署 APK 后上传草稿。Rune release 核对同一提交的产物，签署更新清单并发布。仅正式版同步到 Gitee。已发布标签不重用。
 
 ## 交流群
 
