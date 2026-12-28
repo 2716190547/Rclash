@@ -663,7 +663,7 @@ impl Client {
 
     #[cfg(rclash_desktop)]
     pub(super) fn import_profiles_from(&mut self, source: PathBuf) {
-        if self.profiles.busy || self.profiles.locked || !self.local.can_edit() {
+        if self.profiles.busy || !self.can_add_profiles() {
             return;
         }
         self.profiles.busy = true;
@@ -688,6 +688,7 @@ impl Client {
                             s.profiles.import_report = Some(report);
                             match rclash_backend::profile_sync::open_library(&s.profiles.store) {
                                 Ok(index) => {
+                                    s.profile_create_open = false;
                                     s.profiles.index = index;
                                     s.profiles.sync_editor_after_index_change(None);
                                     s.ensure_editor_loaded();
@@ -711,8 +712,17 @@ impl Client {
                     && self.local.can_activate()))
     }
 
+    fn can_add_profiles(&self) -> bool {
+        // Only the first profile automatically becomes active.
+        self.can_manage_profiles()
+            || (cfg!(rclash_desktop)
+                && !self.profiles.locked
+                && !self.profiles.index.profiles.is_empty()
+                && self.local.can_activate())
+    }
+
     pub(super) fn create_local_profile(&mut self) {
-        if self.profiles.busy || !self.can_manage_profiles() {
+        if self.profiles.busy || !self.can_add_profiles() {
             return;
         }
         let next_idx = self.profiles.index.profiles.len() + 1;
@@ -727,7 +737,11 @@ impl Client {
                 self.profiles.index = index;
                 self.profiles.error = None;
                 self.profiles_tab = ProfilesTab::Managed;
-                self.open_profile_workspace(profile.id);
+                if self.profiles.yaml_dirty {
+                    self.profile_create_open = false;
+                } else {
+                    self.open_profile_workspace(profile.id);
+                }
             }
             Err(error) => self.profiles.error = Some(error.to_string()),
         }
@@ -956,7 +970,7 @@ impl Client {
     fn can_save_profile_edit(&self) -> bool {
         let library = &self.profiles;
         !library.busy
-            && self.can_manage_profiles()
+            && self.can_add_profiles()
             && (self.local.can_edit()
                 || matches!(&library.editing, Some(EditTarget::Profile(id)) if library.is_inactive(id)))
     }
@@ -1467,7 +1481,7 @@ impl Client {
             // Returning from the camera can start a read-only VPN status query.
             // Adding a profile doesn't modify the running core.
             Change::Download(_) if adding => {
-                self.can_manage_profiles()
+                self.can_add_profiles()
                     || (cfg!(any(target_os = "android", rclash_ios_device))
                         && matches!(
                             self.local.session.pending_command(),
@@ -1791,7 +1805,7 @@ impl Page<'_> {
 
     fn can_create_profile(&self) -> bool {
         let s = self.client;
-        s.profiles_tab == ProfilesTab::Managed && s.can_manage_profiles()
+        s.profiles_tab == ProfilesTab::Managed && s.can_add_profiles()
     }
 
     pub(super) fn profile_add_action(&self) -> Option<El> {
@@ -1807,6 +1821,12 @@ impl Page<'_> {
                 if open { &icons::CLOSE } else { &icons::PLUS },
                 if open {
                     self.strings.cancel
+                } else if cfg!(rclash_desktop) {
+                    if s.preferences.effective_locale() == SupportedLocale::ZhCn {
+                        "新建 / 导入配置"
+                    } else {
+                        "New / Import"
+                    }
                 } else {
                     self.strings.profiles_sub_add
                 },
@@ -1950,11 +1970,9 @@ impl Page<'_> {
                         p.sizes.control_h,
                         kind,
                         p,
-                        move |s| {
-                            s.profile_create_open = false;
-                            s.import_profiles_from(source.clone());
-                        },
+                        move |s| s.import_profiles_from(source.clone()),
                     )
+                    .disabled(lib.busy)
                     .help(dir.display().to_string()),
                 );
             }
@@ -1970,8 +1988,8 @@ impl Page<'_> {
                         ButtonKind::Secondary,
                         p,
                     ))
+                    .disabled(lib.busy)
                     .on_press(move |s: &mut Client, tx: &mut rune::Tx| {
-                        s.profile_create_open = false;
                         let options = rune::FileDialogOptions {
                             title: title.into(),
                             ..Default::default()
@@ -2122,7 +2140,7 @@ impl Page<'_> {
                 p,
                 Client::add_subscription,
             );
-            if lib.busy || !s.can_manage_profiles() {
+            if lib.busy || !s.can_add_profiles() {
                 btn.disabled(true).opacity(0.5)
             } else {
                 btn
