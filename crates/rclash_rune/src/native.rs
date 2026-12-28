@@ -1617,6 +1617,29 @@ async fn verify_update_proxy(
     Ok(())
 }
 
+#[cfg(rclash_desktop)]
+fn start_in_tray(preferences: &Preferences, tray_shown: Option<bool>) -> bool {
+    // Login registration only controls whether the OS launches us. On Linux
+    // a pending tray probe can still fall back to a window via HostChanged.
+    preferences.silent_start && tray_shown != Some(false)
+}
+
+#[cfg(all(test, rclash_desktop))]
+#[test]
+fn silent_start_is_independent_of_login_registration_and_requires_a_tray() {
+    let mut prefs = Preferences::default();
+    assert!(!prefs.silent_start);
+    for login in [false, true] {
+        prefs.launch_at_login = login;
+        for silent in [false, true] {
+            prefs.silent_start = silent;
+            assert_eq!(start_in_tray(&prefs, Some(true)), silent);
+            assert_eq!(start_in_tray(&prefs, None), silent);
+            assert!(!start_in_tray(&prefs, Some(false)));
+        }
+    }
+}
+
 pub fn run(
     endpoints: Vec<Arc<dyn CoreBackend>>,
     runtime: Handle,
@@ -1768,11 +1791,6 @@ pub fn run(
         ];
     }
     #[cfg(rclash_desktop)]
-    let launched_via_autostart =
-        host.is_some() && std::env::args_os().any(|arg| arg == "--autostart");
-    #[cfg(rclash_desktop)]
-    let silent_start = launched_via_autostart && preferences.silent_start;
-    #[cfg(rclash_desktop)]
     if host.is_some() {
         sync_launch_at_login_if_enabled(preferences.launch_at_login);
     }
@@ -1896,11 +1914,11 @@ pub fn run(
         // Linux probes the host asynchronously. A pending probe can start
         // windowless, but must not advertise the tray or build node menus yet.
         #[cfg(target_os = "linux")]
-        let host_shown = tray.as_ref().and_then(|t| t.handle.host_shown());
+        let host_shown = tray.as_ref().map_or(Some(false), |t| t.handle.host_shown());
         #[cfg(not(target_os = "linux"))]
         let host_shown = Some(tray.is_some());
         let tray_available = host_shown == Some(true);
-        let start_foreground = !silent_start || tray.is_none() || host_shown == Some(false);
+        let start_foreground = host.is_none() || !start_in_tray(&preferences, host_shown);
         if !start_foreground {
             app = app.windowless();
             #[cfg(target_os = "macos")]
@@ -2062,6 +2080,8 @@ pub fn run(
         #[cfg(windows)]
         memory_trace,
     });
+    #[cfg(rclash_desktop)]
+    let mut first_tray_open = (!start_foreground).then(|| handle.clone());
     #[cfg(windows)]
     let ready = handle.clone();
     #[cfg(windows)]
@@ -2130,6 +2150,11 @@ pub fn run(
                 tx.request_cold_trim();
                 false
             });
+        }
+        // A cold first frame can arrive after both delayed visibility probes.
+        #[cfg(rclash_desktop)]
+        if let Some(handle) = first_tray_open.take() {
+            handle.update_if(|s, _| s.reconcile_shown_window());
         }
         if let Some(start) = start.take() {
             start();
@@ -2387,16 +2412,8 @@ fn show_window(state: &mut Client, _tx: &mut Tx) {
                         // Allow another user request if the OS failed to show the window.
                         s.window_requests.opening = false;
                     }
-                    let visible = s.app.is_visible() && s.app.is_minimized() != Some(true);
-                    #[cfg(windows)]
-                    let visible = visible && s.window_requests.native_visible() != Some(false);
-                    let changed = if visible && !s.visible {
-                        s.set_window_visible(true);
-                        true
-                    } else {
-                        false
-                    };
-                    let _ = done_tx.send(s.visible || visible);
+                    let changed = s.reconcile_shown_window();
+                    let _ = done_tx.send(s.visible);
                     changed
                 });
                 if done_rx.await.unwrap_or(true) {
@@ -2409,6 +2426,18 @@ fn show_window(state: &mut Client, _tx: &mut Tx) {
 
 #[cfg(rclash_desktop)]
 impl Client {
+    fn reconcile_shown_window(&mut self) -> bool {
+        if self.visible || !self.app.is_visible() || self.app.is_minimized() == Some(true) {
+            return false;
+        }
+        #[cfg(windows)]
+        if self.window_requests.parked || self.window_requests.native_visible() == Some(false) {
+            return false;
+        }
+        self.set_window_visible(true);
+        true
+    }
+
     fn prepare_tray_close(&mut self) {
         #[cfg(windows)]
         self.memory_trace
