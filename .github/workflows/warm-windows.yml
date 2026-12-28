@@ -1,0 +1,22 @@
+name: Warm Windows release cache
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - 'rust-toolchain.toml'
+      - '.cargo/config.toml'
+      - '.github/workflows/desktop-package.yml'
+permissions:
+  contents: read
+concurrency:
+  group: warm-windows-release
+  cancel-in-progress: true
+jobs:
+  dependencies:
+    uses: ./.github/workflows/desktop-package.yml
+    with:
+      os: windows-latest
+      public_key: ${{ vars.RCLASH_UPDATE_PUBLIC_KEY }}
+      warm_only: true

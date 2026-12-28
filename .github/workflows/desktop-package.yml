@@ -5,6 +5,9 @@ on:
       os:
         required: true
         type: string
+      warm_only:
+        type: boolean
+        default: false
       public_key:
         required: true
         type: string
@@ -34,12 +37,35 @@ jobs:
           echo 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld' >> "$GITHUB_ENV"
       - run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
+        id: rust
         with:
-          cache-on-failure: true
           shared-key: desktop-release
-      - run: cargo build --locked --release --bins -p rclash_rune -p rclash_script_runner -p rclash_service
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Report Rust cache and build release binaries
+        shell: bash
+        env:
+          EXACT: ${{ steps.rust.outputs.cache-hit }}
+          WARM_ONLY: ${{ inputs.warm_only }}
+        run: |
+          # rust-cache reports false for both fallback restores and cold builds.
+          cache="no compiled dependencies restored"
+          if [[ "$EXACT" == true ]]; then
+            cache="exact hit"
+          elif compgen -G 'target/release/deps/*.rlib' > /dev/null; then
+            cache="fallback dependencies restored"
+          fi
+          echo "### $RUNNER_OS release cache — $cache" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$WARM_ONLY" == true && "$EXACT" == true ]]; then
+            echo "Warm-up skipped." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          start=$SECONDS
+          result=0
+          cargo build --locked --release --bins -p rclash_rune -p rclash_script_runner -p rclash_service || result=$?
+          echo "Cargo build took $((SECONDS - start)) s, exit code $result." >> "$GITHUB_STEP_SUMMARY"
+          exit "$result"
       # Keep the matching PDB out of client.tar and the desktop-* release assets.
-      - if: runner.os == 'Windows'
+      - if: runner.os == 'Windows' && !inputs.warm_only
         uses: actions/upload-artifact@v4
         with:
           name: symbols-Windows-client
@@ -47,12 +73,14 @@ jobs:
           retention-days: 14
           overwrite: true
           if-no-files-found: error
-      - shell: bash
+      - if: ${{ !inputs.warm_only }}
+        shell: bash
         run: |
           ext=''
           if [[ "$RUNNER_OS" == Windows ]]; then ext=.exe; fi
           tar -cf client.tar target/release/{rclash_rune,rclash_script_runner,rclash_service}"$ext"
-      - uses: actions/upload-artifact@v4
+      - if: ${{ !inputs.warm_only }}
+        uses: actions/upload-artifact@v4
         with:
           name: binaries-${{ runner.os }}-client
           path: client.tar
@@ -61,6 +89,7 @@ jobs:
           if-no-files-found: error
 
   package:
+    if: ${{ !inputs.warm_only }}
     needs: [client]
     runs-on: ${{ inputs.os }}
     steps:
