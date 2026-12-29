@@ -370,9 +370,13 @@ pub struct ProxyGroup {
 
 pub const AUTO_NODE_PREFIX: &str = "⚡ Rclash Auto · ";
 
+pub fn is_auto_node_for(group: &str, node: &str) -> bool {
+    node.strip_prefix(AUTO_NODE_PREFIX) == Some(group)
+}
+
 impl ProxyGroup {
     pub fn is_auto_node(&self, node: &str) -> bool {
-        node.strip_prefix(AUTO_NODE_PREFIX) == Some(self.name.as_str())
+        is_auto_node_for(&self.name, node)
     }
 
     pub fn pin_auto_node(&mut self) {

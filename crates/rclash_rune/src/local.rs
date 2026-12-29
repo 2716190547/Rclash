@@ -66,9 +66,8 @@ impl Client {
         let mut next = self.preferences.clone();
         next.auto_best_node = !next.auto_best_node;
         if !next.auto_best_node {
-            next.selected_proxies.retain(|group, name| {
-                name.strip_prefix(rclash_core::models::AUTO_NODE_PREFIX) != Some(group.as_str())
-            });
+            next.selected_proxies
+                .retain(|group, name| !rclash_core::models::is_auto_node_for(group, name));
         }
         if let Some(snapshot) = self
             .snapshot

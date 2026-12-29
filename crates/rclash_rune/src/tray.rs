@@ -336,9 +336,7 @@ pub(super) fn build_tray_menu(snapshot: &TraySnapshot) -> Vec<TrayItem> {
                 .enumerate()
                 .map(|(n_idx, node)| TrayItem::Check {
                     id: format!("select:{g_idx}:{n_idx}"),
-                    label: if node.strip_prefix(rclash_core::models::AUTO_NODE_PREFIX)
-                        == Some(group.as_str())
-                    {
+                    label: if rclash_core::models::is_auto_node_for(group, node) {
                         match snapshot.auto_exits.get(node.as_str()) {
                             Some(exit) => format!("⚡ {} · {exit}", i18n.auto_best_node),
                             None => format!("⚡ {}", i18n.auto_best_node),

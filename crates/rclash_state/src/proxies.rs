@@ -25,20 +25,13 @@ pub fn indices(
         .iter()
         .enumerate()
         .filter(|(_, name)| {
-            contains_ignore_ascii_case(
-                if group.is_auto_node(name) {
-                    auto_label
-                } else {
-                    name.as_str()
-                },
-                query,
-            )
-        })
-        .filter(|(_, name)| {
-            group.is_auto_node(name)
-                || !hide_unavailable
-                || snapshot.nodes.get(name.as_str()).is_none_or(|n| n.alive)
-                || resolver.resolve(name).delay.is_some()
+            if group.is_auto_node(name) {
+                return contains_ignore_ascii_case(auto_label, query);
+            }
+            contains_ignore_ascii_case(name, query)
+                && (!hide_unavailable
+                    || snapshot.nodes.get(name.as_str()).is_none_or(|n| n.alive)
+                    || resolver.resolve(name).delay.is_some())
         })
         .map(|(index, _)| index)
         .collect();
