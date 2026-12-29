@@ -1,4 +1,4 @@
-"""The beta ships four Rune previews alongside the eight desktop packages."""
+"""Stable and beta releases share the same six-platform package set."""
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -17,10 +17,7 @@ DESKTOP = MAC + (
 MOBILE = ("android-arm64-v8a-test.apk", "ios-arm64-unsigned.ipa")
 PREVIEWS = ("web-wasm.zip", *MOBILE, "ios-simulator-arm64.zip")
 DISTRIBUTIONS = ("arch-x86_64.pkg.tar.zst", "aur.tar.gz", "nixpkgs.tar.gz")
-
-
-def previews(tag):
-    return PREVIEWS if "-beta." in tag else ()
+PACKAGES = DESKTOP + DISTRIBUTIONS + PREVIEWS
 
 
 def mobile_build_number(tag):
@@ -45,11 +42,8 @@ def digest(path):
 
 def update_payload(tag, directory=Path(".")):
     assets = {}
-    payload = {"version": tag[1:], "assets": assets}
-    mobile = MOBILE if previews(tag) else ()
-    if mobile:
-        payload["mobile_build"] = int(mobile_build_number(tag))
-    for suffix in DESKTOP + mobile:
+    payload = {"version": tag[1:], "assets": assets, "mobile_build": int(mobile_build_number(tag))}
+    for suffix in DESKTOP + MOBILE:
         path = directory / f"Rclash-{tag}-{suffix}"
         assets[path.name] = {"size": path.stat().st_size, "sha256": digest(path)}
     return payload
@@ -122,10 +116,8 @@ def verify_preview(path, tag, sha):
 
 
 def staged_clients(tag, sha):
-    if not previews(tag):
-        return
     folder = Path("target/packages") / sha
-    files = [folder / f"Rclash-{tag}-{suffix}" for suffix in previews(tag)]
+    files = [folder / f"Rclash-{tag}-{suffix}" for suffix in PREVIEWS]
     checksums = folder / "SHA256SUMS"
     missing = [p.name for p in [*files, checksums] if not p.is_file() or p.is_symlink()]
     if missing:

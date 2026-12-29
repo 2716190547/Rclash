@@ -1,5 +1,5 @@
 """Collect a local macOS draft, then publish the same verified set after signing."""
-from release_assets import DESKTOP, DISTRIBUTIONS, MAC, digest, previews, verify_preview
+from release_assets import MAC, PACKAGES, PREVIEWS, digest, verify_preview
 import json
 import os
 from pathlib import Path
@@ -24,8 +24,7 @@ def main(mode):
     sha = os.environ["GITHUB_SHA"]
     public_key = os.environ["RCLASH_UPDATE_PUBLIC_KEY"]
     out = Path("output")
-    clients = previews(tag)
-    staged = [out / f"Rclash-{tag}-{suffix}" for suffix in MAC + clients]
+    staged = [out / f"Rclash-{tag}-{suffix}" for suffix in MAC + PREVIEWS]
     notes, assets = verify_draft(tag, sha)
     if mode == "collect":
         for path in staged:
@@ -35,11 +34,11 @@ def main(mode):
         raise SystemExit("Local public key or staged checksums do not match")
     if any(assets.get(name) != "sha256:" + value for name, value in sums.items()):
         raise SystemExit("Staged assets changed in the draft")
-    expected = {f"Rclash-{tag}-{suffix}" for suffix in DESKTOP + DISTRIBUTIONS + clients}
+    expected = {f"Rclash-{tag}-{suffix}" for suffix in PACKAGES}
     if mode == "collect":
         if {p.name for p in out.iterdir()} != expected:
             raise SystemExit("Unexpected release package set")
-        for suffix in clients:
+        for suffix in PREVIEWS:
             verify_preview(out / f"Rclash-{tag}-{suffix}", tag, sha)
         return
 

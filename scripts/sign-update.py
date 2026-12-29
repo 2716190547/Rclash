@@ -1,5 +1,5 @@
 """Sign the release metadata with the Ed25519 key matching the client builds."""
-from release_assets import DISTRIBUTIONS, digest, previews, update_payload
+from release_assets import PACKAGES, digest, update_payload
 import json
 import os
 from pathlib import Path
@@ -42,7 +42,7 @@ def main():
     }), encoding="utf-8")
     checksums = {name: asset["sha256"] for name, asset in assets.items()}
     checksums[manifest.name] = digest(manifest)
-    for suffix in DISTRIBUTIONS + previews(tag):
+    for suffix in PACKAGES:
         path = Path(f"Rclash-{tag}-{suffix}")
         if path.name not in checksums:
             checksums[path.name] = digest(path)

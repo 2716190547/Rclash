@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage both macOS architectures and the beta client packages. No installation, restart or signing secret.
+# Stage both macOS architectures plus Android, iOS and Web. No installation or restart.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
@@ -44,28 +44,22 @@ dispatch_build() {
 
 read_clients() {
   client_names="$(python3 -B scripts/release_assets.py "$tag" "$sha")"
-  if [[ -n "$client_names" ]]; then
-    client_sums="$(cat "target/packages/$sha/SHA256SUMS")"
-  fi
+  client_sums="$(cat "target/packages/$sha/SHA256SUMS")"
 }
 
 desktop_id=""
 android_id=""
 if [[ "${1:-}" == --parallel ]]; then
-  if [[ "$tag" == *-beta.* ]]; then
-    if [[ -n "${APKSIGNER_JAR:-}" ]]; then
-      [[ -r "$APKSIGNER_JAR" ]] && command -v java >/dev/null ||
-        { echo "Require a readable APKSIGNER_JAR and Java." >&2; exit 1; }
-    elif ! command -v apksigner >/dev/null; then
-      echo "Set APKSIGNER_JAR or install apksigner before starting a beta." >&2
-      exit 1
-    fi
+  if [[ -n "${APKSIGNER_JAR:-}" ]]; then
+    [[ -r "$APKSIGNER_JAR" ]] && command -v java >/dev/null ||
+      { echo "Require a readable APKSIGNER_JAR and Java." >&2; exit 1; }
+  elif ! command -v apksigner >/dev/null; then
+    echo "Set APKSIGNER_JAR or install apksigner before starting a release." >&2
+    exit 1
   fi
   desktop_id="$(dispatch_build release.yml -f platform=all)"
-  if [[ "$tag" == *-beta.* ]]; then
-    android_id="$(dispatch_build android.yml)"
-    ./scripts/package-previews.sh local
-  fi
+  android_id="$(dispatch_build android.yml)"
+  ./scripts/package-previews.sh local
 else
   # Preserve the early input check for manual and stage-only invocations.
   read_clients
@@ -90,8 +84,8 @@ if [[ -n "$android_id" ]]; then
   gh run watch "$android_id" --repo "$repo" --interval 20 --exit-status
   ./scripts/package-previews.sh android "$android_id"
   check_source
+  read_clients
 fi
-if [[ -n "$desktop_id" ]]; then read_clients; fi
 
 (
   cd dist/macos
@@ -106,14 +100,12 @@ if [[ -n "$desktop_id" ]]; then read_clients; fi
       assets+=("$prefix.$ext")
     done
   done
-  if [[ -n "$client_names" ]]; then
-    while IFS= read -r name; do
-      cp "../../target/packages/$sha/$name" "$name"
-      assets+=("$name")
-    done <<< "$client_names"
-    # Check the actual copies that will be uploaded.
-    shasum -a 256 -c - <<< "$client_sums"
-  fi
+  while IFS= read -r name; do
+    cp "../../target/packages/$sha/$name" "$name"
+    assets+=("$name")
+  done <<< "$client_names"
+  # Check the actual copies that will be uploaded.
+  shasum -a 256 -c - <<< "$client_sums"
   notes="$(printf '%s\n' "$RCLASH_UPDATE_PUBLIC_KEY"; shasum -a 256 "${assets[@]}")"
   gh release create "$tag" --repo "$repo" --draft --target "$sha" --title "Rclash $tag" \
     --notes "$notes" "${assets[@]}"

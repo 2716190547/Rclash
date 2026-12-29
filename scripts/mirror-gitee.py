@@ -1,6 +1,6 @@
 """Copy an immutable GitHub stable release to Gitee, resuming missing assets."""
 from concurrent.futures import ThreadPoolExecutor
-from release_assets import DESKTOP, DISTRIBUTIONS, digest
+from release_assets import DESKTOP, PACKAGES, digest
 import json
 import os
 from pathlib import Path
@@ -81,12 +81,13 @@ def load_github_release(requested=None):
     if source["isDraft"] or source["isPrerelease"] or not TAG_RE.fullmatch(tag):
         raise ValueError("Only published stable releases can be mirrored")
     assets = {asset["name"]: asset["digest"] for asset in source["assets"]}
-    packages = [f"Rclash-{tag}-{suffix}" for suffix in DESKTOP]
+    version = tuple(map(int, tag[1:].split(".")))
+    # Stable releases before v0.2.8 predate Intel Mac, mobile, Web and distro packages.
+    suffixes = PACKAGES if version >= (0, 2, 8) else tuple(
+        s for s in DESKTOP if not s.startswith("macos-x86_64.")
+    )
+    packages = [f"Rclash-{tag}-{suffix}" for suffix in suffixes]
     metadata = list(METADATA)
-    # Older stable releases predate the Arch and Nix packages.
-    distributions = [f"Rclash-{tag}-{suffix}" for suffix in DISTRIBUTIONS]
-    if any(name in assets for name in distributions):
-        packages.extend(distributions)
     names = packages + metadata
     if not all(assets.get(name) for name in names):
         raise ValueError("Incomplete GitHub release or missing digests")
