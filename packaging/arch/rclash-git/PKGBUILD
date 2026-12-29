@@ -1,0 +1,212 @@
+# Maintainer: Rclash <2716190547@users.noreply.github.com>
+pkgname=rclash-git
+pkgver=0.2.8.beta.1.2.gd5fd62b
+pkgrel=1
+pkgdesc='Desktop proxy client built with Rust and GPUI (git build)'
+arch=('x86_64')
+url='https://github.com/2716190547/Rclash'
+license=('MIT' 'Apache-2.0' 'GPL-3.0-only')
+depends=(
+  'dbus'
+  'fontconfig'
+  'gtk3'
+  'hicolor-icon-theme'
+  'libayatana-appindicator'
+  'libglvnd'
+  'libx11'
+  'libxcb'
+  'libxcursor'
+  'libxi'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  'libxrandr'
+  'openssl'
+  'vulkan-icd-loader'
+  'wayland'
+  'xdg-utils'
+)
+optdepends=(
+  'mesa: Vulkan driver for AMD/Intel GPUs'
+  'nvidia-utils: Vulkan driver for NVIDIA GPUs'
+)
+makedepends=(
+  'clang'
+  'cmake'
+  'git'
+  'go'
+  'rust'
+)
+provides=('rclash')
+conflicts=('rclash' 'rclash-bin')
+# No replaces: there is no earlier rclash package to migrate from.
+# The release profile already enables thin LTO. makepkg's global -flto is
+# added to CFLAGS/LDFLAGS for native dependencies and breaks ring's static
+# archive when Rust drives the final link.
+options=('!debug' '!lto')
+install=rclash-git.install
+_concord_rev='0b9ec3d6200428f03647bda4de7a534878021aa7'
+_concord_sha256='09951474e403302178395fd6cafa2e6c24c1f02f91f4025c2f5495aff3fe7466'
+_ca_bundle='cacert-2026-09-25.pem'
+_ca_sha256='a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505'
+source=(
+  'git+https://github.com/2716190547/Rclash.git'
+  "concord-${_concord_rev}.tar.gz::https://codeload.github.com/concord-net/concord/tar.gz/${_concord_rev}"
+  "${_ca_bundle}::https://curl.se/ca/cacert-2026-09-25.pem"
+)
+sha256sums=('SKIP' "$_concord_sha256" "$_ca_sha256")
+
+pkgver() {
+  cd "$srcdir/Rclash"
+  local describe
+  if describe="$(git describe --long --tags --abbrev=7 2>/dev/null)"; then
+    printf '%s\n' "${describe#v}" | sed 's/-/./g'
+  else
+    printf '0.0.0.r%s.g%s\n' \
+      "$(git rev-list --count HEAD)" \
+      "$(git rev-parse --short=7 HEAD)"
+  fi
+}
+
+prepare() {
+  cd "$srcdir/Rclash"
+
+  # Keep crates.io out of build(): vendor the locked dependency graph here.
+  unset CARGO_NET_OFFLINE
+  cargo vendor --locked "$srcdir/cargo-vendor" >/dev/null
+  install -d .cargo
+  touch .cargo/config.toml
+  if ! grep -q '^\[source\.vendored-sources\]' .cargo/config.toml; then
+    cat >> .cargo/config.toml <<EOF
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "$srcdir/cargo-vendor"
+EOF
+  fi
+
+  local concord="$srcdir/concord-${_concord_rev}"
+  cd "$concord"
+
+  # The source archive contains an empty CA bundle; release-core.py fills it
+  # from this exact curl bundle before building. Do the same from source=().
+  install -m644 "$srcdir/${_ca_bundle}" assets/ca-certificates.crt
+
+  cargo vendor --locked "$srcdir/concord-cargo-vendor" >/dev/null
+  install -d .cargo
+  touch .cargo/config.toml
+  if ! grep -q '^\[source\.vendored-sources\]' .cargo/config.toml; then
+    cat >> .cargo/config.toml <<EOF
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "$srcdir/concord-cargo-vendor"
+EOF
+  fi
+
+  local go_bin="${GO:-$(command -v go)}"
+  [[ -x "$go_bin" ]] || { printf 'ERROR: go is required to build the Concord Tailscale library\n' >&2; exit 1; }
+
+  local go_version
+  go_version="$("$go_bin" env GOVERSION)"
+  if [[ "$(printf '%s\n' '1.27.3' "${go_version#go}" | sort -V | head -n1)" != '1.27.3' ]]; then
+    printf 'ERROR: Concord needs Go >= 1.27.3, found %s\n' "$go_version" >&2; exit 1
+  fi
+
+  # Concord pins the Go toolchain exactly because the Tailscale c-shared
+  # library is part of its release artifact. Arch's Go moves ahead of that
+  # pin; use the installed compiler and tell the user about the deviation.
+  local go_pin
+  go_pin="$(sed -n 's/^toolchain //p' crates/tsnet/go/go.mod)"
+  if [[ "$go_pin" != "$go_version" ]]; then
+    printf 'WARNING: Concord pins %s, using %s for crates/tsnet/go\n' "$go_pin" "$go_version" >&2
+    sed -i "s/^toolchain .*/toolchain ${go_version}/" crates/tsnet/go/go.mod
+  fi
+
+  # Populate the Go module cache now; build() must run offline.
+  export GOPATH="$srcdir/go-path"
+  export GOMODCACHE="$srcdir/go-mod-cache"
+  export GOCACHE="$srcdir/go-cache"
+  ( cd crates/tsnet/go && "$go_bin" mod download )
+}
+
+build() {
+  cd "$srcdir/Rclash"
+  export CARGO_NET_OFFLINE=true
+  # Rust keeps source locations in panic/file! strings. Strip the build tree
+  # path so the package passes makepkg's $srcdir check.
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${srcdir}=/usr/src/debug/${pkgbase}"
+  export CFLAGS="${CFLAGS:-} -ffile-prefix-map=${srcdir}=/usr/src/debug/${pkgbase}"
+  export CXXFLAGS="${CXXFLAGS:-} -ffile-prefix-map=${srcdir}=/usr/src/debug/${pkgbase}"
+  cargo build --locked --release \
+    -p rclash_app -p rclash_script_runner -p rclash_service
+
+  cd "$srcdir/concord-${_concord_rev}"
+  export GOPATH="$srcdir/go-path"
+  export GOMODCACHE="$srcdir/go-mod-cache"
+  export GOCACHE="$srcdir/go-cache"
+  export GOPROXY=off
+  export GO="${GO:-$(command -v go)}"
+  export CONCORD_TSNET_REQUIRED=1
+  export CARGO_TARGET_DIR="$srcdir/concord-target"
+  export CARGO_NET_OFFLINE=true
+  cargo build --locked --release -p concord-desktop
+}
+
+check() {
+  cd "$srcdir/Rclash"
+  HOME="$srcdir" ./target/release/rclash_service --print-install-unit \
+    | grep -q '^ExecStart='
+  test -x "$srcdir/concord-target/release/concord"
+}
+
+package() {
+  cd "$srcdir/Rclash"
+  local appdir="$srcdir/Rclash"
+  local concord="$srcdir/concord-${_concord_rev}"
+
+  install -d "$pkgdir/usr/lib/rclash" \
+             "$pkgdir/usr/lib/systemd/system" \
+             "$pkgdir/usr/bin" \
+             "$pkgdir/usr/share/applications" \
+             "$pkgdir/usr/share/rclash/geodb" \
+             "$pkgdir/usr/share/icons/hicolor/512x512/apps" \
+             "$pkgdir/usr/share/icons/hicolor/scalable/apps" \
+             "$pkgdir/usr/share/licenses/$pkgname"
+
+  install -m755 target/release/rclash_app "$pkgdir/usr/lib/rclash/rclash_app"
+  install -m755 target/release/rclash_script_runner "$pkgdir/usr/lib/rclash/rclash_script_runner"
+  install -m755 target/release/rclash_service "$pkgdir/usr/lib/rclash/rclash_service"
+  install -Dm755 "$srcdir/concord-target/release/concord" "$pkgdir/usr/lib/rclash/sidecar/concord"
+
+  install -m644 "$appdir/packaging/linux/rclash.desktop" "$pkgdir/usr/share/applications/rclash.desktop"
+  install -m644 "$appdir/assets/brand/rclash-icon-512.png" \
+    "$pkgdir/usr/share/icons/hicolor/512x512/apps/rclash.png"
+  install -m644 "$appdir/assets/brand/rclash-app-icon-light.svg" \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/rclash.svg"
+
+  ln -s ../lib/rclash/rclash_app "$pkgdir/usr/bin/rclash_app"
+  ln -s ../../share/rclash/geodb "$pkgdir/usr/lib/rclash/geodb"
+
+  # --print-install-unit embeds the current_exe path, which is the build tree
+  # here, so rewrite ExecStart to the installed helper path.
+  "$appdir/target/release/rclash_service" --print-install-unit \
+    | sed 's|^ExecStart=.*|ExecStart=/usr/lib/rclash/rclash_service --socket /var/run/rclash-service.sock|' \
+    > "$pkgdir/usr/lib/systemd/system/rclash-service.service"
+  chmod 644 "$pkgdir/usr/lib/systemd/system/rclash-service.service"
+  grep -q '^ExecStart=/usr/lib/rclash/rclash_service --socket /var/run/rclash-service.sock$' \
+    "$pkgdir/usr/lib/systemd/system/rclash-service.service"
+
+  install -m644 "$appdir/assets/brand/Anton-OFL.txt" "$pkgdir/usr/lib/rclash/Anton-OFL.txt"
+  install -m644 "$concord/LICENSE" "$pkgdir/usr/lib/rclash/Concord-LICENSE"
+  install -m644 "$concord/THIRD_PARTY_NOTICES.md" \
+    "$pkgdir/usr/lib/rclash/Concord-THIRD_PARTY_NOTICES.md"
+
+  install -m644 "$appdir/LICENSE-MIT" "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -m644 "$appdir/LICENSE-APACHE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
+  install -m644 "$appdir/assets/brand/Anton-OFL.txt" "$pkgdir/usr/share/licenses/$pkgname/Anton-OFL.txt"
+  install -m644 "$concord/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/Concord-LICENSE"
+  install -m644 "$concord/THIRD_PARTY_NOTICES.md" \
+    "$pkgdir/usr/share/licenses/$pkgname/Concord-THIRD_PARTY_NOTICES.md"
+}
