@@ -1,0 +1,57 @@
+name: Sign v0.2.8 six-platform metadata
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the fixed set of v0.2.8 assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          scripts/version.sh v0.2.8
+          [[ "$(gh api repos/{owner}/{repo}/git/ref/tags/v0.2.8 --jq .object.sha)" == 03941815519f9a8711dce2a245037f65f0c9aa6e ]]
+          gh release download v0.2.8 --pattern 'Rclash-v0.2.8-*' --dir output
+          cd output
+          for suffix in android-arm64-v8a-test.apk ios-arm64-unsigned.ipa; do
+            mv "Rclash-v0.2.8-$suffix.pending" "Rclash-v0.2.8-$suffix"
+          done
+          test "$(ls -1 | wc -l)" -eq 15
+          sha256sum -c - <<'SUMS'
+          39bc65f6bdd14d79b454e6394c7dcdc31ba6b8fbcdd3ffb89fa9697c35dead1f  Rclash-v0.2.8-android-arm64-v8a-test.apk
+          4b2667ad1b2fe1bc4c776c16aa4cc695bcdb98f0313a2e0b6f39919641d1f55b  Rclash-v0.2.8-arch-x86_64.pkg.tar.zst
+          7c9acebccbb200e965d98b8279fece915c9c19706b46f09f81c4b401f77ff96e  Rclash-v0.2.8-aur.tar.gz
+          36811f7d4e9825532ad97dc8ebc0932b052a20f81c4558c8232059bb908c9935  Rclash-v0.2.8-ios-arm64-unsigned.ipa
+          2318a00c56727594ce8842bb6d23f3400ab676bba8263c6c74b5559fa5c52cfe  Rclash-v0.2.8-ios-simulator-arm64.zip
+          b6f640fc02ff37c1bebd7cfd684c7b63955e2d3737124bacb0df935fdf68af62  Rclash-v0.2.8-linux-x86_64.deb
+          6771b9a2681ef7bcce7ea4b7ce9badddfd8ce919c0cf1763c479018be0595c3a  Rclash-v0.2.8-linux-x86_64.tar.gz
+          ad390a8c3b1b4e4ed857c7ddcbf863fe420cc834fb904f0eb175d2875de8bb56  Rclash-v0.2.8-macos-arm64.dmg
+          f09b821f5478df75c4786d16c8da04565ed63ee8c178958d61dd9e47c4398d6a  Rclash-v0.2.8-macos-arm64.zip
+          d0b59f363fb35c2a6df104b87ca10fc573c4dc47a598fd1a1a6699f202d9ecad  Rclash-v0.2.8-macos-x86_64.dmg
+          d746ebfb768ea53078305dfe3d32585590be1d602bd77be6b5f995e55763da56  Rclash-v0.2.8-macos-x86_64.zip
+          865481b7795202e18ac5497686a175dc28741f6aa5b5939795e485cad7b7eb78  Rclash-v0.2.8-nixpkgs.tar.gz
+          ecdf0988a191d5d105a43732c770b2eaaf999bac09695c3fcd913bcfd6ec90f5  Rclash-v0.2.8-web-wasm.zip
+          2ed988c5a3e1d51b481f7121b573eb7348f5ccbe13b710e72fe5cfa08b44bb82  Rclash-v0.2.8-windows-x86_64-setup.exe
+          7f5e98773ce236bfeb90b9c6f7d217025d700cc076f164ae73e876a93cf5827b  Rclash-v0.2.8-windows-x86_64.zip
+          SUMS
+      - name: Sign verified packages
+        working-directory: output
+        env:
+          RELEASE_TAG: v0.2.8
+          RCLASH_UPDATE_PUBLIC_KEY: ${{ vars.RCLASH_UPDATE_PUBLIC_KEY }}
+          RCLASH_UPDATE_PRIVATE_KEY: ${{ secrets.RCLASH_UPDATE_PRIVATE_KEY }}
+        run: python3 ../scripts/sign-update.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-v028-metadata
+          path: |
+            output/Rclash-update.json
+            output/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
