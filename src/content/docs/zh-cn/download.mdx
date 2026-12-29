@@ -7,7 +7,7 @@ import DownloadTable from '../../../components/DownloadTable.astro';
 
 <DownloadTable zh />
 
-也可从 [Gitee 镜像](https://gitee.com/zeng_sc/rclash-releases/releases) 下载正式版，历史版本与发行说明见 [GitHub Releases](https://github.com/2716190547/Rclash/releases)。首次使用请准备自己的订阅或配置文件。
+也可从 [Gitee 镜像](https://gitee.com/zeng_sc/rclash-releases/releases) 下载正式版，历史版本与发行说明见 [GitHub Releases](https://github.com/2716190547/Rclash/releases)。安装前，请用同一发布页的 `SHA256SUMS` 核对下载文件。
 
 | 平台 | 安装方式 |
 | --- | --- |
@@ -24,10 +24,8 @@ import DownloadTable from '../../../components/DownloadTable.astro';
 当前 macOS 安装包尚未经过 Apple 公证，首次启动若提示无法验证开发者，可右键点击 `Rclash.app` 选择**打开**。Windows 程序未签名；在 Windows 上开启 TUN 模式时会通过 UAC 授权安装内置的 `rclash_service` 系统服务。
 :::
 
-## 升级已有安装
+## 安装之后
 
-升级前请保存草稿并备份配置和数据。支持应用内安装的 macOS 和 Windows 安装版在使用本机托管内核时会自动下载、验签并安装更新。安装会短暂重启内核。可在 **设置 → 关于与诊断** 手动检查更新。仅使用远程端点、Windows 便携版或 Linux 时，请手动升级。
-
-## 首次运行
-
-按照[快速上手](../guide/quickstart/)添加配置并启动内核。使用其他内核时，请先阅读[内核与端点](../guide/cores/)。
+- **桌面端**　按[快速上手](../guide/quickstart/)启动本机代理，或[连接已有内核](../guide/cores/)。升级前请保存草稿、备份配置和数据，查看[桌面更新方式](../guide/desktop/)。
+- **Android 和 iOS**　按[手机 VPN 指南](../guide/mobile/)导入订阅、授权并核对连接。覆盖安装后请再次检查 VPN。
+- **Web**　按[Web 控制器指南](../guide/web/)配置静态服务和控制地址。

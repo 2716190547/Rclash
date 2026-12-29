@@ -1,30 +1,43 @@
 ---
 title: Profiles & Subscriptions
-description: Add remote subscriptions, edit local YAML files, or migrate from Clash Verge Rev.
+description: Schedule subscription refreshes, diagnose fetch errors or migrate from Clash Verge, Clash Verge Rev or FlClash.
 ---
 
-Open **Profiles & Endpoints → Profiles & Overrides**. You can store multiple profiles, with one marked **Active** at a time.
+On desktop, open **Profiles → Profiles & Overrides**. Store multiple profiles and look for the **Active** badge to see which one the core uses. For QR codes and phone VPN setup, see the [mobile guide](../mobile/).
 
-## Add a Remote Subscription
+## Add a subscription or local YAML
 
-1. Paste the full subscription URL and give it a clear name.
-2. Choose a fetch strategy. Start with **Auto Fallback**. **Direct Fetch** works when your local network can reach the URL directly; **Proxy Fetch** routes the request through an active proxy.
-3. Click **Add Subscription** and wait for it to appear in the list. Click **Set Active** when ready to switch.
+- **Subscription URL** — Open **New / Import**, paste the complete URL and click **Add Subscription**. Expand **Advanced** first to set a name, fetch strategy or `User-Agent`.
+- **Local file** — Choose **New Local Profile**, paste the YAML into the editor and save. You can also use **Open External**.
 
-Use **Update Subscription** whenever upstream nodes change. To keep custom rules across updates, see [Profile Overrides](../overrides/).
+If another profile is active, click **Activate** on the one you want. Check its groups under [Proxies](../proxies/). Use [profile overrides](../overrides/) to keep custom rules across subscription updates.
+
+## Schedule refreshes
+
+Click **Refresh** on a subscription card to fetch it now. On the same card, toggle automatic updates, change the interval and check the last result and next check time. In a narrow window, open **⋯** first. A failed refresh keeps the previous profile.
+
+To change how a subscription is fetched, click **⋯**, edit the options, click **Save** and refresh once. Scheduled updates use the same per-subscription settings.
+
+| Symptom | Next step |
+| --- | --- |
+| Direct fetch returns HTTP 403 | **Auto** retries once through a local proxy if its port is available. If it still fails, check access rights, the provider's required `User-Agent` and exit restrictions. |
+| URL requires a proxy | Start the local proxy with a working profile, then choose **Via Proxy**. Both **Direct** and **Via Proxy** use only the selected route. |
+| HTTP 401 or 407 | Check the subscription credentials for 401 and proxy authentication for 407. |
+| Certificate validation fails | Check the subscription hostname and certificate. The fetch stops on this error. |
 
 :::caution
-Subscription URLs often contain access credentials. Redact full URLs, tokens, and node details before sharing screenshots or logs.
+Subscription URLs can contain access tokens. Redact the entire URL, secrets and node details before sharing screenshots or logs.
 :::
 
-## Use Local YAML
+## Migrate from Clash Verge, Clash Verge Rev or FlClash
 
-Choose **New Local Profile**, click **Open in External Editor**, paste your YAML configuration, and save. Return to Rclash, activate the profile, and verify the proxy groups and node list.
+On first launch, use the import button on **Home** if Rclash detects the other client. For portable or undetected installations, open **New / Import → Choose folder…**. Selecting a data folder starts the import.
 
-## Migrate from Clash Verge Rev
+| Client | Folder contents | What transfers |
+| --- | --- | --- |
+| Clash Verge / Rev | `profiles.yaml` | Subscriptions, local YAML, Merge, JavaScript and rule overrides. Automatic detection prefers Rev when both are present. |
+| FlClash | `database.sqlite` and `profiles/` | Standard subscriptions and local profiles. Custom profiles, encrypted subscriptions, extra scripts and app-specific rules are skipped. |
 
-1. Keep your existing setup intact and click **Import Clash Verge** (specify the portable directory first if using a portable build).
-2. Review the **Clash Verge Import Report** for imported counts, skipped items, and override scripts or rules.
-3. Activate the desired profile. Ensure both clients do not compete for the same port or system proxy toggle before starting.
+The original files stay in place. The first import prefers the source's active profile. Later imports preserve your Rclash selection. Check the **Import report** for skipped items and review overrides and rules.
 
-To attach to an already running core instead, use [Core Endpoints](../cores/#connect-to-an-existing-core).
+Importing leaves the running core, system proxy and TUN unchanged. To keep using an existing core, [connect to its endpoint](../cores/).

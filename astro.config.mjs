@@ -59,7 +59,12 @@ export default defineConfig({
 				{
 					label: 'Get Started',
 					translations: { 'zh-CN': '开始使用' },
-					items: [{ slug: 'guide/quickstart' }, { slug: 'download' }],
+					items: [
+						{ slug: 'guide/quickstart' },
+						{ slug: 'download' },
+						{ slug: 'guide/mobile' },
+						{ slug: 'guide/web' },
+					],
 				},
 				{
 					label: 'User Guide',
@@ -69,12 +74,18 @@ export default defineConfig({
 						{ slug: 'guide/proxies' },
 						{ slug: 'guide/traffic' },
 						{ slug: 'guide/cores' },
+						{ slug: 'guide/desktop' },
 					],
 				},
 				{
 					label: 'Advanced & Help',
 					translations: { 'zh-CN': '进阶与排查' },
-					items: [{ slug: 'guide/overrides' }, { slug: 'guide/faq' }, { slug: 'changelog' }],
+					items: [
+						{ slug: 'guide/overrides' },
+						{ slug: 'guide/dns' },
+						{ slug: 'guide/faq' },
+						{ slug: 'changelog' },
+					],
 				},
 			],
 		}),

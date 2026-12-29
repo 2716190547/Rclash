@@ -30,3 +30,13 @@ Outbound mode controls how the core routes requests. To send application traffic
 Manual groups use the exact node you pick. Auto-test groups select the fastest available node, while fallback groups switch to a backup when the primary node fails. Groups can be nested; inspect the final exit node under **Connections → Proxy Chain**.
 
 If an existing download continues using a previous node after switching, open a new connection—long-lived streams keep the route established at creation time.
+
+## Set up a proxy chain
+
+Suppose requests should pass through A before B connects to the destination. B is the exit node and A is its upstream.
+
+1. Start managed Concord and open **Proxies → Proxy chains**.
+2. Choose B first. It must be a static SOCKS5 node. Then choose A as the upstream, either a static SOCKS5 node or a static `select` group.
+3. Check that the preview shows **A → B** and apply the change. Select B in the relevant group, make a fresh request and inspect the chain under **Connections**.
+
+An enabled JavaScript override on the active profile or globally prevents static previews. If B already has a `dialer-proxy` in the source profile, edit it there.

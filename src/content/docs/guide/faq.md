@@ -5,23 +5,33 @@ description: Troubleshoot subscriptions, core engines, port conflicts, routing, 
 
 ## Connected, but my browser has no traffic?
 
-**Connected** means Rclash can communicate with the core. Verify **Overview → System Proxy** is enabled and your browser follows system proxy settings. Open a new page and search the domain under **Connections → All**. If it appears as `DIRECT`, check your outbound mode, bypass list, and matched rule.
+**Connected** means Rclash can communicate with the core. Open a new page and look up the domain in **Connections → All**.
 
-## No nodes appear after adding a subscription?
+- **No record** — Check whether the browser uses the system proxy. Check **Home → System Proxy** and **Settings → Local core → System Proxy Bypass**. For apps that ignore system settings, see [terminal proxy and TUN](../traffic/).
+- **A DIRECT record** — The request reached the core. Check the mode, matched rule and current [group selection](../proxies/).
+- **Only a remote endpoint is connected on your phone** — Check the system VPN status and [verify a new request on the device](../mobile/).
 
-Verify the subscription URL is complete and returns a valid Clash configuration. Check which profile is marked **Active**, then clear search filters and disable **Hide Timeout** in **Proxies**. If fetching failed, review [fetch strategies](../profiles/).
+## Why are there no nodes after importing a subscription?
+
+Check that the URL returned a Clash profile and confirm the **Active** badge. In **Proxies**, clear the search and turn off **Hide Timeout**. If fetching failed, check the [subscription error codes](../profiles/). Offline mobile devices show static nodes only.
+
+## Did the latency test or the exit IP lookup fail?
+
+Hover over the latency button for the error. Concord reports HTTP 504 for timeouts and 503 for failed tests. If every node times out, check the test URL and timeout in **Settings → Latency Test**.
+
+The exit IP uses a separate lookup. Read the error under the address, then open a new page and [trace its route](../traffic/). A single failed lookup cannot tell you whether all routes are down.
 
 ## Port conflict on startup?
 
-Check if another core process is already running. Choose **Switch to External Mode** to attach to the existing endpoint, or **Switch to Free Port** to run side-by-side (and update any apps configured with a manual port).
+[Connect to an existing core](../cores/) if one is already running. To run both, choose a free mixed port for the new core in **Settings → Local core** and update apps that use a manually configured port.
 
-## Core not found after updating?
+## Core missing after an update?
 
-Upgrades keep your previous core selection. Open **Settings** and check **Resolved Core Path**—you can switch to the bundled Concord core or follow [Cores & Endpoints](../cores/) to download the selected binary.
+Upgrades preserve your engine choice. Check **Settings → Local core → Resolved Core Binary**. Select bundled Concord or [download the selected engine](../cores/).
 
 ## How do I report an issue?
 
-Note your OS, Rclash version, core name and version, outbound mode, and reproduction steps. Check **Logs** around the failure timestamp, redact subscription URLs, secrets, and personal paths, and open an issue on [GitHub Issues](https://github.com/2716190547/Rclash/issues).
+Note your OS, Rclash version, core name and version, active mixed port, outbound mode, and reproduction steps. Check **Logs** around the failure timestamp, redact subscription URLs, secrets, and personal paths, and open an issue on [GitHub Issues](https://github.com/2716190547/Rclash/issues).
 
 ## Community
 

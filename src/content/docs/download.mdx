@@ -7,7 +7,7 @@ import DownloadTable from '../../components/DownloadTable.astro';
 
 <DownloadTable />
 
-Stable releases are also available on [Gitee](https://gitee.com/zeng_sc/rclash-releases/releases). Previous releases and release notes are available on [GitHub Releases](https://github.com/2716190547/Rclash/releases). Prepare a valid subscription URL or local YAML configuration before first launch.
+Stable releases are also available on [Gitee](https://gitee.com/zeng_sc/rclash-releases/releases). Previous releases and release notes are available on [GitHub Releases](https://github.com/2716190547/Rclash/releases). Verify the file against `SHA256SUMS` from the same release before installing.
 
 | Platform | Installation |
 | --- | --- |
@@ -24,10 +24,8 @@ Stable releases are also available on [Gitee](https://gitee.com/zeng_sc/rclash-r
 The macOS build is not notarized by Apple. On first launch, right-click `Rclash.app` and choose **Open** if Gatekeeper blocks it. The Windows build is unsigned. Enabling TUN mode on Windows installs the bundled `rclash_service` Windows service via UAC elevation.
 :::
 
-## Upgrading
+## After installation
 
-Save drafts and back up your configuration and data. Supported macOS and Windows installations with a running local managed core automatically download, verify and install updates. Installation briefly restarts the core. To check manually, open **Settings → About & Diagnostics**. Use manual downloads or your package manager for remote-only setups, portable Windows builds and Linux.
-
-## First Run
-
-Follow the [Quickstart](../guide/quickstart/) guide to import a profile and start the core. To switch or attach external cores, see [Cores & Endpoints](../guide/cores/).
+- **Desktop** — [Start a local proxy](../guide/quickstart/) or [connect to an existing core](../guide/cores/). Before upgrading, save drafts, back up profiles and data and review [desktop update options](../guide/desktop/).
+- **Android and iOS** — [Import a profile, grant VPN permission and verify the connection](../guide/mobile/). Check the VPN again after updating.
+- **Web** — [Serve the files and connect to the controller](../guide/web/).

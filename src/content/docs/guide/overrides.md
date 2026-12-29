@@ -3,24 +3,26 @@ title: Profile Overrides
 description: Layer YAML merges and JS scripts without modifying your upstream subscription.
 ---
 
+These steps cover desktop builds. Mobile builds skip JavaScript overrides.
+
 Overrides are applied when Rclash builds the runtime configuration, keeping your local tweaks intact across remote subscription updates.
 
 ## Choose a Scope
 
-Open **Profiles & Endpoints → Profiles & Overrides**:
+Open **Profiles → Profiles & Overrides**:
 
-- **Per-Profile Override** applies only to the selected profile—recommended for initial testing.
-- **Global Override** applies across all profiles for shared preferences.
+- **Profile Overrides** applies only to the selected profile—recommended for initial testing.
+- **Global Overrides** applies across all profiles for shared preferences.
 
 ## Example: Adjust Connection Keep-Alive
 
-If your active core supports `keep-alive-idle`, add a **+ YAML Merge** block under **Per-Profile Override** (value in seconds):
+If your active core supports `keep-alive-idle`, add a **+ YAML Merge** block under **Profile Overrides** (value in seconds):
 
 ```yaml
 keep-alive-idle: 60
 ```
 
-Click **Run Override Pipeline**, verify validation passes, and inspect **Preview Diff** to confirm the change. If validation fails, check the field and line number reported in the sandbox console.
+Click **Run Pipeline**, verify validation passes, and inspect **Preview Diff** to confirm the change. If validation fails, check the field and line number reported in the sandbox console.
 
 ## When to Use Scripts
 
