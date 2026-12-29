@@ -2,7 +2,7 @@
 version="$(scripts/version.sh)"
 tag="v$version"
 sha="$(git rev-parse HEAD)"
-[[ "$version" == *-beta.* && -z "$(git status --porcelain)" ]] || { echo "Expected a clean beta checkout" >&2; exit 1; }
+[[ -z "$(git status --porcelain)" ]] || { echo "Expected a clean release checkout" >&2; exit 1; }
 resolve_rune_root() {
   cargo metadata --locked --format-version 1 --filter-platform "$1" | python3 -c '
 import json, pathlib, sys
