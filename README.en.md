@@ -9,29 +9,45 @@
 
 **A lightweight cross-platform proxy client built with Rust and Rune.**
 
-[![Release](https://img.shields.io/github/v/release/2716190547/Rclash?label=Release&color=3D6599&style=flat-square)](https://github.com/2716190547/Rclash/releases/latest)
-[![Rust](https://img.shields.io/badge/Rust-1.100.0-AD583B?logo=rust&logoColor=white&style=flat-square)](rust-toolchain.toml)
+[![Release](https://img.shields.io/badge/Release-Latest-3D6599?style=flat-square)](https://github.com/2716190547/Rclash/releases/latest)
+[![Rust](https://img.shields.io/badge/Built%20with-Rust-AD583B?logo=rust&logoColor=white&style=flat-square)](rust-toolchain.toml)
 [![Rune](https://img.shields.io/badge/UI-Rune-3D6599?style=flat-square)](https://github.com/anomalyco/rune)
-[![Platforms](https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-485260?style=flat-square)](https://github.com/2716190547/Rclash/releases/latest)
+[![Platforms](https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Android%20%7C%20iOS%20%7C%20Web-485260?style=flat-square)](https://github.com/2716190547/Rclash/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-537566?style=flat-square)](LICENSE-MIT)
 
-[简体中文](README.md) · **English** · [Website](https://2716190547.github.io/Rclash/) · [Download](https://github.com/2716190547/Rclash/releases/latest) · [Quick start](#quick-start) · [Changelog](CHANGELOG.md)
+[简体中文](README.md) · **English** · [Website](https://2716190547.github.io/Rclash/) · [Download](https://github.com/2716190547/Rclash/releases/latest) · [Quick start](#quick-start) · [Guides](https://2716190547.github.io/Rclash/guide/quickstart/) · [Changelog](CHANGELOG.md)
 
 </div>
 
-**Rclash v0.2.8** · [Release notes](CHANGELOG.md#028). The Rune interface uses your existing configuration and data directories. Stable and beta builds share desktop data. Save your drafts and back up your configuration and data before upgrading.
+Run a local proxy on your desktop, start a VPN on your phone, or manage an existing core from a browser. **Bring your own subscription URL or Clash YAML profile. Rclash does not provide proxy nodes.**
 
-Check your outbound IP, measure latency, and switch nodes from Home. To see why a request took a particular route, look up its domain in Connections and inspect the matched rule and proxy chain. Close the main window and Rclash keeps running in the system tray.
+Curious which route a website took? Search for its domain in **Connections** to see the matched rule, proxy group and final exit.
 
 | Light · Expanded sidebar | Dark · Collapsed sidebar |
 | :---: | :---: |
 | [![Light · Expanded sidebar](docs/screenshots/v0.2.0/home-en-light.png)](docs/screenshots/v0.2.0/home-en-light.png) | [![Dark · Collapsed sidebar](docs/screenshots/v0.2.0/home-en-dark.png)](docs/screenshots/v0.2.0/home-en-dark.png) |
 
-<p align="center"><sub>Rclash v0.2.0 · Home on macOS. Nodes, traffic, and memory readings are sample data. Click either image to enlarge.</sub></p>
+<p align="center"><sub>Home on macOS. Nodes, traffic, and memory readings are sample data. Click either image to enlarge.</sub></p>
+
+## Quick start
+
+| Platform | Where to start |
+| --- | --- |
+| macOS, Windows, Linux | [Install Rclash](#download-and-install) and follow the steps below to use the bundled Concord core. You can also [migrate from Clash Verge, Clash Verge Rev or FlClash](https://2716190547.github.io/Rclash/guide/profiles/). |
+| Android, iOS devices | [Add a subscription or scan a QR code](https://2716190547.github.io/Rclash/guide/mobile/), then start the VPN from **Home** and grant permission. The VPN routes IPv4 only. |
+| Web | [Host the web controller](https://2716190547.github.io/Rclash/guide/web/) and connect to an existing Concord or Mihomo core. The web UI manages the remote core and cannot route local traffic. |
+
+### Verify your first desktop connection
+
+1. Under **Profiles → Profiles & Overrides**, add a subscription or create a local profile. Check that the intended profile is marked **Active**.
+2. Start the proxy on **Home** and select **Rule** mode. Once **Connected**, open **Proxies**, test latency and select a node.
+3. Enable **System Proxy** and open a new page in a browser that uses the system proxy. Search for the domain in **Connections → All** and check the rule and proxy chain.
+
+**Connected** means Rclash can reach the core. If the request is missing, check your browser's proxy settings and follow the [System Proxy and TUN guide](https://2716190547.github.io/Rclash/guide/traffic/).
 
 ## Download and install
 
-Get the package for your platform from [GitHub Releases](https://github.com/2716190547/Rclash/releases/latest) or the [Gitee mirror](https://gitee.com/zeng_sc/rclash-releases/releases). Verify the download against `SHA256SUMS` on the same page.
+Get a [stable release](https://github.com/2716190547/Rclash/releases/latest) or use the [Gitee mirror](https://gitee.com/zeng_sc/rclash-releases/releases). Verify the file against `SHA256SUMS` from the same release. The table shows filename endings. For Arch and Nix, use the [packaging files](packaging/linux/README.md) attached to that release.
 
 | Platform | File ending | Installation |
 | --- | --- | --- |
@@ -41,76 +57,29 @@ Get the package for your platform from [GitHub Releases](https://github.com/2716
 | Linux · x86_64 | `linux-x86_64.deb`, `linux-x86_64.tar.gz` | On Debian or Ubuntu, run `sudo apt install ./Rclash-*.deb`. Alternatively, extract the tar.gz and run `Rclash.AppDir/usr/bin/rclash_app`. |
 | Arch Linux · x86_64 | `arch-x86_64.pkg.tar.zst`, `aur.tar.gz` | Run `sudo pacman -U ./Rclash-*.pkg.tar.zst` or extract the AUR files and run `makepkg -si` in `rclash-bin/`. |
 | Nix / NixOS · x86_64 | `nixpkgs.tar.gz` | Extract into an empty directory and run `nix-build && ./result/bin/rclash` alongside `default.nix`. |
-
-Use the Arch and Nix files attached to the same stable release. The examples in this repository still pin the beta.5 DEB. See the [packaging guide](packaging/linux/README.md).
-
-Available formats vary by release. On Windows and Linux, use v0.2.2 or later to avoid the startup crash in v0.2.0.
-
-The desktop app follows your system language by default. Choose any of the 12 languages under **Settings → Language**. Appearance can follow the system or stay in light or dark mode.
-
-### Android, iOS and Web
-
-Choose a [stable release](https://github.com/2716190547/Rclash/releases/latest) or a [beta release](https://github.com/2716190547/Rclash/releases) and check its `SHA256SUMS`. File names below omit the `Rclash-<tag>-` prefix.
-
-| Platform | File ending | Scope |
-| --- | --- | --- |
 | Android arm64 | `android-arm64-v8a-test.apk` | Both channels keep the `-test` filename and bundle Concord. Add a subscription or paste YAML into a new local profile in Profiles, then start the VPN from Home and grant permission. Only IPv4 is routed through the VPN. Rclash itself bypasses the tunnel. |
 | iOS | `ios-arm64-unsigned.ipa`, `ios-simulator-arm64.zip` | The device IPA includes Concord and a Packet Tunnel extension. [Sign both targets](docs/release-updates.md#ios-vpn), add a profile and approve the VPN prompt from Home. IPv4 only. The Apple Silicon simulator supports profiles and remote controllers only. |
 | Web | `web-wasm.zip` | Serve over HTTP with the `application/wasm` MIME type. Prefer same-origin HTTPS. Connect to an existing controller to refresh status manually, change modes or nodes, and inspect connections and rules. |
 
-On Android and iOS, open **Profiles** and tap **+**. The form opens automatically if you have no profiles. Tap the scan icon next to the subscription URL to scan an HTTP(S) or `clash://install-config` QR code. Rclash automatically downloads and adds the subscription, so only scan codes from trusted sources. Cancelling or denying camera access keeps the existing input. You can also paste a link.
+### Upgrades and backups
 
-The first profile becomes active automatically. While disconnected, open **Proxies** to browse and search static nodes in the active profile. Tap a node to save your choice for the next connection. The list refreshes when you update the subscription or switch profiles. Latency tests and dynamic provider nodes require a connected core.
+Stable and [beta](https://github.com/2716190547/Rclash/releases) builds share the desktop data directory. Save drafts and back up your profiles and data before upgrading or switching channels. Turning off **Receive beta updates** does not downgrade the app.
 
-On Android and physical iOS devices, you can add subscriptions and local profiles while the VPN is connected. Adding a profile keeps the current connection in place. To remove a subscription, open **More actions** on its card, tap the trash icon and confirm. Before deleting the active profile, switch to another profile or disconnect the VPN.
+- **Desktop** — Check for updates in **Settings → About & Diagnostics**. Supported macOS and Windows installations with a local managed core automatically download, verify and install updates. The core restarts briefly. Upgrade manually on portable Windows builds, Linux and remote-only setups.
+- **Mobile** — Open **Settings → About & Diagnostics**. If the update option is missing, install a newer build manually. Check the VPN after replacing the Android app. Sign both the app and the extension for each iOS device install.
 
-On Android, cancel a pending download to keep your input. If system DNS still fails after a retry for an HTTPS subscription, you can select **Retry once with AliDNS**. Only this import uses AliDNS to resolve the original hostname. The DNS query excludes the URL path and token.
+## User guides
 
-Mobile builds do not run JavaScript overrides. A connected remote endpoint does not indicate that a VPN is active on your device. The following instructions cover desktop builds.
+| Task | Guide |
+| --- | --- |
+| Import subscriptions, schedule refreshes or troubleshoot a 403 | [Profiles & Subscriptions](https://2716190547.github.io/Rclash/guide/profiles/) · [Profile Overrides](https://2716190547.github.io/Rclash/guide/overrides/) |
+| Test latency, select nodes automatically or set up a proxy chain | [Proxies & Routing](https://2716190547.github.io/Rclash/guide/proxies/) |
+| Trace requests or check DNS settings | [System Proxy, TUN & Connections](https://2716190547.github.io/Rclash/guide/traffic/) · [DNS & Privacy](https://2716190547.github.io/Rclash/guide/dns/) |
+| Switch cores or connect to an existing controller | [Cores & Endpoints](https://2716190547.github.io/Rclash/guide/cores/) · [Web Controller](https://2716190547.github.io/Rclash/guide/web/) |
+| Configure silent startup, menu bar speed and hotkeys | [Desktop Settings & Updates](https://2716190547.github.io/Rclash/guide/desktop/) |
+| Troubleshoot startup failures, port conflicts or timeouts | [FAQ](https://2716190547.github.io/Rclash/guide/faq/) |
 
-### App updates
-
-**Mobile**  If you use beta.7 or earlier, install the first update-capable build manually. Then open **Settings → About & Diagnostics** to check for updates, see the download size and read release notes. Mobile beta builds receive beta updates by default. Automatic checks fetch metadata only. Returning to the app also checks for overdue subscriptions, independently of app updates.
-
-- On Android, select **Download update** to download and verify the APK. Select **Install update**, allow installation from this source if prompted and confirm in Android. If you cancel, you can retry or delete the cached package. The VPN may disconnect when Android replaces the app. Check the connection after reopening it.
-- On an iOS device, select **View downloads** to open the release page. Download the IPA and [sign the app and extension](docs/release-updates.md#ios-vpn) before installation.
-
-**Desktop**
-
-The desktop app checks for updates about 30 seconds after launch and every six hours thereafter. To check manually, open **Settings → About & Diagnostics**.
-
-When you run a local managed core on a supported macOS or Windows installation, background checks automatically download, verify and install new versions. Rclash rechecks saved packages offline on launch. Installation briefly restarts the managed core. If recovery fails, Rclash tries to restore the previous version.
-
-Enable **Receive beta updates** under **Settings → About & Diagnostics** to opt in. Disabling it does not downgrade the app. **Release notes → View downloads** opens the corresponding release page. Use a manual download or your package manager for remote-only setups, portable Windows builds and Linux.
-
-## Quick start
-
-Bring a subscription URL or Clash YAML configuration. Rclash does not supply proxy nodes.
-
-1. On first use, click **Import from Clash Verge** or **Import from FlClash** on Home if detected. You can also add a subscription or create a local profile under **Profiles → Profiles & Overrides**.
-2. Click **Start Managed Core**. Once Home shows **Connected**, open **Proxies**, test latency, and select a node.
-3. On Home, select **Rule** mode and enable **System Proxy**. Visit a page in a browser that uses the system proxy. Search for its domain in **Connections** to verify the route.
-
-**Portable installation or missing import button?** Under **Profiles → Profiles & Overrides**, click **Choose folder…** and select the Clash Verge folder containing `profiles.yaml` or the FlClash folder containing `database.sqlite` and `profiles/`. Import starts when you select the folder.
-
-Rclash copies subscriptions and local YAML files while the other client keeps running. On first import, Rclash selects the source’s active profile when available. Later imports preserve the current selection. The import report lists skipped items. Importing leaves the running core, system proxy and TUN untouched.
-
-- **Clash Verge / Rev** also imports Merge, JavaScript and rule overrides. If both versions are installed, automatic discovery prefers Rev. Choose the older folder manually to import from it.
-- **FlClash** imports standard subscription URLs and local profiles. Custom profiles, encrypted subscriptions, extra scripts and app-specific rules are skipped.
-
-**Already running a core?** Add its HTTP or HTTPS controller under **Profiles → Core Endpoints**. Desktop packages bundle the [stable release of Concord](https://github.com/concord-net/concord/releases/latest). Use Settings to download Mihomo, meow-rs, or clash-rs, or select a local executable. Supply any GeoDB files required by your routing rules separately.
-
-## Everyday use
-
-- **Update Concord** in **Settings → Local core** to see the installed version, latest version and release notes. Rclash checks for stable releases every six hours. It downloads updates and briefly restarts the active local core automatically in ordinary user mode. When TUN or the privileged service is active, click **Install update** after the download and approve any administrator prompt. If the switch fails, Rclash tries to restart the previous core. Custom paths and environment overrides are excluded.
-- **Manage profiles** — Import from Clash Verge, Clash Verge Rev or FlClash. Apply YAML merges and JavaScript overrides globally or per profile, and preview the diff before applying changes.
-- **Windows TUN** checks for conflicting IPv4 tunnel routes and checks the privileged service when you turn it on manually. Approve the UAC prompt to install the service, repair a stopped service, or update an outdated service or core. A ready service and core require no repeat prompt. If a route conflict appears, use the adapter name to identify the other tunnel.
-- **Silent Start** in **Settings → Tray & Window** starts Rclash in the tray or menu bar when opened manually, at login or after an update. It defaults to off and works independently of **Launch at Login**. Open the running app again or use the tray to show the window. If the tray is unavailable, the main window opens automatically.
-- **Windows and Linux tray icons** use the active theme accent for System Proxy and TUN. TUN adds a badge in the lower right. On Windows, left-click to open the main window and right-click for the menu.
-- **Troubleshoot failed probes** by reading the lookup errors under the outbound IP on Home and hovering over a node’s delay button. Concord returns HTTP 504 for a timeout and HTTP 503 for a failed test. Include the core version, actual mixed port and first redacted error when reporting a problem.
-- **Auto select** is available for managed Concord under **Settings → Latency Test**. Enabling the option preserves your current route. Select **Auto select** in an eligible group to let Concord choose a route by latency. Groups with only dynamic providers do not offer this option.
-- **Switch routes** — Pin groups, test one node or a whole group, then check the outbound IP and service availability on Home.
-- **Inspect connections** — Search by domain and compare matched rules, proxy chains, and live transfer rates. Pause and filter logs for more detail.
+Desktop packages include [stable Concord](https://github.com/concord-net/concord/releases/latest). Under **Settings → Local core**, download Mihomo, meow-rs or clash-rs, or select a local executable. Supply any GeoDB files required by your routing rules separately.
 
 ## How Rclash reduces background work
 
@@ -128,7 +97,7 @@ Home usually shows app and core memory separately. On Android, embedded Concord 
 
 ## Development and releases
 
-The [toolchain](rust-toolchain.toml) pins Rust 1.100.0. The UI uses [shared Rune components](crates/rclash_rune/src/ui.rs) and follows the [design system](docs/design/design-system.md). Desktop builds use [release-core.py](scripts/release-core.py) to fetch the latest stable Concord release and verify SHA256 digests for both the archive and the executable. Android and iOS device builds compile the latest stable Concord tag from source. The core updates with the app. The [desktop workflow](.github/workflows/desktop-package.yml) lists platform dependencies.
+Use the Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml). The UI uses [shared Rune components](crates/rclash_rune/src/ui.rs) and follows the [design system](docs/design/design-system.md). Desktop builds use [release-core.py](scripts/release-core.py) to fetch the latest stable Concord release and verify SHA256 digests for both the archive and the executable. Android and iOS device builds compile the latest stable Concord tag from source. The core updates with the app. The [desktop workflow](.github/workflows/desktop-package.yml) lists platform dependencies.
 
 | macOS | Windows (PowerShell) | Linux |
 | --- | --- | --- |
