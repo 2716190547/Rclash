@@ -4,6 +4,17 @@ description: Rclash 桌面客户端的公开版本与变更记录。
 ---
 import { RELEASES_URL } from '../../../lib/release';
 
+## v0.2.8
+
+桌面版换用 Rune 界面，沿用原配置和数据目录。升级前请保存草稿并备份配置和数据。
+
+- **节点与订阅**　在托管 Concord 的代理组中使用[自动优选](../guide/proxies/)，或为静态 SOCKS5 落地节点设置前置出口。内核运行时也能添加新配置。每条订阅可单独选择刷新周期、抓取方式和 User-Agent。
+- **网络与诊断**　Concord 和 Mihomo 支持 DNS 规则防护和自定义 DNS。概览显示出口 IP 查询失败的原因，测速区分超时和控制器错误。
+- **桌面操作**　支持全局热键和 macOS 菜单栏网速。静默启动对手动启动、登录自启和更新重启统一生效。Windows 左键点击托盘即可开窗，开启 TUN 前会检查路由冲突。Linux 改进 GNOME 和 KDE 的系统代理恢复。
+- **更新**　Concord 稳定版可以[单独更新](../guide/cores/)。修复桌面应用常驻时可能跳过后续更新检查的问题。
+
+[选择安装包](../download/)时，Intel Mac 请选 x86_64，Apple Silicon 请选 arm64。Windows 提供安装版和便携 ZIP。Linux 新增 Arch 安装包及 AUR、Nix 配方。Android、iOS 和 Web 仍通过测试版提供。
+
 ## v0.2.7
 
 - **Windows 登录计划任务自启**：开机自启改为每用户 `LogonTrigger` 计划任务（无启动延迟、忽略电源/时长限制、仅当前用户交互式登录），失败时自动回退至 `HKCU\Run`；卸载时自动清理计划任务与注册表项，静默自启期间提前启动代理与端口冲突探测，减少其他自启应用连接被拒（#8）。

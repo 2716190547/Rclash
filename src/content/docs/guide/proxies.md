@@ -9,6 +9,12 @@ Open **Proxies** and locate a manually selectable group. Click **Test Latency**,
 
 Latency results measure round-trip response time to the probe target; actual download throughput also depends on the destination server and route load.
 
+## Auto select
+
+With managed Concord, enable **Auto select** under **Settings → Latency Test**. Your current route stays selected until you pick **Auto select** in a group on the **Proxies** page. Concord then chooses a route by latency. Select a specific node to return to a fixed route.
+
+Groups that use only dynamic providers omit this option. Static groups need at least two distinct candidate nodes. Direct, reject and usage information entries do not count.
+
 ## Outbound Modes
 
 | Mode | How the core handles incoming traffic |

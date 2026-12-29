@@ -14,10 +14,16 @@ Stable releases are also available on [Gitee](https://gitee.com/zeng_sc/rclash-r
 | macOS | Select arm64 for Apple Silicon or x86_64 for Intel Macs (macOS 13 or later). Open the DMG or extract the ZIP and drag `Rclash.app` into `/Applications`. |
 | Windows | x86_64. Run `setup.exe` when available and launch Rclash from Start. For the ZIP, extract the entire archive into a dedicated folder and run `rclash_app.exe` there. |
 | Linux | x86_64. On Debian or Ubuntu, install the DEB with `sudo apt install ./Rclash-*.deb` when available. Alternatively, extract the `.tar.gz` and run `Rclash.AppDir/usr/bin/rclash_app`. |
+| Arch Linux | From the [stable release](https://github.com/2716190547/Rclash/releases/latest), download the file ending in `arch-x86_64.pkg.tar.zst` and run `sudo pacman -U ./Rclash-*.pkg.tar.zst`. Alternatively, extract `aur.tar.gz` and run `makepkg -si` in `rclash-bin/`. |
+| Nix / NixOS | Extract `nixpkgs.tar.gz` from the same release. Run `nix-build && ./result/bin/rclash` in the directory containing `default.nix`. |
 
 :::note
 The macOS build is not notarized by Apple. On first launch, right-click `Rclash.app` and choose **Open** if Gatekeeper blocks it. The Windows build is unsigned. Enabling TUN mode on Windows installs the bundled `rclash_service` Windows service via UAC elevation.
 :::
+
+## Upgrading
+
+Save drafts and back up your configuration and data. Supported macOS and Windows installations with a running local managed core automatically download, verify and install updates. Installation briefly restarts the core. To check manually, open **Settings → About & Diagnostics**. Use manual downloads or your package manager for remote-only setups, portable Windows builds and Linux.
 
 ## First Run
 

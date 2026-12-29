@@ -4,6 +4,17 @@ description: Public releases and change notes for the Rclash desktop client.
 ---
 import { RELEASES_URL } from '../../lib/release';
 
+## v0.2.8
+
+The new Rune desktop interface uses your existing configuration and data directories. Save drafts and back up your configuration and data before upgrading.
+
+- **Nodes and subscriptions** — Use [Auto select](../guide/proxies/) in managed Concord groups or choose an upstream proxy for a static SOCKS5 exit. Add profiles while the core is running and set the refresh interval, fetch method and User-Agent for each subscription.
+- **Network diagnostics** — Concord and Mihomo support rule-based DNS protection and custom DNS. Home shows why an outbound IP lookup failed. Latency tests distinguish timeouts from controller errors.
+- **Desktop controls** — Set global hotkeys and show live speeds in the macOS menu bar. Silent Start now applies to manual launches, login and update restarts. Windows opens the window on a left click of the tray icon and checks for conflicting routes before enabling TUN. Linux restores more GNOME and KDE proxy settings.
+- **Updates** — [Update stable Concord separately](../guide/cores/) from Rclash. Fixed a problem that prevented later update checks when the desktop app stayed open.
+
+[Choose a package](../download/) for your platform. Intel Macs use x86_64 and Apple Silicon Macs use arm64. Windows offers an installer and a portable ZIP. Linux adds an Arch package and AUR and Nix recipes. Android, iOS and Web remain in beta.
+
 ## v0.2.7
 
 - **Windows logon task autostart**: Switched launch at login to a per-user `LogonTrigger` scheduled task (no delay, ignores battery and execution time limits, interactive logon only) with automatic fallback to `HKCU\Run`; cleans up both on uninstall and starts the proxy and port-collision probe earlier during silent logon to reduce connection-refused errors in other startup apps (#8).
