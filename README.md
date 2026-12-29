@@ -19,7 +19,7 @@
 
 </div>
 
-**桌面版 v0.2.8**　[查看更新记录](CHANGELOG.md#028)。Rune 界面沿用原有配置和数据目录。正式版与测试版共用桌面数据，升级前请保存草稿并备份配置和数据。
+**v0.2.8 正式版**　[查看更新记录](CHANGELOG.md#028)。Rune 界面沿用原有配置和数据目录。正式版与测试版共用桌面数据，升级前请保存草稿并备份配置和数据。
 
 在概览页看出口、测延迟、换节点。想知道某个请求为什么走了这条线路？在「连接」里搜索域名，就能查看命中的规则和实际代理链路。关闭主窗口后，Rclash 继续在托盘运行。
 
@@ -48,13 +48,13 @@ Arch 和 Nix 请使用同一正式版的附件。仓库内的示例配方仍固�
 
 桌面版默认跟随系统语言，支持 12 种界面语言，也可以在「设置 → 界面语言」中单独选择。外观可跟随系统或固定为浅色、深色。
 
-### Android、iOS 与 Web 预览
+### Android、iOS 与 Web
 
-从[测试版附件](https://github.com/2716190547/Rclash/releases)选择对应文件，核对同一版本的 `SHA256SUMS`。以下文件名省略 `Rclash-<tag>-` 前缀。
+从[正式版附件](https://github.com/2716190547/Rclash/releases/latest)或 [Beta 版本](https://github.com/2716190547/Rclash/releases)选择对应文件，核对同一版本的 `SHA256SUMS`。以下文件名省略 `Rclash-<tag>-` 前缀。
 
 | 平台 | 文件 | 使用范围 |
 | --- | --- | --- |
-| Android arm64 | `android-arm64-v8a-test.apk` | 从 beta.6 起内置 Concord。在「配置」添加订阅或新建本地配置并粘贴 YAML，在「概览」启动和授权 VPN。只接管 IPv4，应用自身绕过隧道。 |
+| Android arm64 | `android-arm64-v8a-test.apk` | 沿用带 `-test` 的文件名，内置 Concord。在「配置」添加订阅或新建本地配置并粘贴 YAML，在「概览」启动和授权 VPN。只接管 IPv4，应用自身绕过隧道。 |
 | iOS | `ios-arm64-unsigned.ipa`、`ios-simulator-arm64.zip` | 真机 IPA 内含 Concord 和 Packet Tunnel 扩展。[签名安装](docs/release-updates.md#ios-vpn)后添加配置，在「概览」启动并允许添加 VPN。仅接管 IPv4。Apple Silicon 模拟器仅支持配置和远程端点。 |
 | Web | `web-wasm.zip` | 用支持 `application/wasm` 的 HTTP 服务托管，建议 HTTPS 同源部署。连接已有控制器，手动刷新状态、切换模式和节点、查看连接与规则。 |
 
@@ -167,7 +167,7 @@ Rust 和 Rune 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 
 Windows 安装器需要 NSIS 3，Linux DEB 需要 `dpkg-dev`。仅生成压缩包时，三个平台分别传入 `--no-dmg`、`-ZipOnly`、`--tar-only`。
 
-本机 macOS 更新使用 `./packaging/build-macos.sh --install --no-dmg`。请按[发布与签名流程](docs/release-updates.md)同步工作区版本、锁文件、Android 版本与构建号和 [CHANGELOG.md](CHANGELOG.md)。将发布提交推送到 `main` 后，在 Apple Silicon Mac 的干净工作区执行 `./scripts/release-macos.sh --parallel`。云端构建 Windows、Linux 和 Beta 的 Android 包，本机同步打包 macOS 和 Beta 的 Web、iOS 版本，签署 APK 后上传草稿。Rune release 核对同一提交的产物，签署更新清单并发布。仅正式版同步到 Gitee。已发布标签不重用。
+本机 macOS 更新使用 `./packaging/build-macos.sh --install --no-dmg`。请按[发布与签名流程](docs/release-updates.md)同步工作区版本、锁文件、Android 版本与构建号和 [CHANGELOG.md](CHANGELOG.md)。将发布提交推送到 `main` 后，在 Apple Silicon Mac 的干净工作区执行 `./scripts/release-macos.sh --parallel`。正式版和 Beta 均由云端构建 Windows、Linux 和 Android，本机同步打包 macOS、Web 和 iOS，签署 APK 后上传草稿。Rune release 核对同一提交的产物，签署更新清单并发布。仅正式版同步到 Gitee。已发布标签不重用。
 
 ## 交流群
 

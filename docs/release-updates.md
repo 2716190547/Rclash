@@ -29,13 +29,26 @@ echo
 
 ## 发布流程
 
-从 v0.2.8-beta.5 开始，桌面脚本统一构建 `rclash_rune`，在标准包内保留 `rclash_app` 文件名。带 `-beta.N` 的发布还需同一提交的 Web、Android 和两份 iOS 包。收包前参阅[beta.9 升级与发布清单](plans/v0.2.8-beta.9.md)和[归档校验脚本](../scripts/release_assets.py)。预览包复用 Cargo.lock 锁定的 Rune CLI、Android Activity 和 iOS 模板。每版将 [AndroidManifest.xml](../packaging/android/AndroidManifest.xml) 的 `versionName` 与工作区版本同步，并递增 `versionCode`。iOS 的 `CFBundleShortVersionString` 取去掉预发布后缀的版本号，`CFBundleVersion` 复用 `versionCode`。打包与收包共用同一个 Manifest 读取函数。
+从 v0.2.8 正式版起，**正式版和 Beta 均须从同一提交发布六端**。桌面脚本统一构建 `rclash_rune`，在标准包内保留 `rclash_app` 文件名。实际文件名和收包校验见[附件清单](../scripts/release_assets.py)。表中文件名省略 `Rclash-<tag>-` 前缀。
+
+| 平台 | 文件或格式 | 份数 |
+| --- | --- | ---: |
+| macOS | Apple Silicon、Intel 各一份 DMG 和 ZIP | 4 |
+| Windows | x86_64 安装器和便携 ZIP | 2 |
+| Linux | x86_64 DEB、tar.gz、Arch 包、AUR 与 nixpkgs 配方 | 5 |
+| Android | `android-arm64-v8a-test.apk`，沿用客户端识别的文件名和签名证书 | 1 |
+| iOS | `ios-arm64-unsigned.ipa`、`ios-simulator-arm64.zip` | 2 |
+| Web | `web-wasm.zip` | 1 |
+
+以上 15 份文件加上 `Rclash-update.json`、`SHA256SUMS` 共 17 份附件。GitHub 发行页另显示两份自动生成的源码归档，共 19 项。源码归档不计入签名、校验文件或镜像。
+
+移动端和 Web 复用 Cargo.lock 锁定的 Rune CLI、Android Activity 和 iOS 模板。每版将 [AndroidManifest.xml](../packaging/android/AndroidManifest.xml) 的 `versionName` 与工作区版本同步，并递增 `versionCode`。iOS 的 `CFBundleShortVersionString` 取去掉预发布后缀的版本号，`CFBundleVersion` 复用 `versionCode`。打包与收包共用同一个 Manifest 读取函数。
 
 ### 移动端发布前验证
 
 Android 工作流并行构建 Rune 客户端和最新稳定版 Concord。查询稳定版后再查找缓存，缓存键包含发布标签和提交、NDK 版本、工具链、接口约束与编译脚本。客户端通过 NDK 和 Cargo 构建 Rust 动态库，再由 Gradle 8.13（JDK 17、Android SDK 36）编译锁定的 Rune Kotlin 宿主并合并 ZXing 的 AAR 资源和清单。通过 `useLegacyPackaging` 压缩客户端原生库。合包任务压缩 arm64 内核，加入许可文件，经 `zipalign -P 16` 对齐后输出 `unsigned.apk` 并打印包体大小。这样可减小下载体积，安装时系统会将两个原生库解压到设备存储。
 
-本地签名阶段复核原生库、许可文件、版本和提交。单机从干净的 beta 提交运行 `bash scripts/build-android.sh` 可重现完整构建。
+本地签名阶段复核原生库、许可文件、版本和提交。单机从干净的发布提交运行 `bash scripts/build-android.sh` 可重现完整构建。
 
 - Android 首次进入概览，添加订阅或新建本地 YAML 后启动。测试拒绝授权、再次授权、节点切换、后台运行、从系统设置断开、重新启动和主动停止。分别检查实际出口、DNS、前台通知及控制器状态。当前支持 IPv4 隧道，应用自身绕过 VPN，订阅、节点和配置复用桌面逻辑。移动端不执行 JS 覆写。
 - iOS 真机与模拟器共用页面和沙盒配置存储。真机版包含独立 VPN 扩展，需按下方说明签名。模拟器仅验证配置、扫码入口和远程端点。
@@ -50,7 +63,7 @@ Android 工作流并行构建 Rune 客户端和最新稳定版 Concord。查询�
 2. 为两个 ID 分别生成允许该真机安装的开发或 Ad Hoc 描述文件。签名证书及私钥留在本机钥匙串。使用[签名脚本](../scripts/sign-ios.sh)按扩展、主应用的顺序签署。脚本从描述文件读取 ID，写入对应的标识和权限。保留相同的主应用 ID、团队和共享组以便覆盖升级。
 
 ```bash
-./scripts/sign-ios.sh Rclash-v0.2.8-beta.9-ios-arm64-unsigned.ipa \
+./scripts/sign-ios.sh Rclash-v0.2.8-ios-arm64-unsigned.ipa \
   app.mobileprovision tunnel.mobileprovision 'Apple Development: 姓名 (团队标识)' Rclash-signed.ipa
 ```
 
@@ -64,7 +77,7 @@ Android 工作流并行构建 Rune 客户端和最新稳定版 Concord。查询�
 beta.7 及更早的移动客户端需要手动升级一次。新客户端与桌面共用 Ed25519 公钥，Android CI 读取仓库变量，iOS 本地构建通过 `gh variable get` 获取。每次发布移动包都要同时提升 SemVer 和 `versionCode`。Android APK 继续使用同一应用 ID 和签名证书。不要变更已发布版本的附件或复用构建号。
 
 - 客户端在启动约 30 秒后、前台运行期间及回到前台时判断是否到期。自动检查距上次请求至少 6 小时，手动检查不受该间隔限制。关闭自动检查不影响到期订阅刷新。系统暂停或终止进程期间不保证执行定时任务。
-- 从 GitHub 最近 10 个发布中筛选对应通道、架构和真机文件。移动测试版默认接收预发布，关闭后不降级。当前只有 Beta 带移动附件。验证固定仓库中的签名清单、版本、构建号、文件名、大小和摘要格式后才提示下载。检查失败、没有对应包和已是最新版分别显示。
+- 从 GitHub 最近 10 个发布中筛选对应通道、架构和真机文件。移动测试版默认接收预发布，关闭后不降级。正式版和 Beta 均带移动附件。移动正式版默认只接收正式更新。验证固定仓库中的签名清单、版本、构建号、文件名、大小和摘要格式后才提示下载。检查失败、没有对应包和已是最新版分别显示。
 - Android 经用户点击才下载到私有目录。离线恢复时重验清单与 APK。安装时核对包名、签名证书、版本名和构建号，在写入 `PackageInstaller` 会话时复核大小及 SHA-256。系统授权和安装确认都由用户完成。这个流程用于 GitHub 分发，若将来上架 Google Play，需按商店政策使用商店更新机制。
 - iOS 真机只打开对应发布页。用户下载 IPA 后自行重签安装。模拟器不接收真机安装包。
 
@@ -76,7 +89,7 @@ beta.7 及更早的移动客户端需要手动升级一次。新客户端与桌�
 
 ### 构建和签名
 
-Beta 需要安装 wasm-bindgen-cli 0.2.130、JDK、Android Build Tools 的 apksigner，以及 wasm32-unknown-unknown、aarch64-apple-ios 和 aarch64-apple-ios-sim Rust 目标。可用 WASM_BINDGEN 指定可执行文件、APKSIGNER_JAR 指定签名工具。妥善离线备份 `~/.config/rclash-release/` 中的 `android-beta.p12` 和 `android-beta.pass`，私钥仅在本机使用。脚本固定了证书 SHA-256，换证会影响覆盖升级。
+两条通道都需要安装 wasm-bindgen-cli 0.2.130、JDK、Android Build Tools 的 apksigner，以及 wasm32-unknown-unknown、aarch64-apple-ios 和 aarch64-apple-ios-sim Rust 目标。可用 WASM_BINDGEN 指定可执行文件、APKSIGNER_JAR 指定签名工具。妥善离线备份 `~/.config/rclash-release/` 中的 `android-beta.p12` 和 `android-beta.pass`，私钥仅在本机使用。脚本固定了证书 SHA-256，换证会影响覆盖升级。
 
 在 Apple Silicon Mac 上准备项目工具链、Xcode 和支持返回运行链接的 GitHub CLI，用 `gh auth login` 登录有发布权限的账号。同步版本、锁文件、移动构建号和更新记录，推送到 `main` 后，在同一提交的干净工作区运行
 
@@ -84,10 +97,10 @@ Beta 需要安装 wasm-bindgen-cli 0.2.130、JDK、Android Build Tools 的 apksi
 ./scripts/release-macos.sh --parallel
 ```
 
-1. 脚本先从 `main` 触发只构建的 Rune release（`platform=all`），Beta 另行触发 Rune Android。保留脚本输出的构建链接。Windows、Linux 在各自 runner 上构建并校验预编译 Concord，Arch 和 Nix 复用 Linux 生成的 DEB。同时本机制作 Beta 的 Web、iOS 真机和模拟器包，再构建 macOS 两种架构的 DMG 与 ZIP，检查签名和架构。最后下载并签署 Android 包。无需等待常规 CI 的 macOS runner。打包脚本不会安装或重启应用，也不会带入个人 GeoDB 和自定义内核。DMG 供手动安装，ZIP 供应用内更新。
-2. 本机把四份 macOS 包和所需预览包上传到目标为当前提交的草稿，正文记录公钥和 SHA-256。确认桌面构建成功且远端 `main` 未移动后，脚本以 `publish_tag` 和 `desktop_run_id` 触发第二次 Rune release。它只接收本仓库、同一 `main` 提交、手动触发且成功的 Rune release 产物，检查 Windows 与 Linux 编译时的更新公钥和附件集合。脚本输出的最后一个链接是发布任务，需跟进到成功。
-3. 发布任务核对草稿状态、提交、公钥及下载摘要。[签名脚本](../scripts/sign-update.py)只在 GitHub 的签名步骤读取私钥，为八份桌面包签署更新清单。Beta 额外签入最终签名后的 Android APK 和 iOS 真机 IPA，以及整数 `mobile_build`。Web、模拟器和[三份发行版附件](../packaging/linux/README.md)仅计入 `SHA256SUMS`。发布前逐项比对附件（beta 十七份，正式版十三份），含 `Rclash-update.json` 和 `SHA256SUMS`。发布时用对应版本的变更记录替换草稿正文。
-4. 含预发布标识的版本仅发布为 Pre-release。正式版同步 Gitee，并从 `website` 分支部署官网。只有开启 Beta 通道的客户端接收测试版。
+1. 脚本先从 `main` 触发只构建的 Rune release（`platform=all`），同时触发 Rune Android。保留脚本输出的构建链接。Windows、Linux 在各自 runner 上构建并校验预编译 Concord，Arch 和 Nix 复用 Linux 生成的 DEB。同时本机制作 Web、iOS 真机和模拟器包，再构建 macOS 两种架构的 DMG 与 ZIP，检查签名和架构。最后下载并签署 Android 包。无需等待常规 CI 的 macOS runner。打包脚本不会安装或重启应用，也不会带入个人 GeoDB 和自定义内核。DMG 供手动安装，ZIP 供应用内更新。
+2. 本机把四份 macOS 包和四份移动端及 Web 包上传到目标为当前提交的草稿，正文记录公钥和 SHA-256。确认桌面构建成功且远端 `main` 未移动后，脚本以 `publish_tag` 和 `desktop_run_id` 触发第二次 Rune release。它只接收本仓库、同一 `main` 提交、手动触发且成功的 Rune release 产物，检查 Windows 与 Linux 编译时的更新公钥和附件集合。脚本输出的最后一个链接是发布任务，需跟进到成功。
+3. 发布任务核对草稿状态、提交、公钥及下载摘要。[签名脚本](../scripts/sign-update.py)只在 GitHub 的签名步骤读取私钥，为八份桌面包、最终签名后的 Android APK 和未签名的 iOS 真机 IPA 共十份文件签署更新清单，同时签入整数 `mobile_build`。Web、模拟器和[三份发行版附件](../packaging/linux/README.md)仅计入 `SHA256SUMS`。发布前逐项核对 17 份附件，`SHA256SUMS` 应有 16 行，覆盖除自身之外的全部上传文件。缺少任何平台的包都要停止发布并补齐。发布时用对应版本的变更记录替换草稿正文。
+4. 含预发布标识的版本仅发布为 Pre-release。正式版同步全部 17 份附件到 Gitee，并从 `website` 分支部署官网。跟进两项任务直至成功。只有开启 Beta 通道的客户端接收测试版。
 
 ### 独立 `macos-x86_64`（Intel Mac）包
 
@@ -100,7 +113,7 @@ Beta 需要安装 wasm-bindgen-cli 0.2.130、JDK、Android Build Tools 的 apksi
 
 ### 分步操作与恢复
 
-使用旧版 GitHub CLI 或需要单独准备 Beta 预览包时，可分步执行。先准备预览包，再运行不带参数的 `./scripts/release-macos.sh` 完成 macOS 打包、上传和云端构建发布。
+使用旧版 GitHub CLI 或需要单独准备移动端与 Web 包时，可分步执行。先准备预览包，再运行不带参数的 `./scripts/release-macos.sh` 完成 macOS 打包、上传和云端构建发布。
 
 ```bash
 gh workflow run android.yml --ref main
@@ -168,9 +181,9 @@ RCLASH_GEODB_DIR="$PWD/.cache/core-assets/arm64/geodb" ./packaging/build-macos.s
 
 发布任务直接调用 [镜像工作流](../.github/workflows/mirror-gitee.yml)。手工在 GitHub 发布正式版时也会触发同步。镜像只存放发行附件和下载说明，源码保留在 GitHub。草稿和预发布版不参与同步。
 
-[镜像脚本](../scripts/mirror-gitee.py) 读取 GitHub 发行页，只下载缺失的附件，按 GitHub 提供的 SHA-256 校验后上传。确认八个桌面包和该版提供的三份发行版附件都已就位，再依次同步 `SHA256SUMS` 和原始的 `Rclash-update.json`。客户端只使用镜像 API 提供的稳定版标签，在固定域名下载并按内置公钥验证。
+[镜像脚本](../scripts/mirror-gitee.py) 读取 GitHub 发行页，只下载缺失的附件，按 GitHub 提供的 SHA-256 校验后上传。从 v0.2.8 起，确认八个桌面包、三份发行版附件和四份移动端及 Web 包都已就位，再依次同步 `SHA256SUMS` 和原始的 `Rclash-update.json`。客户端只使用镜像 API 提供的稳定版标签，在固定域名下载并按内置公钥验证。
 
-若镜像失败，保留已发布的 GitHub 版本，在 **Mirror stable release to Gitee** 中指定原标签补传即可。也可待线上任务结束后，在已登录 `gh` 并配置了 `GITEE_TOKEN` 的发布机上执行 `python3 -u scripts/mirror-gitee.py v0.2.2`。省略标签时同步最新正式版。不要重建同名安装包或重签清单。
+若镜像失败，保留已发布的 GitHub 版本，在 **Mirror stable release to Gitee** 中指定原标签补传即可。也可待线上任务结束后，在已登录 `gh` 并配置了 `GITEE_TOKEN` 的发布机上执行 `python3 -Bu scripts/mirror-gitee.py v0.2.8`。省略标签时同步最新正式版。不要重建同名安装包或重签清单。
 
 ## 下载与提示
 

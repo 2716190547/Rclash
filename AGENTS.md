@@ -27,9 +27,12 @@
 
 - 构建、安装、重启或代理恢复失败时及时处理并如实说明，不得报告完成。
 
-## Beta 发布
+## 正式版与 Beta 发布
 
-- 按 [发布流程](docs/release-updates.md) 从干净的主分支运行 `./scripts/release-macos.sh --parallel`，在本机打包 macOS 双架构、iOS 和 Web，下载云端 Android 产物后在本机签名，一并上传到 GitHub 草稿。Windows 和 Linux 由 Rune release 同时构建；上传后复用同一提交的产物，跟进最终签名发布任务。常规 CI 的 macOS runner 排队不阻塞发布。
+- 每次正式版和 Beta 都要从同一提交一起发布 macOS、Windows、Linux、Android、iOS 和 Web。同步工作区版本、锁文件、Android `versionName` 和更新记录，每版递增 `versionCode`，iOS 复用该构建号。
+- 按[发布流程](docs/release-updates.md)从已推送且干净的 `main` 运行 `./scripts/release-macos.sh --parallel`。本机打包 macOS 双架构、iOS 真机与模拟器和 Web，下载云端 Android 产物后在本机签名，一并上传到 GitHub 草稿。Windows 和 Linux 由 Rune release 同时构建，发布时复用同一提交的产物。常规 CI 的 macOS runner 排队不阻塞发布。
+- 核对 8 份桌面包、3 份 Linux 分发附件、Android APK、iOS 真机 IPA、iOS 模拟器 ZIP、Web ZIP、`Rclash-update.json` 和 `SHA256SUMS`。共 17 份上传附件，加 GitHub 自动生成的 2 份源码归档共 19 项。缺包不得发布。签名清单包含 8 份桌面包、2 份移动真机包和 `mobile_build`。
+- 跟进最终签名和发布任务。正式版另需确认 Gitee 同步全部 17 份附件、官网部署成功。Beta 标记为 Pre-release，跳过镜像和官网部署。
 
 ## UI 与组件规范
 

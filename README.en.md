@@ -19,7 +19,7 @@
 
 </div>
 
-**Desktop v0.2.8** · [Release notes](CHANGELOG.md#028). The Rune interface uses your existing configuration and data directories. Stable and beta builds share desktop data. Save your drafts and back up your configuration and data before upgrading.
+**Rclash v0.2.8** · [Release notes](CHANGELOG.md#028). The Rune interface uses your existing configuration and data directories. Stable and beta builds share desktop data. Save your drafts and back up your configuration and data before upgrading.
 
 Check your outbound IP, measure latency, and switch nodes from Home. To see why a request took a particular route, look up its domain in Connections and inspect the matched rule and proxy chain. Close the main window and Rclash keeps running in the system tray.
 
@@ -48,13 +48,13 @@ Available formats vary by release. On Windows and Linux, use v0.2.2 or later to 
 
 The desktop app follows your system language by default. Choose any of the 12 languages under **Settings → Language**. Appearance can follow the system or stay in light or dark mode.
 
-### Android, iOS and Web previews
+### Android, iOS and Web
 
-Choose a [beta release](https://github.com/2716190547/Rclash/releases) and check its `SHA256SUMS`. File names below omit the `Rclash-<tag>-` prefix.
+Choose a [stable release](https://github.com/2716190547/Rclash/releases/latest) or a [beta release](https://github.com/2716190547/Rclash/releases) and check its `SHA256SUMS`. File names below omit the `Rclash-<tag>-` prefix.
 
 | Platform | File ending | Scope |
 | --- | --- | --- |
-| Android arm64 | `android-arm64-v8a-test.apk` | Bundles Concord since beta.6. Add a subscription or paste YAML into a new local profile in Profiles, then start the VPN from Home and grant permission. Only IPv4 is routed through the VPN. Rclash itself bypasses the tunnel. |
+| Android arm64 | `android-arm64-v8a-test.apk` | Both channels keep the `-test` filename and bundle Concord. Add a subscription or paste YAML into a new local profile in Profiles, then start the VPN from Home and grant permission. Only IPv4 is routed through the VPN. Rclash itself bypasses the tunnel. |
 | iOS | `ios-arm64-unsigned.ipa`, `ios-simulator-arm64.zip` | The device IPA includes Concord and a Packet Tunnel extension. [Sign both targets](docs/release-updates.md#ios-vpn), add a profile and approve the VPN prompt from Home. IPv4 only. The Apple Silicon simulator supports profiles and remote controllers only. |
 | Web | `web-wasm.zip` | Serve over HTTP with the `application/wasm` MIME type. Prefer same-origin HTTPS. Connect to an existing controller to refresh status manually, change modes or nodes, and inspect connections and rules. |
 
@@ -136,7 +136,7 @@ The [toolchain](rust-toolchain.toml) pins Rust 1.100.0. The UI uses [shared Rune
 
 The Windows installer requires NSIS 3. The Linux DEB requires `dpkg-dev`. For archive-only builds, use `--no-dmg` on macOS, `-ZipOnly` on Windows, or `--tar-only` on Linux.
 
-For local macOS updates, run `./packaging/build-macos.sh --install --no-dmg`. [Configure the update signing keys](docs/release-updates.md) before the first release. Sync the workspace version, lockfile, Android version and build number, and [CHANGELOG.md](CHANGELOG.md). Push the release commit to `main` and run `./scripts/release-macos.sh --parallel` from a clean checkout on an Apple Silicon Mac. Windows and Linux build on GitHub while the Mac packages both macOS architectures. For betas, GitHub also builds Android and the Mac signs the APK and packages Web and iOS. Rune release verifies that all packages match the release commit, signs the update manifest and publishes the draft. Stable releases sync to Gitee automatically. Never reuse a published tag.
+For local macOS updates, run `./packaging/build-macos.sh --install --no-dmg`. [Configure the update signing keys](docs/release-updates.md) before the first release. Sync the workspace version, lockfile, Android version and build number, and [CHANGELOG.md](CHANGELOG.md). Push the release commit to `main` and run `./scripts/release-macos.sh --parallel` from a clean checkout on an Apple Silicon Mac. Windows and Linux build on GitHub while the Mac packages both macOS architectures. For both stable and beta releases, GitHub also builds Android and the Mac signs the APK and packages Web and iOS. Rune release verifies that all packages match the release commit, signs the update manifest and publishes the draft. Stable releases sync to Gitee automatically. Never reuse a published tag.
 
 ## License and community
 

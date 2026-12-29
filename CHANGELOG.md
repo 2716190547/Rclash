@@ -2,7 +2,7 @@
 
 ## 0.2.8
 
-Rclash 桌面正式版换用 Rune 界面，沿用原有配置和数据目录。升级前请保存草稿并备份配置与数据。**本次发布仅包含 macOS、Windows 和 Linux，Android、iOS 与 Web 仍通过 Beta 提供。**
+Rclash 桌面正式版换用 Rune 界面，沿用原有配置和数据目录。升级前请保存草稿并备份配置与数据。本版提供 macOS、Windows、Linux、Android、iOS 和 Web 六端下载。
 
 ### 主要变化
 
@@ -14,6 +14,10 @@ Rclash 桌面正式版换用 Rune 界面，沿用原有配置和数据目录。�
 - **Windows 与 Linux**　Windows 开启 TUN 前检查路由冲突并按需申请服务授权，另提供便携 ZIP。Linux 改进 GNOME 和 KDE 系统代理恢复，新增 Arch 安装包及 AUR、Nix 配方。
 
 ### 下载与升级
+
+- **Android**　选择 `android-arm64-v8a-test.apk`，沿用原文件名和证书。支持扫码添加订阅、离线查看和预选静态节点。覆盖升级可能断开 VPN，安装完成后请核对连接。
+- **iOS**　真机选 `ios-arm64-unsigned.ipa`，请[同时签名主应用和 Packet Tunnel 扩展](https://github.com/2716190547/Rclash/blob/main/docs/release-updates.md#ios-vpn)。移动端 VPN 仅接管 IPv4。Apple Silicon 模拟器选 `ios-simulator-arm64.zip`，不含 VPN 扩展。
+- **Web**　解压 `web-wasm.zip`，通过支持 `application/wasm` 的 HTTP 服务托管，建议使用 HTTPS 同源连接已有控制器。
 
 Apple Silicon 选 `macos-arm64`，Intel Mac 选 `macos-x86_64`。支持应用内安装的 macOS 和 Windows 安装版可在「设置 → 关于与诊断」检查更新。安装会短暂重启托管内核，失败时尝试回滚。仅使用远程端点、Windows 便携版和 Linux 的用户请手动升级。安装包请用同页的 `SHA256SUMS` 核对。
 
