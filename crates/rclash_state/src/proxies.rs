@@ -18,23 +18,39 @@ pub fn indices(
     if query.is_empty() && !hide_unavailable && sort == ProxySortMode::Default {
         return RowIndices::All(group.all.len());
     }
+    let auto_label =
+        rclash_core::i18n::I18nStrings::for_locale(prefs.effective_locale()).auto_best_node;
     let mut indices: Vec<_> = group
         .all
         .iter()
         .enumerate()
-        .filter(|(_, name)| contains_ignore_ascii_case(name, query))
         .filter(|(_, name)| {
-            !hide_unavailable
+            contains_ignore_ascii_case(
+                if group.is_auto_node(name) {
+                    auto_label
+                } else {
+                    name.as_str()
+                },
+                query,
+            )
+        })
+        .filter(|(_, name)| {
+            group.is_auto_node(name)
+                || !hide_unavailable
                 || snapshot.nodes.get(name.as_str()).is_none_or(|n| n.alive)
                 || resolver.resolve(name).delay.is_some()
         })
         .map(|(index, _)| index)
         .collect();
+    let pinned = indices
+        .first()
+        .is_some_and(|&i| group.is_auto_node(&group.all[i]));
+    let sortable = &mut indices[usize::from(pinned)..];
     match sort {
         ProxySortMode::Default => {}
-        ProxySortMode::DelayAsc => indices
+        ProxySortMode::DelayAsc => sortable
             .sort_by_cached_key(|&i| resolver.resolve(&group.all[i]).delay.unwrap_or(u32::MAX)),
-        ProxySortMode::NameAsc => indices.sort_by_cached_key(|&i| group.all[i].to_lowercase()),
+        ProxySortMode::NameAsc => sortable.sort_by_cached_key(|&i| group.all[i].to_lowercase()),
     }
 
     RowIndices::Mapped(Arc::new(indices))
@@ -186,6 +202,32 @@ mod tests {
         assert_eq!(groups[8].0, "group-9");
         assert_eq!(groups[8].2[40], groups[8].1);
         assert!(Arc::ptr_eq(&groups[8].2, &snapshot.groups[9].all));
+    }
+
+    #[test]
+    fn auto_stays_first_without_changing_selection() {
+        let mut group = ProxyGroup {
+            name: "Main".into(),
+            group_type: "Selector".into(),
+            now: "B".into(),
+            all: [
+                "B".into(),
+                "A".into(),
+                format!("{}Main", rclash_core::models::AUTO_NODE_PREFIX).into(),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        group.pin_auto_node();
+        let prefs = Preferences {
+            proxy_sort_mode: ProxySortMode::NameAsc,
+            ..Default::default()
+        };
+        let snapshot = ProxiesSnapshot::default();
+        let rows = indices(&snapshot, &group, "", &snapshot.batch_resolver(), &prefs);
+        assert!(group.is_auto_node(&group.all[rows.source(0)]));
+        assert_eq!(group.all[rows.source(1)].as_str(), "A");
+        assert_eq!(group.now, "B");
     }
 
     #[test]

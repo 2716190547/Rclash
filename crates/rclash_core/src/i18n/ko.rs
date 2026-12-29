@@ -159,6 +159,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_ui_zoom: "화면 배율",
     settings_language: "화면 언어",
     settings_delay_test: "지연 시간 테스트",
+    auto_best_node: "자동 선택",
     settings_delay_url: "테스트 URL",
     settings_delay_timeout: "시간 제한(ms)",
     settings_save: "저장",

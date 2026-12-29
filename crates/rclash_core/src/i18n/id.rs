@@ -159,6 +159,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_ui_zoom: "Skala Antarmuka",
     settings_language: "Bahasa",
     settings_delay_test: "Tes Latensi",
+    auto_best_node: "Pilih otomatis",
     settings_delay_url: "URL pengujian",
     settings_delay_timeout: "Batas waktu (md)",
     settings_save: "Simpan",

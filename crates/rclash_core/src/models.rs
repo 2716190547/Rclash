@@ -368,7 +368,30 @@ pub struct ProxyGroup {
     pub delay: Option<u32>,
 }
 
+pub const AUTO_NODE_PREFIX: &str = "⚡ Rclash Auto · ";
+
 impl ProxyGroup {
+    pub fn is_auto_node(&self, node: &str) -> bool {
+        node.strip_prefix(AUTO_NODE_PREFIX) == Some(self.name.as_str())
+    }
+
+    pub fn pin_auto_node(&mut self) {
+        if self.name == "GLOBAL" && self.all.iter().any(|n| n.starts_with(AUTO_NODE_PREFIX)) {
+            self.all = self
+                .all
+                .iter()
+                .filter(|n| !n.starts_with(AUTO_NODE_PREFIX))
+                .cloned()
+                .collect();
+        } else if self.is_selector() {
+            if let Some(i) = self.all.iter().position(|name| self.is_auto_node(name)) {
+                if i > 0 {
+                    Arc::make_mut(&mut self.all)[..=i].rotate_right(1);
+                }
+            }
+        }
+    }
+
     pub fn is_selector(&self) -> bool {
         self.group_type.eq_ignore_ascii_case("Selector")
     }
@@ -488,7 +511,13 @@ impl SnapshotBuilder {
         }
         groups.extend(group_items.into_values());
         groups.extend(global);
+        let has_auto = groups
+            .iter()
+            .any(|g| g.hidden && g.name.starts_with(AUTO_NODE_PREFIX));
         for group in &mut groups {
+            if has_auto {
+                group.pin_auto_node();
+            }
             group.delay = nodes
                 .get(group.now.as_str())
                 .and_then(|n| n.delay)

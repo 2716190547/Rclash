@@ -1201,9 +1201,12 @@ impl Client {
         else {
             return;
         };
-        let requests = self
-            .session
-            .begin_delays(snapshot, names.iter().map(AsRef::as_ref));
+        let requests = self.session.begin_delays(
+            snapshot,
+            names.iter().map(AsRef::as_ref).filter(|name| {
+                names.len() == 1 || !name.starts_with(rclash_core::models::AUTO_NODE_PREFIX)
+            }),
+        );
         if requests.is_empty() {
             return;
         }
@@ -1422,6 +1425,13 @@ impl Client {
             mixed_port,
             active_outbound,
             selector_groups,
+            auto_exits: self
+                .snapshot
+                .iter()
+                .flat_map(|snap| &snap.groups)
+                .filter(|g| g.name.starts_with(rclash_core::models::AUTO_NODE_PREFIX))
+                .map(|g| (g.name.clone(), g.now.clone()))
+                .collect(),
             locale: self.preferences.effective_locale(),
         }
     }

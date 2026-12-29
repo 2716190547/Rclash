@@ -159,6 +159,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_ui_zoom: "表示倍率",
     settings_language: "表示言語",
     settings_delay_test: "遅延テスト",
+    auto_best_node: "自動選択",
     settings_delay_url: "テスト URL",
     settings_delay_timeout: "タイムアウト（ms）",
     settings_save: "保存",

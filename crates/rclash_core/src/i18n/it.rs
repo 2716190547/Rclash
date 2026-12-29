@@ -159,6 +159,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_ui_zoom: "Scala interfaccia",
     settings_language: "Lingua",
     settings_delay_test: "Test di latenza",
+    auto_best_node: "Selezione automatica",
     settings_delay_url: "URL di prova",
     settings_delay_timeout: "Timeout (ms)",
     settings_save: "Salva",

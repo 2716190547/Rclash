@@ -420,6 +420,7 @@ impl Page<'_> {
                 link(
                     Section::Network,
                     &[
+                        t.auto_best_node,
                         t.settings_delay_url,
                         t.home_lan_proxy,
                         t.settings_manage_endpoints,
@@ -567,6 +568,25 @@ impl Page<'_> {
         );
         ui::setting_group(
             vec![
+                setting_row(
+                    t.auto_best_node,
+                    if s.preferences.effective_locale()
+                        == rclash_core::config::SupportedLocale::ZhCn
+                    {
+                        "在托管 Concord 的代理组中显示自动优选节点，选中后生效"
+                    } else {
+                        "Show an automatic option in managed Concord groups. Select it to activate."
+                    },
+                    switch(
+                        "auto-best-node",
+                        s.preferences.auto_best_node,
+                        t.auto_best_node,
+                        p,
+                        Client::toggle_auto_best,
+                    )
+                    .disabled(!s.can_toggle_auto_best()),
+                    p,
+                ),
                 setting_row(t.settings_delay_url, "", url, p),
                 setting_row(
                     t.settings_delay_timeout,

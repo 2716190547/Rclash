@@ -47,6 +47,10 @@ impl Client {
         self.data.offline_proxies = OfflineProxies::Loading;
         let revision = self.page_revision;
         let index = self.profiles.index.clone();
+        let auto_url = self
+            .preferences
+            .auto_best_node
+            .then(|| self.preferences.delay_test_url.clone());
         let store = rclash_backend::ProfileStore::new(self.profiles.paths());
         let app = self.app.clone();
         self.page_tasks.spawn_on(
@@ -58,7 +62,8 @@ impl Client {
                 };
                 let result = tokio::task::spawn_blocking(move || {
                     let _permit = permit;
-                    rclash_backend::OverridePipeline::new(store).offline_proxies(&index)
+                    rclash_backend::OverridePipeline::new(store)
+                        .offline_proxies(&index, auto_url.as_deref())
                 })
                 .await;
                 app.update_if(move |s, _| {
@@ -164,7 +169,13 @@ impl Page<'_> {
         let p = self.palette;
         let resolved = resolver.resolve(&group.name);
         let chain = resolved.chain();
-        let now_label = if chain.len() > 2 {
+        let now_label = if group.is_auto_node(&group.now) {
+            if chain.len() > 2 {
+                format!("{} › {}", self.strings.auto_best_node, resolved.leaf())
+            } else {
+                self.strings.auto_best_node.to_owned()
+            }
+        } else if chain.len() > 2 {
             format!("{} › {}", chain[1], resolved.leaf())
         } else {
             group.now.clone()
@@ -309,7 +320,15 @@ impl Page<'_> {
                 .transition(rune::Transition::none())
                 .role("tab")
                 .label(group.name.clone())
-                .help(format!("{} · {}", group.group_type, group.now))
+                .help(format!(
+                    "{} · {}",
+                    group.group_type,
+                    if group.is_auto_node(&group.now) {
+                        self.strings.auto_best_node
+                    } else {
+                        &group.now
+                    }
+                ))
                 .checked(active)
                 .focusable(true)
                 .h(32.0)
@@ -443,7 +462,19 @@ impl Page<'_> {
         let testing = self.client.session.delays.running.contains(name);
         let resolved = snapshot.resolve_proxy(name);
         let delay = resolved.delay;
-        let kind = node.map_or("Proxy", |node| node.node_type.as_str());
+        let auto = group.is_auto_node(name);
+        let auto_title;
+        let title = if auto {
+            auto_title = format!("♻ {}", self.strings.auto_best_node);
+            auto_title.as_str()
+        } else {
+            name
+        };
+        let kind = if auto && resolved.leaf() != name {
+            resolved.leaf()
+        } else {
+            node.map_or("Proxy", |node| node.node_type.as_str())
+        };
         let udp = if node.is_some_and(|node| node.udp) {
             " · UDP"
         } else {
@@ -469,7 +500,7 @@ impl Page<'_> {
             .client
             .chain_profile()
             .and_then(|profile| profile.proxy_chains.get(name));
-        let chainable = self.client.chain_profile().is_some();
+        let chainable = !auto && self.client.chain_profile().is_some();
 
         let measure_name = name.to_owned();
         let delay_val = self.node_delay(
@@ -509,7 +540,7 @@ impl Page<'_> {
             };
 
         let name_label = ui::node_label(
-            name,
+            title,
             p.sizes.text_label,
             if !selected {
                 400.0
@@ -521,7 +552,11 @@ impl Page<'_> {
             ink,
             icon_ink,
         );
-        let kind_badge = if upstream.is_some() {
+        let kind_badge = if auto {
+            label(kind, p.sizes.text_small, 400., color(p.text_muted))
+                .min_w(0.)
+                .shrink()
+        } else if upstream.is_some() {
             badge(
                 p,
                 format!("↗ {kind}"),
@@ -575,7 +610,7 @@ impl Page<'_> {
             .key(format!("proxy-node-{}-{name}", group.name))
             .transition(rune::Transition::none())
             .role("radio")
-            .label(format!("{} {name}", group.name))
+            .label(format!("{} {title}", group.name))
             .help(upstream.map_or_else(
                 || format!("{kind}{udp} · {}", self.strings.proxies_click_select_tip),
                 |via| format!("{via} → {name}"),

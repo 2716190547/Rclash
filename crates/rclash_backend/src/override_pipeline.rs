@@ -1,4 +1,5 @@
 use crate::proxy_chain;
+mod auto_best;
 pub mod dns;
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 mod mobile;
@@ -74,6 +75,7 @@ impl YamlSyntaxValidator {
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeInjection {
     pub engine: CoreEngine,
+    pub auto_best_url: Option<String>,
     pub dns: rclash_core::config::DnsPreferences,
     pub mixed_port: u16,
     pub allow_lan: bool,
@@ -91,6 +93,7 @@ impl RuntimeInjection {
     pub fn managed(p: &rclash_core::config::Preferences, tun: bool) -> Self {
         Self {
             engine: p.core_engine,
+            auto_best_url: p.auto_best_node.then(|| p.delay_test_url.clone()),
             mixed_port: p.managed_mixed_port,
             allow_lan: p.managed_allow_lan,
             ipv6: p.managed_ipv6,
@@ -848,6 +851,11 @@ impl Drop for RuntimeUpdate<'_> {
 }
 
 fn inject_runtime_params(doc: &mut Value, inj: &RuntimeInjection) -> Result<(), CoreError> {
+    if inj.engine == CoreEngine::Concord {
+        if let Some(url) = &inj.auto_best_url {
+            auto_best::inject(doc, url);
+        }
+    }
     let Some(map) = doc.as_mapping_mut() else {
         return Err(CoreError::Validation("Expected a YAML mapping".into()));
     };

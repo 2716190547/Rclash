@@ -86,6 +86,7 @@ pub(super) struct TraySnapshot {
     pub active_outbound: Option<String>,
     /// `(group_name, current_now, candidate_nodes)`.
     pub selector_groups: Vec<(String, String, ProxyCandidates)>,
+    pub auto_exits: std::collections::BTreeMap<String, String>,
     pub locale: SupportedLocale,
 }
 
@@ -110,6 +111,7 @@ impl TraySnapshot {
             && self.sysproxy_enabled == other.sysproxy_enabled
             && self.tun_enabled == other.tun_enabled
             && self.selector_groups == other.selector_groups
+            && self.auto_exits == other.auto_exits
     }
 
     pub fn icon_mode(&self) -> TrayIconMode {
@@ -334,7 +336,16 @@ pub(super) fn build_tray_menu(snapshot: &TraySnapshot) -> Vec<TrayItem> {
                 .enumerate()
                 .map(|(n_idx, node)| TrayItem::Check {
                     id: format!("select:{g_idx}:{n_idx}"),
-                    label: node.to_string(),
+                    label: if node.strip_prefix(rclash_core::models::AUTO_NODE_PREFIX)
+                        == Some(group.as_str())
+                    {
+                        match snapshot.auto_exits.get(node.as_str()) {
+                            Some(exit) => format!("⚡ {} · {exit}", i18n.auto_best_node),
+                            None => format!("⚡ {}", i18n.auto_best_node),
+                        }
+                    } else {
+                        node.to_string()
+                    },
                     enabled: true,
                     checked: node == now,
                 })

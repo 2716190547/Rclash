@@ -159,6 +159,7 @@ pub(super) const STRINGS: I18nStrings = I18nStrings {
     settings_ui_zoom: "Thang đo giao diện",
     settings_language: "Ngôn ngữ",
     settings_delay_test: "Kiểm tra độ trễ",
+    auto_best_node: "Tự động chọn",
     settings_delay_url: "URL kiểm tra",
     settings_delay_timeout: "Thời gian chờ (ms)",
     settings_save: "Lưu",

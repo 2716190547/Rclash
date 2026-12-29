@@ -13,6 +13,7 @@ pub(super) struct Local {
     pub(super) session: LocalSession,
     tasks: JoinSet<()>,
     watching: bool,
+    auto_rollback: Option<std::collections::BTreeMap<String, String>>,
 }
 
 impl Local {
@@ -40,6 +41,88 @@ impl Local {
 }
 
 impl Client {
+    pub(super) fn can_toggle_auto_best(&self) -> bool {
+        self.preferences.core_engine == rclash_core::config::CoreEngine::Concord
+            && self.local.can_activate()
+            && !self.profiles.is_busy()
+            && !self.session.selections.has_pending()
+            && (!self.local.session.core_ready()
+                || (self.session.capabilities.is_managed
+                    && self.profiles.active_for_host().is_some()))
+    }
+
+    pub(super) fn toggle_auto_best(&mut self) {
+        if !self.can_toggle_auto_best() {
+            return;
+        }
+        let apply = if self.local.session.core_ready() {
+            let Some(id) = self.profiles.active_for_host() else {
+                return;
+            };
+            Some(HostCommand::Apply(id, None))
+        } else {
+            None
+        };
+        let mut next = self.preferences.clone();
+        next.auto_best_node = !next.auto_best_node;
+        if !next.auto_best_node {
+            next.selected_proxies.retain(|group, name| {
+                name.strip_prefix(rclash_core::models::AUTO_NODE_PREFIX) != Some(group.as_str())
+            });
+        }
+        if let Some(snapshot) = self
+            .snapshot
+            .as_ref()
+            .filter(|_| self.session.capabilities.is_managed)
+        {
+            for group in snapshot
+                .groups
+                .iter()
+                .filter(|g| g.is_selector() && !g.now.is_empty())
+            {
+                let node = if !next.auto_best_node && group.is_auto_node(&group.now) {
+                    let resolved = snapshot.resolve_proxy(&group.now);
+                    if !group.all.iter().any(|n| n.as_str() == resolved.leaf())
+                        || resolved.leaf() == group.now
+                    {
+                        continue;
+                    }
+                    resolved.leaf().to_owned()
+                } else {
+                    group.now.clone()
+                };
+                next.selected_proxies.insert(group.name.clone(), node);
+            }
+        }
+        // The managed host reads the saved preferences when it prepares the reload.
+        if let Err(err) = self.prefs_writer.save_now(&next) {
+            self.settings_error = Some(err.to_string());
+            return;
+        }
+        self.settings_error = None;
+        let previous = std::mem::replace(&mut self.preferences, next);
+        if let Some(command) = apply {
+            self.local.auto_rollback = Some(previous.selected_proxies);
+            if !self.try_local_command(command) {
+                self.finish_auto_best(true);
+            }
+        }
+    }
+
+    fn finish_auto_best(&mut self, failed: bool) {
+        let Some(previous) = self.local.auto_rollback.take() else {
+            return;
+        };
+        if failed {
+            self.preferences.auto_best_node = !self.preferences.auto_best_node;
+            self.preferences.selected_proxies = previous;
+            if let Err(err) = self.prefs_writer.save_now(&self.preferences) {
+                self.settings_error = Some(err.to_string());
+                self.save_preferences();
+            }
+        }
+    }
+
     pub(super) fn sync_local(&mut self) {
         let Some(host) = self.local.host.clone() else {
             return;
@@ -216,6 +299,12 @@ impl Client {
                             s.core_download_status = Some(release.tag.clone());
                         }
                         s.refresh_core_source_async();
+                    }
+                    if matches!(command, HostCommand::Apply(_, None))
+                        && s.local.auto_rollback.is_some()
+                    {
+                        s.settings_error = error.clone();
+                        s.finish_auto_best(error.is_some());
                     }
                     if let HostCommand::Apply(_, Some(dns)) = &command {
                         // Persist only a policy acknowledged by the host. On failure

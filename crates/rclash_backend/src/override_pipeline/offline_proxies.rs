@@ -5,11 +5,18 @@ use std::collections::HashSet;
 impl OverridePipeline {
     /// Only the names and protocol labels are needed by the disconnected proxy page.
     /// Use the same overrides as activation, without fetching providers or staging files.
-    pub fn offline_proxies(&self, index: &ProfileIndex) -> Result<ProxiesSnapshot, CoreError> {
+    pub fn offline_proxies(
+        &self,
+        index: &ProfileIndex,
+        auto_url: Option<&str>,
+    ) -> Result<ProxiesSnapshot, CoreError> {
         let profile = index
             .active_profile_or_first()
             .ok_or_else(|| CoreError::NotFound("Active profile".into()))?;
-        let doc = self.static_chain_doc(index, profile, None)?;
+        let mut doc = self.static_chain_doc(index, profile, None)?;
+        if let Some(url) = auto_url {
+            super::auto_best::inject(&mut doc, url);
+        }
         Ok(snapshot(&doc))
     }
 }
@@ -84,6 +91,9 @@ fn snapshot(doc: &Value) -> ProxiesSnapshot {
             all: lists.take(names.as_slice()).unwrap_or_else(|| names.into()),
             ..Default::default()
         });
+    }
+    for group in &mut result.groups {
+        group.pin_auto_node();
     }
     result
 }
