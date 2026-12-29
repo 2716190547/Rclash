@@ -91,6 +91,8 @@ beta.7 及更早的移动客户端需要手动升级一次。新客户端与桌�
 
 两条通道都需要安装 wasm-bindgen-cli 0.2.130、JDK、Android Build Tools 的 apksigner，以及 wasm32-unknown-unknown、aarch64-apple-ios 和 aarch64-apple-ios-sim Rust 目标。可用 WASM_BINDGEN 指定可执行文件、APKSIGNER_JAR 指定签名工具。妥善离线备份 `~/.config/rclash-release/` 中的 `android-beta.p12` 和 `android-beta.pass`，私钥仅在本机使用。脚本固定了证书 SHA-256，换证会影响覆盖升级。
 
+若签名工具安装在发布机的 Android Build Tools 缓存目录中，可在运行发布脚本前设置 `export APKSIGNER_JAR="$HOME/.cache/rclash-android-sign/android-16/lib/apksigner.jar"`。使用其他 SDK 位置时改为对应路径。
+
 在 Apple Silicon Mac 上准备项目工具链、Xcode 和支持返回运行链接的 GitHub CLI，用 `gh auth login` 登录有发布权限的账号。同步版本、锁文件、移动构建号和更新记录，推送到 `main` 后，在同一提交的干净工作区运行
 
 ```bash
@@ -182,6 +184,8 @@ RCLASH_GEODB_DIR="$PWD/.cache/core-assets/arm64/geodb" ./packaging/build-macos.s
 发布任务直接调用 [镜像工作流](../.github/workflows/mirror-gitee.yml)。手工在 GitHub 发布正式版时也会触发同步。镜像只存放发行附件和下载说明，源码保留在 GitHub。草稿和预发布版不参与同步。
 
 [镜像脚本](../scripts/mirror-gitee.py) 读取 GitHub 发行页，只下载缺失的附件，按 GitHub 提供的 SHA-256 校验后上传。从 v0.2.8 起，确认八个桌面包、三份发行版附件和四份移动端及 Web 包都已就位，再依次同步 `SHA256SUMS` 和原始的 `Rclash-update.json`。客户端只使用镜像 API 提供的稳定版标签，在固定域名下载并按内置公钥验证。
+
+发布前确认 Gitee 仓库的剩余附件配额。v0.2.8 的全套附件约占 400 MB。若上传返回配额不足，保留未完成的镜像，先扩容或取得明确授权后清理指定的旧版镜像附件。清理前对照 GitHub 的同版文件名与大小，保留 GitHub 原件。
 
 若镜像失败，保留已发布的 GitHub 版本，在 **Mirror stable release to Gitee** 中指定原标签补传即可。也可待线上任务结束后，在已登录 `gh` 并配置了 `GITEE_TOKEN` 的发布机上执行 `python3 -Bu scripts/mirror-gitee.py v0.2.8`。省略标签时同步最新正式版。不要重建同名安装包或重签清单。
 
