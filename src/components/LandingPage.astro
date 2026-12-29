@@ -35,7 +35,7 @@ const copy = zh
 			heroSub: '用 Rust 和 Rune 构建。导入订阅后即可使用内置的 Concord 测速、选择线路，或切换到 Mihomo、meow-rs 和 clash-rs。',
 			heroPrimary: '下载 Rclash',
 			heroSecondary: '快速上手',
-			heroMeta: 'macOS (Apple Silicon / Intel) · Windows x64 · Linux x64 · MIT / Apache-2.0',
+			heroMeta: 'macOS (Apple Silicon / Intel) · Windows x64 · Linux x64 · Android · iOS · Web',
 			bands: [
 				{
 					title: '多内核热切与非破坏性配置覆写',
@@ -88,7 +88,7 @@ const copy = zh
 			heroSub: 'Built with Rust and Rune. Import a profile and test routes with the bundled Concord core, or switch to Mihomo, meow-rs, or clash-rs.',
 			heroPrimary: 'Download Rclash',
 			heroSecondary: 'Quickstart',
-			heroMeta: 'macOS (Apple Silicon / Intel) · Windows x64 · Linux x64 · MIT / Apache-2.0',
+			heroMeta: 'macOS (Apple Silicon / Intel) · Windows x64 · Linux x64 · Android · iOS · Web',
 			bands: [
 				{
 					title: 'Multi-core switching & non-destructive overrides',
@@ -650,7 +650,11 @@ const copy = zh
 			const plat = navigator.platform || '';
 			const heroDl = document.getElementById('rc-hero-dl');
 			let osLabel = zh ? '下载 macOS 版' : 'Download for macOS';
-			if (/Win/i.test(plat) || /Windows/i.test(ua)) {
+			if (/Android/i.test(ua)) {
+				osLabel = zh ? '下载 Android 版' : 'Download for Android';
+			} else if (/iPhone|iPad|iPod/i.test(ua) || (plat === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+				osLabel = zh ? '下载 iOS 版' : 'Download for iOS';
+			} else if (/Win/i.test(plat) || /Windows/i.test(ua)) {
 				osLabel = zh ? '下载 Windows 版' : 'Download for Windows';
 			} else if (/Linux/i.test(plat) && !/Android/i.test(ua)) {
 				osLabel = zh ? '下载 Linux 版' : 'Download for Linux';

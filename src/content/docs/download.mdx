@@ -1,6 +1,6 @@
 ---
 title: Download & Install
-description: Choose an Rclash package for macOS, Windows, or Linux.
+description: Choose an Rclash package for macOS, Windows, Linux, Android, iOS, or Web.
 tableOfContents: false
 ---
 import DownloadTable from '../../components/DownloadTable.astro';
@@ -16,6 +16,9 @@ Stable releases are also available on [Gitee](https://gitee.com/zeng_sc/rclash-r
 | Linux | x86_64. On Debian or Ubuntu, install the DEB with `sudo apt install ./Rclash-*.deb` when available. Alternatively, extract the `.tar.gz` and run `Rclash.AppDir/usr/bin/rclash_app`. |
 | Arch Linux | From the [stable release](https://github.com/2716190547/Rclash/releases/latest), download the file ending in `arch-x86_64.pkg.tar.zst` and run `sudo pacman -U ./Rclash-*.pkg.tar.zst`. Alternatively, extract `aur.tar.gz` and run `makepkg -si` in `rclash-bin/`. |
 | Nix / NixOS | Extract `nixpkgs.tar.gz` from the same release. Run `nix-build && ./result/bin/rclash` in the directory containing `default.nix`. |
+| Android | Download the arm64 APK. Stable releases keep the `-test` file suffix and existing signing certificate. Follow the installation and VPN prompts. |
+| iOS | [Sign both the app and VPN extension](https://github.com/2716190547/Rclash/blob/main/docs/release-updates.md#ios-vpn) before installing the unsigned IPA. The Apple Silicon simulator ZIP omits the VPN extension. |
+| Web | Extract the ZIP and serve it over HTTP with the `application/wasm` MIME type. Use same-origin HTTPS to connect to an existing controller where possible. |
 
 :::note
 The macOS build is not notarized by Apple. On first launch, right-click `Rclash.app` and choose **Open** if Gatekeeper blocks it. The Windows build is unsigned. Enabling TUN mode on Windows installs the bundled `rclash_service` Windows service via UAC elevation.

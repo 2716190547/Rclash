@@ -1,6 +1,6 @@
 ---
 title: 下载与安装
-description: 选择 macOS、Windows 或 Linux 的 Rclash 安装包。
+description: 选择 macOS、Windows、Linux、Android、iOS 和 Web 的 Rclash 安装包。
 tableOfContents: false
 ---
 import DownloadTable from '../../../components/DownloadTable.astro';
@@ -16,6 +16,9 @@ import DownloadTable from '../../../components/DownloadTable.astro';
 | Linux | 适用于 x86_64。若提供 DEB，Debian / Ubuntu 用户可用 `sudo apt install ./Rclash-*.deb` 安装。也可解压 `.tar.gz` 后运行 `Rclash.AppDir/usr/bin/rclash_app`。 |
 | Arch Linux | 在[正式版附件](https://github.com/2716190547/Rclash/releases/latest)中下载以 `arch-x86_64.pkg.tar.zst` 结尾的包，用 `sudo pacman -U ./Rclash-*.pkg.tar.zst` 安装。也可以解压 `aur.tar.gz`，在 `rclash-bin/` 中运行 `makepkg -si`。 |
 | Nix / NixOS | 解压同一版本的 `nixpkgs.tar.gz`，在含 `default.nix` 的目录运行 `nix-build && ./result/bin/rclash`。 |
+| Android | arm64 设备请下载 APK。正式版沿用带 `-test` 的文件名和原签名证书，按系统提示安装并授权 VPN。 |
+| iOS | 真机 IPA 未签名，需要[为主应用和 VPN 扩展签名](https://github.com/2716190547/Rclash/blob/main/docs/release-updates.md#ios-vpn)。Apple Silicon 模拟器请使用 ZIP，模拟器不含 VPN 扩展。 |
+| Web | 解压后用支持 `application/wasm` 的 HTTP 服务托管，建议通过 HTTPS 同源连接已有控制器。 |
 
 :::note
 当前 macOS 安装包尚未经过 Apple 公证，首次启动若提示无法验证开发者，可右键点击 `Rclash.app` 选择**打开**。Windows 程序未签名；在 Windows 上开启 TUN 模式时会通过 UAC 授权安装内置的 `rclash_service` 系统服务。

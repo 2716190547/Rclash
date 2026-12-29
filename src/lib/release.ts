@@ -12,6 +12,13 @@ export const ASSET_SUFFIXES = {
 	'win-zip': '-windows-x86_64.zip',
 	'linux-tar': '-linux-x86_64.tar.gz',
 	'linux-deb': '-linux-x86_64.deb',
+	'arch-pkg': '-arch-x86_64.pkg.tar.zst',
+	'arch-aur': '-aur.tar.gz',
+	'nix-recipe': '-nixpkgs.tar.gz',
+	'android-apk': '-android-arm64-v8a-test.apk',
+	'ios-ipa': '-ios-arm64-unsigned.ipa',
+	'ios-sim': '-ios-simulator-arm64.zip',
+	'web-zip': '-web-wasm.zip',
 } as const;
 
 type PackageKey = keyof typeof ASSET_SUFFIXES;

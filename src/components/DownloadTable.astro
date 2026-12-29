@@ -23,8 +23,25 @@ const rows = [
 		{ key: 'linux-tar', label: '.tar.gz' },
 		{ key: 'linux-deb', label: '.deb' },
 	] },
+	{ platform: 'Arch Linux', arch: 'x86_64', packages: [
+		{ key: 'arch-pkg', label: '.pkg.tar.zst' },
+		{ key: 'arch-aur', label: 'AUR' },
+	] },
+	{ platform: 'Nix / NixOS', arch: 'x86_64', packages: [
+		{ key: 'nix-recipe', label: 'nixpkgs' },
+	] },
+	{ platform: 'Android', arch: 'arm64', packages: [
+		{ key: 'android-apk', label: '.apk' },
+	] },
+	{ platform: 'iOS', arch: 'arm64', packages: [
+		{ key: 'ios-ipa', label: zh ? '未签名 IPA' : 'Unsigned IPA' },
+		{ key: 'ios-sim', label: zh ? '模拟器 ZIP' : 'Simulator ZIP' },
+	] },
+	{ platform: 'Web', arch: 'WASM', packages: [
+		{ key: 'web-zip', label: '.zip' },
+	] },
 ] as const;
-const hasIntel = compareSemver(release.tag, 'v0.2.8') !== -1;
+const sixPlatforms = compareSemver(release.tag, 'v0.2.8') !== -1;
 ---
 
 <div class="rc-dl-box not-content">
@@ -60,7 +77,7 @@ const hasIntel = compareSemver(release.tag, 'v0.2.8') !== -1;
 			</tr>
 		</thead>
 		<tbody>
-			{rows.filter((row) => hasIntel || row.packages[0].key !== 'intel-dmg').map((row) => (
+			{rows.filter((row) => sixPlatforms || /^(macos|win|linux)-/.test(row.packages[0].key)).map((row) => (
 				<tr>
 					<td>{row.platform}</td>
 					<td><span class="rc-dl-arch">{row.arch}</span></td>
@@ -294,7 +311,9 @@ const hasIntel = compareSemver(release.tag, 'v0.2.8') !== -1;
 <script define:vars={{ zh, releasesUrl: RELEASES_URL, releaseApiUrl: RELEASE_API_URL, initialTag: release.tag }}>
 	const ua = navigator.userAgent || '';
 	const plat = navigator.platform || '';
-	const system = /Win/i.test(plat) || /Windows/i.test(ua) ? 'Windows'
+	const system = /Android/i.test(ua) ? 'Android'
+		: /iPhone|iPad|iPod/i.test(ua) || (plat === 'MacIntel' && navigator.maxTouchPoints > 1) ? 'iOS'
+		: /Win/i.test(plat) || /Windows/i.test(ua) ? 'Windows'
 		: /Linux/i.test(plat) && !/Android/i.test(ua) ? 'Linux' : 'macOS';
 	const links = [...document.querySelectorAll('.rc-dl-link')];
 	const recommend = () => {
@@ -302,7 +321,8 @@ const hasIntel = compareSemver(release.tag, 'v0.2.8') !== -1;
 		const link = links.find((a) => a.dataset.key.startsWith(key) && a.hasAttribute('href'));
 		if (!link) return;
 		const format = link.textContent.trim();
-		const label = system === 'macOS' ? 'macOS (Apple Silicon)' : system + ' x86_64';
+		const label = system === 'macOS' ? 'macOS (Apple Silicon)'
+			: system + (system === 'Android' || system === 'iOS' ? ' arm64' : ' x86_64');
 		document.getElementById('rc-rec-os').textContent = label + ' · ' + format;
 		const btn = document.getElementById('rc-rec-btn');
 		btn.textContent = (zh ? '下载 ' : 'Download for ') + system + ' (' + format + ')';
