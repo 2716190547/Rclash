@@ -1067,14 +1067,17 @@ impl<'a> Page<'a> {
         };
         let group_name = group.name.clone();
         let node_name = name.to_owned();
-        let nested = snapshot.groups.iter().any(|g| g.name == name);
-        let parts = rclash_state::proxies::quick_node_parts(name).filter(|_| !nested);
+        let auto = group.is_auto_node(name);
+        let nested = !auto && snapshot.groups.iter().any(|g| g.name == name);
+        let display = if auto { resolved.leaf() } else { name };
+        let parts = rclash_state::proxies::quick_node_parts(display).filter(|_| !nested);
+        let place = parts.map_or(display, |(place, _)| place);
         let auto_title;
-        let title = if group.is_auto_node(name) {
-            auto_title = format!("♻ {} · {}", self.strings.auto_best_node, resolved.leaf());
+        let title = if auto {
+            auto_title = format!("♻ {} · {place}", self.strings.auto_best_node);
             auto_title.as_str()
         } else {
-            parts.map_or(name, |(place, _)| place)
+            place
         };
         let select =
             press_feel(
@@ -1082,14 +1085,7 @@ impl<'a> Page<'a> {
                     .key(key.clone())
                     .role("radio")
                     .label(format!("{} {title}", group.name))
-                    .help(
-                        if group.is_auto_node(name) {
-                            title
-                        } else {
-                            name
-                        }
-                        .to_owned(),
-                    )
+                    .help(display.to_owned())
                     .checked(selected)
                     .focusable(true)
                     .h_full()
@@ -1099,7 +1095,7 @@ impl<'a> Page<'a> {
                     .items_center()
                     .pl(tk::CONTROL_PX)
                     .gap(tk::GAP_COMPACT)
-                    .children((nested && !group.is_auto_node(name)).then(|| {
+                    .children(nested.then(|| {
                         icon_el(&icons::LAYERS, p.sizes.text_section, color(p.text_muted))
                     }))
                     .child(ui::node_label(
