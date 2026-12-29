@@ -1,7 +1,6 @@
 """Copy an immutable GitHub stable release to Gitee, resuming missing assets."""
 from concurrent.futures import ThreadPoolExecutor
-from release_assets import DISTRIBUTIONS
-import hashlib
+from release_assets import DESKTOP, DISTRIBUTIONS, digest
 import json
 import os
 from pathlib import Path
@@ -16,16 +15,6 @@ import urllib.request
 SOURCE = "2716190547/Rclash"
 TARGET = "zeng_sc/rclash-releases"
 API = f"https://gitee.com/api/v5/repos/{TARGET}"
-PACKAGE_SUFFIXES = (
-    "macos-arm64.zip",
-    "macos-x86_64.zip",
-    "windows-x86_64-setup.exe",
-    "linux-x86_64.deb",
-    "macos-arm64.dmg",
-    "macos-x86_64.dmg",
-    "windows-x86_64.zip",
-    "linux-x86_64.tar.gz",
-)
 METADATA = ("SHA256SUMS", "Rclash-update.json")
 TAG_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 
@@ -41,11 +30,6 @@ def _load_headers():
 
 
 HEADERS = _load_headers()
-
-
-def expected_assets(tag):
-    packages = [f"Rclash-{tag}-{suffix}" for suffix in PACKAGE_SUFFIXES]
-    return packages, list(METADATA)
 
 
 def api(path, payload=None, method=None):
@@ -97,7 +81,8 @@ def load_github_release(requested=None):
     if source["isDraft"] or source["isPrerelease"] or not TAG_RE.fullmatch(tag):
         raise ValueError("Only published stable releases can be mirrored")
     assets = {asset["name"]: asset["digest"] for asset in source["assets"]}
-    packages, metadata = expected_assets(tag)
+    packages = [f"Rclash-{tag}-{suffix}" for suffix in DESKTOP]
+    metadata = list(METADATA)
     # Older stable releases predate the Arch and Nix packages.
     distributions = [f"Rclash-{tag}-{suffix}" for suffix in DISTRIBUTIONS]
     if any(name in assets for name in distributions):
@@ -164,12 +149,8 @@ def download_and_verify(tag, names, assets, dest_dir):
                 raise
             time.sleep(2 * attempt)
     for name in names:
-        with (Path(dest_dir) / name).open("rb") as f:
-            digest = hashlib.sha256()
-            for chunk in iter(lambda: f.read(1024 * 1024), b""):
-                digest.update(chunk)
-            if "sha256:" + digest.hexdigest() != assets[name]:
-                raise ValueError(f"GitHub digest mismatch for {name}")
+        if "sha256:" + digest(Path(dest_dir) / name) != assets[name]:
+            raise ValueError(f"GitHub digest mismatch for {name}")
 
 
 def write_github_output(values):
