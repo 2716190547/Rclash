@@ -183,6 +183,8 @@ struct Client {
     #[cfg(rclash_desktop)]
     app_update_busy: bool,
     #[cfg(rclash_desktop)]
+    next_app_update_check: Instant,
+    #[cfg(rclash_desktop)]
     app_update_status: Option<String>,
     #[cfg(rclash_desktop)]
     app_update_release: Option<rclash_backend::app_update::Release>,
@@ -810,32 +812,27 @@ impl Client {
             async move {
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 loop {
-                    let (retry_tx, retry_rx) = tokio::sync::oneshot::channel();
+                    let (delay_tx, delay_rx) = tokio::sync::oneshot::channel();
                     app.update_if(move |state, _| {
-                        let (retry_pending, changed) = if state.app_update_package.is_some() {
+                        const RETRY: Duration = Duration::from_secs(5 * 60);
+                        let now = Instant::now();
+                        let (delay, changed) = if state.app_update_busy {
+                            (RETRY, false)
+                        } else if state.app_update_package.is_some() {
                             state.install_app_update();
-                            (true, true)
-                        } else if state.app_update_busy {
-                            (true, false)
-                        } else if state.app_update_status.is_some() {
-                            (false, false)
+                            (RETRY, true)
+                        } else if now < state.next_app_update_check {
+                            (state.next_app_update_check - now, false)
                         } else {
-                            let requested = state.request_app_update(true);
-                            (requested, requested)
+                            (RETRY, state.request_app_update(true))
                         };
-                        let _ = retry_tx.send(retry_pending);
+                        let _ = delay_tx.send(delay);
                         changed
                     });
-                    let retry_pending = match retry_rx.await {
-                        Ok(retry_pending) => retry_pending,
-                        Err(_) => break,
+                    let Ok(delay) = delay_rx.await else {
+                        break;
                     };
-                    tokio::time::sleep(if retry_pending {
-                        Duration::from_secs(5 * 60)
-                    } else {
-                        Duration::from_secs(6 * 3600)
-                    })
-                    .await;
+                    tokio::time::sleep(delay).await;
                 }
             },
             &self.runtime,
@@ -887,6 +884,8 @@ impl Client {
             .session
             .local_proxy_addr(&self.config, self.preferences.managed_mixed_port);
         self.app_update_busy = true;
+        // Manual checks also start a new interval. Keep the result visible independently.
+        self.next_app_update_check = Instant::now() + Duration::from_secs(6 * 3600);
         self.app_update_status = None;
         let include_beta = self.preferences.beta_updates;
         let app = self.app.clone();
@@ -2053,6 +2052,8 @@ pub fn run(
         concord: Default::default(),
         #[cfg(rclash_desktop)]
         app_update_busy: false,
+        #[cfg(rclash_desktop)]
+        next_app_update_check: Instant::now(),
         #[cfg(rclash_desktop)]
         app_update_status: None,
         #[cfg(rclash_desktop)]
