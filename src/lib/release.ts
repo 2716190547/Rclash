@@ -1,31 +1,28 @@
 export const REPO_URL = 'https://github.com/2716190547/Rclash';
 export const RELEASES_URL = `${REPO_URL}/releases`;
 export const RELEASE_API_URL = 'https://api.github.com/repos/2716190547/Rclash/releases/latest';
-export const FALLBACK_RELEASE_TAG = 'v0.2.7';
+export const FALLBACK_RELEASE_TAG = 'v0.2.8';
 
-export type ReleaseAssetKey =
-	| 'macos-dmg'
-	| 'macos-zip'
-	| 'win-setup'
-	| 'win-zip'
-	| 'linux-tar'
-	| 'linux-deb'
-	| 'checksums';
+export const ASSET_SUFFIXES = {
+	'macos-dmg': '-macos-arm64.dmg',
+	'macos-zip': '-macos-arm64.zip',
+	'intel-dmg': '-macos-x86_64.dmg',
+	'intel-zip': '-macos-x86_64.zip',
+	'win-setup': '-windows-x86_64-setup.exe',
+	'win-zip': '-windows-x86_64.zip',
+	'linux-tar': '-linux-x86_64.tar.gz',
+	'linux-deb': '-linux-x86_64.deb',
+} as const;
+
+type PackageKey = keyof typeof ASSET_SUFFIXES;
+const packageKeys = Object.keys(ASSET_SUFFIXES) as PackageKey[];
+export type ReleaseAssetKey = PackageKey | 'checksums';
 
 export interface ResolvedRelease {
 	tag: string;
 	tagUrl: string;
 	assets: Record<ReleaseAssetKey, string>;
 }
-
-const ASSET_SUFFIXES: Record<Exclude<ReleaseAssetKey, 'checksums'>, string> = {
-	'macos-dmg': '-macos-arm64.dmg',
-	'macos-zip': '-macos-arm64.zip',
-	'win-setup': '-windows-x86_64-setup.exe',
-	'win-zip': '-windows-x86_64.zip',
-	'linux-tar': '-linux-x86_64.tar.gz',
-	'linux-deb': '-linux-x86_64.deb',
-};
 
 const SEMVER_TAG_RE = /^v?(\d+)\.(\d+)\.(\d+)$/;
 
@@ -51,19 +48,12 @@ function buildReleaseForTag(
 	overrides?: Partial<Record<ReleaseAssetKey, string>>
 ): ResolvedRelease {
 	const baseDownload = `${RELEASES_URL}/download/${tag}`;
-	return {
-		tag,
-		tagUrl: `${RELEASES_URL}/tag/${tag}`,
-		assets: {
-			'macos-dmg': overrides?.['macos-dmg'] ?? `${baseDownload}/Rclash-${tag}${ASSET_SUFFIXES['macos-dmg']}`,
-			'macos-zip': overrides?.['macos-zip'] ?? `${baseDownload}/Rclash-${tag}${ASSET_SUFFIXES['macos-zip']}`,
-			'win-setup': overrides?.['win-setup'] ?? `${baseDownload}/Rclash-${tag}${ASSET_SUFFIXES['win-setup']}`,
-			'win-zip': overrides?.['win-zip'] ?? `${baseDownload}/Rclash-${tag}${ASSET_SUFFIXES['win-zip']}`,
-			'linux-tar': overrides?.['linux-tar'] ?? `${baseDownload}/Rclash-${tag}${ASSET_SUFFIXES['linux-tar']}`,
-			'linux-deb': overrides?.['linux-deb'] ?? `${baseDownload}/Rclash-${tag}${ASSET_SUFFIXES['linux-deb']}`,
-			checksums: overrides?.checksums ?? `${baseDownload}/SHA256SUMS`,
-		},
-	};
+	const assets = {} as ResolvedRelease['assets'];
+	for (const key of packageKeys) {
+		assets[key] = overrides?.[key] ?? `${baseDownload}/Rclash-${tag}${ASSET_SUFFIXES[key]}`;
+	}
+	assets.checksums = overrides?.checksums ?? `${baseDownload}/SHA256SUMS`;
+	return { tag, tagUrl: `${RELEASES_URL}/tag/${tag}`, assets };
 }
 
 let cachedReleasePromise: Promise<ResolvedRelease> | null = null;
@@ -112,11 +102,9 @@ async function fetchLatestRelease(): Promise<ResolvedRelease> {
 		}
 		overrides.checksums = shaAsset.browser_download_url;
 
-		for (const [key, suffix] of Object.entries(ASSET_SUFFIXES) as Array<[
-			Exclude<ReleaseAssetKey, 'checksums'>,
-			string,
-		]>) {
-			const found = assets.find((a) => a.name?.endsWith(suffix) && a.browser_download_url);
+		for (const key of packageKeys) {
+			const suffix = ASSET_SUFFIXES[key];
+			const found = assets.find((a) => a.name === `Rclash-${tag}${suffix}` && a.browser_download_url);
 			if (!found?.browser_download_url) {
 				console.warn(`[release] Release ${tag} missing asset ${suffix}, using fallback ${FALLBACK_RELEASE_TAG}`);
 				return buildReleaseForTag(FALLBACK_RELEASE_TAG);

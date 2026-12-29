@@ -1,30 +1,30 @@
 ---
 import { Image } from 'astro:assets';
 import bandWcMist from '../assets/art/band-watercolor-mist.jpg';
-import { compareSemver, getLatestRelease, RELEASE_API_URL, RELEASES_URL } from '../lib/release';
+import { ASSET_SUFFIXES, compareSemver, getLatestRelease, RELEASE_API_URL, RELEASES_URL } from '../lib/release';
 
 const { zh = false } = Astro.props;
 const release = await getLatestRelease();
 
-// The last stable release before Intel packages was 0.2.7.
-const intelTag = compareSemver(release.tag, 'v0.2.8') === -1 ? 'v0.2.8-beta.4' : release.tag;
-const intelBase = `${RELEASES_URL}/download/${intelTag}`;
-
 const rows = [
 	{ platform: 'macOS (Apple Silicon)', arch: 'arm64', packages: [
-		{ key: 'macos-dmg', label: '.dmg', suffix: '-macos-arm64.dmg' },
-		{ key: 'macos-zip', label: '.zip', suffix: '-macos-arm64.zip' },
+		{ key: 'macos-dmg', label: '.dmg' },
+		{ key: 'macos-zip', label: '.zip' },
+	] },
+	{ platform: 'macOS (Intel)', arch: 'x86_64', packages: [
+		{ key: 'intel-dmg', label: '.dmg' },
+		{ key: 'intel-zip', label: '.zip' },
 	] },
 	{ platform: 'Windows', arch: 'x86_64', packages: [
-		{ key: 'win-setup', label: 'setup.exe', suffix: '-windows-x86_64-setup.exe' },
-		{ key: 'win-zip', label: '.zip', suffix: '-windows-x86_64.zip' },
+		{ key: 'win-setup', label: 'setup.exe' },
+		{ key: 'win-zip', label: '.zip' },
 	] },
 	{ platform: 'Linux', arch: 'x86_64', packages: [
-		{ key: 'linux-tar', label: '.tar.gz', suffix: '-linux-x86_64.tar.gz' },
-		{ key: 'linux-deb', label: '.deb', suffix: '-linux-x86_64.deb' },
+		{ key: 'linux-tar', label: '.tar.gz' },
+		{ key: 'linux-deb', label: '.deb' },
 	] },
-];
-const fallback: Partial<Record<string, string>> = release.assets;
+] as const;
+const hasIntel = compareSemver(release.tag, 'v0.2.8') !== -1;
 ---
 
 <div class="rc-dl-box not-content">
@@ -60,7 +60,7 @@ const fallback: Partial<Record<string, string>> = release.assets;
 			</tr>
 		</thead>
 		<tbody>
-			{rows.map((row) => (
+			{rows.filter((row) => hasIntel || row.packages[0].key !== 'intel-dmg').map((row) => (
 				<tr>
 					<td>{row.platform}</td>
 					<td><span class="rc-dl-arch">{row.arch}</span></td>
@@ -70,8 +70,8 @@ const fallback: Partial<Record<string, string>> = release.assets;
 								<a
 									class="rc-dl-link"
 									data-key={pkg.key}
-									data-suffix={pkg.suffix}
-									href={fallback[pkg.key]}
+									data-suffix={ASSET_SUFFIXES[pkg.key]}
+									href={release.assets[pkg.key]}
 								>
 									{pkg.label}
 								</a>
@@ -82,13 +82,6 @@ const fallback: Partial<Record<string, string>> = release.assets;
 			))}
 		</tbody>
 	</table>
-	<p>
-		<strong>macOS (Intel x86_64) · {intelTag}</strong>
-		{intelTag !== release.tag && (zh ? '（测试版）' : ' (beta)')}
-		{' · '}<a href={`${intelBase}/Rclash-${intelTag}-macos-x86_64.dmg`}>DMG</a>
-		{' · '}<a href={`${intelBase}/Rclash-${intelTag}-macos-x86_64.zip`}>ZIP</a>
-		{' · '}<a href={`${intelBase}/SHA256SUMS`}>SHA256SUMS</a>
-	</p>
 </div>
 
 <style>
@@ -334,12 +327,12 @@ const fallback: Partial<Record<string, string>> = release.assets;
 
 	const applyLatestRelease = (rel) => {
 		if (!rel?.tag_name || !isNewerVersion(rel.tag_name, initialTag) || !Array.isArray(rel?.assets)) return;
-		const shaAsset = rel.assets.find((x) => x.name === 'SHA256SUMS');
-		const files = links.map((a) => rel.assets.find((x) => x.name.endsWith(a.dataset.suffix)));
+		const shaAsset = rel.assets.find((x) => x.name === 'SHA256SUMS' && x.browser_download_url);
+		const files = links.map((a) => rel.assets.find((x) => x.name === `Rclash-${rel.tag_name}${a.dataset.suffix}` && x.browser_download_url));
 		// Keep the complete fallback release if a new upload is still in progress.
-		if (!shaAsset || links.some((a, i) => a.hasAttribute('href') && !files[i])) return;
+		if (!shaAsset || files.some((file) => !file)) return;
 		links.forEach((a, i) => {
-			if (files[i]) a.href = files[i].browser_download_url;
+			a.href = files[i].browser_download_url;
 		});
 		recommend();
 		document.getElementById('rc-sha-btn').href = shaAsset.browser_download_url;

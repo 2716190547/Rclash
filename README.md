@@ -7,4 +7,4 @@
 - **中英双语**：英文根路径（`/`、`/download/`、`/guide/*`）与简体中文路径（`/zh-cn/`、`/zh-cn/download/`、`/zh-cn/guide/*`）。
 - **设计系统**：严格对齐主仓库的「暖纸霁蓝 × 暖炭清蓝」体系。
 - **内置素材**：`src/assets/` 下已包含水彩插画（`art/`）、品牌花瓣与地区字形（`brand/`）及服务图标（`services/`），分支完全自包含。
-- **版本自动同步**：构建期通过 `src/lib/release.ts`（支持 `RCLASH_RELEASE_TAG` 环境变量或 GitHub Releases API，失败时回退到 `FALLBACK_RELEASE_TAG`）自动解析最新正式版与六个平台下载链接；客户端脚本仅在检测到更高语义化版本时才刷新页面显示，避免被旧缓存覆盖。
+- **版本自动同步**：构建期通过 `src/lib/release.ts`（支持 `RCLASH_RELEASE_TAG` 环境变量或 GitHub Releases API，失败时回退到 `FALLBACK_RELEASE_TAG`）自动解析最新正式版与八份桌面安装包的下载链接；客户端脚本仅在检测到更高语义化版本时才刷新页面显示，避免被旧缓存覆盖。
