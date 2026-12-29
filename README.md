@@ -19,7 +19,7 @@
 
 </div>
 
-**桌面测试版**　[v0.2.8-beta.9 升级清单](docs/plans/v0.2.8-beta.9.md)介绍新版的配置兼容性、各端限制和后续迁移方向。已发布的测试包见 [GitHub Releases](https://github.com/2716190547/Rclash/releases)。正式版和测试版共用桌面数据目录，升级前请保存草稿并备份配置和数据。
+**桌面版 v0.2.8**　[查看更新记录](CHANGELOG.md#028)。Rune 界面沿用原有配置和数据目录。正式版与测试版共用桌面数据，升级前请保存草稿并备份配置和数据。
 
 在概览页看出口、测延迟、换节点。想知道某个请求为什么走了这条线路？在「连接」里搜索域名，就能查看命中的规则和实际代理链路。关闭主窗口后，Rclash 继续在托盘运行。
 
@@ -36,13 +36,13 @@
 | 平台 | 安装包 | 使用方法 |
 | --- | --- | --- |
 | macOS · Apple Silicon | `macos-arm64.dmg`、`macos-arm64.zip` | 打开 DMG 或解压 ZIP，将 `Rclash.app` 拖入「应用程序」。应用使用 ad-hoc 签名，尚未公证。 |
-| macOS · Intel x86_64 | v0.2.8-beta.9 · [DMG](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.9/Rclash-v0.2.8-beta.9-macos-x86_64.dmg) · [ZIP](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.9/Rclash-v0.2.8-beta.9-macos-x86_64.zip) · [SHA256SUMS](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.9/SHA256SUMS) | macOS 13 及以上，此处直链本次 beta.9。请选 `macos-x86_64`，安装步骤同上。 |
+| macOS · Intel x86_64 | `macos-x86_64.dmg`、`macos-x86_64.zip` | 需要 macOS 13 及以上。安装步骤同上。 |
 | Windows · x86_64 | `windows-x86_64-setup.exe`、`windows-x86_64.zip` | 运行安装器后从开始菜单启动，或完整解压 ZIP 后运行 `rclash_app.exe`。程序未签名；开启 TUN 时按提示通过 UAC 安装内置系统服务。 |
 | Linux · x86_64 | `linux-x86_64.deb`、`linux-x86_64.tar.gz` | Debian / Ubuntu 可用 `sudo apt install ./Rclash-*.deb` 安装。也可解压 tar.gz 后运行 `Rclash.AppDir/usr/bin/rclash_app`。 |
-| Arch Linux · x86_64 | [rclash-bin 的 PKGBUILD](packaging/aur/rclash-bin) | 在源码目录执行 `cd packaging/aur/rclash-bin && makepkg -si`。 |
-| Nix / NixOS · x86_64 | [nixpkgs 包定义](packaging/nix/package.nix) | 在源码根目录执行 `nix-build && ./result/bin/rclash`。 |
+| Arch Linux · x86_64 | `arch-x86_64.pkg.tar.zst`、`aur.tar.gz` | 用 `sudo pacman -U ./Rclash-*.pkg.tar.zst` 安装，或解压 AUR 配方后进入 `rclash-bin/` 运行 `makepkg -si`。 |
+| Nix / NixOS · x86_64 | `nixpkgs.tar.gz` | 解压到空目录，在含 `default.nix` 的目录运行 `nix-build && ./result/bin/rclash`。 |
 
-仓库内的 Arch 和 Nix 配方固定使用 beta.5 的 DEB。从 beta.6 起，请优先使用所选版本附件中的 Arch 安装包、AUR 或 nixpkgs 配方，详见[打包说明](packaging/linux/README.md)。
+Arch 和 Nix 请使用同一正式版的附件。仓库内的示例配方仍固定使用 beta.5 的 DEB，详见[打包说明](packaging/linux/README.md)。
 
 可用格式以所选版本的附件为准。Windows 和 Linux 用户请使用 v0.2.2 或更新版本，避免 v0.2.0 的启动闪退问题。
 
@@ -77,11 +77,11 @@ Android 添加订阅时可点「取消」保留输入。系统 DNS 重试后仍�
 
 **桌面端**
 
-已配置更新验证密钥的桌面版默认在启动 30 秒后检查更新，之后每 6 小时检查一次。可在「设置 → 关于与诊断」关闭自动更新或手动检查。
+桌面版在启动约 30 秒后首次检查应用更新，之后每 6 小时检查一次。也可在「设置 → 关于与诊断」手动检查。
 
-启用自动更新后，支持应用内安装的 macOS 和 Windows 版本会在后台下载并校验更新。下次启动时会离线重新验证已下载的包；有可用安装包时不再重复检查或下载。请在「设置 → 关于与诊断」点击「安装更新」确认安装并重启。托管代理会短暂重启，恢复失败时会尝试回滚。
+在支持应用内安装的 macOS 和 Windows 安装目录中使用本机托管内核时，后台检查发现新版后会自动下载、验签并安装。下次启动会离线复核已下载的更新包。安装时托管内核会短暂重启，恢复失败时尝试回滚。
 
-要接收测试版，请在「设置 → 关于与诊断」打开「接收 Beta 测试版更新」。关闭此选项不会降级。从 beta.7 起，「更新说明 → 查看下载」始终可用，检测到新版后会打开该版本的发布页。仅使用远程端点、Windows 便携版或 Linux 时，请手动下载安装包或通过包管理器升级。
+「设置 → 关于与诊断 → 接收 Beta 测试版更新」只控制是否接收预发布版本。关闭后不会降级。「更新说明 → 查看下载」可打开对应发布页。仅使用远程端点、Windows 便携版或 Linux 时，请手动下载安装包或通过包管理器升级。
 
 ## 快速上手
 
@@ -112,6 +112,7 @@ Android 添加订阅时可点「取消」保留输入。系统 DNS 重试后仍�
 - **菜单栏网速**　macOS 默认只显示状态图标。在「设置 → 托盘与窗口」打开「macOS 菜单栏实时网速」，即可在图标旁分两行查看上传和下载速度。
 - **设置热键**　在「设置 → 全局热键」启用并录制快捷键，可切换面板、代理、系统代理和 TUN，进入轻量模式，或重新激活当前订阅。重新激活会刷新订阅，即使内容未变化也会重载运行中的托管配置。本地文件直接重载。没有可用托盘时会保留主窗口。
 - **设置链式代理**　启动托管 Concord，在「代理 → 链式代理」选择静态 SOCKS5 落地节点，再选静态 SOCKS5 节点或静态 select 组作为前置出口。预览路径后确认。启用了全局或当前配置的 JS 覆写时无法静态预览。源配置自带的 `dialer-proxy` 需在源配置中修改。
+- **自动优选**　在「设置 → 网络与测速」开启后，到托管 Concord 的代理组中选择「自动优选」。仅开启开关会保留当前节点。包含多个可用候选节点的静态选择组支持此功能，纯动态订阅组不显示该选项。
 - **切换线路**　置顶常用策略组，单独或整组测速。切换后可在概览查看出口和常用服务的连通状态。
 - **排查连接**　按域名查找请求，对照规则、代理链路和实时速率。需要更多上下文时，可暂停日志并筛选记录。
 
@@ -150,7 +151,8 @@ Rust 和 Rune 直接绘制 GPU 加速的桌面界面，无需随应用分发 Chr
 
 应用内存由[操作系统提供](crates/rclash_backend/src/telemetry.rs)，Rclash 不会额外加上 Rune 的文字排版缓存或字形图集。跨平台比较时请注意统计口径的差异。
 
-- Windows 读取[进程工作集](https://learn.microsoft.com/en-us/windows/win32/memory/working-set)（`WorkingSetSize`），其中可以包含已驻留的只读字体映射页和共享库页面。
+- Windows 优先显示私有工作集（`PrivateWorkingSetSize`），无法获取时回退到[进程工作集](https://learn.microsoft.com/en-us/windows/win32/memory/working-set)（`WorkingSetSize`）。
+- Linux 优先显示 PSS，按共享进程数分摊共享页。
 - macOS 优先读取[内存占用量](https://developer.apple.com/videos/play/wwdc2024/10173/)（`phys_footprint`），通常不计可从磁盘重新加载的只读映射页。该值为零时回退到 `resident_size`。
 
 内核内存优先取自 `/memory`，必要时使用 `/connections` 快照。没有有效读数时显示「—」。实现细节见[数据订阅策略](crates/rclash_backend/src/external_backend.rs)、[定长缓冲区](crates/rclash_core/src/buffers.rs)和[窗口缓存管理](crates/rclash_rune/src/diagnostics.rs)。

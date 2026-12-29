@@ -19,7 +19,7 @@
 
 </div>
 
-**Desktop beta** · The [v0.2.8-beta.9 upgrade checklist](docs/plans/v0.2.8-beta.9.md) covers compatibility, platform limits and migration plans. Find published test builds on [GitHub Releases](https://github.com/2716190547/Rclash/releases). Stable and beta desktop builds share storage. Save drafts and back up both configuration and data before upgrading.
+**Desktop v0.2.8** · [Release notes](CHANGELOG.md#028). The Rune interface uses your existing configuration and data directories. Stable and beta builds share desktop data. Save your drafts and back up your configuration and data before upgrading.
 
 Check your outbound IP, measure latency, and switch nodes from Home. To see why a request took a particular route, look up its domain in Connections and inspect the matched rule and proxy chain. Close the main window and Rclash keeps running in the system tray.
 
@@ -36,13 +36,13 @@ Get the package for your platform from [GitHub Releases](https://github.com/2716
 | Platform | File ending | Installation |
 | --- | --- | --- |
 | macOS · Apple Silicon | `macos-arm64.dmg`, `macos-arm64.zip` | Open the DMG or extract the ZIP and drag `Rclash.app` into Applications. The app has an ad-hoc signature and has not been notarized. |
-| macOS · Intel x86_64 | v0.2.8-beta.9 · [DMG](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.9/Rclash-v0.2.8-beta.9-macos-x86_64.dmg) · [ZIP](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.9/Rclash-v0.2.8-beta.9-macos-x86_64.zip) · [SHA256SUMS](https://github.com/2716190547/Rclash/releases/download/v0.2.8-beta.9/SHA256SUMS) | macOS 13 or later. These links point to the beta.9 build. Install as above. |
+| macOS · Intel x86_64 | `macos-x86_64.dmg`, `macos-x86_64.zip` | Requires macOS 13 or later. Install as above. |
 | Windows · x86_64 | `windows-x86_64-setup.exe`, `windows-x86_64.zip` | Run the installer and launch Rclash from Start, or extract the entire ZIP and run `rclash_app.exe`. The app is unsigned. Enabling TUN installs the bundled Windows service via UAC. |
 | Linux · x86_64 | `linux-x86_64.deb`, `linux-x86_64.tar.gz` | On Debian or Ubuntu, run `sudo apt install ./Rclash-*.deb`. Alternatively, extract the tar.gz and run `Rclash.AppDir/usr/bin/rclash_app`. |
-| Arch Linux · x86_64 | [rclash-bin PKGBUILD](packaging/aur/rclash-bin) | From the repository, run `cd packaging/aur/rclash-bin && makepkg -si`. |
-| Nix / NixOS · x86_64 | [nixpkgs expression](packaging/nix/package.nix) | From the repository root, run `nix-build && ./result/bin/rclash`. |
+| Arch Linux · x86_64 | `arch-x86_64.pkg.tar.zst`, `aur.tar.gz` | Run `sudo pacman -U ./Rclash-*.pkg.tar.zst` or extract the AUR files and run `makepkg -si` in `rclash-bin/`. |
+| Nix / NixOS · x86_64 | `nixpkgs.tar.gz` | Extract into an empty directory and run `nix-build && ./result/bin/rclash` alongside `default.nix`. |
 
-The in-tree Arch and Nix recipes pin the beta.5 DEB. Starting with beta.6, use the matching Arch package, AUR files or nixpkgs expression attached to the selected release. See the [packaging guide](packaging/linux/README.md).
+Use the Arch and Nix files attached to the same stable release. The examples in this repository still pin the beta.5 DEB. See the [packaging guide](packaging/linux/README.md).
 
 Available formats vary by release. On Windows and Linux, use v0.2.2 or later to avoid the startup crash in v0.2.0.
 
@@ -77,11 +77,11 @@ Mobile builds do not run JavaScript overrides. A connected remote endpoint does 
 
 **Desktop**
 
-Desktop builds with an update verification key check for updates 30 seconds after launch and every six hours thereafter by default. Use **Settings → About & Diagnostics** to turn off automatic updates or check manually.
+The desktop app checks for updates about 30 seconds after launch and every six hours thereafter. To check manually, open **Settings → About & Diagnostics**.
 
-With automatic updates enabled, supported macOS and Windows installations download and verify updates in the background. Rclash rechecks the saved package offline on launch and skips further checks and downloads while a verified package is ready. Select **Install update** under **Settings → About & Diagnostics** to install and restart Rclash. The managed proxy restarts briefly. If recovery fails, Rclash attempts to restore the previous version.
+When you run a local managed core on a supported macOS or Windows installation, background checks automatically download, verify and install new versions. Rclash rechecks saved packages offline on launch. Installation briefly restarts the managed core. If recovery fails, Rclash tries to restore the previous version.
 
-Enable **Receive beta updates** under **Settings → About & Diagnostics** to opt in. Disabling it does not downgrade the app. From beta.7, **Release notes → View downloads** is always available and opens the matching release when an update is found. Use a manual download or your package manager for remote-only setups, portable Windows builds and Linux.
+Enable **Receive beta updates** under **Settings → About & Diagnostics** to opt in. Disabling it does not downgrade the app. **Release notes → View downloads** opens the corresponding release page. Use a manual download or your package manager for remote-only setups, portable Windows builds and Linux.
 
 ## Quick start
 
@@ -108,6 +108,7 @@ Rclash copies subscriptions and local YAML files while the other client keeps ru
 - **Silent Start** in **Settings → Tray & Window** starts Rclash in the tray or menu bar when opened manually, at login or after an update. It defaults to off and works independently of **Launch at Login**. Open the running app again or use the tray to show the window. If the tray is unavailable, the main window opens automatically.
 - **Windows and Linux tray icons** use the active theme accent for System Proxy and TUN. TUN adds a badge in the lower right. On Windows, left-click to open the main window and right-click for the menu.
 - **Troubleshoot failed probes** by reading the lookup errors under the outbound IP on Home and hovering over a node’s delay button. Concord returns HTTP 504 for a timeout and HTTP 503 for a failed test. Include the core version, actual mixed port and first redacted error when reporting a problem.
+- **Auto select** is available for managed Concord under **Settings → Latency Test**. Enabling the option preserves your current route. Select **Auto select** in an eligible group to let Concord choose a route by latency. Groups with only dynamic providers do not offer this option.
 - **Switch routes** — Pin groups, test one node or a whole group, then check the outbound IP and service availability on Home.
 - **Inspect connections** — Search by domain and compare matched rules, proxy chains, and live transfer rates. Pause and filter logs for more detail.
 
