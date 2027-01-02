@@ -464,12 +464,14 @@ pub fn service_install_command_for_engine(
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
+        let parent_dir = "/usr/local/lib/rclash";
         let bin_dir = "/usr/local/lib/rclash/bin";
         let installed_svc = "/usr/local/lib/rclash/bin/rclash_service";
         let installed_core = trusted_service_core_path(engine).display().to_string();
         let svc_src = sh_single_quote(&service_bin.display().to_string());
         let mut parts = vec![
             format!("mkdir -p {bin_dir}"),
+            format!("chmod 755 {parent_dir} {bin_dir}"),
             format!("cp -f {svc_src} {installed_svc}"),
             format!("chmod 755 {installed_svc}"),
         ];
@@ -560,6 +562,8 @@ pub fn service_sync_core_slot_command(
     }
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
+        let parent_dir = "/usr/local/lib/rclash";
+        let bin_dir = "/usr/local/lib/rclash/bin";
         let installed_core = installed_core_path.display().to_string();
         let m_src = sh_single_quote(&core_bin.display().to_string());
         vec![
@@ -567,7 +571,7 @@ pub fn service_sync_core_slot_command(
             "sh".into(),
             "-c".into(),
             format!(
-                "mkdir -p {directory} && cp -f {m_src} {installed_core} && chmod 755 {installed_core}"
+                "mkdir -p {directory} && chmod 755 {parent_dir} {bin_dir} {directory} && cp -f {m_src} {installed_core} && chmod 755 {installed_core}"
             ),
         ]
     }
