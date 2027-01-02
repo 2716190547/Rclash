@@ -1136,6 +1136,34 @@ fn macos_service_install_command_quotes_paths_and_sets_root_wheel_permissions() 
     assert!(script.contains("工作区"));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_service_install_command_sets_trusted_directory_permissions() {
+    use rclash_backend::service_install_command_for_engine;
+    let svc = PathBuf::from("/home/user/Rclash/rclash_service");
+    let mihomo = PathBuf::from("/home/user/Rclash/mihomo");
+    let cmd = service_install_command_for_engine(&svc, CoreEngine::Mihomo, Some(&mihomo));
+    assert_eq!(cmd[0], "pkexec");
+    assert_eq!(cmd[1], "sh");
+    assert_eq!(cmd[2], "-c");
+    let script = &cmd[3];
+    assert!(script.contains("mkdir -p /usr/local/lib/rclash/bin"));
+    assert!(script.contains("chmod 755 /usr/local/lib/rclash /usr/local/lib/rclash/bin"));
+    assert!(script.contains("chmod 755 /usr/local/lib/rclash/bin/rclash_service"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_service_sync_core_command_sets_trusted_directory_permissions() {
+    use rclash_backend::service_sync_core_command;
+    let mihomo = PathBuf::from("/home/user/Rclash/mihomo");
+    let cmd = service_sync_core_command(CoreEngine::Mihomo, &mihomo);
+    assert_eq!(cmd[0], "pkexec");
+    let script = &cmd[3];
+    assert!(script.contains("mkdir -p /usr/local/lib/rclash/bin"));
+    assert!(script.contains("chmod 755 /usr/local/lib/rclash /usr/local/lib/rclash/bin"));
+}
+
 #[cfg(unix)]
 #[test]
 fn verge_controller_socket_candidates_include_service_and_tmpdir_paths() {
