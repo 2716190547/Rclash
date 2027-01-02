@@ -25,6 +25,12 @@ pub enum LinuxProxySettings {
     },
 }
 
+fn gnome_schema_available() -> bool {
+    SettingsSchemaSource::default()
+        .and_then(|source| source.lookup("org.gnome.system.proxy", true))
+        .is_some()
+}
+
 fn gnome(backend: Option<&SettingsBackend>) -> Result<Settings, CoreError> {
     // Settings::new aborts the process on a missing schema (e.g. minimal desktops).
     let schema = SettingsSchemaSource::default()
@@ -35,6 +41,15 @@ fn gnome(backend: Option<&SettingsBackend>) -> Result<Settings, CoreError> {
             )
         })?;
     Ok(Settings::new_full(&schema, backend, None))
+}
+
+fn gnome_matches(settings: &Settings, host: &str, port: u16) -> bool {
+    settings.string("mode").as_str() == "manual"
+        && ["http", "https", "socks"].iter().all(|name| {
+            let child = settings.child(name);
+            child.string("host").as_str().eq_ignore_ascii_case(host)
+                && child.int("port") == i32::from(port)
+        })
 }
 
 fn gnome_snapshot(settings: &Settings) -> NicProxySnapshot {
@@ -210,6 +225,25 @@ fn kde_snapshot(
     })
 }
 
+fn restore_snapshot_entries(
+    snapshot: &[NicProxySnapshot],
+    mut restore_gnome: impl FnMut(&NicProxySnapshot) -> Result<(), CoreError>,
+    mut restore_kde: impl FnMut(&NicProxySnapshot) -> Result<(), CoreError>,
+) -> Result<(), CoreError> {
+    for nic in snapshot {
+        match nic.interface_name.as_str() {
+            GNOME => restore_gnome(nic)?,
+            KDE => restore_kde(nic)?,
+            _ => {
+                return Err(CoreError::Serialization(
+                    "Unknown desktop proxy backup".into(),
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
 fn write_kde(entries: &[(&str, Option<&str>)]) -> Result<(), CoreError> {
     for &(key, value) in entries {
         match value {
@@ -286,7 +320,15 @@ impl SystemProxyDriver for OsSystemProxyDriver {
     fn capture_snapshot(&self) -> Result<Vec<NicProxySnapshot>, CoreError> {
         match Self::detect_linux_desktop() {
             Desktop::Gnome => Ok(vec![gnome_snapshot(&gnome(None)?)]),
-            Desktop::Kde => Ok(vec![kde_snapshot(kde_get)?]),
+            Desktop::Kde => {
+                let mut snapshots = vec![kde_snapshot(kde_get)?];
+                // Firefox/Zen and other GSettings consumers also need the proxy
+                // on KDE. Capture their previous state alongside kioslaverc.
+                if gnome_schema_available() {
+                    snapshots.push(gnome_snapshot(&gnome(None)?));
+                }
+                Ok(snapshots)
+            }
             Desktop::TilingWmFallback => Ok(Vec::new()),
         }
     }
@@ -307,57 +349,70 @@ impl SystemProxyDriver for OsSystemProxyDriver {
                     ("NoProxyFor", Some(&bypass.join(","))),
                     ("ReversedException", Some("false")),
                     ("ProxyType", Some("1")),
-                ])
+                ])?;
+                if gnome_schema_available() {
+                    write_gnome(
+                        gnome(None)?,
+                        "manual",
+                        Some([(host, port); 3]),
+                        Some(bypass),
+                    )?;
+                }
+                Ok(())
             }
             Desktop::TilingWmFallback => Ok(()),
         }
     }
 
     fn restore_snapshot(&self, snapshot: &[NicProxySnapshot]) -> Result<(), CoreError> {
-        let prev = snapshot.first();
-        // A user can switch desktops between a crash and the next launch.
-        // Restore the original backend, never the new session's unrelated keys.
-        let desktop = match prev.map(|n| n.interface_name.as_str()) {
-            Some(GNOME) => Desktop::Gnome,
-            Some(KDE) => Desktop::Kde,
-            Some(_) => {
-                return Err(CoreError::Serialization(
-                    "Unknown desktop proxy backup".into(),
-                ))
-            }
-            None => Self::detect_linux_desktop(),
-        };
-        match desktop {
-            Desktop::Gnome => restore_gnome(gnome(None)?, prev),
-            Desktop::Kde => restore_kde(prev, write_kde),
-            Desktop::TilingWmFallback => Ok(()),
+        if snapshot.is_empty() {
+            return match Self::detect_linux_desktop() {
+                Desktop::Gnome => restore_gnome(gnome(None)?, None),
+                Desktop::Kde => {
+                    restore_kde(None, write_kde)?;
+                    if gnome_schema_available() {
+                        write_gnome(gnome(None)?, "none", None, None)?;
+                    }
+                    Ok(())
+                }
+                Desktop::TilingWmFallback => Ok(()),
+            };
         }
+        // A user can switch desktops between a crash and the next launch.
+        // Restore the backends captured in the backup, never unrelated keys.
+        restore_snapshot_entries(
+            snapshot,
+            |nic| restore_gnome(gnome(None)?, Some(nic)),
+            |nic| restore_kde(Some(nic), write_kde),
+        )
     }
 
     fn is_enabled(&self) -> Result<bool, CoreError> {
         match Self::detect_linux_desktop() {
             Desktop::Gnome => Ok(gnome(None)?.string("mode").as_str() == "manual"),
-            Desktop::Kde => Ok(kde_get("ProxyType")?.as_deref() == Some("1")),
+            Desktop::Kde => {
+                if kde_get("ProxyType")?.as_deref() != Some("1") {
+                    return Ok(false);
+                }
+                if gnome_schema_available() {
+                    Ok(gnome(None)?.string("mode").as_str() == "manual")
+                } else {
+                    Ok(true)
+                }
+            }
             Desktop::TilingWmFallback => Ok(false),
         }
     }
 
     fn matches_proxy(&self, host: &str, port: u16) -> Result<bool, CoreError> {
         match Self::detect_linux_desktop() {
-            Desktop::Gnome => {
-                let s = gnome(None)?;
-                Ok(s.string("mode").as_str() == "manual"
-                    && ["http", "https", "socks"].iter().all(|name| {
-                        let child = s.child(name);
-                        child.string("host").as_str().eq_ignore_ascii_case(host)
-                            && child.int("port") == i32::from(port)
-                    }))
-            }
+            Desktop::Gnome => Ok(gnome_matches(&gnome(None)?, host, port)),
             Desktop::Kde => {
                 let expected = format!("http://{host}:{port}");
-                Ok(self.is_enabled()?
+                Ok(kde_get("ProxyType")?.as_deref() == Some("1")
                     && kde_get("httpProxy")?.is_some_and(|v| v.eq_ignore_ascii_case(&expected))
-                    && kde_get("httpsProxy")?.is_some_and(|v| v.eq_ignore_ascii_case(&expected)))
+                    && kde_get("httpsProxy")?.is_some_and(|v| v.eq_ignore_ascii_case(&expected))
+                    && (!gnome_schema_available() || gnome_matches(&gnome(None)?, host, port)))
             }
             Desktop::TilingWmFallback => Ok(false),
         }
@@ -404,6 +459,41 @@ mod tests {
             original.string("autoconfig-url").as_str(),
             "https://example.org/proxy.pac"
         );
+    }
+
+    #[test]
+    fn restore_dispatches_every_captured_linux_backend() {
+        let entry = |interface_name: &str| NicProxySnapshot {
+            interface_name: interface_name.into(),
+            http_enabled: false,
+            http_server: String::new(),
+            http_port: 0,
+            https_enabled: false,
+            https_server: String::new(),
+            https_port: 0,
+            socks_enabled: false,
+            socks_server: String::new(),
+            socks_port: 0,
+            bypass_domains: Vec::new(),
+            linux: None,
+        };
+        let snapshots = vec![entry(KDE), entry(GNOME)];
+        let mut restored_gnome = false;
+        let mut restored_kde = false;
+        restore_snapshot_entries(
+            &snapshots,
+            |_| {
+                restored_gnome = true;
+                Ok(())
+            },
+            |_| {
+                restored_kde = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(restored_gnome && restored_kde);
+        assert!(restore_snapshot_entries(&[entry("unknown")], |_| Ok(()), |_| Ok(())).is_err());
     }
 
     #[test]
